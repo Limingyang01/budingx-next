@@ -15,16 +15,16 @@
 | 功能目录 | 来源 / 身份 | 交付范围 | 阶段 | 需求与状态 | 验证 |
 | --- | --- | --- | --- | --- | --- |
 | team-lifecycle | 高级能力计划 SP011、2026-11-24 补排、2026-11-30 开轮。AC 细化 MODEL_PROPOSED | 团队创建/关闭、角色、成员派发/唤醒/停止、存活与孤儿、并发/预算、权限上限、TUI 可见 | 实施中 | [需求](team-lifecycle/requirements.md) · [状态](team-lifecycle/STATUS.md) | UNVERIFIED |
-| task-coordination | 高级能力计划、盘点 #36、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 团队共享任务、依赖、分派/认领、租约、交接与核验 | 设计/计划完成，实施中 | [需求](task-coordination/requirements.md) · [状态](task-coordination/STATUS.md) | UNVERIFIED |
+| task-coordination | 高级能力计划、盘点 #36、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 团队共享任务、依赖、分派/认领、租约、交接与核验 | 实施中 | [需求](task-coordination/requirements.md) · [状态](task-coordination/STATUS.md) | UNVERIFIED |
 | team-messaging | 高级能力计划 SP011 team-messaging、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 点对点/广播、消息 ID 与序号、持久游标、确认去重、隔离与不可信边界 | 设计/计划完成，实施中 | [需求](team-messaging/requirements.md) · [状态](team-messaging/STATUS.md) | UNVERIFIED |
 | worktree-isolation | 高级能力计划、盘点 #39、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 成员独立工作树、审查工作树、合并授权、冲突停止与受控回收 | 设计/计划完成，实施中 | [需求](worktree-isolation/requirements.md) · [状态](worktree-isolation/STATUS.md) | UNVERIFIED |
 
-设计与计划正文：[设计 v1.0](design/design.zh.md) · [实施计划 v1.0](design/plan.zh.md)。10 条 AC：AC-TEAM-LIFE-01～02、AC-TEAM-TASK-01～03、AC-TEAM-MSG-01～02、AC-TEAM-WT-01～03。
+设计与计划正文：[设计 v1.1](design/design.zh.md) · [实施计划 v1.1](design/plan.zh.md) · [验证报告](test-report.md)。10 条 AC：AC-TEAM-LIFE-01～02、AC-TEAM-TASK-01～03、AC-TEAM-MSG-01～02、AC-TEAM-WT-01～03。
 
 ## 验收与交接
 
 - 本轮出口门槛：10 条 AC 逐条 PASS（真实进程与真实 Git 证据，不用模拟请求冒充团队运行）；至少三成员真实并行，任务认领唯一、租约可恢复、依赖可阻断，成员隔离下互不污染；不得用 SP009 的通用能力冒充团队能力。
-- 实际验收：UNVERIFIED（AC 未取证）。T1–T3、T5 团队层用例 31/31 通过（真实文件/锁/跨进程，变异校验有效）；T4、T6–T11 待做。
+- 实际验收：UNVERIFIED（AC 未取证）。T1–T5 团队层用例 38/38 通过（真实文件/锁/跨进程，变异校验有效）；全量单测 1516/1517 通过；T6–T11 待做。见[验证报告](test-report.md)。
 - 实施顺序：T0 起点门（SP010 合入后基线复核）→ T1 存储/锁 → T2 任务域 → T3 租约 → T4/T5 工具与消息 → T6 生命周期与派发 → T7 成员/审查工作树 → T8 合并与回收 → T9 TUI → T10 三成员验收 → T11 收口与集成。
 - 未完成/延期项：全部 T1–T11 实施与验证；T0 已完成，无当前阻塞。
 - 下一轮输入：SP015 以团队任务与成员工作树的实际交付做组合验收。
@@ -39,3 +39,4 @@
 | 2026-11-30 | 开轮：补写 team-lifecycle/team-messaging 需求；设计 v1.0、计划 v1.0；四项 STATUS 与汇总同步 | 用户 2026-11-30「进行 SP11 开发工作，先完成设计文档和计划文档，不要开始写代码」 | 阶段进入 DESIGNED；本轮无产品代码 |
 | 2026-11-30 16:37 | 起点门解除：SP010 完成并合入 master；设计/计划升 v1.1；T0 完成，进入 T1 | 用户 2026-11-30「SP010已经完成」；实时 refs 核对 | 阶段进入 ACTIVE；基线 `0d567af`；开始实施 |
 | 2026-11-30 17:40 | T1 存储/锁、T2/T3 任务域与租约、T5 消息完成（31 用例）；T4/T6–T11 待做 | 设计 §4/§5/§7；计划 T1–T3/T5 | 提交 `47b4c8c`、`07df8d6`；无 AC 取证 |
+| 2026-11-30 18:05 | T4 团队工具与身份鉴权完成（38 用例）；全量单测 1516/1517；新增验证报告 | 设计 §6.2/§9.1；计划 T4 | 提交 `3a8bf59`；AC 仍未取证 |
