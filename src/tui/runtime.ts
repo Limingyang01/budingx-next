@@ -884,7 +884,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }] : []),
       ...registry.list().filter((agent) => agent.parentSessionId === session.id).map((agent) => ({
         kind: 'agent' as const, id: agent.agentId, title: agent.description,
-        status: agent.state, exitReason: agent.error
+        status: agent.state, exitReason: agent.error, tokens: agent.tokens
       }))
     ],
     stop(row) {

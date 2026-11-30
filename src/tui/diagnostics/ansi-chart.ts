@@ -1,12 +1,11 @@
 // SP007 T10 — /stats 折线与 ANSI 截图（design §4.2，AC RD-07/RD-08）。纯字符 asciichart。
 
-/** 计数缩写：<1000 原样；≥1000 k；≥1e6 M（一位小数）。 */
+import { formatTokens } from '../render/format-tokens.js'
+
+/** Compact counts for token charts, preserving the sign for arbitrary numeric inputs. */
 export function formatCount(value: number): string {
-  if (!Number.isFinite(value)) return '0'
-  const abs = Math.abs(value)
-  if (abs >= 1_000_000) return (value / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M'
-  if (abs >= 1000) return (value / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
-  return String(Math.round(value))
+  const rounded = Math.round(value)
+  return rounded < 0 ? '-' + formatTokens(-rounded) : formatTokens(rounded)
 }
 
 export type LineChartOptions = { height?: number; width?: number }

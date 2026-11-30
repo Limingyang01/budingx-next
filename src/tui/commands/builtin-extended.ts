@@ -7,6 +7,7 @@ import { exportSession, type ExportFormat } from '../export.js'
 import { planInit } from '../init.js'
 import { discoverSkills } from '../skills.js'
 import { formatTaskList } from '../tasks.js'
+import { formatTokens } from '../render/format-tokens.js'
 import { runWorktreeCommand } from '../worktree.js'
 
 function lang(context: CommandContext): 'zh' | 'en' {
@@ -87,7 +88,7 @@ const tasksCommand: CommandDefinition = {
     const agents = context.agents?.list() ?? []
     if (agents.length === 0) return text(shells)
     const lines = agents.map((agent) =>
-      `[${agent.agentId.slice(0, 8)}] ${agent.description} · ${agent.state} · ${agent.toolUses} tools · ${agent.tokens} tokens`
+      `[${agent.agentId.slice(0, 8)}] ${agent.description} · ${agent.state} · ${agent.toolUses} tools · ${formatTokens(agent.tokens)} tokens`
     )
     const header = en ? `Agents (${agents.length}):` : `子代理（${agents.length}）：`
     const footer = en ? 'TaskStop stops · ctrl+b backgrounds' : 'TaskStop 停止 · ctrl+b 后台化'

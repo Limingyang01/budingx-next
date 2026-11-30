@@ -13,6 +13,8 @@ import { createCommandRegistry } from '../dist/tui/commands/registry.js'
 import { registerBuiltinCommands } from '../dist/tui/commands/index.js'
 import { COMMAND_NAMES } from '../dist/tui/app.js'
 import { mountTty } from './helpers/mount-tty.mjs'
+import { restoredTranscriptEntries } from '../dist/tui/render/restored-transcript.js'
+import { toolResultDisplay } from '../dist/tui/render/tool-summary.js'
 
 const agentsCommand = AGENTS_COMMANDS.find((c) => c.name === 'agents')
 const agentCommand = AGENTS_COMMANDS.find((c) => c.name === 'agent')
@@ -176,4 +178,69 @@ test('SA-11/SA-16 功能：/agents 真实 Ink 面板列表→新建向导→内�
   await tty.waitFor((f) => f.includes('↑↓ 选择'))
   await tty.send('\x1b')
   await tty.waitFor((f) => f.includes('没有代理变更'))
+})
+
+
+test('子代理完成摘要随历史滚动，后续回合不占用输入框上方', async (t) => {
+  const finish = Promise.withResolvers()
+  t.after(() => finish.resolve())
+  let request = 0
+  let session
+  const tty = await mountTty(t, {
+    fullScreen: true, rows: 23, columns: 80,
+    config: { model: 'fixture' },
+    provider: { async *stream() {
+      request += 1
+      if (request === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'agent-call', nameDelta: 'Agent', argsDelta: '{"description":"搜集今日国际新闻"}' }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+      } else {
+        const text = request === 2 ? '第一次答复' :
+          Array.from({ length: 25 }, (_, index) => '后续内容 ' + index).join('\n\n') + '\n\n第二轮结束'
+        yield { type: 'text_delta', text }
+        yield { type: 'message_completed', finishReason: 'stop' }
+      }
+    } },
+    tools: [{
+      name: 'Agent', capability: () => 'read', describe: () => '搜集今日国际新闻',
+      async execute(_input, context) {
+        session.publishAgentEvent({ type: 'agent_started', turnId: context.turnId, callId: context.callId,
+          agentId: 'agent-1', agentType: 'general-purpose', description: '搜集今日国际新闻', background: false })
+        session.publishAgentEvent({ type: 'agent_progress', agentId: 'agent-1', toolUses: 6,
+          tokens: 204857, lastTools: ['Read news'], state: 'running' })
+        await finish.promise
+        session.publishAgentEvent({ type: 'agent_finished', agentId: 'agent-1', outcome: 'completed',
+          toolUses: 6, tokens: 204857, durationMs: 61000, background: false })
+        return '已整理来源\n\n<usage>total_tokens: 204857\ntool_uses: 6\nduration_ms: 61000</usage>'
+      }
+    }]
+  })
+  session = tty.session
+  await tty.send('请搜集新闻\r')
+  await tty.waitFor((frame) => frame.includes('In progress…'))
+  finish.resolve()
+  const completed = await tty.waitFor((frame) => frame.includes('第一次答复') && frame.includes('Done (6 tool uses'))
+  await tty.send('继续新话题\r')
+  const later = await tty.waitFor((frame) => frame.includes('第二轮结束'))
+  assert.doesNotMatch(later, /Done \(6 tool uses/)
+  assert.match(completed, /Done \(6 tool uses · 204\.9K tokens · 1m 1s\)/)
+  assert.ok(completed.indexOf('Done (6 tool uses') < completed.indexOf('第一次答复'))
+})
+
+
+test('恢复旧转录时可从 Agent 工具结果还原摘要，保留原始用量', () => {
+  const result = '已整理来源\n\n<usage>total_tokens: 1500000\ntool_uses: 1\nduration_ms: 61000</usage>'
+  const entries = restoredTranscriptEntries([
+    { id: 'first', role: 'assistant', blocks: [
+      { type: 'tool_use', id: 'call', name: 'Agent', input: { description: '搜集新闻' } }
+    ] },
+    { id: 'second', role: 'tool', blocks: [
+      { type: 'tool_result', callId: 'call', content: result, isError: false }
+    ] }
+  ])
+  assert.equal(entries[0].text, 'Agent(搜集新闻)')
+  assert.equal(toolResultDisplay(entries[0], false, false), 'Done (1 tool use · 1.5M tokens · 1m 1s)')
+  assert.equal(toolResultDisplay(entries[0], false, true), 'Done (1 tool use · 1.5M tokens · 1m 1s)\n已整理来源')
+  assert.equal(entries[0].result, result)
+  assert.doesNotMatch(toolResultDisplay({ ...entries[0], text: 'Read(file)' }, false, false), /Done/)
 })

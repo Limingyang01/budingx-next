@@ -1,6 +1,8 @@
 // SP007 T10 — /status 字段组装（design §4.2，AC RD-01/02/03）。纯函数；面板只渲染。
 // 不显示权限模式（同参考）；凭据只显来源不显值（RD-15 脱敏）。
 
+import { formatTokens } from '../render/format-tokens.js'
+
 export type StatusField = { label: string; value: string }
 
 export type StatusReportInput = {
@@ -58,8 +60,8 @@ export function assembleStatusReport(input: StatusReportInput): StatusReport {
   const perf = input.performance
   const usage: StatusField[] = [
     { label: '请求数', value: String(input.usage.requests) },
-    { label: '输入 token', value: String(input.usage.inputTokens) },
-    { label: '输出 token', value: String(input.usage.outputTokens) },
+    { label: '输入 token', value: formatTokens(input.usage.inputTokens) },
+    { label: '输出 token', value: formatTokens(input.usage.outputTokens) },
     { label: '耗时', value: ms(input.usage.elapsedMs) },
     { label: '请求 p50/p95', value: ms(perf.requestMs.p50) + ' / ' + ms(perf.requestMs.p95) },
     { label: '首 token p50/p95', value: perf.firstTokenMs ? ms(perf.firstTokenMs.p50) + ' / ' + ms(perf.firstTokenMs.p95) : '无样本' },

@@ -2,8 +2,10 @@ import { stripVTControlCharacters } from 'node:util'
 import { Box, Text } from 'ink'
 import { Marked, type Token, type Tokens } from 'marked'
 import { Fragment, memo, useEffect, useState, type ReactNode } from 'react'
+import stringWidth from 'string-width'
 import { ACCENT } from './header.js'
 import { displayThinkingText, thinkingBody } from './thinking.js'
+import { toolResultDisplay } from './tool-summary.js'
 import type { ThinkingTranscriptEntry, ToolTranscriptEntry, TranscriptEntry } from './types.js'
 
 const markdown = new Marked({ gfm: true })
@@ -64,12 +66,119 @@ function inlineToken(token: Token): ReactNode {
   }
 }
 
-function blocks(tokens: Token[], ascii: boolean): ReactNode {
+const minimumCellWidth = 5
+
+/** Infer the model's separator-free table only from a complete, rectangular paragraph. */
+function looseTable(text: string): Tokens.Table | undefined {
+  if (!/[ \t]\|[ \t]/.test(text)) return undefined
+  const lines = text.trim().split('\n')
+  if (lines.length < 3) return undefined
+  const cells = lines.map((line) => line.trim().replace(/^\||\|$/g, '').trim()
+    .split(/[ \t]+\|[ \t]+/).map((cell) => cell.trim()))
+  const columns = cells[0].length
+  if (columns < 2 || cells.some((row) => row.length !== columns || row.some((cell) => !cell))) return undefined
+  const [header, ...rows] = lines
+  const divider = '| ' + cells[0].map(() => '---').join(' | ') + ' |'
+  const parsed = markdown.lexer([header, divider, ...rows].join('\n'))[0]
+  if (parsed?.type !== 'table') return undefined
+  const table = parsed as Tokens.Table
+  return table.header.length === columns && table.rows.length === rows.length ? table : undefined
+}
+
+function cellText(tokens: Token[]): string {
+  return tokens.map((token) => {
+    switch (token.type) {
+      case 'strong':
+      case 'em':
+      case 'del': return cellText((token as Tokens.Strong | Tokens.Em | Tokens.Del).tokens)
+      case 'link': {
+        const { tokens, text, href } = token as Tokens.Link
+        return cellText(tokens) + (text !== href ? ' (' + href + ')' : '')
+      }
+      case 'br': return '\n'
+      case 'text': {
+        const { text, tokens } = token as Tokens.Text
+        return tokens ? cellText(tokens) : text
+      }
+      case 'codespan':
+      case 'image':
+      case 'escape': return (token as Tokens.Codespan | Tokens.Image | Tokens.Escape).text
+      default: return token.raw
+    }
+  }).join('')
+}
+
+function MarkdownTable({ token, ascii, width }: { token: Tokens.Table; ascii: boolean; width: number }) {
+  const { header, rows, align } = token
+  const rowCells = [header, ...rows]
+  const available = width - 1 - header.length * 3
+  if (available < header.length * minimumCellWidth) {
+    if (rows.length === 0) return <Text bold>{header.map((cell) => cellText(cell.tokens)).join(' | ')}</Text>
+    return <Box flexDirection="column">
+      {rows.map((row, index) => <Box key={index} marginTop={index === 0 ? 0 : 1} flexDirection="column">
+        {row.map((cell, column) => <Text key={column}>
+          <Text bold>{inline(header[column].tokens)}{ascii ? ': ' : '：'}</Text>{inline(cell.tokens)}
+        </Text>)}
+      </Box>)}
+    </Box>
+  }
+
+  const measured = rowCells.map((row) => row.map((cell) => {
+    const lines = cellText(cell.tokens).split('\n')
+    return { width: Math.max(...lines.map((line) => stringWidth(line))), singleLine: lines.length === 1 }
+  }))
+  const ideal = header.map((_, column) => measured.reduce(
+    (widest, row) => Math.max(widest, row[column].width), minimumCellWidth
+  ))
+  const extras = ideal.reduce((total, size) => total + size - minimumCellWidth, 0)
+  const budget = Math.min(extras, available - header.length * minimumCellWidth)
+  let allocated = 0
+  let idealExtra = 0
+  const widths = ideal.map((size) => {
+    idealExtra += size - minimumCellWidth
+    const next = extras === 0 ? 0 : Math.floor(idealExtra * budget / extras)
+    const width = minimumCellWidth + next - allocated
+    allocated = next
+    return width
+  })
+  const border = (glyphs: string) => {
+    const [left, dash, joint, right] = ascii ? '+-++' : glyphs
+    return <Text dimColor>{left + widths.map((size) => dash.repeat(size + 2)).join(joint) + right}</Text>
+  }
+  const borderStyle = ascii ? 'classic' : 'single'
+
+  return <Box flexDirection="column">
+    {border('┌─┬┐')}
+    {rowCells.map((row, index) => <Fragment key={index}>
+      <Box borderStyle={borderStyle} borderTop={false} borderBottom={false} borderRight={false} borderDimColor>
+        {row.map((cell, column) => {
+          const size = widths[column]
+          const measurement = measured[index][column]
+          const space = measurement.singleLine ? Math.max(0, size - measurement.width) : 0
+          const offset = align[column] === 'right' ? space : align[column] === 'center' ? Math.floor(space / 2) : 0
+          return <Box key={column} width={size + 3} flexShrink={0} flexDirection="column"
+            paddingLeft={1 + offset} paddingRight={1} borderStyle={borderStyle}
+            borderTop={false} borderBottom={false} borderLeft={false} borderDimColor>
+            <Text bold={index === 0}>{inline(cell.tokens)}</Text>
+          </Box>
+        })}
+      </Box>
+      {index === 0 && rows.length > 0 && border('├─┼┤')}
+    </Fragment>)}
+    {border('└─┴┘')}
+  </Box>
+}
+
+function blocks(tokens: Token[], ascii: boolean, width: number): ReactNode {
   return tokens.map((token, index) => {
     switch (token.type) {
       case 'space': return <Text key={index}>{' '}</Text>
       case 'def': return null
-      case 'paragraph':
+      case 'paragraph': {
+        const table = looseTable((token as Tokens.Paragraph).text)
+        if (table) return <MarkdownTable key={index} token={table} ascii={ascii} width={width} />
+        return <Text key={index}>{inlineToken(token)}</Text>
+      }
       case 'text':
         return <Text key={index}>{inlineToken(token)}</Text>
       case 'heading':
@@ -77,28 +186,22 @@ function blocks(tokens: Token[], ascii: boolean): ReactNode {
       case 'code':
         return <Box key={index} paddingLeft={2}><Text color="cyan">{(token as Tokens.Code).text}</Text></Box>
       case 'blockquote':
-        return <Box key={index} paddingLeft={2} flexDirection="column">{blocks((token as Tokens.Blockquote).tokens, ascii)}</Box>
+        return <Box key={index} paddingLeft={2} flexDirection="column">{blocks((token as Tokens.Blockquote).tokens, ascii, width - 2)}</Box>
       case 'list': {
         const { ordered, start, items } = token as Tokens.List
         return <Box key={index} flexDirection="column">
           {items.map((item, i) => (
             <Box key={i}>
               <Text>{ordered ? `${Number(start) + i}. ` : ascii ? '- ' : '• '}</Text>
-              <Box flexDirection="column" flexShrink={1}>{blocks(item.tokens, ascii)}</Box>
+              <Box flexDirection="column" flexShrink={1}>
+                {blocks(item.tokens, ascii, width - (ordered ? String(Number(start) + i).length + 2 : 2))}
+              </Box>
             </Box>
           ))}
         </Box>
       }
-      case 'table': {
-        const { header, rows } = token as Tokens.Table
-        return <Box key={index} flexDirection="column">
-          {[header, ...rows].map((row, i) => (
-            <Text key={i} bold={i === 0}>
-              {row.map((cell, j) => <Fragment key={j}>{j > 0 && ' | '}{inline(cell.tokens)}</Fragment>)}
-            </Text>
-          ))}
-        </Box>
-      }
+      case 'table':
+        return <MarkdownTable key={index} token={token as Tokens.Table} ascii={ascii} width={width} />
       case 'hr': return <Text key={index} dimColor>---</Text>
       default: return <Text key={index}>{token.raw}</Text>
     }
@@ -123,11 +226,7 @@ function ToolMessage({ entry, ascii, expanded }: { entry: ToolTranscriptEntry; a
   const glyph = ascii
     ? { pending: '*', success: '+', error: '!', interrupted: '-' }[entry.status]
     : '●'
-  const result = stripVTControlCharacters(entry.result ?? '').trim()
-  const lines = result ? result.split(/\r?\n/) : []
-  const detail = lines.length > 0
-    ? lines[0] + (lines.length > 1 ? (ascii ? ` (+${lines.length - 1} lines)` : `（另有 ${lines.length - 1} 行）`) : '')
-    : entry.status === 'interrupted' ? (ascii ? 'Interrupted' : '已中断') : undefined
+  const detail = toolResultDisplay(entry, ascii, expanded)
   return (
     <Box marginTop={1} paddingX={1} flexDirection="column">
       <Box>
@@ -139,7 +238,7 @@ function ToolMessage({ entry, ascii, expanded }: { entry: ToolTranscriptEntry; a
         <Box paddingLeft={2}>
           <Text color={entry.status === 'error' ? color : undefined} dimColor={entry.status !== 'error'}
             wrap={expanded ? 'wrap' : 'truncate-end'}>
-            {(ascii ? '  ' : '└ ')}{expanded && result ? result : detail}
+            {(ascii ? '  ' : '└ ')}{detail}
           </Text>
         </Box>
       )}
@@ -193,8 +292,8 @@ function assistantTokens(entry: TranscriptEntry, text: string): Token[] {
 }
 
 export const TranscriptMessage = memo(function TranscriptMessage({
-  entry, ascii, expanded = false, selected = false
-}: { entry: TranscriptEntry; ascii: boolean; expanded?: boolean; selected?: boolean }) {
+  entry, ascii, width, expanded = false, selected = false
+}: { entry: TranscriptEntry; ascii: boolean; width: number; expanded?: boolean; selected?: boolean }) {
   if (entry.kind === 'tool') return <ToolMessage entry={entry} ascii={ascii} expanded={expanded} />
   if (entry.kind === 'thinking') return <ThinkingMessage entry={entry} ascii={ascii} expanded={expanded} selected={selected} />
   const text = stripVTControlCharacters(entry.text)
@@ -209,7 +308,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   if (entry.kind === 'assistant') {
     return (
       <Box marginTop={1} paddingX={1} flexDirection="column">
-        {blocks(assistantTokens(entry, text), ascii)}
+        {blocks(assistantTokens(entry, text), ascii, width - 2)}
       </Box>
     )
   }

@@ -5,7 +5,7 @@ import { frameWidths, mountTty } from './helpers/mount-tty.mjs'
 
 test('AC-TASKS-01/02: /tasks shows the selected log and confirms stopping the exact task', async (t) => {
   const shell = { id: 'same-id', kind: 'shell', title: 'background shell', status: 'running' }
-  const agent = { id: 'same-id', kind: 'agent', title: 'background agent', status: 'backgrounded' }
+  const agent = { id: 'same-id', kind: 'agent', title: 'background agent', status: 'backgrounded', tokens: 1500000 }
   let timedOut
   const reads = []
   const stops = []
@@ -67,7 +67,7 @@ test('AC-TASKS-01/02: /tasks shows the selected log and confirms stopping the ex
   await ui.waitFor((value) => value.includes('Background tasks') && value.includes('background agent'))
   await ui.send('\x1b[B\r')
   frame = await ui.waitFor((value) => value.includes('No log is recorded for this task'))
-  assert.match(frame, /Agent.*backgrounded/)
+  assert.match(frame, /Agent.*backgrounded.*1[.]5M tokens/)
   assert.doesNotMatch(frame, /selected-shell-tail/)
 
   await ui.send('\x1b')

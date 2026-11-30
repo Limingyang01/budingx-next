@@ -131,10 +131,11 @@ test('/context 显示预算构成', async () => {
       })
     }
   })
-  const outcome = await runCommand('/context', ctx)
-  assert.match(outcome.message, /120/)
-  assert.match(outcome.message, /1000/)
-  assert.match(outcome.message, /1\.user/)
+  for (const lang of ['zh', 'en']) {
+    const outcome = await runCommand('/context', { ...ctx, lang })
+    assert.match(outcome.message, /120 \/ 1K tokens?/)
+    assert.match(outcome.message, /1\.user/)
+  }
 })
 
 test('/memory 未接入时明确报错', async () => {

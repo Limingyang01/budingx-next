@@ -1,14 +1,14 @@
 # budingx 产品说明书
 
 > **npm 已发布版本**：0.10.0（`latest`）。详见 [0.10.0 发行说明与发布回执](release-notes/v0.10.0.md)。
-> **本版**：0.10.0（SP010 中期编码效果检查）。包含正文连续性修复、单轮手动压缩、旁路问答面板、中文退出恢复提示及中期评测资产。
+> **本版（待发布）**：0.10.1（SP010 补丁）。子代理完成信息进入对应工具结果，token 用量使用 K/M 缩写，手动压缩显示进度并刷新上下文占用状态，终端可对齐显示 Markdown 表格。 [0.10.1 发行说明](release-notes/v0.10.1.md)
 > **上一补丁**：0.9.1（主循环、上下文、子代理与技能）。详见 [0.9.1 发行说明](release-notes/v0.9.1.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.39（2026-11-30 同步 0.10.0 公开发布）
-> **更新日期**：2026-11-25
+> **说明书版本**：v1.40（2026-11-30 补录 0.10.1 表格、子代理显示与压缩修复）
+> **更新日期**：2026-11-30
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
 本文件是面向使用者的产品说明书，回答「这是什么、能做什么、怎么用、还差什么」。仓库协作约定见 [AGENTS.md](AGENTS.md)，开发命令见 [开发指南](docs/development.md)，迭代明细见 [SP 目录](SP/README.md)。
@@ -56,7 +56,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP007 | Agent 质量与扩展        | evaluation-regression、runtime-diagnostics、provider-compatibility、subagent-execution、multimodal-context | **已实现、通过回归并合入 master（`5dbfe3a` / `ee9118e`），并已发布 npm 0.7.0（运行 #27，源码 `a8628b5`）** |
 | SP008 | 多端架构入口与共享边界  | shared-models-and-history、session-ownership、transport-boundaries                                         | **已实现并合入 master**（`feature/SP008/host-contract`）；宿主扩展（MCP/hooks）端到端矩阵已验证；`budingx serve` 提供进程内/stdio/WS 三种宿主入口；**0.8.0 已发布** |
 | SP009 | TUI 独立交付与 npm 发布工程 | tui-distribution、upgrade-compatibility、npm-publish-pipeline                                              | **0.9.0 与 0.9.1 已发布**（合并提交 `10704ab`/`2a918b3`，运行 #45100998785，源码 `aecd8b7`）：干净安装/覆盖升级/旧数据兼容/卸载/回退的真实 npm 门禁（`npm run test:install`、`npm run test:upgrade`）、版本一致性检查（`npm run version:check`）、发布失败分类与上传不确定判定（`npm run release:resolve`）、技能提示词不进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截。**0.9.2 已正式发布**，12 项优化已合入 master。WebFetch 和子代理通过真实 Provider 验证，见[状态](SP/SP009/tui-gap-optimizations/STATUS.md)。 |
-| SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.0 已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
+| SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.0 已发布并完成独立安装。三项真实模型定向验收通过。0.10.1 补丁修复子代理完成信息占位、token 显示和手动压缩反馈，待发布。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | 规划中；2026-11-24 补排已细化 task-coordination 与 worktree-isolation（PLANNED，见[需求](SP/SP011/requirements-summary.md)） |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 规划中 |
 | SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
@@ -286,7 +286,7 @@ budingx --prompt "Hello" --timeout 120000
 | `/rewind` | `/undo` 的别名；无参数打开检查点面板，回滚对话与文件到所选检查点（快捷键 Esc+Esc）。不回滚已发生的外部副作用。 |
 | `/plan` | 进入/退出规划模式：只读分析、产出计划，审批通过后才执行修改；Shift+Tab 轮播含规划态。 |
 | `/context` | 交互模式打开上下文占用网格（System/Tools/History 彩色格 + 图例）；管道模式输出文本构成。 |
-| `/compact [指令]` | 手动压缩历史释放 token，可附自定义摘要指令（作为保留约束）。 |
+| `/compact [指令]` | 手动压缩历史释放 token，可附自定义摘要指令（作为保留约束）。等待摘要期间显示进度。压缩成功后清除旧的上下文占用率，下一次模型上报 prompt 用量后再显示。 |
 | `/cost` 或 `/usage` | 会话累计输入/输出 token、请求数、时长与预估费用（单价经 BUDINGX_PRICE_*_PER_MTOK 配置）。 |
 | `/permissions` 或 `/allowed-tools` | 打开权限白名单/规则面板（同 /rules）。 |
 
@@ -464,7 +464,9 @@ budingx serve --transport ws --session my-session --port 0
 - **正文连续性**：同一条助手消息里的正文与思考内容不再互相拆断。思考内容仍单独保留，流式显示与完成后的转录一致，自然折行和显式换行行为不变。
 - **单轮手动压缩**：`/compact` 在单轮结束后即可使用，摘要已结束的历史而不是把最后一条用户消息当作当前请求。摘要失败或超出预算时保留原历史并给出可重试提示。
 - **旁路问答面板**：`/btw` 打开可关闭的旁路问答。左右键浏览当前会话的旁路记录，`C` 复制，`F` 把选中的问答写入新分支。支持工具调用的模型可在旁路里使用 WebSearch，并在授权后用 WebFetch 读取一次公开来源。原会话的转录可独立恢复。
-- **退出恢复提示**：交互会话保存过对话后，退出时显示中文恢复提示与 `budingx --resume <ID>` 命令；空会话与脚本入口保持原有输出。
+- **退出恢复提示**：交互会话保存过对话后，退出时显示中文恢复提示与 `budingx --resume <ID>` 命令。空会话与脚本入口保持原有输出。
+- **0.10.1 子代理显示**：运行期间在输入框上方显示进度。完成后，摘要归入对应的 Agent 工具结果，并与转录一起滚动。后台子代理结束仍有会话通知，`/tasks` 详情可看用量。Token 显示使用 K/M（例如 204,857 → 204.9K），会话数据仍记录精确值。
+- **0.10.1 Markdown 表格**：标准 Markdown 表格与具有统一列数的多行竖线表格在终端对齐显示。长内容在单元格内换行，窗口过窄时按字段纵向展示。
 - **测量资产（不进入 npm 制品）**：仓库内新增中期评测任务集、评估器口径与保护用例验证脚本，用于测量本仓自身的能力，不改变产品的用户可见行为。
 
 ## 6. 数据与隐私
@@ -504,6 +506,7 @@ budingx serve --transport ws --session my-session --port 0
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
+| 0.10.1 | 2026-11-30 | SP010 补丁：子代理完成摘要随工具结果滚动，统一 token 用量的 K/M 显示，补齐手动压缩进度、上下文占用刷新及 Markdown 表格布局。见 [发行说明](release-notes/v0.10.1.md)。 | 待发布 |
 | 0.10.0 | 2026-11-30 | SP010 中期编码效果检查：评测任务集、保护用例和主循环取证。TUI 修复正文断行、单轮手动压缩，补旁路联网问答和中文退出恢复提示。见 [发行说明](release-notes/v0.10.0.md) | 已发布，独立安装通过 |
 | 0.1.0 | 2026-11-16 | 首个发布版：OpenAI 兼容流式聊天 TUI                      | 已发布           |
 | 0.1.1 | 2026-11-16 | 发布链路修复与维护版（OIDC Trusted Publishing 实测）     | 历史已发布       |

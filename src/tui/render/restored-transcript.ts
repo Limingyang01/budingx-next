@@ -83,7 +83,7 @@ export function restoredTranscriptEntries(messages: readonly Message[]): Transcr
         if (block.type === 'tool_use') {
           const entry: ToolTranscriptEntry = {
             kind: 'tool',
-            text: `${block.name}(${toolArgument(block.input)})`,
+            text: `${block.name}(${toolArgument(block.input, block.name)})`,
             turnId: `restored-${message.id}`,
             callId: block.id,
             status: 'pending'

@@ -20,6 +20,7 @@ import type { BudingPermissionPolicy, PermissionRule } from '../workspace/policy
 import { changeDiffs, type ChangeRecord, type UndoOutcome } from '../workspace/checkpoint.js'
 import type { Workspace } from '../workspace/paths.js'
 import { diffStats, diffText } from './render/diff-view.js'
+import { formatTokens } from './render/format-tokens.js'
 import { homedir } from 'node:os'
 import { activateSkill, discoverSkills, findSkill, type SkillEntry } from './skills.js'
 
@@ -274,14 +275,7 @@ export function effortCommand(
   }
 }
 
-/** 0.5.2：把 token 数压缩成紧凑文本（1234 → 1.2k，12000 → 12k）。 */
-export function formatTokens(count: number): string {
-  if (!Number.isFinite(count) || count <= 0) return '0'
-  if (count < 1000) return String(Math.round(count))
-  if (count < 10000) return `${(count / 1000).toFixed(1)}k`
-  if (count < 1000000) return `${Math.round(count / 1000)}k`
-  return `${(count / 1000000).toFixed(1)}M`
-}
+export { formatTokens } from './render/format-tokens.js'
 
 /** SP005: list known sessions on disk. */
 export function sessionsCommand(
@@ -407,15 +401,18 @@ export function contextCommand(
       )
     }
   }
+  const budgetUsage = formatTokens(budget.estimatedTokens) + ' / ' + formatTokens(budget.maxTokens)
+  const reserved = formatTokens(budget.reservedOutputTokens)
+  const trigger = formatTokens(budget.triggerTokens)
   const lines = [
     pick(
-      `估算用量：${budget.estimatedTokens} / ${budget.maxTokens} token（预留输出 ${budget.reservedOutputTokens}，触发阈值 ${budget.triggerTokens}）`,
-      `Estimated usage: ${budget.estimatedTokens} / ${budget.maxTokens} tokens (reserved output ${budget.reservedOutputTokens}, trigger ${budget.triggerTokens})`
+      `估算用量：${budgetUsage} token（预留输出 ${reserved}，触发阈值 ${trigger}）`,
+      `Estimated usage: ${budgetUsage} tokens (reserved output ${reserved}, trigger ${trigger})`
     ),
     pick(`消息条数：${budget.messages}`, `Messages: ${budget.messages}`)
   ]
   for (const part of budget.breakdown) {
-    lines.push(`- ${part.kind}: ${part.tokens}`)
+    lines.push(`- ${part.kind}: ${formatTokens(part.tokens)}`)
   }
   return { handled: true, message: lines.join('\n') }
 }

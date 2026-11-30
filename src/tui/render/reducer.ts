@@ -199,7 +199,7 @@ export function reduceFrame(
         ...next.transcript,
         {
           kind: 'tool',
-          text: `${event.name}(${toolArgument(event.input)})`,
+          text: `${event.name}(${toolArgument(event.input, event.name)})`,
           turnId: event.turnId,
           callId: event.callId,
           status: 'pending'

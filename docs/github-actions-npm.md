@@ -49,7 +49,7 @@ SP002 的 **0.2.0 已发布**，当时 npm latest=0.2.0，台账为 published。
 
 ## 从构建到发布：每轮操作清单
 
-本节适用于新版本交付，不需要重复配置已建立的账号信任。Agent 使用 [buding-npm-release](../skills/buding-npm-release/SKILL.md)，版本规则见 [版本规范](versioning.md)。执行目录是本仓根目录。0.10.0（SP010）的发布回执已登记，npm `latest` 指向 0.10.0；后续按实际修复或新 SP 准备下一版。
+本节适用于新版本交付，不需要重复配置已建立的账号信任。Agent 使用 [buding-npm-release](../skills/buding-npm-release/SKILL.md)，版本规则见 [版本规范](versioning.md)。执行目录是本仓根目录。0.10.0（SP010）的发布回执已登记，npm `latest` 指向 0.10.0。待发布候选为 [0.10.1（SP010 补丁）](../release-notes/v0.10.1.md)，正式运行选择 `master`、`version=0.10.1`、`tag=latest`，取消勾选 `dry_run`。
 
 ### 1. 准备版本与发行说明
 
