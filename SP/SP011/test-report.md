@@ -11,6 +11,7 @@
 | 成员/审查工作树 | `node --test src/team/test/team-worktree.test.mjs` | 7/7 通过（真实 git） | 独立路径/分支、脏主工作区保持、冲突不覆盖、detached 审查检出与提交校验 |
 | 合并与回收 | `node --test src/team/test/team-integration.test.mjs` | 7/7 通过（真实 git） | 合并预览/执行、未核验/脏区/冲突拒绝、核验后提交变化拒绝、成员/审查树上残留与授权、只删目标 |
 | TUI `/team` 命令 | `node --test src/tui/test/sp011-team-command.test.mjs` | 7/7 通过 | 列表/状态（依赖/负责人/租约）、合并与回收确认、拒绝不执行、授权 id、命令注册 |
+| 运行时团队端口 | `node --test src/tui/test/sp011-team-runtime.test.mjs` | 2/2 通过 | 数据根共享、团队端口读取/关闭/删除、lead 工具注册 |
 | 全量单测 | `npm run test:unit` | 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属） | 构建 + `src/*/test` 与 host transport；耗时约 206 s |
 | 模块边界 | `npm run test:checks` | 通过 | 新增 `team` 层规则与反向依赖禁止 |
 | 规格自洽 | `npm run spec:check` | OK | 路线图、能力清单、任务清单自洽 |
