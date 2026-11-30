@@ -43,8 +43,14 @@ function main() {
         recursive: true
       })
       const [command, ...args] = commands[0]
-      const run = spawnSync(command, args, { cwd: directory, encoding: 'utf8' })
+      const executable = command === 'node' ? process.execPath : command
+      const run = spawnSync(executable, args, { cwd: directory, encoding: 'utf8' })
       checked += 1
+      if (run.status === null) {
+        const reason = run.error?.code ?? run.error?.message ?? run.signal
+        problems.push(task.id + ' 的验证命令未正常退出：' + reason)
+        continue
+      }
       const output = (run.stdout ?? '') + (run.stderr ?? '')
       if (run.status === 0) {
         problems.push(task.id + ' 在 pristine 快照上已经通过验证，题目被预先解出')

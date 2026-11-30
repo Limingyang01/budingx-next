@@ -256,6 +256,8 @@ export function setupTracing(options: {
 export type AgentRuntimeOptions = {
   cwd: string
   getConfig: () => ResolvedConfig
+  /** An explicit provider for isolated evaluation hosts. */
+  provider?: ModelProvider
   approval: ApprovalGateway
   configStore: ConfigStore
   mode?: PermissionMode
@@ -288,6 +290,7 @@ export type AgentRuntimeOptions = {
 export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   // SP007 PC-01：按档案协议分支选择适配器（OpenAI 兼容 / Anthropic Messages 直连）。
   const provider = (): ModelProvider => {
+    if (options.provider) return options.provider
     const config = options.getConfig()
     const limits = {
       connectTimeoutMs: config.timeoutMs,

@@ -6,11 +6,13 @@
 //   node scripts/eval/tools/artifact-check.mjs [--provider http://127.0.0.1:PORT/v1]
 //   node scripts/eval/tools/artifact-check.mjs --real            # 用 .env.e2e.local 的真实 Provider
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { repoRoot } from '../lib/util.mjs'
 import { npm } from '../../release/process.mjs'
 
@@ -149,6 +151,54 @@ function runAsync(command, args, options = {}) {
   })
 }
 
+export function checkTranscript(stdout, project) {
+  let events
+  try {
+    events = stdout.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line))
+  } catch {
+    return ['转录包含无效的 stream-json 行']
+  }
+  if (events.some((event) => typeof event?.type !== 'string')) {
+    return ['转录包含缺少事件类型的 stream-json 行']
+  }
+
+  const problems = []
+  const final = events.at(-1)
+  if (final?.type !== 'result' || final.subtype !== 'success' || final.is_error !== false || final.stop_reason !== 'completed') {
+    problems.push('转录未以成功完成的回合终态结束')
+  }
+
+  const answerIndex = events.findLastIndex((event) => event.type === 'assistant' && event.delta === false)
+  const answer = events[answerIndex]?.message?.content
+  if (typeof answer !== 'string' || !answer.replaceAll('\\', '/').includes(TARGET_FILE) || !answer.includes(TARGET_SYMBOL)) {
+    problems.push('最终答复未命中预期文件与符号')
+  }
+
+  const targetPath = resolve(project, TARGET_FILE)
+  const pending = new Set()
+  let targetReadSucceeded = false
+  for (const event of events.slice(0, answerIndex)) {
+    const id = event.tool_use_id
+    if (typeof id !== 'string' || !id) continue
+    if (event.type === 'tool_call') {
+      const path = event.input?.file_path ?? event.input?.path
+      if (event.name === 'Read' && typeof path === 'string' && relative(targetPath, resolve(project, path.trim())) === '') {
+        pending.add(id)
+      } else {
+        pending.delete(id)
+      }
+    } else if (event.type === 'tool_result' && pending.delete(id) && event.is_error === false) {
+      targetReadSucceeded = true
+      break
+    }
+  }
+  if (!targetReadSucceeded) {
+    problems.push('最终答复前缺少对目标文件的 Read 调用与同 ID 的成功结果')
+  }
+
+  return problems
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const real = args.includes('--real')
@@ -177,6 +227,7 @@ async function main() {
       throw new Error('tarball missing')
     }
     evidence.tarball = tarball
+    evidence.tarballSha256 = createHash('sha256').update(readFileSync(tarball)).digest('hex')
 
     // 2) 仓库外、隔离 HOME 的前缀安装。
     const prefix = join(workdir, 'prefix')
@@ -286,15 +337,7 @@ async function main() {
       problems.push('已安装 CLI 运行退出码非 0：' + run.status + '\n' + (run.stderr || run.stdout).slice(0, 400))
     }
     // 5) 核对答案、成对读取事件与数据根隔离。
-    const stdout = run.stdout
-    if (!stdout.includes(TARGET_FILE) || !stdout.includes(TARGET_SYMBOL)) {
-      problems.push('输出未命中预期文件与符号')
-    }
-    const readUse = stdout.includes('"name":"Read"') || stdout.includes('"name": "Read"')
-    const readResult = stdout.includes('call-read-1')
-    if (!readUse || !readResult) {
-      problems.push('转录中缺少目标 Read 调用或成对结果（tool_use_id）')
-    }
+    problems.push(...checkTranscript(run.stdout, project))
     const dataRoot = join(home, '.budingx')
     evidence.dataRoot = dataRoot
     evidence.dataRootExists = existsSync(dataRoot)
@@ -358,4 +401,6 @@ function readdirSafe(dir) {
   }
 }
 
-main()
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main()
+}

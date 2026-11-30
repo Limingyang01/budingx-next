@@ -6,18 +6,21 @@
 // 需要 .env.e2e.local 配置 BUDINGX_API_KEY / BUDINGX_BASE_URL / BUDINGX_MODEL，
 // 以及可选的 BUDINGX_E2E_MAX_REQUESTS / BUDINGX_E2E_BUDGET_USD 总闸。
 // 约定：ESM、2 空格缩进、无分号。
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { loadTasks, CHECKPOINT_BUDGET_PROFILES, CHECKPOINT_BUDGET_VERSION } from './lib/tasks.mjs'
-import { runLiveTask } from './lib/runner-core.mjs'
+import { budgetOf, runLiveTask } from './lib/runner-core.mjs'
 import { runCanTask } from './lib/can-runner.mjs'
+import { createLiveBudget } from './lib/live-budget.mjs'
 import { buildSummary, writeReport, reportDir, redactTaskForDisk } from './lib/report.mjs'
 import {
   buildRunIdentity,
   compareIdentity,
   readIdentity,
+  readRunResults,
+  resultFileName,
   writeIdentity,
   writeRunResult
 } from './lib/run-identity.mjs'
@@ -89,7 +92,7 @@ function candidateSha() {
 function taskSetDigest(tasks) {
   const hash = createHash('sha256')
   for (const task of tasks) {
-    hash.update(task.id + ':' + (task.snapshot ?? 0) + '\n')
+    hash.update(JSON.stringify(task) + '\n')
     const manifest = join(ROOT, 'scripts', 'eval', 'fixtures', task.fixture ?? task.id, 'snapshot.json')
     if (existsSync(manifest)) hash.update(readFileSync(manifest, 'utf8'))
   }
@@ -116,19 +119,52 @@ async function main() {
   const sp = opts.set === 'cp-v1' ? 'SP010' : undefined
   const slug = opts.set === 'cp-v1' ? 'coding-parity-checkpoint' : undefined
   const runId = opts.runId ?? opts.resume ?? 'live-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(runId) || (opts.resume && opts.runId)) {
+    throw new Error('无效的运行 ID 或续跑参数')
+  }
   const dir = reportDir(ROOT, runId, { sp, slug })
-
   const maxRequests = Number(env.BUDINGX_E2E_MAX_REQUESTS ?? Infinity)
   const maxCost = Number(env.BUDINGX_E2E_BUDGET_USD ?? Infinity)
+  const price = env.BUDINGX_E2E_PRICE_PER_1K_TOKENS?.trim()
+    ? Number(env.BUDINGX_E2E_PRICE_PER_1K_TOKENS) : undefined
+  if ((maxRequests !== Infinity && (!Number.isSafeInteger(maxRequests) || maxRequests < 0)) ||
+      Number.isNaN(maxCost) || maxCost < 0 ||
+      (price !== undefined && (!Number.isFinite(price) || price < 0))) {
+    throw new Error('评测请求、费用上限或估算单价无效')
+  }
+  if (Number.isFinite(maxCost) && maxCost > 0 && price === undefined) {
+    throw new Error('正费用上限需要 BUDINGX_E2E_PRICE_PER_1K_TOKENS 才能估算累计费用')
+  }
+
+  mkdirSync(dir, { recursive: true })
+  const lock = join(dir, 'batch.lock')
+  try {
+    writeFileSync(lock, String(process.pid) + '\n', { flag: 'wx' })
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error
+    throw new Error('该批次已有写入者，请检查 batch.lock 中的进程')
+  }
+  try {
+    await runBatch({ dir, opts, tasks, sp, slug, runId, repeats, apiKey, baseUrl, model, maxRequests, maxCost, price })
+  } finally {
+    rmSync(lock, { force: true })
+  }
+}
+
+async function runBatch({ dir, opts, tasks, sp, slug, runId, repeats, apiKey, baseUrl, model, maxRequests, maxCost, price }) {
+  const selected = opts.tasks ? tasks.filter((task) => opts.tasks.includes(task.id)) : tasks
+  if (!selected.length || !Number.isSafeInteger(repeats) || repeats < 1) {
+    throw new Error('未找到指定的任务或重复次数无效')
+  }
 
   const identity = buildRunIdentity({
     candidateSha: candidateSha(),
-    evaluatorVersion: opts.set ?? 'sp007',
+    evaluatorVersion: (opts.set ?? 'sp007') + ':2',
     taskSetVersion: opts.set ?? 'sp007',
     snapshotDigest: taskSetDigest(tasks),
     providerId: new URL(baseUrl).host,
     modelId: model,
-    runParams: { repeats, threshold: opts.threshold ?? null },
+    runParams: { repeats, threshold: opts.threshold ?? null, maxRequests, maxCost, price: price ?? null },
     budgetVersion: opts.set === 'cp-v1' ? CHECKPOINT_BUDGET_VERSION : 'sp007',
     budgetLimits: opts.set === 'cp-v1' ? CHECKPOINT_BUDGET_PROFILES : {},
     plannedRepeats: repeats
@@ -150,24 +186,18 @@ async function main() {
       return
     }
     resumedFrom = opts.resume
-  } else {
-    writeIdentity(dir, identity)
+  } else if (existsSync(join(dir, 'identity.json'))) {
+    throw new Error('运行 ID 已存在，请使用 --resume 或新的运行 ID')
   }
 
+  const budget = createLiveBudget(dir, { maxRequests, maxCost, price }, Boolean(opts.resume))
+  if (!opts.resume) writeIdentity(dir, identity)
   // Dynamic import to avoid loading provider in offline tests
   const { createOpenAiProvider } = await import('../../src/tui/dist/provider/openai.js')
-  const provider = createOpenAiProvider({ baseUrl, apiKey })
-
-  let selected = tasks
-  if (opts.tasks) {
-    const set = new Set(opts.tasks)
-    selected = tasks.filter((task) => set.has(task.id))
-    if (selected.length === 0) {
-      console.error('未找到指定的任务：', opts.tasks.join(', '))
-      process.exitCode = 1
-      return
-    }
-  }
+  const provider = budget.meter(createOpenAiProvider({ baseUrl, apiKey, fetchImpl: budget.fetch }))
+  const completed = new Map((opts.resume ? readRunResults(dir) : [])
+    .filter((result) => ['passed', 'failed', 'error'].includes(result.status))
+    .map((result) => [resultFileName(result), result]))
 
   const startedAt = new Date().toISOString()
   console.log('开始真实模型评估：' + runId)
@@ -176,19 +206,17 @@ async function main() {
   console.log('总闸：请求 ≤ ' + maxRequests + '，费用 ≤ $' + maxCost)
 
   const results = []
-  const skipped = new Set()
-  let requestsUsed = 0
-  let costUsed = 0
-  let budgetStopped = false
-
   for (const task of selected) {
     for (let repeat = 1; repeat <= repeats; repeat += 1) {
       const key = task.id + '-' + repeat
-      if (skipped.has(key)) {
+      const saved = completed.get(resultFileName({ id: task.id, repeat }))
+      if (saved) {
+        results.push(saved)
         console.log('  ↺ ' + key + ' 已完成，跳过')
         continue
       }
-      if (budgetStopped) {
+      const reason = budget.stopReason()
+      if (reason) {
         const unverified = {
           id: task.id,
           version: task.version,
@@ -202,19 +230,21 @@ async function main() {
           tokens: 0,
           repeat,
           failureClass: undefined,
-          harnessError: '预算总闸触顶，本条未执行'
+          harnessError: '预算总闸触顶，本条未执行：' + reason
         }
         results.push(unverified)
         writeRunResult(join(dir, 'results'), unverified, redactTaskForDisk)
         continue
       }
       console.log('  ▶ ' + key + ' ...')
+      const before = budget.summary().requestsUsed
+      budget.startTask(budgetOf(task, CHECKPOINT_BUDGET_PROFILES).maxRequests)
       const result =
         task.category === 'CAN'
           ? await runCanTask(task, {
               root: ROOT,
               config: { baseUrl, model, apiKey, timeoutMs: 120_000, source: 'env' },
-              provider: undefined,
+              provider,
               repeat
             })
           : await runLiveTask(task, {
@@ -229,14 +259,16 @@ async function main() {
               }
             })
       result.repeat = repeat
+      result.requestCount = budget.summary().requestsUsed - before
+      const exceeded = budget.taskBudgetExceeded()
+      if (exceeded) {
+        result.status = 'failed'
+        result.failureClass = 'BUDGET'
+        result.budgetExceeded = exceeded
+      }
       results.push(result)
-      requestsUsed += result.requestCount ?? 0
       writeRunResult(join(dir, 'results'), result, redactTaskForDisk)
       console.log('    ' + result.status + ' (' + result.durationMs + 'ms, ' + result.requestCount + ' req)')
-      if (requestsUsed >= maxRequests) {
-        budgetStopped = true
-        console.log('    ! 请求总闸触顶，剩余条目标 UNVERIFIED')
-      }
     }
   }
 
@@ -254,10 +286,10 @@ async function main() {
     repeats,
     planned,
     threshold: opts.threshold ?? undefined,
-    pricePerThousandTokens: undefined
+    pricePerThousandTokens: price
   })
   summary.identity = identity
-  summary.budget = { maxRequests, maxCost, requestsUsed, costUsed, stopped: budgetStopped }
+  summary.budget = budget.summary()
   summary.resumedFrom = resumedFrom
   const { jsonPath, mdPath } = writeReport(summary, dir)
   console.log('\n报告已写入：')

@@ -3,7 +3,7 @@
 // Provider 与模型标识及运行参数、预算档版本与上限、计划重复次数。
 // 续跑只跳过身份一致的已完成条目；任一字段变化即拒绝续跑。
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** 参与身份比对的字段（顺序固定，便于人工核对）。 */
@@ -57,7 +57,8 @@ export function writeIdentity(dir, identity) {
   mkdirSync(dir, { recursive: true })
   const path = join(dir, 'identity.json')
   const payload = { ...identity, digest: identityDigest(identity) }
-  writeFileSync(path, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+  writeFileSync(path + '.tmp', JSON.stringify(payload, null, 2) + '\n', 'utf8')
+  renameSync(path + '.tmp', path)
   return path
 }
 
@@ -87,7 +88,8 @@ export function writeRunResult(dir, result, redact) {
   mkdirSync(dir, { recursive: true })
   const payload = result.blind === true ? redact(result) : result
   const path = join(dir, resultFileName(result))
-  writeFileSync(path, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+  writeFileSync(path + '.tmp', JSON.stringify(payload, null, 2) + '\n', 'utf8')
+  renameSync(path + '.tmp', path)
   return path
 }
 
@@ -99,7 +101,10 @@ export function readRunResults(dir) {
   for (const name of readdirSync(resultsDir)) {
     if (!name.endsWith('.json')) continue
     try {
-      out.push(JSON.parse(readFileSync(join(resultsDir, name), 'utf8')))
+      const result = JSON.parse(readFileSync(join(resultsDir, name), 'utf8'))
+      const repeat = result?.repeat ?? 1
+      if (typeof result?.id === 'string' && Number.isSafeInteger(repeat) &&
+          repeat > 0 && resultFileName({ ...result, repeat }) === name) out.push({ ...result, repeat })
     } catch {
       // 损坏的结果文件按缺失处理，不参与续跑跳过。
     }

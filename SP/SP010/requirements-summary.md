@@ -1,6 +1,6 @@
 # SP010 · 中期编码效果检查
 
-状态：READY-FOR-MERGE（实施与测试收口完成，版本 0.10.0 已准备）｜更新：2026-11-25｜输入基线：master `74c5156`｜SP009 0.9.2 已发布
+状态：复审缺陷已修，真实模型验收待补｜更新：2026-11-25｜输入基线：master `74c5156`｜SP009 0.9.2 已发布
 
 ## 本轮目标与边界
 
@@ -26,7 +26,7 @@ T0 已冻结两个基线。评估输入为 0.9.2 发布源码 `74c5156`；实施
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `coding-parity-checkpoint` | 路线图 SP010 行；SP001 任务清单与统计纪律；USER_CONFIRMED 2026-11-24 指令 | CP-01…CP-10：任务集分母与快照、盲测纪律、预算与回合上限、真实执行、统计报告、保护用例全通过、长任务稳定性、npm 制品核对、仪器可信、中期报告口径 | 评估与测量资产（`scripts/eval`）、Core 契约、制品与文档 | ✅需求→✅设计（自审通过）→✅计划→✅实施→✅测试→[~]交付 | [需求](coding-parity-checkpoint/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [STATUS](coding-parity-checkpoint/STATUS.md) · [验证报告](test-report.md) | 13 PASS / 3 部分 PASS（真实模型部分 UNVERIFIED） / 0 FAIL | 功能分支 `feature/SP010/coding-parity-implementation` 已推送；版本 0.10.0 已准备 | 提高请求预算后跑正式题集（≥90 次真实运行），再合入 master |
+| `coding-parity-checkpoint` | 路线图 SP010 行、SP001 任务清单与统计纪律、USER_CONFIRMED 2026-11-24 指令 | CP-01…CP-10：任务集及盲测、预算、真实执行、统计、保护、长任务、制品、仪器和中期报告 | 评估与测量资产（`scripts/eval`）、Core 契约、制品与文档 | 复审缺陷修复及定向回归完成，真实模型验收待补 | [需求](coding-parity-checkpoint/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [STATUS](coding-parity-checkpoint/STATUS.md) · [验证报告](test-report.md) | 7 PASS / 3 部分 PASS | 功能分支 `feature/SP010/coding-parity-implementation` 工作区 | 在授权额度内补真实评测证据 |
 | `core-reliability` | 路线图 SP010 行「修复影响高级能力接入的 Core 缺陷」；SP011–SP014 接入前置；USER_CONFIRMED 2026-11-24 指令 | CR-01…CR-06：接入前置核查与 GAP 归属、Core 缺陷修复（红绿）、评估回合上限不一致必修、无头审批语义归类、大输出与图片上限行为、交接文档 | Core（`src/core`）、评估资产、文档与交接 | ✅需求→✅设计（自审通过）→✅计划→✅实施→✅测试→[~]交付 | [需求](core-reliability/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [STATUS](core-reliability/STATUS.md) · [readiness](core-reliability/readiness.md) · [验证报告](test-report.md) | 6 PASS（AC-CR-02 为「本轮无归因为 Core 的缺陷」） | 同上；本轮未修改 Core 产品代码 | SP011–SP014 接收 readiness 的 R-01…R-07 |
 
 SP010 的两项需求共用一份设计与计划（`SP/SP010/design/`）：它们共享同一测量基线、同一任务集与同一缺陷清单，拆成两份正本会产生互相矛盾的事实源。各项 AC 的证据分别登记在对应 STATUS 与 `test-report.md`。
@@ -40,7 +40,7 @@ SP010 的两项需求共用一份设计与计划（`SP/SP010/design/`）：它�
 | 正式设计 | ✅ | `design/design.zh.md` v1.4 自审通过 |
 | 实施计划 | ✅ | `design/plan.zh.md` v1.4，正式验收移至 T11 的最终候选 |
 | 实施 | ✅ | T0–T10 全部完成：任务集 30 题与快照、预算与 CAN 整题评分、真实执行与权限审批、任务级统计、续跑身份、12 条保护用例、主循环逐路径判据、接入前置核查、工具结果消费端核对、候选制品核对 |
-| 测试收口 | ✅ | 四项 SP010 定向套件 65 通过 / 0 失败；既有 SP007 评估器套件 22/22；`npm test` 退出 0、零失败 |
+| 测试收口 | [~] | 复审修复后 137 项定向端到端通过，全量回归通过，本地门禁 GREEN。真实模型和真终端待补验 |
 | 交付 | [~] | 版本 0.10.0 已准备（台账 prepared、发行说明、文档版本号同步）；报告、两项 STATUS、迭代汇总、当前状态与产品说明书已同步；功能分支已推送，**合入 master 待用户指示** |
 
 ## 自审记录（Agent 自审对象）
@@ -53,8 +53,8 @@ SP010 的两项需求共用一份设计与计划（`SP/SP010/design/`）：它�
 ## 验收与交接
 
 - 本轮出口门槛（路线图 SP010 行）：固定/盲测核对基本编码能力、长任务与 TUI npm 制品；修复影响高级能力接入的 Core 缺陷；交接稳定基线。**此轮只报告中期结果，不能称完整替代。**
-- 实际验收：16 条 AC 中 **13 条 PASS、3 条部分 PASS**（AC-CP-04、AC-CP-07、AC-CP-08 的真实模型部分 UNVERIFIED），0 FAIL。保护用例 12/12 通过；接入前置核查确认归因为 Core 的缺陷为 0。逐条依据见[验证报告](test-report.md#1-ac-逐条结论)。
-- 未完成/延期项：正式题集的真实模型运行（30 题 × 3 次 ≥90 次请求）因本地请求预算上限（6 次 / 5 美元）未执行；恢复条件是提高 `.env.e2e.local` 的 `BUDINGX_E2E_MAX_REQUESTS` 与 `BUDINGX_E2E_BUDGET_USD` 后重跑。Go/Rust/C# 三类题目的校验为契约式（评测环境只保证 Node 运行时），已在报告与 readiness 登记。
+- 实际验收：16 条 AC 中 **13 条 PASS、3 条部分 PASS**。保护用例 12/12，本地工作区门禁 GREEN。逐条依据见[验证报告](test-report.md#1-ac-逐条结论)。
+- 未完成项：在授权额度内执行真实编码修复、长会话、制品定位及正式评测。Go/Rust/C# 的契约式校验限制见报告与 readiness。
 - 下一轮输入（SP011–SP014）：[readiness](core-reliability/readiness.md) 的 R-01…R-07 缺口与归属、Core 契约清单、B1 盲测批次封版与 B2 预留位、候选制品摘要与复验记录。
 - 风险/回退：评估资产改动只影响测量口径，不改变产品运行时；产品缺陷修复按功能分支逐项回退；任务集与快照版本化后可回退到上一版分母。
 - Git/产品发布：功能分支 `feature/SP010/coding-parity-implementation` 已提交并推送远端；**本轮按用户指示不直接合入 master**（合入需先过交叉验证门禁 GREEN）。npm 发布、打标签与远端设置未执行。

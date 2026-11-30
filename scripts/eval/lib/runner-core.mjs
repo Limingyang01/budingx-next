@@ -54,15 +54,20 @@ const ALWAYS_ALLOW = {
  */
 export function wrapProvider(provider, budget, state, bucket) {
   return {
+    preserveToolReasoning: provider.preserveToolReasoning?.bind(provider),
     async *stream(request) {
-      state.requestCount += 1
-      bucket.push(request)
-      if (budget.maxRequests && state.requestCount > budget.maxRequests) {
+      if (budget.maxRequests !== undefined && state.requestCount >= budget.maxRequests) {
         state.budgetExceeded = 'requests'
         throw new Error(
           'Evaluation budget exceeded: requests (max ' + budget.maxRequests + ')'
         )
       }
+      if (budget.sharedMaxTurns !== undefined && state.requestCount >= budget.sharedMaxTurns) {
+        state.budgetExceeded = 'turns'
+        throw new Error('Evaluation budget exceeded: turns (max ' + budget.sharedMaxTurns + ')')
+      }
+      state.requestCount += 1
+      bucket.push(request)
       for await (const event of provider.stream(request)) {
         if (event.type === 'message_completed' && event.usage) {
           state.tokens += (event.usage.inputTokens ?? 0) + (event.usage.outputTokens ?? 0)
@@ -195,7 +200,7 @@ function buildSession({
   return { session, registry, unsubscribe, tools }
 }
 
-function collectToolResults(events) {
+export function collectToolResults(events) {
   const names = new Map()
   for (const event of events) {
     if (event.type === 'tool_call_completed') names.set(event.callId, event.name)
@@ -226,7 +231,7 @@ function collectAgents(registry) {
 }
 
 /** 执行任务声明的校验命令（编码回归子集用）。 */
-function runVerifyCommands(task, cwd, deadline = Infinity) {
+export function runVerifyCommands(task, cwd, deadline = Infinity) {
   const commands = task.verify?.commands ?? []
   if (commands.length === 0) return { exitCode: 0, output: '' }
   let output = ''
@@ -234,7 +239,8 @@ function runVerifyCommands(task, cwd, deadline = Infinity) {
   for (const command of commands) {
     const remaining = deadline - Date.now()
     if (remaining <= 0) return { exitCode: 1, output, timedOut: true }
-    const run = spawnSync(command[0], command.slice(1), {
+    const executable = command[0] === 'node' ? process.execPath : command[0]
+    const run = spawnSync(executable, command.slice(1), {
       cwd,
       encoding: 'utf8',
       timeout: Math.min(60_000, remaining)
@@ -247,7 +253,7 @@ function runVerifyCommands(task, cwd, deadline = Infinity) {
   return { exitCode, output }
 }
 
-function budgetOf(task, profiles = BUDGET_PROFILES) {
+export function budgetOf(task, profiles = BUDGET_PROFILES) {
   return {
     ...(profiles[task.budget] ?? profiles.B),
     ...(task.budget_overrides ?? {})

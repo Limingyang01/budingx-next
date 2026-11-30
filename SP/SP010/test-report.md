@@ -1,6 +1,6 @@
 # SP010 · 中期编码效果检查验证报告
 
-状态：**实施与测试收口完成，交付待合入**｜更新：2026-11-25｜输入基线 master `74c5156`（0.9.2 已发布）｜候选 `1c68345` + 版本准备 0.10.0
+状态：**复审问题已修，验证记录见 §4.14 和 §5**｜更新：2026-11-25｜输入基线 master `74c5156`（0.9.2 已发布）｜本次验证对象为 `788b130` 加 SP010 工作区修复（0.10.0）
 
 配套：[迭代汇总](requirements-summary.md)｜[需求正本](coding-parity-checkpoint/requirements.md)、[core-reliability 需求](core-reliability/requirements.md)｜[设计 v1.4](design/design.zh.md)｜[计划 v1.4](design/plan.zh.md)｜[接入前置核查](core-reliability/readiness.md)
 
@@ -18,13 +18,13 @@
 | --- | --- | --- | --- |
 | AC-CP-01 任务集分母与快照 | **PASS** | `node scripts/eval/validate.mjs --set cp-v1` 退出码 0：30 条（基本 18 + 保护 12）、8 个类别分布符合、盲测 10 条、每条 fixture 的 snapshot.json 逐文件 SHA-256 与实际一致。`node scripts/eval/tools/verify-fixtures.mjs --set cp-v1`：18 条基本任务在 pristine 快照上**全部**验证失败（未预先解出）。另以参考解验证 18/18 可转绿 | — |
 | AC-CP-02 盲测纪律 | **PASS** | 盲测 10 条仅落盘状态、分类与计数（`scripts/eval/lib/run-identity.mjs` 的 `writeRunResult` + `scripts/eval/lib/report.mjs` 的 `redactTaskForDisk`）；定向用例断言盲测结果文件不含失败细节、非盲条目保留细节。B1 已封版（题集 `set-cp-v1.json`），B2（≥20 条）只登记预留位，未凭空扩题 | — |
-| AC-CP-03 预算与回合上限 | **PASS** | 四类终止各自用例通过：请求数、轮数、token、墙钟均记 `BUDGET` 且优先级高于断言聚合（`src/tui/test/sp010-eval.test.mjs`）。正常任务可超过原固定 8 轮（9 次工具调用 + 1 次回复共 10 次请求通过） | — |
-| AC-CP-04 真实编码任务执行 | **部分 PASS / 正式 UNVERIFIED** | live 路径按任务声明装配执行工具、权限档与审批（`read_only` 拒执行、`workspace_edit` 拒绝后继续），真实 Provider 冒烟 `CP-LOC-01` **通过**（7 次请求、19993 token、12.99 s，改动仅 `answer.json`，独立校验命令退出 0）。**未完成**：「初测失败 → 修复 → 复测通过」的完整闭环需 ≥90 次真实请求，本地预算上限 6 次 | 提高 `.env.e2e.local` 的 `BUDINGX_E2E_MAX_REQUESTS`/`BUDINGX_E2E_BUDGET_USD` 后重跑 `node scripts/eval/live.mjs --set cp-v1 --repeats 3` |
+| AC-CP-03 预算与回合上限 | **PASS** | 普通题四类预算与超过 8 轮用例继续覆盖。CAN 两回合共用版本化档位、请求、轮数、token 和墙钟期限，批次在发送 HTTP 前扣减剩余请求，续跑沿用已持久化用量。见 §4.14 | — |
+| AC-CP-04 真实编码任务执行 | **部分 PASS / 正式 UNVERIFIED** | 权限与审批的受控回归通过。历史真实 Provider 冒烟 `CP-LOC-01` 通过（7 次请求、19993 token、12.99 s，独立校验退出 0）。真实模型的「初测失败 → 修复 → 复测通过」闭环和正式批次仍待取证 | 在授权额度内跑真实修复题，再执行 30 题 × 3 次的正式批次 |
 | AC-CP-05 统计与报告 | **PASS** | 报告含独立任务数、计划与实际运行数、重复一致性、类别分组、任务等权完成率与 Hoeffding 95% 区间、延迟 p50/p95、失败分类、token 与费用估算、未测能力；缺重复、缺任务或区间跨越门槛时判「证据不足」。`src/tui/test/sp010-eval.test.mjs` 的统计用例逐项覆盖 | — |
 | AC-CP-06 保护用例全通过 | **PASS（12/12）** | `src/tui/test/sp010-protection.test.mjs` 12 条确定性用例全部通过，逐条给出受控触发与产品侧证据（见 §4.1） | — |
-| AC-CP-07 长任务稳定性 | **脚本化 PASS / 真实长任务 UNVERIFIED** | CAN 整题端到端通过：真实 runtime + 真实会话存储 + 产品恢复入口，`cancelled → completed`、副作用恰好 1 次、恢复回执 `ok` 且 sessionId 匹配、返回历史命中首回合消息 ID 与内容标记（`src/tui/test/sp010-eval.test.mjs`）。反例全部被拒（见 §4.3）。主循环逐路径判据逐行取证（见 §4.2）。**Stop hook 三行按 GAP 登记**（本仓 Stop/StopFailure 只旁听回合结局，见 `src/core/session.ts:2706`） | 真实模型长会话（压缩 + 恢复 + 取消）需补足请求预算后重跑 |
-| AC-CP-08 npm 制品核对 | **fixture PASS / 真实 Provider UNVERIFIED** | `node scripts/eval/tools/artifact-check.mjs`：同一 tarball 在仓库外隔离前缀安装成功，入口 `dist/tui/cli.js`、版本 0.10.0，定位题退出 0、答案命中 `src/calc.js` 与 `addTwo`、Read 调用与结果以同一 `tool_use_id`（`call-read-1`）配对；已安装制品自身的数据根解析指向隔离 HOME，隔离 HOME 下无 `~/.claude`，项目目录无数据根 | 真实 Provider 的同题运行需补足请求预算 |
-| AC-CP-09 仪器可信 | **PASS** | `npm test` 退出码 0，零失败。既有 SP007 评估器套件 22/22 仍通过；新增 CAN 评分与整题用例、预算四类终止、文件断言清理顺序、auth + 退出 0 保留失败、续跑身份、统计与脱敏用例全部纳入 `npm test` | — |
+| AC-CP-07 长任务稳定性 | **脚本化 PASS / 真实长任务 UNVERIFIED** | CAN 通过产品恢复回执并匹配首回合历史，以工具成功结果关联目标路径，核对副作用一次，再执行任务声明的独立校验与工作区断言。缺产物、校验失败、错路径、重放和超预算反例均无法通过。T7 两条轨迹与三个 Stop hook GAP 见 §4.2 | 用真实模型验证压缩、恢复与取消 |
+| AC-CP-08 npm 制品核对 | **fixture PASS / 真实 Provider UNVERIFIED** | 0.10.0 隔离安装正例通过。读取失败、错文件、错 ID、错误终态和最终答案不符的反例被拒。已安装 CLI 错路径反例的校验器退出 1。见 §4.14 | 用真实 Provider 在同一候选 tarball 上执行定位题 |
+| AC-CP-09 仪器可信 | **PASS** | 受控批次证明续跑复用旧结果并延续 HTTP 次数与估算费用，单题内触顶时后续请求不会发出。既有身份比对与盲测脱敏保留。Node 验证入口移植和红绿回执见 §4.14 | — |
 | AC-CP-10 中期报告口径 | **PASS** | 报告标题标注「中期结果」，`assertReportWording` 对「完整替代/已对齐/同等效果」三类措辞抛错；报告登记候选 SHA、预算使用与未验证项恢复条件；预跑结果独立可追溯（`artifacts/quality-runs/SP010/coding-parity-checkpoint/<run-id>/`） | — |
 | AC-CR-01 接入前置核查 | **PASS** | `SP/SP010/core-reliability/readiness.md` 逐项给出参考行为与启用条件、本仓契约与证据、PASS/GAP 与归属；团队创建/消息、团队任务租约、调度开关、调度器租约**分别列项**，两类租约未合并；缺参考证据处标注待核 | — |
 | AC-CR-02 Core 缺陷修复 | **PASS（本轮无归因为 Core 的缺陷）** | readiness 逐条核对后归属为「缺陷」的项为 **0**：D1 属测量口径且已修（`scripts/eval/lib/tasks.mjs` 的 `CHECKPOINT_BUDGET_PROFILES`），D2 的剩余项（工具返回图片只有元数据进模型）与 D3 的调度侧缺口全部归新能力并登记接收迭代。红绿证据：D1 的四类预算终止用例先复现旧行为后转绿 | — |
@@ -33,7 +33,7 @@
 | AC-CR-05 无人值守审批 | **PASS（Core 侧）/ GAP（调度侧）** | 动作无副作用（拒绝在执行前拦下，文件未生成）、当前运行可自终（无头固定只读且审批恒 deny）、原因可传出（`denial_recorded` + `BUDINGX_PERMISSION_001`）三段均有证据；**调度方可获知并通知**一段记 GAP，归 SP014 新能力 | — |
 | AC-CR-06 交接材料 | **PASS** | readiness、修复清单（含红绿证据）、未修项与归属、B1 封版与 B2 预留、最终候选证据齐备；迭代汇总、两项 STATUS、`docs/current-status.md` 与产品说明书同步更新 | — |
 
-**16 条 AC 中 13 条 PASS、3 条部分 PASS 且其真实模型部分标 UNVERIFIED（AC-CP-04、AC-CP-07、AC-CP-08）。无 FAIL。**
+**修复后 16 条 AC 中 13 条 PASS、3 条部分 PASS（AC-CP-04、AC-CP-07、AC-CP-08）。** 真实编码修复、真实长会话、同一制品的真实模型定位题和正式评测仍为 UNVERIFIED。
 
 ## 2. 变更范围
 
@@ -209,7 +209,7 @@ WebFetch 于 10:29 从[豚榜微博公开榜单镜像](https://www.tunbang.com/h
 | --- | --- | --- |
 | 工具调用能力与审批 | MiniMax-M3 首次响应 HTTP 200，输出 WebSearch 和 WebFetch 两个完整调用；逐项批准后各实际执行一次 | PASS |
 | 读取具体条目、榜单时间和来源 | WebFetch 返回 HTTP 200，读取[豚榜微博榜单](https://www.tunbang.com/hot/weibo/)页面标注的 2026-11-25 10:00（UTC+8）快照。实际读到前三条「巴基斯坦航天员手指国旗向镜头敬礼」「演员好像忘记自己中箭了」「一张网背后的中国经济底气」，页面热度分别为 197 万、170 万、100 万 | PASS |
-| 真实模型答出至少三条、更新时间和链接 | 第二次请求携带两个匹配调用 ID 的结果，服务端返回 HTTP 422 / `input new_sensitive (1026)`。客户端显示明确内容策略提示，未生成最终答案 | FAIL |
+| 真实模型答出至少三条、更新时间和链接 | 第二次请求携带两个匹配调用 ID 的结果，服务端返回 HTTP 422 / `input new_sensitive (1026)`。客户端显示明确内容策略提示，未生成最终答案 | 历史尝试未通过，后续成功回执见 §4.12 |
 | 旁路隔离 | 测试结束时主会话历史为 0 | PASS |
 
 仓库根执行 `npm run build` 后，使用 `node --env-file=.env.e2e.local artifacts/sp010-btw-live/alternate-model-probe.mjs 3 alternate-minimax-m3` 运行。证据为 `artifacts/sp010-btw-live/run-1795574462121.json`。该回执区分了页面实录与模型输出，未保存凭据。费用以供应商账单为准。本次是同一供应商下不同型号的真实验证，未重复生成或变换内容来规避供应商拒绝。
@@ -257,9 +257,51 @@ Langfuse 回查。2026-11-25 使用本机运行的 `budingx-next-langfuse` 实�
 
 **真实模型细项验收 PASS。** 3 个具体话题、榜单更新时间、来源链接均在最终模型文本中出现，并与同 trace 的网页证据吻合；主会话历史始终为 0。两次尝试合计 3 次模型 HTTP 请求，费用仍以供应商账单为准。回执为 `artifacts/sp010-btw-live/run-1795575588717.json`、`run-1795575669853.json`，对照用 Langfuse 脱敏记录为 `langfuse-c01e2dc5d89a2e70cb3c3193e85f50b6.json` 和 `langfuse-83c8a22235010675cb650b4b0551e591.json`。
 
+### 4.13 功能分支代码复审与端到端复跑
+
+2026-11-25 在 `feature/SP010/coding-parity-implementation@788b130` 上重新核对 16 条 AC，对照评估器、CAN 执行器、Core/TUI、观测导出与制品检查实现。使用 Windows、Node.js 22.22.0、npm 10.9.4。命令在仓库根执行。
+
+| 验证范围 | 当前结果 |
+| --- | --- |
+| 任务集和快照 | `node scripts/eval/validate.mjs --set cp-v1` 与 `node scripts/eval/tools/verify-fixtures.mjs --set cp-v1` 均退出 0。30 题、10 条盲测，通过快照校验。18 个基本题的 pristine 快照均未预先解出 |
+| SP010 和 TUI 定向端到端 | Node 测试串行执行 10 个文件，**114 通过、0 失败、0 跳过**。覆盖 12 条保护、CAN 会话存储和恢复、T7 两类缺证续跑的 1 次和 2 次主请求、媒体正确与错误引用、两个正文断行复现样例、手动压缩、`/btw` 审批与旁路隔离、退出后恢复同一会话 |
+| `/btw` 与 Langfuse | 夹具验证每个联网工具最多执行一次、审批拒绝与取消、同名并行调用回填、主回合与旁路 trace 隔离。再次通过本机 Langfuse v2 API 回查 §4.12 两条实测 trace。首次 4 个节点，WebFetch 错误并结束。补跑 5 个节点，两个模型请求和两个联网工具同属一个旁路根，两个调用 ID 均在综合输入中找到对应结果 |
+| 512 token 实测证据 | 两次既有回执分别记录 1 次、2 次 HTTP 请求，成功回执与 Langfuse 最终文本一致，输出 418 token、`stop`，网页与答复均包含三条榜单条目、11:00（UTC+8）更新时间、答复包含来源链接。两次主会话历史均为 0。本地复测配置仍为 128，512 仅出现在原复测进程。本次仅回查和比对，新增真实模型请求数为 0 |
+| 隔离制品定位题 | `node scripts/eval/tools/artifact-check.mjs` 正例在隔离 HOME 安装并执行 0.10.0 CLI，独立解析 `stream-json` 确认正常终态、目标文件及同 ID 成功结果。另用本机 SSE 构造错误读取，复现下表制品验收缺陷 |
+
+定向回执为 `artifacts/sp010-branch-recheck/20261125T031443247Z/e2e.tap`。测试文件为 `src/tui/test/` 下的 `sp010-eval`、`sp010-loop-paths`、`sp010-protection`、`sp010-media-integrity`、`sp010-btw-search`、`sp006-command-ui`、`sp006-resume-history`、`sp009-transcript-render`、`sp0054-command-fidelity` 和 `cli`（均为 `.test.mjs`）。制品正反例回执为 `artifacts/sp010-branch-recheck/artifact-1795576555985/{positive,negative}.log`。
+
+| 优先级 | 代码复审发现 | 证据及恢复条件 |
+| --- | --- | --- |
+| P1 | [CAN 执行器](../../scripts/eval/lib/can-runner.mjs#L199) 把回合完成和工具完成事件计数当作剩余任务断言。真实路径的请求数还会退回 0 | 合成任务要求生成文件并运行校验。实际只写了副作用文件，未生成目标文件，校验指令若执行会退出 19。CAN 取得有效恢复回执后仍判 `passed`。上限 1 次时 SSE 实收 3 次，未记 `BUDGET`。恢复条件是执行任务声明的独立校验、按目标副作用取证并共享两回合预算 |
+| P1 | [真实评测的批次循环](../../scripts/eval/live.mjs#L178) 校验身份后未加载已落盘的题次结果，续跑集合为空，累计请求从 0 开始。费用变量未累加或参与终止 | 独立临时目录和环回模型完成 1 个合成题。总请求上限 1，续跑仍发 1 次，合计 2 次。费用配置为 0 时首跑仍发请求。恢复条件是从有效回执恢复题次与额度，并在实际请求发出前执行上限判断 |
+| P1 | [制品检查器](../../scripts/eval/tools/artifact-check.mjs#L288) 只搜索全文中的文件名、符号、Read 和固定 ID，未检查实际目标路径、结果错误位或同 ID 配对 | 环回反例中模型只调用 Read 读取 `src/missing.js`，结果 `is_error: true`，随后输出预期文件名与符号。CLI 转录中从未成功读取目标文件，制品检查器仍退出 0。恢复条件是解析结构化转录，并用错文件、失败结果、错配 ID 覆盖反例 |
+| P2 | [题集验证命令](../../scripts/eval/tasks/set-cp-v1.json#L43) 中 18 个基本题绑定同一 Windows 本机 Node 绝对路径 | 路径在本次验证主机上存在。其他安装目录或非 Windows 环境无法依赖这批命令。恢复条件是使用当前 Node 运行时解析入口，并在不同安装位置复测 |
+
+真实 Windows Terminal 的按键、选区复制与粘贴仍为 UNVERIFIED，恢复条件见 §4.7。真实 Provider 的完整正式题集、编码修复闭环、长会话和安装后定位题须在评估器修复并核定额度后取证。三个 Stop hook 出口、工具返回媒体链路及调度通知仍按原设计记录 GAP。
+
+### 4.14 复审缺陷修复与反例回归
+
+在 SP010 功能分支 `788b130` 的工作区修复 §4.13 的四类问题。检查层级与回执如下。
+
+| 修复范围 | 旧实现反例 | 修复后证据 |
+| --- | --- | --- |
+| CAN 整题与共享预算 | 缺文件、声明校验失败或写错路径仍可能通过。第二回合没有沿用首回合请求预算 | 以成功工具结果匹配声明的目标路径，复用独立命令、文件与变更范围断言。两回合使用同一版本化档位和截止时间。缺产物与退出 19、错路径、请求数、轮数、token 触顶均有定向断言 |
+| 批次续跑与累计预算 | 已完成题重跑、同题内越过实际 HTTP 请求上限、零美元仍发请求、续跑忽略已发生费用。4 条反例均复现 | 同一身份按题号与重复次序复用已完成结果。HTTP 发送前持久化请求扣减，续跑恢复批次账本。零额度直接停止，估算费用跨进程延续。批次目录使用排他锁 |
+| 制品 Read | 旧检查器只查字符串。独立隔离安装反例读错文件且工具报错，检查器仍退出 0 | 解析 `stream-json`，检查目标 Read、同 ID 的成功结果、最终答复及成功终态。定向 11/11。安装后的反例 CLI 退出 0，检查器退出 1。正反例回执为 `artifacts/sp010-artifact-check-fix-{positive,negative}.log` |
+| Node 路径 | 18 条命令绑定开发机绝对路径，缺少校验程序还可能被当作夹具未解出的证据。3 条反例均复现 | 题集使用 `node`，执行器和夹具校验用当前运行时的 `process.execPath`。空 PATH 可执行，无法启动会报错。定向 3/3，30 题与 10 盲测校验通过，18 个 pristine 快照仍均未预先解出 |
+
+费用为按 Provider 回执中的输入和输出 token 计算的估算值。正费用上限需要在评测本机配置中提供 `BUDINGX_E2E_PRICE_PER_1K_TOKENS`，缺少已发送请求的使用量时停止后续费用受限请求。Provider 账单仍是实际费用依据。旧批次缺少可核对的累计预算账本，需用新运行 ID，以免继承失真的计数。默认配置和真实模型复测的 512 token 临时覆写规则沿用原设置。
+
+在仓库根以 `node --test --test-concurrency=1` 重跑 §4.13 的 10 个测试文件，另加 `sp010-live-batch.test.mjs`、`sp010-artifact-check.test.mjs` 和 `sp010-node-path.test.mjs`。结果 **137 通过、0 失败、0 跳过**，回执为 `artifacts/sp010-branch-recheck/fixes-20261125T033235558Z/e2e.tap`。制品正反例使用同一 SHA-256 `c0ef0695a755c9c97147f0338be0abd2a8fcdd6408b039d1013d287e231f6020` 的 0.10.0 tarball。新增真实模型请求数为 0。此轮修复限于评估和验收工具，产品说明书无需更新。
+
 ## 5. 交叉验证门禁
 
-门禁 GREEN 是合入 master 的前置条件。本轮按用户指示**不直接合入 master**，先推送功能分支待复核；门禁结果在交付回执中登记（报告落在本地忽略目录 `artifacts/merge-gate/`）。
+修复前对 `788b130` 执行 `npm run merge:gate`，整体 RED，退出 1。六条执行命令均退出 0，报告审计读到 §4.10 的 1 条历史 MiniMax HTTP 422 失败行。初次复审更新报告后，单独执行同一审计函数，识别出该历史失败和 4 条当时的验收阻塞。对照回执为 `artifacts/merge-gate/feature-SP010-coding-parity-implementation-2026-11-25T03-10-06-293Z.{json,md}`。
+
+修复后在 `788b130` 加当前工作区修复上重跑 `npm run merge:gate`，**整体 GREEN，退出 0**。`npm test` 全量回归、`spec:check`、`skills:check`、`version:check`、0.10.0 隔离安装 smoke 和升级回退（0.9.2 → 0.10.0 → 0.9.2）六步均退出 0。当前验收失败行 0，未验证项有恢复条件。§4.10 的失败保留为历史尝试，后续实测成功见 §4.12。完整回执为 `artifacts/merge-gate/feature-SP010-coding-parity-implementation-2026-11-25T03-33-47-647Z.{json,md}`。
+
+门禁的 Git 路径扫描以 `058fbfa` 为 merge-base，覆盖已提交的 9 个提交、225 个文件，违规 0 项。另用同一规则核对本地 17 个改动路径，违规 0 项。功能分支和 `master` 的远端提交仍分别为 `788b130`、`058fbfa`。
 
 ## 6. 风险与回退
 

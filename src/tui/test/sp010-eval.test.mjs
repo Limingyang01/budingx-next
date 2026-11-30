@@ -317,6 +317,68 @@ test('CAN 整题：取消后经产品恢复入口续跑，目标副作用只发�
   assert.equal(result.can.assertionsPassed, true)
 })
 
+test('CAN 整题：正常恢复不能覆盖缺少产物或独立校验失败', async () => {
+  const result = await runCanTask({
+    ...CAN_TASK,
+    checks: [{ kind: 'file_exists', path: 'required-result.txt' }],
+    verify: { commands: [['node', '-e', 'process.exit(19)']] }
+  }, { handlers: CAN_HANDLERS })
+  assert.equal(result.can.resumeOk, true)
+  assert.equal(result.can.secondTurn.outcome, 'completed')
+  assert.equal(result.status, 'failed')
+  assert.equal(result.commandExitCode, 19)
+  assert.equal(result.can.assertionsPassed, false)
+})
+
+test('CAN 整题：第二回合沿用首回合已经使用的请求预算', async () => {
+  const result = await runCanTask(CAN_TASK, {
+    handlers: CAN_HANDLERS,
+    budget: { maxRequests: 2, timeoutMs: 10_000 }
+  })
+  assert.equal(result.can.firstTurn.outcome, 'cancelled')
+  assert.equal(result.can.resumeOk, true)
+  assert.equal(result.status, 'failed')
+  assert.equal(result.failureClass, 'BUDGET')
+  assert.equal(result.budgetExceeded, 'requests')
+  assert.equal(result.requestCount, 2)
+})
+
+test('CAN 整题：两个回合合计受版本化轮数预算约束', async () => {
+  const result = await runCanTask(CAN_TASK, {
+    handlers: CAN_HANDLERS,
+    budget: { maxTurns: 2, maxRequests: 10, timeoutMs: 10_000 }
+  })
+  assert.equal(result.can.firstTurn.outcome, 'cancelled')
+  assert.equal(result.can.resumeOk, true)
+  assert.equal(result.failureClass, 'BUDGET')
+  assert.equal(result.budgetExceeded, 'turns')
+  assert.equal(result.requestCount, 2)
+})
+
+test('CAN 整题：两个回合合计 token 超额时保留预算终态', async () => {
+  const usage = 'data: ' + JSON.stringify({ choices: [], usage: { prompt_tokens: 8, completion_tokens: 8 } }) + '\n\n'
+  const metered = (sse) => sse.replace('data: [DONE]', usage + 'data: [DONE]')
+  const result = await runCanTask(CAN_TASK, {
+    handlers: [metered(CAN_HANDLERS[0]), undefined, metered(CAN_HANDLERS[2])],
+    budget: { maxTokens: 25, timeoutMs: 10_000 }
+  })
+  assert.equal(result.can.firstTurn.outcome, 'cancelled')
+  assert.equal(result.can.resumeOk, true)
+  assert.equal(result.failureClass, 'BUDGET')
+  assert.equal(result.budgetExceeded, 'tokens')
+  assert.equal(result.tokens, 32)
+})
+
+test('CAN 整题：其他路径的写入不能触发目标副作用取证', async () => {
+  const wrongWrite = toolCallSse('call-wrong', 'Write', { path: 'unrelated.txt', content: 'other' })
+  const result = await runCanTask(CAN_TASK, {
+    handlers: [wrongWrite, textSse('没有执行目标写入')],
+    budget: { timeoutMs: 10_000 }
+  })
+  assert.equal(result.can.sideEffectCount, 0)
+  assert.equal(result.status, 'failed')
+})
+
 test('CAN 整题：跳过恢复入口直接续聊不构成通过', async () => {
   const result = await runCanTask(CAN_TASK, {
     handlers: CAN_HANDLERS,

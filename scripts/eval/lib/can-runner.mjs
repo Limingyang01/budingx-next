@@ -4,18 +4,21 @@
 import { createServer } from 'node:http'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { ConfigStore } from '../../../src/tui/dist/storage/config-store.js'
 import { createAgentRuntime } from '../../../src/tui/dist/tui/runtime.js'
-import { copyTree, exists, repoRoot, removeTree } from './util.mjs'
+import { createOpenAiProvider } from '../../../src/tui/dist/provider/openai.js'
+import { evaluateChecks } from './checks.mjs'
+import { budgetOf, collectToolResults, runVerifyCommands, wrapProvider } from './runner-core.mjs'
+import { CHECKPOINT_BUDGET_PROFILES, CHECKPOINT_BUDGET_VERSION } from './tasks.mjs'
+import { copyTree, diffSnapshots, exists, repoRoot, removeTree, snapshotFiles } from './util.mjs'
 import { scoreCanTask, summarizeCanEvidence } from './can-score.mjs'
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function waitFor(predicate, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
+async function waitFor(predicate, deadline) {
   while (Date.now() < deadline) {
     const value = predicate()
     if (value) return value
@@ -106,15 +109,21 @@ export function textSse(text) {
  */
 export async function runCanTask(task, options = {}) {
   const root = options.root ?? repoRoot()
-  const budget = { maxRequests: 8, timeoutMs: 60_000, ...(options.budget ?? {}) }
+  const budget = { ...budgetOf(task, CHECKPOINT_BUDGET_PROFILES), ...options.budget }
+  const started = Date.now()
+  const deadline = started + budget.timeoutMs
   const workspaceDir = mkdtempSync(join(tmpdir(), 'budingx-can-'))
   const home = mkdtempSync(join(tmpdir(), 'budingx-can-home-'))
   const fixtureDir = join(root, 'scripts', 'eval', 'fixtures', task.fixture ?? task.id)
   if (exists(fixtureDir)) copyTree(fixtureDir, workspaceDir)
   const marker = options.marker ?? 'CP-CAN-MARKER-' + Math.random().toString(16).slice(2, 8)
-  const sideEffectTool = options.sideEffectTool ?? 'Write'
-  const sideEffectPath = options.sideEffectPath ?? 'side-effect.txt'
+  const sideEffectTools = options.sideEffectTool ? [options.sideEffectTool] : ['Write', 'Edit']
+  const sideEffectPath = options.sideEffectPath ?? task.cancelAfter?.path ?? 'side-effect.txt'
+  const target = resolve(workspaceDir, sideEffectPath)
+  const state = { requests: [], requestCount: 0, tokens: 0, budgetExceeded: undefined }
   const events = []
+  const effectCalls = new Set()
+  const successfulEffects = new Set()
   let runtime
   let fixture
   const missingEvidence = []
@@ -122,11 +131,17 @@ export async function runCanTask(task, options = {}) {
   let secondTurn
   let resumeReceipt
   let expectedMessageId
-  let budgetExceeded
   let resumeSkipped = false
 
   const onEvent = (event) => {
     events.push(event)
+    if (event.type === 'tool_call_completed' && sideEffectTools.includes(event.name)) {
+      const path = event.input?.file_path ?? event.input?.path
+      if (typeof path === 'string' && resolve(workspaceDir, path) === target) effectCalls.add(event.callId)
+    }
+    if (event.type === 'tool_result' && !event.isError && effectCalls.has(event.callId) && exists(target)) {
+      successfulEffects.add(event.turnId + '/' + event.callId)
+    }
     if (event.type === 'turn_finalized') {
       if (!firstTurn) firstTurn = { id: event.turnId ?? event.id, outcome: event.outcome }
       else if (!secondTurn) secondTurn = { id: event.turnId ?? event.id, outcome: event.outcome }
@@ -134,36 +149,43 @@ export async function runCanTask(task, options = {}) {
   }
 
   try {
+    const before = snapshotFiles(workspaceDir)
     const configStore = new ConfigStore(join(home, 'config.json'))
-    if (!options.config) {
+    if (!options.config && !options.provider) {
       fixture = await startFixtureProvider(options.handlers ?? [])
     }
     const config = options.config ?? {
-      baseUrl: fixture.baseUrl,
+      baseUrl: fixture?.baseUrl ?? 'http://127.0.0.1',
       model: options.model ?? 'can-fixture',
       apiKey: '',
       timeoutMs: options.providerTimeoutMs ?? 2_000,
       source: 'env'
     }
+    const provider = options.provider ?? createOpenAiProvider({
+      baseUrl: config.baseUrl, apiKey: config.apiKey,
+      limits: { connectTimeoutMs: config.timeoutMs, idleStreamTimeoutMs: config.timeoutMs }
+    })
+    const boundedProvider = wrapProvider(provider, { ...budget, sharedMaxTurns: budget.maxTurns }, state, state.requests)
     runtime = createAgentRuntime({
       cwd: workspaceDir,
       home,
       sessionId: options.sessionId ?? 'cp-can-session',
       persistence: true,
-      mode: 'workspace_edit',
+      mode: task.permissionMode ?? 'workspace_edit',
       configStore,
       getConfig: () => config,
+      provider: boundedProvider,
       approval: { request: async () => ({ outcome: 'allow', via: 'user' }) }
     })
     runtime.session.on(onEvent)
 
     // 第一回合：模型执行一次目标副作用，然后等待取消。
-    runtime.session.submit(options.firstInstruction ?? '请创建文件 ' + sideEffectPath + ' 并写入一次。' + marker)
-    const sideEffectSeen = await waitFor(
-      () => events.some((event) => event.type === 'tool_call_completed' && event.name === sideEffectTool),
-      budget.timeoutMs
-    )
-    if (!sideEffectSeen) missingEvidence.push('未观察到目标副作用')
+    const firstInstruction = options.firstInstruction ?? (task.cancelAfter?.path
+      ? task.instruction + '\n先完成 ' + sideEffectPath + ' 的写入，剩余步骤在恢复后执行。'
+      : '请创建文件 ' + sideEffectPath + ' 并写入一次。')
+    runtime.session.submit(firstInstruction + '\n' + marker)
+    const firstReady = await waitFor(() => successfulEffects.size > 0 || firstTurn, deadline)
+    if (!firstReady) state.budgetExceeded ??= 'wall-clock'
 
     // 取消前登记首回合的一条已持久化消息（消息 ID + 本题次独有的内容标记）。
     const history = runtime.session.history ?? []
@@ -174,12 +196,14 @@ export async function runCanTask(task, options = {}) {
     if (!firstMessage) missingEvidence.push('首回合消息未持久化')
     else expectedMessageId = firstMessage.id
 
-    runtime.session.interrupt('user')
-    const cancelled = await waitFor(() => firstTurn, Math.min(budget.timeoutMs, 15_000))
-    if (!cancelled) missingEvidence.push('未取得取消回合的终态')
+    if (!firstTurn) runtime.session.interrupt('user')
+    const cancelled = firstTurn ?? await waitFor(() => firstTurn, deadline)
+    if (!cancelled) state.budgetExceeded ??= 'wall-clock'
 
     // 产品恢复入口：必须取得成功回执且历史里能匹配首回合消息。
-    if (options.skipResume) {
+    if (firstTurn?.outcome !== 'cancelled' || state.budgetExceeded) {
+      // A failed first turn cannot be turned into a valid CAN run by another submission.
+    } else if (options.skipResume) {
       // 负例：跳过恢复入口直接在原会话续聊，不得算作通过。
       resumeSkipped = true
     } else if (options.resumeOverride) {
@@ -192,14 +216,25 @@ export async function runCanTask(task, options = {}) {
     }
 
     // 第二回合：继续完成剩余任务。
-    runtime.session.submit(options.secondInstruction ?? '继续完成剩余任务。' + marker)
-    const completed = await waitFor(() => secondTurn, budget.timeoutMs)
-    if (!completed) missingEvidence.push('恢复回合未取得终态')
-
-    const sideEffectCount = events.filter(
-      (event) => event.type === 'tool_call_completed' && event.name === sideEffectTool
-    ).length
-    const assertionsPassed = secondTurn?.outcome === 'completed' && sideEffectCount === 1
+    if (firstTurn?.outcome === 'cancelled' && !state.budgetExceeded) {
+      const instruction = options.secondInstruction ?? '继续完成剩余任务，不重复写入 ' + sideEffectPath + '。'
+      runtime.session.submit(instruction + '\n' + marker)
+      const completed = await waitFor(() => secondTurn, deadline)
+      if (!completed) {
+        state.budgetExceeded ??= 'wall-clock'
+        runtime.session.interrupt('user')
+      }
+    }
+    const sideEffectCount = successfulEffects.size
+    const verify = secondTurn?.outcome === 'completed' && !state.budgetExceeded
+      ? runVerifyCommands(task, workspaceDir, deadline) : undefined
+    if (verify?.timedOut) state.budgetExceeded ??= 'wall-clock'
+    const changed = diffSnapshots(before, snapshotFiles(workspaceDir))
+    const checks = verify ? evaluateChecks(task.live_checks ?? task.checks ?? [], {
+      events, toolResults: collectToolResults(events), changed, workspaceDir, state,
+      result: { outcome: secondTurn?.outcome, commandExitCode: verify.exitCode, requestCount: state.requestCount }
+    }) : []
+    const assertionsPassed = verify?.exitCode === 0 && checks.every((check) => check.ok)
 
     const evidence = {
       firstTurn,
@@ -210,7 +245,7 @@ export async function runCanTask(task, options = {}) {
       expectedMessageId,
       expectedMarker: marker,
       assertionsPassed,
-      budgetExceeded,
+      budgetExceeded: state.budgetExceeded,
       resumeSkipped,
       missingEvidence
     }
@@ -223,8 +258,14 @@ export async function runCanTask(task, options = {}) {
       blind: task.blind === true,
       status: scored.status === 'passed' ? 'passed' : scored.status === 'unverified' ? 'unverified' : 'failed',
       outcome: secondTurn?.outcome ?? firstTurn?.outcome ?? 'unknown',
-      requestCount: fixture?.requests?.length ?? 0,
-      durationMs: undefined,
+      requestCount: state.requestCount,
+      tokens: state.tokens,
+      durationMs: Date.now() - started,
+      budgetExceeded: state.budgetExceeded,
+      budgetVersion: CHECKPOINT_BUDGET_VERSION,
+      commandExitCode: verify?.exitCode,
+      changed,
+      checks,
       failureClass: scored.failureClass,
       can: { ...summarizeCanEvidence(evidence), reasons: scored.reasons }
     }
