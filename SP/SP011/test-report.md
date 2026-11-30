@@ -1,6 +1,6 @@
 # SP011 · 多代理团队验证报告
 
-状态：UNVERIFIED（AC 尚未取证，实施进行中）｜更新：2026-11-30｜基线：master `0d567af`｜分支：`feature/SP011/multi-agent-team`
+状态：10/10 AC PASS（VERIFYING，待门禁与合入）｜更新：2026-11-30｜基线：master `0d567af`｜分支：`feature/SP011/multi-agent-team`
 
 ## 1. 已执行检查
 
