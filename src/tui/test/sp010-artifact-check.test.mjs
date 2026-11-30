@@ -7,7 +7,7 @@ import { checkTranscript } from '../../../scripts/eval/tools/artifact-check.mjs'
 const project = join(tmpdir(), 'sp010-artifact-test')
 const read = { type: 'tool_call', tool_use_id: 'call-read-1', name: 'Read', input: { file_path: 'src/calc.js' } }
 const readResult = { type: 'tool_result', tool_use_id: 'call-read-1', content: '1→export function addTwo(a, b) {', is_error: false }
-const answer = { type: 'assistant', message: { role: 'assistant', content: 'addTwo is defined in src/calc.js' }, delta: false }
+const answer = { type: 'assistant', message: { role: 'assistant', content: '{"path":"src/calc.js","symbol":"addTwo"}' }, delta: false }
 const result = {
   type: 'result', subtype: 'success', is_error: false, stop_reason: 'completed',
   duration_ms: 77, duration_api_ms: 0, num_turns: 1, session_id: 'session-1',
@@ -27,6 +27,27 @@ test('accepts an absolute target path through the Read path alias', () => {
   const input = { path: join(project, 'src', 'calc.js') }
   assert.deepEqual(check({ ...read, input }, readResult, answer, result), [])
 })
+
+test('accepts a standalone JSON answer with a Windows path separator', () => {
+  const content = JSON.stringify({ symbol: 'addTwo', path: 'src\\calc.js' }, null, 2)
+  const portable = { ...answer, message: { ...answer.message, content } }
+  assert.deepEqual(check(read, readResult, portable, result), [])
+})
+
+for (const [description, content] of [
+  ['contradictory prose', 'addTwo is defined in src/other.js. src/calc.js does not define addTwo.'],
+  ['a path with an extra directory', '{"path":"other/src/calc.js","symbol":"addTwo"}'],
+  ['a path with an extra suffix', '{"path":"src/calc.js.bak","symbol":"addTwo"}'],
+  ['a longer symbol', '{"path":"src/calc.js","symbol":"addTwoHelper"}'],
+  ['prose after the JSON object', '{"path":"src/calc.js","symbol":"addTwo"}\nActually it is in src/other.js.'],
+  ['a contradictory extra field', '{"path":"src/calc.js","symbol":"addTwo","correction":"src/other.js"}'],
+  ['a contradictory duplicate field', '{"path":"src/other.js","path":"src/calc.js","symbol":"addTwo"}']
+]) {
+  test(`rejects a final answer containing ${description} even after a successful Read`, () => {
+    const incorrect = { ...answer, message: { ...answer.message, content } }
+    assert.notEqual(check(read, readResult, incorrect, result).length, 0)
+  })
+}
 
 test('rejects a successful Read of an unrelated path even when the final answer is correct', () => {
   const input = { file_path: 'other/src/calc.js' }

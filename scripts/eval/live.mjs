@@ -238,13 +238,15 @@ async function runBatch({ dir, opts, tasks, sp, slug, runId, repeats, apiKey, ba
       }
       console.log('  ▶ ' + key + ' ...')
       const before = budget.summary().requestsUsed
-      budget.startTask(budgetOf(task, CHECKPOINT_BUDGET_PROFILES).maxRequests)
+      const taskBudget = budgetOf(task, CHECKPOINT_BUDGET_PROFILES)
+      budget.startTask(taskBudget.maxRequests, task.category === 'CAN' ? { maxOutputTokens: taskBudget.maxTokens } : undefined)
       const result =
         task.category === 'CAN'
           ? await runCanTask(task, {
               root: ROOT,
               config: { baseUrl, model, apiKey, timeoutMs: 120_000, source: 'env' },
               provider,
+              onPlannedCancellation: budget.settleCancelledRequest,
               repeat
             })
           : await runLiveTask(task, {

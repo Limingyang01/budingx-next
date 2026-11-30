@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { startFixtureProvider, textSse, toolCallSse } from '../../../scripts/eval/lib/can-runner.mjs'
+import { runCanTask, startFixtureProvider, textSse, toolCallSse } from '../../../scripts/eval/lib/can-runner.mjs'
+import { createLiveBudget } from '../../../scripts/eval/lib/live-budget.mjs'
+import { createOpenAiProvider } from '../dist/provider/openai.js'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const exec = promisify(execFile)
@@ -91,4 +93,79 @@ test('live batch carries observed usage cost across resumes', async (t) => {
   assert.equal(app.requests.length, 1)
   assert.equal(app.result('second').status, 'unverified')
   assert.equal(app.summary().budget.costUsed, 1)
+})
+
+test('a planned CAN cancellation charges the reservation without a usage receipt and preserves it across resumes', async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), 'budingx-can-cancel-cost-'))
+  const server = await startFixtureProvider([undefined, textSse('next request')])
+  t.after(async () => {
+    await server.close()
+    rmSync(workspace, { recursive: true, force: true })
+  })
+  const limits = { maxRequests: 4, maxCost: 1, price: 1 }
+  const budget = createLiveBudget(workspace, limits, false)
+  budget.startTask(4, { maxOutputTokens: 128 })
+  const body = JSON.stringify({ messages: [{ role: 'user', content: 'controlled cancellation' }], max_tokens: 128 })
+  const controller = new AbortController()
+  const endpoint = server.baseUrl + '/chat/completions'
+  const pending = assert.rejects(budget.fetch(endpoint, { method: 'POST', body, signal: controller.signal }))
+  controller.abort()
+  await pending
+  assert.equal(budget.stopReason(), 'cost-usage')
+  budget.settleCancelledRequest()
+  assert.equal(budget.stopReason(), undefined)
+  const resumed = createLiveBudget(workspace, limits, true)
+  assert.equal(resumed.summary().requestsUsed, 1)
+  assert.equal(resumed.summary().estimatedTokens, Buffer.byteLength(body) + 128)
+  assert.ok(resumed.summary().costUsed > 0)
+  assert.equal(resumed.stopReason(), undefined)
+})
+
+test('priced CAN refuses to dispatch a request whose reservation exceeds remaining cost', async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), 'budingx-can-cost-reservation-'))
+  const server = await startFixtureProvider([textSse('should not be requested')])
+  t.after(async () => {
+    await server.close()
+    rmSync(workspace, { recursive: true, force: true })
+  })
+  const budget = createLiveBudget(workspace, { maxRequests: 4, maxCost: 0.01, price: 1 }, false)
+  budget.startTask(4, { maxOutputTokens: 128 })
+  const body = JSON.stringify({ messages: [{ role: 'user', content: 'controlled' }], max_tokens: 128 })
+  await assert.rejects(budget.fetch(server.baseUrl, { method: 'POST', body }), /exhausted: cost/)
+  assert.equal(server.requests.length, 0)
+  assert.equal(budget.summary().requestsUsed, 0)
+})
+
+test('the priced CAN runner resumes a cancelled turn when the interrupted stream omitted usage', async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), 'budingx-priced-can-'))
+  const usage = 'data: ' + JSON.stringify({
+    choices: [], usage: { prompt_tokens: 8, completion_tokens: 8, total_tokens: 16 }
+  }) + '\n\n'
+  const metered = (sse) => sse.replace('data: [DONE]', usage + 'data: [DONE]')
+  const done = metered(textSse('fixture answer'))
+  const server = await startFixtureProvider([
+    metered(toolCallSse('write-once', 'Write', { path: 'side-effect.txt', content: 'once' })),
+    (body) => body.messages.at(-1).role === 'user' ? done : undefined,
+    done
+  ])
+  t.after(async () => {
+    await server.close()
+    rmSync(workspace, { recursive: true, force: true })
+  })
+  const budget = createLiveBudget(workspace, { maxRequests: 10, maxCost: 10, price: 1 }, false)
+  budget.startTask(10, { maxOutputTokens: 128 })
+  const provider = budget.meter(createOpenAiProvider({
+    baseUrl: server.baseUrl, apiKey: '', fetchImpl: budget.fetch, limits: { maxAttempts: 1 }
+  }))
+  const result = await runCanTask({ id: 'priced-can-fixture', category: 'CAN' }, {
+    provider, onPlannedCancellation: budget.settleCancelledRequest, budget: { timeoutMs: 10_000 }
+  })
+  assert.equal(result.can.firstTurn.outcome, 'cancelled')
+  assert.equal(result.can.resumeOk, true)
+  assert.equal(result.status, 'passed', JSON.stringify({ can: result.can, budget: budget.summary() }))
+  assert.equal(result.can.secondTurn.outcome, 'completed')
+  assert.equal(budget.summary().tokens, 32)
+  assert.ok(budget.summary().estimatedTokens > 0)
+  assert.equal(budget.taskBudgetExceeded(), undefined)
+  assert.ok(server.requests.every((request) => request.max_tokens === 128))
 })

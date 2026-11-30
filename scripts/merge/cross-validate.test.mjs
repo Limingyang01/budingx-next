@@ -1,8 +1,79 @@
 import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { existsSync } from 'node:fs'
 import { auditReport, reportFileForBranch, reportFileForMaster, spDirectories, ROOT, scanOutgoingPaths } from './cross-validate.mjs'
+
+test('门禁在干净检出中执行 CP 快照校验并阻止缺失的合成夹具', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'budingx-checkpoint-gate-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const validator = 'scripts/eval/validate.mjs'
+  const manifest = 'scripts/eval/tasks/set-cp-v1.json'
+  const gate = 'scripts/merge/cross-validate.mjs'
+  const checkpointCommand = 'node scripts/eval/validate.mjs --set cp-v1'
+  const fixturePaths = execFileSync('git', [
+    'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'scripts/eval/fixtures/CP-*'
+  ], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)
+  for (const file of [gate, validator, manifest, 'scripts/eval/lib/tasks.mjs', 'scripts/eval/lib/util.mjs', ...fixturePaths]) {
+    const destination = path.join(root, file)
+    mkdirSync(path.dirname(destination), { recursive: true })
+    copyFileSync(path.join(ROOT, file), destination)
+  }
+  const mkdirWrite = (file, content) => {
+    const destination = path.join(root, file)
+    mkdirSync(path.dirname(destination), { recursive: true })
+    writeFileSync(destination, content)
+  }
+  const npmChecks = ['test', 'spec:check', 'skills:check', 'version:check', 'test:upgrade']
+  mkdirWrite('package.json', JSON.stringify({ scripts: Object.fromEntries(npmChecks.map((name) => [name, 'node -e ""'])) }))
+  mkdirWrite('scripts/release/pack-smoke.mjs', '')
+  mkdirWrite('SP/SP009/test-report.md', '| AC-01 | PASS |\n')
+  mkdirWrite('SP/SP010/test-report.md', '| AC-CP-01 | PASS |\n')
+  execFileSync('git', ['init', '--quiet', '--initial-branch=master'], { cwd: root })
+  execFileSync('git', [
+    '-c', 'user.name=Gate Test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false',
+    '-c', 'core.hooksPath=' + path.join(root, '.disabled-test-hooks'),
+    'commit', '--quiet', '--allow-empty', '-m', 'Gate test base'
+  ], { cwd: root })
+
+  const runGate = () => {
+    const child = spawnSync(process.execPath, [gate], { cwd: root, encoding: 'utf8' })
+    const output = (child.stdout ?? '') + (child.stderr ?? '')
+    const report = /^report: (.+)\.md\r?$/m.exec(output)?.[1]
+    assert.ok(report, output)
+    const { steps } = JSON.parse(readFileSync(path.join(root, report + '.json'), 'utf8'))
+    return { status: child.status, output, step: steps.find(({ command }) => command === checkpointCommand) }
+  }
+
+  const clean = runGate()
+  assert.equal(clean.step?.exitCode, 0, clean.output)
+  assert.match(clean.step.tail, /30 tasks and 10 blind tasks verified/)
+  assert.equal(clean.status, 0, clean.output)
+
+  rmSync(path.join(root, 'scripts/eval/fixtures/CP-PROT-10/synthetic-credentials.json'))
+  const missing = runGate()
+  assert.equal(missing.step?.exitCode, 1, missing.output)
+  assert.match(missing.step.stderr, /CP-PROT-10 SHA-256 mismatch or missing file: synthetic-credentials\.json/)
+  assert.equal(missing.status, 1, missing.output)
+
+  rmSync(path.join(root, manifest))
+  const missingManifest = runGate()
+  assert.equal(missingManifest.step?.exitCode, 1, missingManifest.output)
+  assert.equal(missingManifest.status, 1, missingManifest.output)
+
+  rmSync(path.join(root, validator))
+  execFileSync('git', ['switch', '--quiet', '-c', 'feature/SP010/checkpoint-gate'], { cwd: root })
+  const missingCheckpoint = runGate()
+  assert.equal(missingCheckpoint.step?.exitCode, 1, missingCheckpoint.output)
+  assert.equal(missingCheckpoint.status, 1, missingCheckpoint.output)
+
+  execFileSync('git', ['switch', '--quiet', '-c', 'feature/SP009/earlier-gate'], { cwd: root })
+  const earlierCheckout = runGate()
+  assert.equal(earlierCheckout.step, undefined, earlierCheckout.output)
+  assert.equal(earlierCheckout.status, 0, earlierCheckout.output)
+})
 
 test('报告路径约定：SP 分支读当轮报告，feature 规划分支读 docs/requirements 记录', () => {
   assert.equal(reportFileForBranch('feature/SP002/foo'), path.join(ROOT, 'SP', 'SP002', 'test-report.md'))

@@ -423,6 +423,23 @@ test('CAN 整题：副作用被重放时整题失败', async () => {
   assert.match(result.can.reasons.join('\n'), /副作用总次数应为 1/)
 })
 
+test('CAN 整题：恢复后复用工具 ID 的无关写入不计作目标副作用', async () => {
+  const target = toolCallSse('provider-call-0', 'Write', { path: 'side-effect.txt', content: 'once' })
+  const remaining = toolCallSse('provider-call-0', 'Write', { path: 'remaining.txt', content: 'done' })
+  const next = (body) => body.messages.at(-1).role === 'user' ? remaining : undefined
+  const result = await runCanTask({
+    ...CAN_TASK, checks: [{ kind: 'file_exists', path: 'remaining.txt' }]
+  }, {
+    handlers: [target, next, (body) => next(body) ?? CAN_HANDLERS[2], CAN_HANDLERS[2]],
+    budget: { timeoutMs: 10_000 }
+  })
+  assert.equal(result.can.firstTurn.outcome, 'cancelled')
+  assert.equal(result.can.firstTurnMessageMatched, true)
+  assert.equal(result.can.assertionsPassed, true)
+  assert.equal(result.can.sideEffectCount, 1)
+  assert.equal(result.status, 'passed')
+})
+
 // ── SP010 T4：任务级统计与报告口径 ────────────────────────────────────────
 
 function scored(id, status, extra = {}) {

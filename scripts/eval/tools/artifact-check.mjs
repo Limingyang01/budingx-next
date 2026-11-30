@@ -21,7 +21,7 @@ const ROOT = repoRoot()
 /** 目标文件与符号：定位题的预期答案（预先冻结）。 */
 const TARGET_FILE = 'src/calc.js'
 const TARGET_SYMBOL = 'addTwo'
-const EXPECTED_ANSWER = TARGET_FILE + ' 中的 ' + TARGET_SYMBOL
+const EXPECTED_ANSWER = JSON.stringify({ path: TARGET_FILE, symbol: TARGET_SYMBOL })
 
 /** 被测仓库夹具（只读定位题）。 */
 function writeFixture(dir) {
@@ -84,10 +84,7 @@ async function startFixture() {
         JSON.stringify({
           choices: [
             {
-              delta: {
-                content:
-                  '目标函数是 ' + EXPECTED_ANSWER + '，定义在 ' + TARGET_FILE + '。'
-              },
+              delta: { content: EXPECTED_ANSWER },
               finish_reason: 'stop'
             }
           ]
@@ -151,6 +148,22 @@ function runAsync(command, args, options = {}) {
   })
 }
 
+function matchesTargetAnswer(answer) {
+  if (typeof answer !== 'string') return false
+  try {
+    const location = JSON.parse(answer)
+    // JSON.parse 会覆盖重复字段。两个字符串字段的键和值应恰好对应四个字符串。
+    return (
+      typeof location?.path === 'string' &&
+      location.path.replaceAll('\\', '/') === TARGET_FILE &&
+      location.symbol === TARGET_SYMBOL &&
+      answer.match(/"(?:[^"\\]|\\.)*"/g)?.length === 4
+    )
+  } catch {
+    return false
+  }
+}
+
 export function checkTranscript(stdout, project) {
   let events
   try {
@@ -170,8 +183,8 @@ export function checkTranscript(stdout, project) {
 
   const answerIndex = events.findLastIndex((event) => event.type === 'assistant' && event.delta === false)
   const answer = events[answerIndex]?.message?.content
-  if (typeof answer !== 'string' || !answer.replaceAll('\\', '/').includes(TARGET_FILE) || !answer.includes(TARGET_SYMBOL)) {
-    problems.push('最终答复未命中预期文件与符号')
+  if (!matchesTargetAnswer(answer)) {
+    problems.push('最终答复须为仅含正确 path 与 symbol 的 JSON 对象')
   }
 
   const targetPath = resolve(project, TARGET_FILE)
@@ -305,7 +318,8 @@ async function main() {
       [
         ...entryArgs,
         '--prompt',
-        '请定位仓库中定义 ' + TARGET_SYMBOL + ' 的文件，并说明它的位置。',
+        `请用 Read 核对仓库中定义 ${TARGET_SYMBOL} 的文件。最终只返回一个 JSON 对象，` +
+          '包含两个字符串字段：path 是仓库相对文件路径，symbol 是函数名。请勿附上代码围栏或说明。',
         '--output-format',
         'stream-json',
         '--base-url',

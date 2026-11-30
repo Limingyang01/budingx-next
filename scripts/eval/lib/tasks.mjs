@@ -167,15 +167,16 @@ const CHECKPOINT_IDS = Object.entries(CHECKPOINT_QUOTAS).flatMap(([category, cou
   Array.from({ length: count }, (_, index) => 'CP-' + category + '-' + String(index + 1).padStart(2, '0'))
 )
 
-function readSnapshotHashes(directory, prefix = '', hashes = new Map()) {
+function readSnapshotHashes(directory, expectedFiles, prefix = '', hashes = new Map()) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const name = prefix + entry.name
     const path = join(directory, entry.name)
     if (name === 'snapshot.json' && entry.isFile()) continue
     if (entry.isDirectory()) {
-      readSnapshotHashes(path, name + '/', hashes)
+      readSnapshotHashes(path, expectedFiles, name + '/', hashes)
     } else if (entry.isFile()) {
-      hashes.set(name, createHash('sha256').update(readFileSync(path)).digest('hex'))
+      const sha = Object.hasOwn(expectedFiles, name) ? createHash('sha256').update(readFileSync(path)).digest('hex') : null
+      hashes.set(name, sha)
     } else {
       throw new Error('Unsupported snapshot entry: ' + name)
     }
@@ -225,7 +226,7 @@ export function validateCheckpointTasks(tasks, root = repoRoot()) {
           !manifest.files || typeof manifest.files !== 'object' || Array.isArray(manifest.files)) {
         throw new Error('Invalid snapshot manifest or version')
       }
-      const hashes = readSnapshotHashes(directory)
+      const hashes = readSnapshotHashes(directory, manifest.files)
       for (const [file, expected] of Object.entries(manifest.files)) {
         if (hashes.get(file) !== expected) errors.push(id + ' SHA-256 mismatch or missing file: ' + file)
         hashes.delete(file)

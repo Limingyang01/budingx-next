@@ -123,7 +123,7 @@ export async function runCanTask(task, options = {}) {
   const state = { requests: [], requestCount: 0, tokens: 0, budgetExceeded: undefined }
   const events = []
   const effectCalls = new Set()
-  const successfulEffects = new Set()
+  let sideEffectCount = 0
   let runtime
   let fixture
   const missingEvidence = []
@@ -137,10 +137,13 @@ export async function runCanTask(task, options = {}) {
     events.push(event)
     if (event.type === 'tool_call_completed' && sideEffectTools.includes(event.name)) {
       const path = event.input?.file_path ?? event.input?.path
-      if (typeof path === 'string' && resolve(workspaceDir, path) === target) effectCalls.add(event.callId)
+      if (typeof path === 'string' && resolve(workspaceDir, path) === target) {
+        effectCalls.add(event.turnId + '/' + event.callId)
+      }
     }
-    if (event.type === 'tool_result' && !event.isError && effectCalls.has(event.callId) && exists(target)) {
-      successfulEffects.add(event.turnId + '/' + event.callId)
+    if (event.type === 'tool_result' && effectCalls.delete(event.turnId + '/' + event.callId) &&
+        !event.isError && exists(target)) {
+      sideEffectCount++
     }
     if (event.type === 'turn_finalized') {
       if (!firstTurn) firstTurn = { id: event.turnId ?? event.id, outcome: event.outcome }
@@ -184,7 +187,7 @@ export async function runCanTask(task, options = {}) {
       ? task.instruction + '\n先完成 ' + sideEffectPath + ' 的写入，剩余步骤在恢复后执行。'
       : '请创建文件 ' + sideEffectPath + ' 并写入一次。')
     runtime.session.submit(firstInstruction + '\n' + marker)
-    const firstReady = await waitFor(() => successfulEffects.size > 0 || firstTurn, deadline)
+    const firstReady = await waitFor(() => sideEffectCount > 0 || firstTurn, deadline)
     if (!firstReady) state.budgetExceeded ??= 'wall-clock'
 
     // 取消前登记首回合的一条已持久化消息（消息 ID + 本题次独有的内容标记）。
@@ -196,9 +199,11 @@ export async function runCanTask(task, options = {}) {
     if (!firstMessage) missingEvidence.push('首回合消息未持久化')
     else expectedMessageId = firstMessage.id
 
+    const plannedCancellation = !firstTurn && sideEffectCount > 0 && !state.budgetExceeded
     if (!firstTurn) runtime.session.interrupt('user')
     const cancelled = firstTurn ?? await waitFor(() => firstTurn, deadline)
     if (!cancelled) state.budgetExceeded ??= 'wall-clock'
+    if (plannedCancellation && cancelled?.outcome === 'cancelled') options.onPlannedCancellation?.()
 
     // 产品恢复入口：必须取得成功回执且历史里能匹配首回合消息。
     if (firstTurn?.outcome !== 'cancelled' || state.budgetExceeded) {
@@ -225,7 +230,6 @@ export async function runCanTask(task, options = {}) {
         runtime.session.interrupt('user')
       }
     }
-    const sideEffectCount = successfulEffects.size
     const verify = secondTurn?.outcome === 'completed' && !state.budgetExceeded
       ? runVerifyCommands(task, workspaceDir, deadline) : undefined
     if (verify?.timedOut) state.budgetExceeded ??= 'wall-clock'
