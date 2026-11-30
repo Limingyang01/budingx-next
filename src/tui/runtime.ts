@@ -1048,8 +1048,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     spawnMember: (request) => teamHost.spawnMember(request),
     resume: (teamId: string) => teamHost.supervisor.resume(teamId),
     stopMember: (teamId: string, ref: string) => teamHost.supervisor.stopMember(teamId, ref),
-    cancelTask: (teamId: string, taskId: string, reason: string) =>
-      teamHost.store.cancelTask(teamId, taskId, 'm-lead', reason),
+    cancelTask: async (teamId: string, taskId: string, reason: string) => {
+      const ownerId = teamHost.store.readTask(teamId, taskId).lease?.memberId
+      const task = await teamHost.store.cancelTask(teamId, taskId, 'm-lead', reason)
+      if (ownerId) {
+        try { await teamHost.supervisor.stopMember(teamId, ownerId) } catch { /* 已结束 */ }
+      }
+      return task
+    },
     close: async (teamId: string): Promise<TeamRecord> => {
       const tasks = teamHost.store.listTasks(teamId)
       for (const task of tasks) {

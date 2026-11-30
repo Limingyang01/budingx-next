@@ -257,6 +257,10 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
       if (!identity.teamId) throw new Error('当前会话没有活动团队')
       const member = await supervisor.stopMember(identity.teamId, memberName)
       return { stopping: member.status === 'stopped' }
+    },
+    stopRun: async (memberId) => {
+      if (!identity.teamId) return
+      await supervisor.stopMember(identity.teamId, memberId)
     }
   })
 

@@ -251,3 +251,35 @@ test('T4-7 工具参数校验与未知团队处理', async () => {
     env.cleanup()
   }
 })
+
+test('T4-8 取消任务会停止持有租约的成员运行', async () => {
+  const env = makeEnv()
+  try {
+    const home = env.home
+    const { createTeamTools } = await import('../../tui/dist/team/index.js')
+    const binding = { teamId: undefined }
+    const stops = []
+    const lead = createTeamTools({
+      store: env.store,
+      identity: { memberId: 'm-lead', role: 'lead' },
+      bindTeam: (teamId) => { binding.teamId = teamId },
+      leadSessionId: 'lead-session',
+      workspaceRoot: '/repo',
+      stopRun: async (memberId) => { stops.push(memberId) }
+    })
+    const team = JSON.parse(await lead.find((t) => t.name === 'Team').execute({ action: 'create', name: 'cancel' }, {}))
+    await env.store.updateTeam(team.teamId, (record) => {
+      record.members.push({
+        id: 'm-worker', name: 'worker', role: 'worker', status: 'running', mode: 'workspace_edit',
+        incarnation: 1, joinedAt: 1, lastSeenAt: 1, usage: { tokens: 0, toolUses: 0 }
+      })
+    })
+    const created = JSON.parse(await lead.find((t) => t.name === 'TeamTask').execute({ action: 'create', subject: 'x' }, {}))
+    await env.store.claimTask(team.teamId, created.task.id, 'm-worker')
+    await lead.find((t) => t.name === 'TeamTask').execute({ action: 'cancel', task_id: created.task.id, reason: 'stop' }, {})
+    assert.deepEqual(stops, ['m-worker'])
+    assert.equal(env.store.readTask(team.teamId, created.task.id).status, 'cancelled')
+  } finally {
+    env.cleanup()
+  }
+})

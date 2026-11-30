@@ -38,6 +38,8 @@ export type TeamToolOptions = {
   resolveWorkspace?: () => TeamTask['workspace'] | undefined
   spawnMember?: (request: TeamSpawnRequest) => Promise<{ memberId: string; agentId?: string }>
   stopMember?: (memberName: string) => Promise<{ stopping: boolean }>
+  /** 取消任务时停止对应成员运行（按成员 id，不要求调用者是 lead）。 */
+  stopRun?: (memberId: string) => Promise<void>
   now?: () => number
 }
 
@@ -384,7 +386,16 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
       }
       if (action === 'cancel') {
         const taskId = requireString(input, 'task_id')
+        const before = store.readTask(teamId, taskId)
+        const ownerId = before.lease?.memberId
         const task = await store.cancelTask(teamId, taskId, identity.memberId, readString(input, 'reason') ?? '')
+        if (ownerId && options.stopRun) {
+          try {
+            await options.stopRun(ownerId)
+          } catch {
+            // 取消已完成；停止失败由监督器/宿主记录，不吞掉任务状态。
+          }
+        }
         return text({ task: summarizeTask(task, store.listTasks(teamId)) })
       }
       const taskId = requireString(input, 'task_id')
