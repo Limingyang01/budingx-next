@@ -12,14 +12,14 @@
 ## 进度（断线续接入口）
 
 - 阶段清单：[x] 需求 → [x] 设计 → [x] 计划 → [x] 实施（进行中）→ [ ] 测试 → [ ] 交付；当前停点：T1 团队存储与锁
-- 已完成：需求登记、AC 细化、设计 v1.1、计划 v1.1、T0 基线核对；T1 存储/锁、T2/T3 任务域与租约、T5 邮箱已实现并有用例；T6 监督器（派发/停止/心跳/唤醒/预算/reap/resume）与 AgentRegistry 成员扩展已完成（本功能对应 T9、T10）
-- 待做（最小下一步）：T9 TUI TeamHost/审批桥/面板装配 → T10 三成员验收
-- 最新本地提交：`08189d3`（feat(SP011)：团队合并与工作树受控回收（T8））
+- 已完成：需求登记、AC 细化、设计 v1.1、计划 v1.1、T0 基线核对；T1 存储/锁、T2/T3 任务域与租约、T5 邮箱、T6 监督器与 AgentRegistry 扩展、T9 TUI TeamHost（成员环境/审批桥/lead 工具/`/team` 命令）已完成
+- 待做（最小下一步）：T9 收尾（`/team` 面板、`/tasks` 团队标签）→ T10 三成员端到端
+- 最新本地提交：`c0f07b6`（feat(SP011)：TUI 团队宿主、/team 命令与协调器工具隔离（T9））
 - 阻塞/恢复条件：无（SP010 已合入 master）；下一检查点为 T1 单元与跨进程用例
 
 ## 验证与验收
 
-状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；T6 监督器 7/7、Registry 扩展 5/5；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 计划 T6/T9/T10 覆盖：成员数/并发/预算拒绝、档位上限、idle 唤醒与重建、reap/resume、停止传播、TUI 状态可见、真实 Provider 三成员并行。
+状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；T6 监督器 7/7、Registry 扩展 6/6；T9 `/team` 命令 7/7；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 计划 T6/T9/T10 覆盖：成员数/并发/预算拒绝、档位上限、idle 唤醒与重建、reap/resume、停止传播、TUI 状态可见、真实 Provider 三成员并行。
 
 ## 集成与发布
 
