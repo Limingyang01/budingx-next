@@ -1,13 +1,13 @@
 # budingx 产品说明书
 
-> **npm 已发布版本**：0.10.0（`latest`）。详见 [0.10.0 发行说明与发布回执](release-notes/v0.10.0.md)。
-> **本版（待发布）**：0.10.1（SP010 补丁）。子代理完成信息进入对应工具结果，token 用量使用 K/M 缩写，手动压缩显示进度并刷新上下文占用状态，终端可对齐显示 Markdown 表格。 [0.10.1 发行说明](release-notes/v0.10.1.md)
-> **上一补丁**：0.9.1（主循环、上下文、子代理与技能）。详见 [0.9.1 发行说明](release-notes/v0.9.1.md)。
+> **npm 已发布版本**：0.10.1（`latest`）。详见 [0.10.1 发行说明与发布回执](release-notes/v0.10.1.md)。
+> **本版**：0.10.1（SP010 补丁）。子代理完成信息进入对应工具结果，token 用量使用 K/M 缩写，手动压缩显示进度并刷新上下文占用状态，终端可对齐显示 Markdown 表格。 [0.10.1 发行说明](release-notes/v0.10.1.md)
+> **上一版本**：0.10.0（SP010 中期编码效果检查）。详见 [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.40（2026-11-30 补录 0.10.1 表格、子代理显示与压缩修复）
+> **说明书版本**：v1.41（2026-11-30 同步 0.10.1 公开发布）
 > **更新日期**：2026-11-30
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -56,7 +56,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP007 | Agent 质量与扩展        | evaluation-regression、runtime-diagnostics、provider-compatibility、subagent-execution、multimodal-context | **已实现、通过回归并合入 master（`5dbfe3a` / `ee9118e`），并已发布 npm 0.7.0（运行 #27，源码 `a8628b5`）** |
 | SP008 | 多端架构入口与共享边界  | shared-models-and-history、session-ownership、transport-boundaries                                         | **已实现并合入 master**（`feature/SP008/host-contract`）；宿主扩展（MCP/hooks）端到端矩阵已验证；`budingx serve` 提供进程内/stdio/WS 三种宿主入口；**0.8.0 已发布** |
 | SP009 | TUI 独立交付与 npm 发布工程 | tui-distribution、upgrade-compatibility、npm-publish-pipeline                                              | **0.9.0 与 0.9.1 已发布**（合并提交 `10704ab`/`2a918b3`，运行 #45100998785，源码 `aecd8b7`）：干净安装/覆盖升级/旧数据兼容/卸载/回退的真实 npm 门禁（`npm run test:install`、`npm run test:upgrade`）、版本一致性检查（`npm run version:check`）、发布失败分类与上传不确定判定（`npm run release:resolve`）、技能提示词不进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截。**0.9.2 已正式发布**，12 项优化已合入 master。WebFetch 和子代理通过真实 Provider 验证，见[状态](SP/SP009/tui-gap-optimizations/STATUS.md)。 |
-| SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.0 已发布并完成独立安装。三项真实模型定向验收通过。0.10.1 补丁修复子代理完成信息占位、token 显示和手动压缩反馈，待发布。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
+| SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | 规划中；2026-11-24 补排已细化 task-coordination 与 worktree-isolation（PLANNED，见[需求](SP/SP011/requirements-summary.md)） |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 规划中 |
 | SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
@@ -506,7 +506,7 @@ budingx serve --transport ws --session my-session --port 0
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
-| 0.10.1 | 2026-11-30 | SP010 补丁：子代理完成摘要随工具结果滚动，统一 token 用量的 K/M 显示，补齐手动压缩进度、上下文占用刷新及 Markdown 表格布局。见 [发行说明](release-notes/v0.10.1.md)。 | 待发布 |
+| 0.10.1 | 2026-11-30 | SP010 补丁：子代理完成摘要随工具结果滚动，统一 token 用量的 K/M 显示，补齐手动压缩进度、上下文占用刷新及 Markdown 表格布局。见 [发行说明](release-notes/v0.10.1.md)。 | 已发布，独立安装通过 |
 | 0.10.0 | 2026-11-30 | SP010 中期编码效果检查：评测任务集、保护用例和主循环取证。TUI 修复正文断行、单轮手动压缩，补旁路联网问答和中文退出恢复提示。见 [发行说明](release-notes/v0.10.0.md) | 已发布，独立安装通过 |
 | 0.1.0 | 2026-11-16 | 首个发布版：OpenAI 兼容流式聊天 TUI                      | 已发布           |
 | 0.1.1 | 2026-11-16 | 发布链路修复与维护版（OIDC Trusted Publishing 实测）     | 历史已发布       |

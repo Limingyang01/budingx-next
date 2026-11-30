@@ -1,8 +1,8 @@
 # 当前状态
 
-**0.10.1（SP010 补丁）已准备。** 子代理完成摘要随工具结果滚动，token 用量统一使用 K/M 显示，手动压缩提供进度并在成功后清除旧的上下文占用率，终端表格随窗口宽度重排。 [0.10.1 发行说明](../release-notes/v0.10.1.md)
+**0.10.1（SP010 补丁）已公开发布，npm `latest` 指向 0.10.1。** 子代理完成摘要随工具结果滚动，token 用量统一使用 K/M 显示，手动压缩提供进度并在成功后清除旧的上下文占用率，终端表格随窗口宽度重排。Windows、Ubuntu、OIDC 及独立安装均通过。 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303) · [0.10.1 发行说明](../release-notes/v0.10.1.md)
 
-**0.10.0（SP010）已公开发布，npm `latest` 指向 0.10.0。** [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 使用源码 `3036b29`。Windows、Ubuntu 和 OIDC 发布通过，官方源隔离安装、CLI 流式 smoke、签名与来源核验通过。 [0.10.0 发布回执](../release-notes/v0.10.0.md)
+**0.10.0（SP010）此前已公开发布。** [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 使用源码 `3036b29`。Windows、Ubuntu 和 OIDC 发布通过，官方源隔离安装、CLI 流式 smoke、签名与来源核验通过。 [0.10.0 发布回执](../release-notes/v0.10.0.md)
 
 **0.9.2（SP009）此前已发布。** 发布源码 `74c5156`，可作为 0.10.0 的回退版本。 [0.9.2 发布回执](../release-notes/v0.9.2.md)
 

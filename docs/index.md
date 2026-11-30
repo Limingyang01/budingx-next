@@ -1,6 +1,6 @@
 # 文档导航
 
-npm `latest` 为 [0.10.0（SP010）](../release-notes/v0.10.0.md)。下一补丁 [0.10.1](../release-notes/v0.10.1.md) 已准备。
+npm `latest` 为 [0.10.1（SP010 补丁）](../release-notes/v0.10.1.md)。前版见 [0.10.0 发布回执](../release-notes/v0.10.0.md)。
 
 本仓是 budingx-next 的独立开发起点，当前有文档、技能、维护工具及简易聊天 TUI，完整 Agent 尚未实现。
 

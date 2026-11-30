@@ -1,6 +1,6 @@
 # SP010 · 中期编码效果检查验证报告
 
-状态：**0.10.0 已通过 npm 发布及独立安装，正式评测待执行**｜更新：2026-11-30｜输入基线 master `74c5156`（0.9.2 已发布）｜发布源码 `3036b297283c8b558a7ac7008019f6700e1e95eb`
+状态：**0.10.1 已公开发布并通过独立安装，正式评测待执行**｜更新：2026-11-30｜输入基线 master `74c5156`（0.9.2 已发布）｜0.10.1 发布源码 `8302cac422c23898e32b086dfecaa777098e83e9`
 
 配套：[迭代汇总](requirements-summary.md)｜[需求正本](coding-parity-checkpoint/requirements.md)、[core-reliability 需求](core-reliability/requirements.md)｜[设计 v1.4](design/design.zh.md)｜[计划 v1.4](design/plan.zh.md)｜[接入前置核查](core-reliability/readiness.md)
 
@@ -484,4 +484,23 @@ Windows Terminal 按键、选区复制与粘贴仍待人工取证。本次只更
 - 原 `master` 为 `21ef8af339cb2ddae2d70bded40337a6980cac65`，功能提交为 `9d4db596f8d889ee8ab4b754b1bc78d2c7d8d759`。合并预演无冲突，`master` 合并提交为 `024506e175ab687a717c76ccf40dad35de50a922`，实测树与预演一致。
 - 功能分支交叉验证门禁为 GREEN，七步均退出 0。包括完整 cp-v1 题集校验、全量回归、规格、技能、版本、隔离制品验证，以及 0.10.0 → 0.10.1 → 0.10.0 升级回退。报告为 `artifacts/merge-gate/feature-SP010-fix-0.10.1-terminal-display-2026-11-30T07-10-12-714Z.json`。
 - 从干净检出的功能提交执行锁定安装和 CI 模式发布预演，退出 0。运行时与 TUI 测试 1,478 通过、0 失败、1 项按 Windows 条件跳过。包清单包含 189 个文件，隔离安装后的 CLI 报告 0.10.1，本地流式 smoke 发出 1 次环回请求。预演回执为 `artifacts/0.10.1-subagent-display/integrated-candidate-dry-run-report.json`。合入后的跟踪提交仅更新验收与进度记录。
-- 台账保留 `prepared`。维护者在 GitHub Actions 的 **Publish TUI to npm** 选择 `master`，使用 `version=0.10.1`、`tag=latest`，取消勾选 `dry_run`。GitHub 托管 Windows、Linux 和 npm 发布回执在正式运行后核验。
+- 发布前台账为 `prepared`。维护者在 GitHub Actions 的 **Publish TUI to npm** 选择 `master`，使用 `version=0.10.1`、`tag=latest`，取消勾选 `dry_run`。GitHub 托管 Windows、Linux 和 npm 发布回执在正式运行后核验。
+
+## 10. 0.10.1 正式发布回执
+
+2026-11-30 15:38:05（新加坡时间），npm 官方源公开 [budingx@0.10.1](https://www.npmjs.com/package/budingx/v/0.10.1)，`latest` 指向 `0.10.1`。维护者从 `master` 手动触发 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303)，第 1 次尝试使用源码 `8302cac422c23898e32b086dfecaa777098e83e9`。
+
+| 作业 | 实际结果 |
+| --- | --- |
+| [Verify (windows-latest)](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303/job/141697086513) | success |
+| [Verify (ubuntu-24.04)](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303/job/141697086832) | success |
+| [Publish verified TUI using npm OIDC](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303/job/141699251630) | success |
+
+- 从 `https://registry.npmjs.org` 新建隔离目录安装 `budingx@latest`。锁文件和 npm 命令入口 `budingx --version` 均为 `0.10.1`，锁文件 integrity 与官方 tarball 一致。
+- HTTP 流式 smoke 通过，发出 1 次环回请求。`npm audit signatures` 退出 0，registry 签名与 attestations 均已验签。
+- 官方制品 integrity 为 `sha512-s9RbOeEnSbcdR7NnhgqxezhuTHcCM+A06iFQDptWF22ko5rVs9Objue2g4zGbA0KN/V7sqi0S3l3DiIF9HQNsQ==`，SHA-256 为 `b3f3c29b9d7ebd2e9abe9a53554d7422956447e7ce506e482a76bd615a338ef6`。公开 tarball 的 SHA-256 与本地发布预演制品一致。
+- npm 信任发布者为 GitHub。provenance 的制品摘要、源码 SHA、`master`、工作流路径及运行尝试地址均匹配。
+
+原始 CI artifact 的匿名下载返回 HTTP 401。台账依据公开作业、已验签的 npm provenance、registry 完整性与独立安装登记。证据位于 `artifacts/sp010-publication/0.10.1/` 的 `run.json`、`jobs.json`、`npm-public-metadata.json`、`independent-install.json`、`npm-signatures.log` 和 `ci-artifact-status.json`。
+
+真实 Windows Terminal 目视验证、生产 Provider 压缩复测及正式 30 题 × 3 次评测仍按原恢复条件登记。
