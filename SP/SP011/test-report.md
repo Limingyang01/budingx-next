@@ -14,6 +14,7 @@
 | 运行时团队端口 | `node --test src/tui/test/sp011-team-runtime.test.mjs` | 2/2 通过 | 数据根共享、团队端口读取/关闭/删除、lead 工具注册 |
 | 三成员确定性端到端 | `node scripts/team/e2e-three-members.mjs --run-id sp011-e2e-check` | PASS：2 任务核验、2 次真实 `node --test` 审查、2 次合并 | 真实 Git 工作树 + 监督器；依赖阻断后消息唤醒；主工作区忽略文件保留；`artifacts/quality-runs/SP011/e2e/` |
 | 真实 Provider 三成员 | `node scripts/team/live-three-members.mjs --env <外部 env> --run-id sp011-live-4 --token-budget 250000` | **PASS**：4 个真实成员、2 次独立审查（detached 工作树真实 `node --test`）、2 次合并、主工作区 `node --test` 通过 | MiniMax-M3.1-Flash；阶段：09:37:04 spawn → 09:39:11 t-1 verified → 09:40:27 t-2 verified → 09:40:29 merged+tested；`artifacts/quality-runs/SP011/live/` |
+| 真实运行时取消 | `node --test src/tui/test/sp011-team-cancel.test.mjs` | 1/1 通过 | 真实 Session/AgentRegistry + 挂起 Provider；取消后成员 stopped、agent 终止、租约清除、事件留痕 |
 | 全量单测 | `npm run test:unit` | 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属） | 构建 + `src/*/test` 与 host transport；耗时约 206 s |
 | 模块边界 | `npm run test:checks` | 通过 | 新增 `team` 层规则与反向依赖禁止 |
 | 规格自洽 | `npm run spec:check` | OK | 路线图、能力清单、任务清单自洽 |
@@ -51,7 +52,7 @@
 | AC-TEAM-LIFE-02 | UNVERIFIED | 监督器 reap/resume 单测通过；真实进程崩溃/重启未取证 |
 | AC-TEAM-TASK-01 | PASS | 真实依赖任务：t-2 在 t-1 完成前 blocked，完成后唤醒；并发认领唯一由真实锁单测（T3-1）覆盖 |
 | AC-TEAM-TASK-02 | UNVERIFIED | 过期回收、旧租约拒绝、幂等单测通过；真实成员崩溃交接未取证 |
-| AC-TEAM-TASK-03 | UNVERIFIED | 取消鉴权/传播单测与 `/team` 展示用例通过；真实运行取消未取证 |
+| AC-TEAM-TASK-03 | PASS | 真实 Session/AgentRegistry 取消任务停止成员（`sp011-team-cancel`）；取消鉴权/展示用例；`/team` 显示依赖/负责人/终态 |
 | AC-TEAM-MSG-01 | UNVERIFIED | 重投/游标/广播/坏行单测与确定性消息唤醒通过；真实重启游标恢复未取证 |
 | AC-TEAM-MSG-02 | UNVERIFIED | 跨团队/审计拒绝单测通过；真实恶意消息端到端未取证 |
 | AC-TEAM-WT-01 | PASS | 真实两成员独立 worktree；第三/第四成员 detached 审查运行真实测试；主工作区保留 |
