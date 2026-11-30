@@ -9,6 +9,7 @@
 | 团队层单元/跨进程 | `npm run build` + `node --test src/team/test/*.test.mjs` | 45/45 通过 | `team-store`（13）、`team-tasks`（11）、`team-mailbox`（7）、`team-tools`（7）、`team-supervisor`（7） |
 | AgentRegistry 成员扩展 | `node --test src/core/test/agent-runtime-options.test.mjs` | 5/5 通过 | 宿主工具表/环境/策略/审批覆盖与档位上限 |
 | 成员/审查工作树 | `node --test src/team/test/team-worktree.test.mjs` | 7/7 通过（真实 git） | 独立路径/分支、脏主工作区保持、冲突不覆盖、detached 审查检出与提交校验 |
+| 合并与回收 | `node --test src/team/test/team-integration.test.mjs` | 7/7 通过（真实 git） | 合并预览/执行、未核验/脏区/冲突拒绝、核验后提交变化拒绝、成员/审查树上残留与授权、只删目标 |
 | 全量单测 | `npm run test:unit` | 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属） | 构建 + `src/*/test` 与 host transport；耗时约 206 s |
 | 模块边界 | `npm run test:checks` | 通过 | 新增 `team` 层规则与反向依赖禁止 |
 | 规格自洽 | `npm run spec:check` | OK | 路线图、能力清单、任务清单自洽 |
@@ -17,7 +18,7 @@
 
 ## 2. 变异校验（一次即绿用例的有效性）
 
-对构建产物逐个注入单项缺陷，确认对应用例转红后再恢复并复跑全绿：
+对构建产物逐个注入单项缺陷，确认对应用例转红后再恢复并复跑全绿。T8 的「未核验」与「残留缺授权」单点变异未转红，因为任务状态检查与 SP009 `exitWorktree` 各自独立拦截（纵深防御），测试仍验证最终行为：
 
 | 注入缺陷 | 目标用例 | 观察 |
 | --- | --- | --- |
@@ -29,6 +30,7 @@
 | 关闭 lead 审计限制 | T5-5 | 失败 |
 | 关闭成员并发上限 | T6-6 | 失败 |
 | 关闭心跳续租 | T6-7 | 失败 |
+| 关闭核验后源提交一致性检查 | T8-7 | 失败 |
 | 移除「不能核验自己」 | T4-4 | 失败 |
 
 ## 3. AC 状态
