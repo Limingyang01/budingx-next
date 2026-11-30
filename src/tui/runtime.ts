@@ -1057,6 +1057,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return task
     },
     close: async (teamId: string): Promise<TeamRecord> => {
+      const members = teamHost.store.readTeam(teamId).members
+      for (const member of members) {
+        if (member.role === 'lead') continue
+        if (member.status === 'running' || member.status === 'starting') {
+          try { await teamHost.supervisor.stopMember(teamId, member.id) } catch { /* 已结束 */ }
+        }
+      }
       const tasks = teamHost.store.listTasks(teamId)
       for (const task of tasks) {
         if (task.lease) await teamHost.store.cancelTask(teamId, task.id, 'm-lead', '团队关闭')

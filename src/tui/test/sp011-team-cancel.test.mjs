@@ -80,4 +80,14 @@ test('T10-1 取消任务停止真实成员运行并保留终态', async (t) => {
   assert.ok(['cancelled', 'failed'].includes(agent.state), String(agent.state))
   assert.equal(store.readTask(team.id, task.id).lease, undefined)
   assert.ok(store.readEvents(team.id).some((event) => event.type === 'task_cancelled'))
+
+  // 关闭团队必须停止仍在运行的成员；带工作树时删除团队必须被拒绝。
+  const second = await runtime.teams.spawnMember({
+    name: 'worker2', role: 'worker', prompt: '等待关闭，不要执行工具。', isolation: 'worktree'
+  })
+  await waitFor(() => runtime.agents.list().some((agent) => agent.agentId === second.agentId && agent.state === 'running'))
+  await runtime.teams.close(team.id)
+  await waitFor(() => store.readTeam(team.id).members.find((entry) => entry.id === second.memberId).status === 'stopped')
+  assert.equal(store.readTeam(team.id).status, 'closed')
+  await assert.rejects(runtime.teams.delete(team.id), /工作树/)
 })

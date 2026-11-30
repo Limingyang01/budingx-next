@@ -77,9 +77,9 @@ test('CMD-03 三型 kind 保留，hidden 不进默认清单', () => {
   )
 })
 
-const EXTENDED = ['init', 'btw', 'worktree', 'tasks', 'mcp', 'skills', 'reload-skills', 'export', 'status', 'stats', 'doctor', 'agents', 'agent', 'image']
+const EXTENDED = ['init', 'btw', 'worktree', 'tasks', 'mcp', 'skills', 'reload-skills', 'export', 'status', 'stats', 'doctor', 'agents', 'agent', 'image', 'team']
 
-test('CMD-12 注册表覆盖 22 条既有命令与 7 条新增命令且可直接解析', () => {
+test('CMD-12 注册表覆盖既有命令与新增命令且可直接解析', () => {
   const registry = getDefaultRegistry()
   const listed = new Set(registry.list({ includeHidden: true }).map((entry) => entry.name))
   for (const name of ALL) {

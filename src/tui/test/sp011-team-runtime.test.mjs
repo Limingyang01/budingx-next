@@ -64,8 +64,15 @@ test('T9-8 运行时暴露团队端口且与外部 store 共享数据根', async
   assert.deepEqual(runtime.teams.tasks(team.id), [])
   assert.equal(runtime.teams.activeTeamId(), undefined)
 
+  await store.updateTeam(team.id, (record) => {
+    record.members[0].worktree = { path: join(home, 'fake-worktree'), branch: 'fake', baseBranch: 'main' }
+  })
   await runtime.teams.close(team.id)
   assert.equal(runtime.teams.read(team.id).status, 'closed')
+  await assert.rejects(runtime.teams.delete(team.id), /工作树/)
+  await store.updateTeam(team.id, (record) => {
+    delete record.members[0].worktree
+  })
   await runtime.teams.delete(team.id)
   assert.deepEqual(runtime.teams.list(), [])
 })
