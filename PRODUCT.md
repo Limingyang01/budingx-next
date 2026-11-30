@@ -1,13 +1,13 @@
 # budingx 产品说明书
 
-> **npm 已发布版本**：0.9.2（`latest`）。详见 [0.9.2 发行说明与发布回执](release-notes/v0.9.2.md)。
-> **本版（待发布）**：0.10.0（SP010 中期编码效果检查）。含 TUI 正文连续性修复、单轮手动压缩、旁路问答面板与退出恢复提示，以及本仓的中期评测资产与保护用例验证。 [0.10.0 发行说明](release-notes/v0.10.0.md)
+> **npm 已发布版本**：0.10.0（`latest`）。详见 [0.10.0 发行说明与发布回执](release-notes/v0.10.0.md)。
+> **本版**：0.10.0（SP010 中期编码效果检查）。包含正文连续性修复、单轮手动压缩、旁路问答面板、中文退出恢复提示及中期评测资产。
 > **上一补丁**：0.9.1（主循环、上下文、子代理与技能）。详见 [0.9.1 发行说明](release-notes/v0.9.1.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.39（2026-11-30 同步 SP010 合入与 0.10.0 发布准备）
+> **说明书版本**：v1.39（2026-11-30 同步 0.10.0 公开发布）
 > **更新日期**：2026-11-25
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -56,7 +56,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP007 | Agent 质量与扩展        | evaluation-regression、runtime-diagnostics、provider-compatibility、subagent-execution、multimodal-context | **已实现、通过回归并合入 master（`5dbfe3a` / `ee9118e`），并已发布 npm 0.7.0（运行 #27，源码 `a8628b5`）** |
 | SP008 | 多端架构入口与共享边界  | shared-models-and-history、session-ownership、transport-boundaries                                         | **已实现并合入 master**（`feature/SP008/host-contract`）；宿主扩展（MCP/hooks）端到端矩阵已验证；`budingx serve` 提供进程内/stdio/WS 三种宿主入口；**0.8.0 已发布** |
 | SP009 | TUI 独立交付与 npm 发布工程 | tui-distribution、upgrade-compatibility、npm-publish-pipeline                                              | **0.9.0 与 0.9.1 已发布**（合并提交 `10704ab`/`2a918b3`，运行 #45100998785，源码 `aecd8b7`）：干净安装/覆盖升级/旧数据兼容/卸载/回退的真实 npm 门禁（`npm run test:install`、`npm run test:upgrade`）、版本一致性检查（`npm run version:check`）、发布失败分类与上传不确定判定（`npm run release:resolve`）、技能提示词不进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截。**0.9.2 已正式发布**，12 项优化已合入 master。WebFetch 和子代理通过真实 Provider 验证，见[状态](SP/SP009/tui-gap-optimizations/STATUS.md)。 |
-| SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 已合入 master，0.10.0 待手动发布。包含正文连续性、单轮手动压缩、旁路问答和中文退出恢复提示。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
+| SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.0 已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | 规划中；2026-11-24 补排已细化 task-coordination 与 worktree-isolation（PLANNED，见[需求](SP/SP011/requirements-summary.md)） |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 规划中 |
 | SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
@@ -459,7 +459,7 @@ budingx serve --transport ws --session my-session --port 0
 - WebFetch 结果最多 32768 个 UTF-16 码元，含网页摘要头、正文和截断提示。长页返回可用的截断正文，可继续尝试更具体的章节或来源。HTTP、网络、私网拒绝和超时仍报告各自错误。
 - 工具成功且结果过长时，模型收到带截断提示的成功结果。真实工具失败仍参与熔断。同步子代理结束于错误时，父 Agent 收到失败原因、相关工具与参数摘要、已完成调用和部分结果。后台任务的通知和 `TaskOutput` 同样提供失败原因。
 
-### 5.11 SP010 · 中期编码效果检查与 TUI 交互修复（0.10.0，待发布）
+### 5.11 SP010 · 中期编码效果检查与 TUI 交互修复（0.10.0）
 
 - **正文连续性**：同一条助手消息里的正文与思考内容不再互相拆断。思考内容仍单独保留，流式显示与完成后的转录一致，自然折行和显式换行行为不变。
 - **单轮手动压缩**：`/compact` 在单轮结束后即可使用，摘要已结束的历史而不是把最后一条用户消息当作当前请求。摘要失败或超出预算时保留原历史并给出可重试提示。
@@ -504,7 +504,7 @@ budingx serve --transport ws --session my-session --port 0
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
-| 0.10.0 | 2026-11-30 | SP010 中期编码效果检查：评测任务集、保护用例和主循环取证。TUI 修复正文断行、单轮手动压缩，补旁路联网问答和中文退出恢复提示。见 [发行说明](release-notes/v0.10.0.md) | 已合入 master，待发布 |
+| 0.10.0 | 2026-11-30 | SP010 中期编码效果检查：评测任务集、保护用例和主循环取证。TUI 修复正文断行、单轮手动压缩，补旁路联网问答和中文退出恢复提示。见 [发行说明](release-notes/v0.10.0.md) | 已发布，独立安装通过 |
 | 0.1.0 | 2026-11-16 | 首个发布版：OpenAI 兼容流式聊天 TUI                      | 已发布           |
 | 0.1.1 | 2026-11-16 | 发布链路修复与维护版（OIDC Trusted Publishing 实测）     | 历史已发布       |
 | 0.2.0 | 2026-11-17 | SP002 模型与会话闭环；升级说明见 release-notes/v0.2.0.md | 历史已发布 |

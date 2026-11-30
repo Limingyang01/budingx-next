@@ -1,10 +1,10 @@
 # 当前状态
 
-**0.10.0（SP010）已准备发布，npm `latest` 仍为 0.9.2。** 0.10.0 含中期编码效果检查的测量资产与口径、12 条保护用例的确定性验证、主循环逐路径判据，以及 TUI 正文连续性、单轮手动压缩、旁路问答面板与退出恢复提示的修复。发布由维护者在 GitHub 手动触发。 [0.10.0 发行说明](../release-notes/v0.10.0.md)
+**0.10.0（SP010）已公开发布，npm `latest` 指向 0.10.0。** [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 使用源码 `3036b29`。Windows、Ubuntu 和 OIDC 发布通过，官方源隔离安装、CLI 流式 smoke、签名与来源核验通过。 [0.10.0 发布回执](../release-notes/v0.10.0.md)
 
-**0.9.2（SP009）已发布，npm `latest` 指向 0.9.2。** 发布源码为 `74c5156`。Windows、Ubuntu 验证及 npm OIDC 发布作业均通过。已从官方 npm 独立安装，命令版本、签名及本地 HTTP 流式验证通过。 [0.9.2 发布回执](../release-notes/v0.9.2.md) · [Actions #35](https://github.com/Limingyang01/budingx-next/actions/runs/45345532000)
+**0.9.2（SP009）此前已发布。** 发布源码 `74c5156`，可作为 0.10.0 的回退版本。 [0.9.2 发布回执](../release-notes/v0.9.2.md)
 
-2026-11-30，[SP010 中期编码效果检查](../SP/SP010/requirements-summary.md)已合入 master，合并提交为 `052f93f8a16d0614768ff1500fd0ef235e849c73`，候选版本 0.10.0 仍为待发布。16 条 AC 中 15 条通过，AC-CP-04 的真实模型修复闭环通过，正式 30 题 × 3 次评测仍待执行。12 条确定性保护用例通过，真实模型的编码修复、长会话压缩与取消恢复、安装后定位共 11 次请求，真 Windows Terminal 操作尚待人工取证。见 [验收报告](../SP/SP010/test-report.md)和 [发行说明](../release-notes/v0.10.0.md)。
+2026-11-30，[SP010 中期编码效果检查](../SP/SP010/requirements-summary.md)已合入 master，合并提交为 `052f93f8a16d0614768ff1500fd0ef235e849c73`，0.10.0 已完成 npm 发布。16 条 AC 中 15 条通过，AC-CP-04 的真实模型修复闭环通过，正式 30 题 × 3 次评测仍待执行。12 条确定性保护用例通过，真实模型的编码修复、长会话压缩与取消恢复、安装后定位共 11 次请求，真 Windows Terminal 操作尚待人工取证。见 [验收报告](../SP/SP010/test-report.md)和 [发行说明](../release-notes/v0.10.0.md)。
 
 2026-11-24，[SP009 0.9.2 的 12 项 TUI 差距优化与缺陷修复](../SP/SP009/tui-gap-optimizations/requirements.md)已实施并完成定向验收。#42 通过 3 次真实 Provider 子代理验证。集成及版本准备见 [0.9.2 状态](../SP/SP009/tui-gap-optimizations/STATUS.md)和[验证记录](../SP/SP009/tui-gap-optimizations/test-report.md)。团队交接及 P1 新入口分别进入 [SP011](../SP/SP011/requirements-summary.md)和 [SP015](../SP/SP015/requirements-summary.md)。
 

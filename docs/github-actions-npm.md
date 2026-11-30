@@ -2,11 +2,11 @@
 
 本项目的推荐发布入口是 [Publish TUI to npm](https://github.com/Limingyang01/budingx-next/actions/workflows/publish-tui.yml)。配置文件见 [.github/workflows/publish-tui.yml](../.github/workflows/publish-tui.yml)。本指南说明仓库已实现的流程，以及账号端必须由维护者完成的设置；写入工作流不等于 npm 信任关系已建立或真实发布已验证。
 
-## 当前发布状态（2026-11-22）
+## 当前发布状态（2026-11-30）
 
 **0.9.1（SP009 补丁）曾发布。** [运行 #32](https://github.com/Limingyang01/budingx-next/actions/runs/45149813230) 的 Windows 和 Ubuntu 验证通过，npm 接受了 OIDC 上传。CI 等待公开可见性超时，官方源随后公开了版本，独立安装与来源核验通过。详见 [0.9.1 发布回执](../release-notes/v0.9.1.md)。
 
-**npm `latest` 当前指向 0.9.2。** [Actions #35](https://github.com/Limingyang01/budingx-next/actions/runs/45345532000) 的发布源码为 `74c5156`。Windows、Ubuntu 验证及 npm OIDC 发布作业均通过。详见 [0.9.2 发布回执](../release-notes/v0.9.2.md)。
+**npm `latest` 当前指向 0.10.0。** [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 的发布源码为 `3036b29`。Windows、Ubuntu 校验及 OIDC 发布均通过。 [0.10.0 发布回执](../release-notes/v0.10.0.md)
 
 **0.9.0（SP009 TUI 独立交付和 npm 发布工程）此前已发布。** [GitHub Actions #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785)（run #30）使用源码 `aecd8b7`，结论 success，publishedAt=2026-11-23T02:43:37.613Z。官方 registry integrity、Trusted Publisher 发布身份、npm attestation（subject digest 与 integrity 一致）、本机隔离安装与命令入口/local HTTP 流式 smoke 均核验通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。详见 [0.9.0 发行说明](../release-notes/v0.9.0.md)。**0.8.0（SP008 多端架构入口与共享边界）此前已发布，npm `latest` 指向 0.8.0。** [GitHub Actions #45010118350](https://github.com/Limingyang01/budingx-next/actions/runs/45010118350) 使用源码 `b71b3f5`，`Verify (ubuntu-24.04)`、`Verify (windows-latest)` 与 `Publish verified TUI using npm OIDC` 三个作业全部成功，publishedAt=2026-11-22T10:06:13.912Z。官方 registry integrity、attestation/provenance（GitHub Trusted Publisher）、本机隔离安装与签名核验均通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。首次运行 #45003613733 曾在 ubuntu-24.04 因测试取样竞态失败，修复（`37a4cfd`）后重新触发成功。详见 [0.8.0 发行说明](../release-notes/v0.8.0.md)。
 
@@ -49,7 +49,7 @@ SP002 的 **0.2.0 已发布**，当时 npm latest=0.2.0，台账为 published。
 
 ## 从构建到发布：每轮操作清单
 
-本节适用于新版本交付，不需要重复配置已建立的账号信任。Agent 使用 [buding-npm-release](../skills/buding-npm-release/SKILL.md)，版本规则见 [版本规范](versioning.md)。执行目录是本仓根目录。0.8.0（SP008）的发布回执已登记，npm `latest` 指向 0.8.0；后续按实际修复或新 SP 准备下一版。
+本节适用于新版本交付，不需要重复配置已建立的账号信任。Agent 使用 [buding-npm-release](../skills/buding-npm-release/SKILL.md)，版本规则见 [版本规范](versioning.md)。执行目录是本仓根目录。0.10.0（SP010）的发布回执已登记，npm `latest` 指向 0.10.0；后续按实际修复或新 SP 准备下一版。
 
 ### 1. 准备版本与发行说明
 

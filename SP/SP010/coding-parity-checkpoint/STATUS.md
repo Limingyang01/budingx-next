@@ -1,6 +1,6 @@
 # coding-parity-checkpoint 状态
 
-生命周期：已合入 master，0.10.0 待维护者手动发布｜更新：2026-11-30｜负责人：lead
+生命周期：0.10.0 已发布，正式评测待执行｜更新：2026-11-30｜负责人：lead
 
 ## 当前范围与依据
 
@@ -13,7 +13,7 @@
 
 每阶段完成或停等时更新本节，并同步[迭代汇总的需求索引](../requirements-summary.md#需求索引迭代进度入口)；续接的 Agent 先读本节再对照 `git log` 恢复。
 
-- 阶段清单：[x] 需求 → [x] 设计 → [x] 计划 → [x] 实施 → [~] 正式验收 → [~] 交付（已合入 master，0.10.0 待手动发布）。
+- 阶段清单：[x] 需求 → [x] 设计 → [x] 计划 → [x] 实施 → [~] 正式验收 → [x] 0.10.0 公开交付。
 - 已完成：
   - **T1**：`scripts/eval/tasks/set-cp-v1.json` 落地 30 题（基本 18 + 保护 12），8 类别分布符合、盲测 10 条；每题一个 fixture 快照目录与逐文件 SHA-256 清单；`validate.mjs --set cp-v1` 退出码 0；`tools/verify-fixtures.mjs` 证明 18 条基本题在 pristine 快照上均未预先解出，另以参考解复验 18/18 可转绿。
   - **T2**：评估回合上限改由版本化预算档提供（`CHECKPOINT_BUDGET_PROFILES`），四类预算终止均记 `BUDGET` 且优先于断言聚合；文件断言在清理前求值；auth + 验证命令退出 0 仍判失败。
@@ -47,12 +47,12 @@
 
 - 源：`bb295e6` → `master` 合并提交 `052f93f`。
 - 门禁与发布预演见[报告 §7](../test-report.md#7-集成与发布准备)。
-- 版本：0.10.0 已准备（台账 `prepared`），发布由维护者在 GitHub 手动触发。
-- npm 发布、打标签、远端设置、分支/worktree 删除：**未执行**（不在本轮授权内）。
+- 版本：0.10.0 已由 [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 发布，`latest` 指向该版本。见[报告 §8](../test-report.md#8-0100-正式发布回执)。
+- 发布由维护者手动触发。agent 核对公开安装与发布证据。
 
 ## 交接与历史
 
 - 下一位 Agent 应读：本文、[迭代汇总](../requirements-summary.md)、[需求正本](requirements.md)、[设计 v1.4](../design/design.zh.md)、[计划 v1.4](../design/plan.zh.md)与[验证报告](../test-report.md)，并核对实时 refs。
-- 最早未完成步骤：由维护者触发 0.10.0 发布。正式评测按 §4.18 的恢复条件另行运行。
+- 最早未完成步骤：按 §4.18 的条件准备正式评测，同时补齐真 Windows Terminal 操作证据。
 - 剩余风险：评估器误判、真实运行的时间与成本、盲测信息回流；三类契约式校验（Go/Rust/C#）弱于原生编译，已登记。
 - 批准变更历史：无替代或撤回记录。

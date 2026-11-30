@@ -1,6 +1,6 @@
 # SP010 · 中期编码效果检查验证报告
 
-状态：**远端 `081cc69` 的真实模型定向验收通过，正式评测待执行**｜更新：2026-11-30｜输入基线 master `74c5156`（0.9.2 已发布）｜候选版本 0.10.0
+状态：**0.10.0 已通过 npm 发布及独立安装，正式评测待执行**｜更新：2026-11-30｜输入基线 master `74c5156`（0.9.2 已发布）｜发布源码 `3036b297283c8b558a7ac7008019f6700e1e95eb`
 
 配套：[迭代汇总](requirements-summary.md)｜[需求正本](coding-parity-checkpoint/requirements.md)、[core-reliability 需求](core-reliability/requirements.md)｜[设计 v1.4](design/design.zh.md)｜[计划 v1.4](design/plan.zh.md)｜[接入前置核查](core-reliability/readiness.md)
 
@@ -421,8 +421,27 @@ Windows Terminal 按键、选区复制与粘贴仍待人工取证。本次只更
 
 合入前自审逐项对照 §1 和 §4.17–§4.18。检查涉及题集、运行器、测试、候选制品以及产品资料。Git 路径扫描覆盖 14 个提交和 234 个文件，违规 0 项。产品依赖、Node 支持范围、许可与入口沿用上一版。正式 90 题次和真终端人工操作仍为 UNVERIFIED，恢复条件见 §4.17–§4.18。候选制品已完成三项真实模型定向验收，累计 11 次真实请求。
 
-官方 npm 当前 `latest` 为 0.9.2，0.10.0 的版本端点返回 404，台账保持 `prepared`。0.10.0 的正式上传由维护者手动触发。
+发布前，官方 npm `latest` 为 0.9.2，0.10.0 的版本端点返回 404，台账为 `prepared`。发布后的实测回执见 §8。
 
 - 合入前自审：`artifacts/sp010-release-prep/20261130T025744691Z/integration-review.md`，功能门禁：`artifacts/sp010-release-prep/20261130T025744691Z/feature-SP010-coding-parity-implementation-2026-11-30T02-58-05-297Z.json`。
 - 发布候选的主分支门禁与本地演练回执：`artifacts/sp010-release-prep/20261130T025744691Z/master-gate.log`、`artifacts/sp010-release-prep/20261130T025744691Z/dry-run.log`、`artifacts/sp010-release-prep/20261130T025744691Z/dry-run-report.json`。
 - GitHub Actions 使用 `Publish TUI to npm`，分支 `master`，版本 `0.10.0`，tag `latest`。正式发布取消勾选 `dry_run`。
+
+## 8. 0.10.0 正式发布回执
+
+2026-11-30 11:42:27（新加坡时间），npm 官方源公开 [budingx@0.10.0](https://www.npmjs.com/package/budingx/v/0.10.0)，`latest` 指向 `0.10.0`。发布源码为 `3036b297283c8b558a7ac7008019f6700e1e95eb`。维护者从 `master` 手动触发 [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702)。
+
+| 作业 | 实际结果 |
+| --- | --- |
+| Windows `windows-latest` | success |
+| Linux `ubuntu-24.04` | success |
+| npm OIDC 正式发布 | success |
+
+- 官方包 integrity：`sha512-5zMcu7AiJgGpnsCSxufWjQ6+OOXQ5RvbR01Q7GiA/mrwVbj0igSALIzCoYajvmVWiswt+NnvUt6TPPmtSANOeQ==`。
+- 已下载公开 tarball，核对 SHA-1、SHA-256 和 SHA-512。GitHub Trusted Publisher 身份、npm provenance 的制品 digest、源码 SHA、工作流路径和运行地址均匹配。
+- 从固定官方源在临时目录安装 `budingx@latest`，锁文件 integrity 与公开 tarball 一致。npm 命令入口返回 0.10.0，本地 HTTP 流式 smoke 通过（1 次环回请求）。
+- `npm audit signatures` 通过，registry 签名及 attestations 已验签。
+
+公开 tarball 的 SHA-256 与发布前演练及真实模型定位所用制品一致。GitHub CI 发布回执的匿名下载返回 HTTP 401。台账以公开成功运行、已验证的 npm provenance、registry 完整性及独立安装为依据。证据位于 `artifacts/sp010-publication/0.10.0/` 的 `run.json`、`jobs.json`、`npm-public-metadata.json`、`independent-install.json`、`npm-signatures.log` 和 `ci-artifact-status.json`。
+
+正式 30 题 × 3 次评测与真 Windows Terminal 人工验收继续按 §4.17–§4.18 登记。此轮发布验收未发起真实模型请求。
