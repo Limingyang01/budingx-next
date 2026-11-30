@@ -1,0 +1,747 @@
+// SP011 团队存储（design §4）：一团队一目录，团队文档 + 任务/邮箱/游标/事件。
+// 写操作统一走「团队锁 → 读 → 校验 revision/租约 → 原子写 → 释放」。
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { writeJsonAtomic } from '../storage/atomic.js'
+import { appendPrivateLine, ensurePrivateDirectory } from '../storage/private-file.js'
+import { teamDir, teamsDir } from '../storage/paths.js'
+import { acquireTeamLock, type TeamLockOptions } from './lock.js'
+import {
+  assertAcyclic,
+  buildTaskGraph,
+  cancelTask as cancelTaskDomain,
+  claimTask as claimTaskDomain,
+  recoverExpiredLease,
+  reopenTask as reopenTaskDomain,
+  renewTaskLease as renewTaskLeaseDomain,
+  submitTask as submitTaskDomain,
+  taskReadiness,
+  updateTaskProgress as updateTaskProgressDomain,
+  verifyTask as verifyTaskDomain,
+  type SubmissionInput,
+  type VerificationInput
+} from './domain.js'
+import {
+  DEFAULT_LEASE_TTL_MS,
+  DEFAULT_MAX_MEMBERS,
+  DEFAULT_MAX_RUNNING,
+  MEMBER_ID_PATTERN,
+  TASK_ID_PATTERN,
+  TEAM_ID_PATTERN,
+  TEAM_SCHEMA,
+  TeamError,
+  type MemberRecord,
+  type TaskNote,
+  type TeamEvent,
+  type TeamEventType,
+  type TeamLimits,
+  type TeamRecord,
+  type TeamRole,
+  type TeamTask
+} from './types.js'
+import type { PermissionMode } from '../core/permissions.js'
+
+export const TEAM_FILE = 'team.json'
+export const EVENTS_FILE = 'events.jsonl'
+export const TASKS_DIR = 'tasks'
+export const MAILBOX_DIR = 'mailbox'
+export const CURSORS_DIR = 'cursors'
+
+export type NewTeamInput = {
+  name: string
+  leadSessionId: string
+  workspaceRoot: string
+  originBranch?: string
+  leadMode?: PermissionMode
+  limits?: Partial<TeamLimits>
+  hostId?: string
+  pid?: number
+}
+
+export type NewTaskInput = {
+  subject: string
+  description?: string
+  createdBy: string
+  dependsOn?: string[]
+  assignee?: string
+  verifier?: string
+}
+
+export type TaskUpdateContext = {
+  team: TeamRecord
+  tasks: TeamTask[]
+}
+
+export type TeamStoreOptions = {
+  home?: string
+  now?: () => number
+  hostId?: string
+  lock?: TeamLockOptions
+}
+
+export type UpdateTeamOptions = {
+  ifRevision?: number
+}
+
+export type UpdateTaskOptions = {
+  ifRevision?: number
+}
+
+export type ClaimOptions = {
+  workspace?: TeamTask['workspace']
+}
+
+export interface TeamStore {
+  readonly root: string
+  teamPath(teamId: string): string
+  listTeams(): TeamRecord[]
+  createTeam(input: NewTeamInput): Promise<TeamRecord>
+  readTeam(teamId: string): TeamRecord
+  updateTeam(teamId: string, mutate: (team: TeamRecord) => void, options?: UpdateTeamOptions): Promise<TeamRecord>
+  appendEvent(teamId: string, event: Omit<TeamEvent, 'at' | 'teamId'>): Promise<TeamEvent>
+  readEvents(teamId: string, limit?: number): TeamEvent[]
+  taskPath(teamId: string, taskId: string): string
+  listTasks(teamId: string): TeamTask[]
+  readTask(teamId: string, taskId: string): TeamTask
+  createTask(teamId: string, input: NewTaskInput): Promise<TeamTask>
+  updateTask(
+    teamId: string,
+    taskId: string,
+    mutate: (task: TeamTask, context: TaskUpdateContext) => void,
+    options?: UpdateTaskOptions
+  ): Promise<TeamTask>
+  claimTask(teamId: string, taskId: string, memberId: string, options?: ClaimOptions): Promise<TeamTask>
+  renewTaskLease(teamId: string, taskId: string, memberId: string, leaseId: string): Promise<TeamTask>
+  updateTaskProgress(teamId: string, taskId: string, memberId: string, leaseId: string, note: string): Promise<TeamTask>
+  submitTask(
+    teamId: string,
+    taskId: string,
+    memberId: string,
+    leaseId: string,
+    submission: SubmissionInput
+  ): Promise<{ task: TeamTask; duplicate: boolean }>
+  verifyTask(
+    teamId: string,
+    taskId: string,
+    actor: string,
+    verification: VerificationInput
+  ): Promise<{ task: TeamTask; duplicate: boolean }>
+  cancelTask(teamId: string, taskId: string, actor: string, reason: string): Promise<TeamTask>
+  reopenTask(teamId: string, taskId: string, actor: string): Promise<TeamTask>
+  recoverExpiredLeases(teamId: string): Promise<TeamTask[]>
+}
+
+/** 团队名 → 目录 slug；无法转写时使用名字哈希，保证唯一可寻址。 */
+export function teamSlug(name: string): string {
+  const normalized = name.trim().toLowerCase()
+  if (!normalized) throw new TeamError('TEAM_NAME_INVALID', '团队名不能为空')
+  const transliterated = normalized
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+/, '')
+    .replace(/[-_]+$/, '')
+  if (transliterated && transliterated.length <= 32) return transliterated
+  const digest = createHash('sha256').update(name).digest('hex').slice(0, 12)
+  return `team-${digest}`
+}
+
+function normalizeLimits(input: Partial<TeamLimits> = {}): TeamLimits {
+  const maxMembers = input.maxMembers ?? DEFAULT_MAX_MEMBERS
+  const maxRunning = input.maxRunning ?? Math.min(DEFAULT_MAX_RUNNING, maxMembers)
+  const leaseTtlMs = input.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS
+  for (const [key, value] of Object.entries({ maxMembers, maxRunning, leaseTtlMs })) {
+    if (!Number.isInteger(value) || value <= 0) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', `团队限额 ${key} 必须是正整数`)
+    }
+  }
+  if (maxMembers > 50) throw new TeamError('TEAM_INVALID_ARGUMENT', 'maxMembers 不能超过 50')
+  if (maxRunning > maxMembers) throw new TeamError('TEAM_INVALID_ARGUMENT', 'maxRunning 不能超过 maxMembers')
+  if (leaseTtlMs < 1_000) throw new TeamError('TEAM_INVALID_ARGUMENT', 'leaseTtlMs 不能小于 1000')
+  const limits: TeamLimits = { maxMembers, maxRunning, leaseTtlMs }
+  if (input.tokenBudget !== undefined) {
+    if (!Number.isInteger(input.tokenBudget) || input.tokenBudget <= 0) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', 'tokenBudget 必须是正整数')
+    }
+    limits.tokenBudget = input.tokenBudget
+  }
+  return limits
+}
+
+function readTeamFile(file: string, teamId: string): TeamRecord {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new TeamError('TEAM_NOT_FOUND', `团队不存在：${teamId}`)
+    }
+    throw error
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new TeamError('TEAM_CORRUPT', `团队文件不是合法 JSON：${file}`)
+  }
+  const record = parsed as Partial<TeamRecord>
+  if (typeof record !== 'object' || record === null || Array.isArray(record)) {
+    throw new TeamError('TEAM_CORRUPT', `团队文件结构无效：${file}`)
+  }
+  if (record.schema !== TEAM_SCHEMA) {
+    throw new TeamError('TEAM_SCHEMA_UNSUPPORTED', `团队 schema 不支持：${String(record.schema)}（期望 ${TEAM_SCHEMA}）`)
+  }
+  if (typeof record.id !== 'string' || !TEAM_ID_PATTERN.test(record.id) || record.id !== teamId) {
+    throw new TeamError('TEAM_CORRUPT', `团队 ID 与目录不符：${file}`)
+  }
+  if (!Array.isArray(record.members) || typeof record.revision !== 'number' ||
+    typeof record.updatedAt !== 'number' || typeof record.createdAt !== 'number') {
+    throw new TeamError('TEAM_CORRUPT', `团队文件缺少必需字段：${file}`)
+  }
+  for (const member of record.members as MemberRecord[]) {
+    if (typeof member.id !== 'string' || !MEMBER_ID_PATTERN.test(member.id)) {
+      throw new TeamError('TEAM_CORRUPT', `成员 ID 非法：${file}`)
+    }
+  }
+  return record as TeamRecord
+}
+
+function readTaskFile(file: string, teamId: string, taskId: string): TeamTask {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new TeamError('TEAM_NOT_FOUND', `任务不存在：${taskId}`)
+    }
+    throw error
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new TeamError('TEAM_CORRUPT', `任务文件不是合法 JSON：${file}`)
+  }
+  const task = parsed as Partial<TeamTask>
+  if (typeof task !== 'object' || task === null || task.schema !== TEAM_SCHEMA) {
+    throw new TeamError('TEAM_SCHEMA_UNSUPPORTED', `任务 schema 不支持：${file}`)
+  }
+  if (task.id !== taskId || task.teamId !== teamId || typeof task.revision !== 'number') {
+    throw new TeamError('TEAM_CORRUPT', `任务 ID/团队不符：${file}`)
+  }
+  if (!Array.isArray(task.dependsOn) || !Array.isArray(task.blocks) || !Array.isArray(task.progress?.notes)) {
+    throw new TeamError('TEAM_CORRUPT', `任务文件缺少必需字段：${file}`)
+  }
+  return task as TeamTask
+}
+
+export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
+  const home = options.home
+  const now = options.now ?? Date.now
+  const hostId = options.hostId ?? hostname()
+  const root = teamsDir(home)
+  const lockOptions = options.lock ?? {}
+
+  const teamPath = (teamId: string): string => {
+    if (!TEAM_ID_PATTERN.test(teamId)) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', `非法团队 ID：${JSON.stringify(teamId)}`)
+    }
+    return teamDir(teamId, home)
+  }
+
+  const taskPath = (teamId: string, taskId: string): string => {
+    if (!TASK_ID_PATTERN.test(taskId)) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', `非法任务 ID：${JSON.stringify(taskId)}`)
+    }
+    return join(teamPath(teamId), TASKS_DIR, `${taskId}.json`)
+  }
+
+  function readTeam(teamId: string): TeamRecord {
+    return readTeamFile(join(teamPath(teamId), TEAM_FILE), teamId)
+  }
+
+  function listTasks(teamId: string): TeamTask[] {
+    const directory = join(teamPath(teamId), TASKS_DIR)
+    if (!existsSync(directory)) return []
+    const tasks: TeamTask[] = []
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      const taskId = entry.name.slice(0, -'.json'.length)
+      if (!TASK_ID_PATTERN.test(taskId)) continue
+      tasks.push(readTaskFile(join(directory, entry.name), teamId, taskId))
+    }
+    return tasks.sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
+  }
+
+  function readTask(teamId: string, taskId: string): TeamTask {
+    return readTaskFile(taskPath(teamId, taskId), teamId, taskId)
+  }
+
+  function listTeams(): TeamRecord[] {
+    if (!existsSync(root)) return []
+    const teams: TeamRecord[] = []
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      if (!TEAM_ID_PATTERN.test(entry.name)) continue
+      const file = join(root, entry.name, TEAM_FILE)
+      if (!existsSync(file)) continue
+      teams.push(readTeamFile(file, entry.name))
+    }
+    return teams.sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  function appendEventLine(directory: string, teamId: string, type: TeamEventType, extra: {
+    memberId?: string
+    taskId?: string
+    detail?: string
+  } = {}): void {
+    const event: TeamEvent = { at: now(), teamId, type, ...extra }
+    appendPrivateLine(join(directory, EVENTS_FILE), JSON.stringify(event) + '\n')
+  }
+
+  function memberOf(team: TeamRecord, memberId: string): MemberRecord {
+    const member = team.members.find((candidate) => candidate.id === memberId)
+    if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${memberId}`)
+    if (member.status === 'stopped' || member.status === 'lost') {
+      throw new TeamError('TEAM_FORBIDDEN', `成员已停止或丢失：${memberId}`)
+    }
+    return member
+  }
+
+  async function createTeam(input: NewTeamInput): Promise<TeamRecord> {
+    const name = typeof input.name === 'string' ? input.name.trim() : ''
+    if (!name) throw new TeamError('TEAM_NAME_INVALID', '团队名不能为空')
+    if (name.length > 80) throw new TeamError('TEAM_NAME_INVALID', '团队名不能超过 80 字符')
+    if (typeof input.leadSessionId !== 'string' || !input.leadSessionId) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', 'leadSessionId 不能为空')
+    }
+    if (typeof input.workspaceRoot !== 'string' || !input.workspaceRoot) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', 'workspaceRoot 不能为空')
+    }
+    const slug = teamSlug(name)
+    const limits = normalizeLimits(input.limits)
+    ensurePrivateDirectory(root)
+    const rootLock = await acquireTeamLock(root, lockOptions)
+    try {
+      if (listTeams().some((team) => team.slug === slug)) {
+        throw new TeamError('TEAM_NAME_TAKEN', `团队名已被使用：${name}`)
+      }
+      const id = `${slug}-${randomBytes(4).toString('hex')}`
+      const directory = join(root, id)
+      if (existsSync(directory)) {
+        throw new TeamError('TEAM_BUSY', `团队目录已存在，请重试：${id}`)
+      }
+      ensurePrivateDirectory(directory)
+      ensurePrivateDirectory(join(directory, TASKS_DIR))
+      ensurePrivateDirectory(join(directory, MAILBOX_DIR))
+      ensurePrivateDirectory(join(directory, CURSORS_DIR))
+      const timestamp = now()
+      const lead: MemberRecord = {
+        id: 'm-lead',
+        name: 'lead',
+        role: 'lead',
+        status: 'running',
+        mode: input.leadMode ?? 'workspace_edit',
+        incarnation: 1,
+        joinedAt: timestamp,
+        lastSeenAt: timestamp,
+        usage: { tokens: 0, toolUses: 0 }
+      }
+      const team: TeamRecord = {
+        schema: TEAM_SCHEMA,
+        id,
+        name,
+        slug,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        revision: 1,
+        status: 'active',
+        host: {
+          pid: input.pid ?? process.pid,
+          hostId: input.hostId ?? hostId,
+          workspaceRoot: input.workspaceRoot,
+          ...(input.originBranch ? { originBranch: input.originBranch } : {})
+        },
+        lead: { memberId: lead.id, sessionId: input.leadSessionId },
+        limits,
+        usage: { tokens: 0, tasks: 0 },
+        counters: { nextTask: 1 },
+        members: [lead]
+      }
+      writeJsonAtomic(join(directory, TEAM_FILE), team)
+      appendEventLine(directory, id, 'team_created', { detail: name })
+      if (rootLock.tookOver) appendEventLine(directory, id, 'lock_taken_over', { detail: rootLock.path })
+      return team
+    } finally {
+      rootLock.release()
+    }
+  }
+
+  async function updateTeam(
+    teamId: string,
+    mutate: (team: TeamRecord) => void,
+    updateOptions: UpdateTeamOptions = {}
+  ): Promise<TeamRecord> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      if (handle.tookOver) appendEventLine(directory, teamId, 'lock_taken_over', { detail: handle.path })
+      if (updateOptions.ifRevision !== undefined && updateOptions.ifRevision !== team.revision) {
+        throw new TeamError('TEAM_STALE_REVISION', `团队已被其他写者更新：${teamId}`, {
+          expected: updateOptions.ifRevision,
+          current: team.revision
+        })
+      }
+      mutate(team)
+      team.revision += 1
+      team.updatedAt = now()
+      writeJsonAtomic(join(directory, TEAM_FILE), team)
+      return team
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function appendEvent(
+    teamId: string,
+    event: Omit<TeamEvent, 'at' | 'teamId'>
+  ): Promise<TeamEvent> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      readTeam(teamId)
+      const record: TeamEvent = { at: now(), teamId, ...event }
+      appendPrivateLine(join(directory, EVENTS_FILE), JSON.stringify(record) + '\n')
+      return record
+    } finally {
+      handle.release()
+    }
+  }
+
+  function readEvents(teamId: string, limit = 100): TeamEvent[] {
+    const file = join(teamPath(teamId), EVENTS_FILE)
+    let text: string
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const events: TeamEvent[] = []
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const parsed = JSON.parse(line) as TeamEvent
+        if (parsed && typeof parsed.at === 'number' && typeof parsed.type === 'string') events.push(parsed)
+      } catch {
+        // 事件只用于审计，坏行跳过，不阻塞读取。
+      }
+    }
+    return events.slice(-Math.max(1, limit))
+  }
+
+  async function createTask(teamId: string, input: NewTaskInput): Promise<TeamTask> {
+    const subject = typeof input.subject === 'string' ? input.subject.trim() : ''
+    if (!subject) throw new TeamError('TEAM_INVALID_ARGUMENT', '任务 subject 不能为空')
+    if (subject.length > 200) throw new TeamError('TEAM_INVALID_ARGUMENT', '任务 subject 不能超过 200 字符')
+    if (typeof input.createdBy !== 'string' || !input.createdBy) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', 'createdBy 不能为空')
+    }
+    const description = typeof input.description === 'string' ? input.description.trim().slice(0, 10_000) : ''
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      memberOf(team, input.createdBy)
+      const tasks = listTasks(teamId)
+      const known = new Set(tasks.map((task) => task.id))
+      const dependsOn = [...new Set(input.dependsOn ?? [])]
+      for (const dependency of dependsOn) {
+        if (!TASK_ID_PATTERN.test(dependency) || !known.has(dependency)) {
+          throw new TeamError('TEAM_INVALID_ARGUMENT', `依赖任务不存在：${dependency}`)
+        }
+      }
+      if (input.assignee !== undefined) memberOf(team, input.assignee)
+      if (input.verifier !== undefined) memberOf(team, input.verifier)
+      const taskId = `t-${team.counters.nextTask}`
+      if (dependsOn.includes(taskId)) {
+        throw new TeamError('TEAM_INVALID_ARGUMENT', '任务不能依赖自己')
+      }
+      const timestamp = now()
+      const notes: TaskNote[] = []
+      const task: TeamTask = {
+        schema: TEAM_SCHEMA,
+        id: taskId,
+        teamId,
+        revision: 1,
+        subject,
+        description,
+        status: 'pending',
+        createdBy: input.createdBy,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        dependsOn,
+        blocks: [],
+        progress: { attempts: 0, notes },
+        ...(input.assignee ? { assignee: input.assignee } : {}),
+        ...(input.verifier ? { verifier: input.verifier } : {})
+      }
+      for (const dependencyId of dependsOn) {
+        const dependency = tasks.find((candidate) => candidate.id === dependencyId)!
+        if (!dependency.blocks.includes(taskId)) {
+          dependency.blocks.push(taskId)
+          dependency.revision += 1
+          dependency.updatedAt = timestamp
+          writeJsonAtomic(taskPath(teamId, dependency.id), dependency)
+        }
+      }
+      assertAcyclic([...tasks, task])
+      team.counters.nextTask += 1
+      team.usage.tasks += 1
+      team.revision += 1
+      team.updatedAt = timestamp
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      writeJsonAtomic(join(directory, TEAM_FILE), team)
+      appendEventLine(directory, teamId, 'task_created', { memberId: input.createdBy, taskId })
+      return task
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function updateTask(
+    teamId: string,
+    taskId: string,
+    mutate: (task: TeamTask, context: TaskUpdateContext) => void,
+    updateOptions: UpdateTaskOptions = {}
+  ): Promise<TeamTask> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      const task = readTask(teamId, taskId)
+      if (updateOptions.ifRevision !== undefined && updateOptions.ifRevision !== task.revision) {
+        throw new TeamError('TEAM_STALE_REVISION', `任务已被其他写者更新：${taskId}`, {
+          expected: updateOptions.ifRevision,
+          current: task.revision
+        })
+      }
+      mutate(task, { team, tasks: listTasks(teamId) })
+      task.revision += 1
+      task.updatedAt = now()
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      return task
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function claimTask(
+    teamId: string,
+    taskId: string,
+    memberId: string,
+    claimOptions: ClaimOptions = {}
+  ): Promise<TeamTask> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      memberOf(team, memberId)
+      const task = readTask(teamId, taskId)
+      if (recoverExpiredLease(task, now())) {
+        appendEventLine(directory, teamId, 'lease_expired', { taskId })
+      }
+      const tasks = listTasks(teamId).map((candidate) => candidate.id === taskId ? task : candidate)
+      const readiness = taskReadiness(task, buildTaskGraph(tasks))
+      if (readiness.state === 'waiting') {
+        throw new TeamError('TEAM_NOT_READY', `任务依赖未完成：${taskId}`, { waiting: readiness.waiting })
+      }
+      if (readiness.state === 'blocked') {
+        throw new TeamError('TEAM_BLOCKED', `任务依赖失败：${taskId}`, { blocked: readiness.blocked })
+      }
+      claimTaskDomain(task, memberId, now(), team.limits.leaseTtlMs, claimOptions.workspace)
+      task.revision += 1
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      appendEventLine(directory, teamId, 'task_claimed', { memberId, taskId })
+      return task
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function renewTaskLease(
+    teamId: string,
+    taskId: string,
+    memberId: string,
+    leaseId: string
+  ): Promise<TeamTask> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      memberOf(team, memberId)
+      const task = readTask(teamId, taskId)
+      renewTaskLeaseDomain(task, memberId, leaseId, now(), team.limits.leaseTtlMs)
+      task.revision += 1
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      return task
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function updateTaskProgress(
+    teamId: string,
+    taskId: string,
+    memberId: string,
+    leaseId: string,
+    note: string
+  ): Promise<TeamTask> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      memberOf(team, memberId)
+      const task = readTask(teamId, taskId)
+      updateTaskProgressDomain(task, memberId, leaseId, note, now(), team.limits.leaseTtlMs)
+      task.revision += 1
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      appendEventLine(directory, teamId, 'task_updated', { memberId, taskId })
+      return task
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function submitTask(
+    teamId: string,
+    taskId: string,
+    memberId: string,
+    leaseId: string,
+    submission: SubmissionInput
+  ): Promise<{ task: TeamTask; duplicate: boolean }> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      memberOf(team, memberId)
+      const task = readTask(teamId, taskId)
+      const result = submitTaskDomain(task, memberId, leaseId, submission, now())
+      if (result.duplicate) return { task, duplicate: true }
+      task.revision += 1
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      appendEventLine(directory, teamId, 'task_submitted', { memberId, taskId })
+      return { task, duplicate: false }
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function verifyTask(
+    teamId: string,
+    taskId: string,
+    actor: string,
+    verification: VerificationInput
+  ): Promise<{ task: TeamTask; duplicate: boolean }> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      const member = memberOf(team, actor)
+      const task = readTask(teamId, taskId)
+      const result = verifyTaskDomain(task, actor, member.role as TeamRole, verification, now())
+      if (result.duplicate) return { task, duplicate: true }
+      task.revision += 1
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      appendEventLine(directory, teamId, 'task_verified', { memberId: actor, taskId, detail: verification.verdict })
+      return { task, duplicate: false }
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function cancelTask(
+    teamId: string,
+    taskId: string,
+    actor: string,
+    reason: string
+  ): Promise<TeamTask> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      const member = memberOf(team, actor)
+      const task = readTask(teamId, taskId)
+      cancelTaskDomain(task, actor, member.role as TeamRole, reason, now())
+      task.revision += 1
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      appendEventLine(directory, teamId, 'task_cancelled', { memberId: actor, taskId })
+      return task
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function reopenTask(teamId: string, taskId: string, actor: string): Promise<TeamTask> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      const member = memberOf(team, actor)
+      const task = readTask(teamId, taskId)
+      reopenTaskDomain(task, actor, member.role as TeamRole, now())
+      task.revision += 1
+      writeJsonAtomic(taskPath(teamId, taskId), task)
+      appendEventLine(directory, teamId, 'task_updated', { memberId: actor, taskId, detail: 'reopened' })
+      return task
+    } finally {
+      handle.release()
+    }
+  }
+
+  async function recoverExpiredLeases(teamId: string): Promise<TeamTask[]> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      readTeam(teamId)
+      const recovered: TeamTask[] = []
+      for (const task of listTasks(teamId)) {
+        if (!task.lease) continue
+        if (!recoverExpiredLease(task, now())) continue
+        task.revision += 1
+        writeJsonAtomic(taskPath(teamId, task.id), task)
+        appendEventLine(directory, teamId, 'lease_expired', { taskId: task.id })
+        recovered.push(task)
+      }
+      return recovered
+    } finally {
+      handle.release()
+    }
+  }
+
+  return {
+    root,
+    teamPath,
+    listTeams,
+    createTeam,
+    readTeam,
+    updateTeam,
+    appendEvent,
+    readEvents,
+    taskPath,
+    listTasks,
+    readTask,
+    createTask,
+    updateTask,
+    claimTask,
+    renewTaskLease,
+    updateTaskProgress,
+    submitTask,
+    verifyTask,
+    cancelTask,
+    reopenTask,
+    recoverExpiredLeases
+  }
+}

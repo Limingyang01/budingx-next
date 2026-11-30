@@ -22,6 +22,7 @@
     "../exec/**/*.ts",
     "../git/**/*.ts",
     "../plan/**/*.ts",
+    "../team/**/*.ts",
     "../observability/**/*.ts",
     "../host/**/*.ts",
     "./**/*.ts",
