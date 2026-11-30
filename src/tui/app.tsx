@@ -60,6 +60,7 @@ import { RulesManager } from './rules-manager.js'
 import { ResumePicker, RewindPicker, ContextGrid, ExportPicker } from './panels.js'
 import { mcpLines } from './commands/builtin-extended.js'
 import { TasksPanel } from './tasks-panel.js'
+import { TeamPanel } from './team-panel.js'
 import { AgentsMenu } from './agents-menu.js'
 import { StatusDialog } from './diagnostics/status-dialog.js'
 import { StatsDialog } from './diagnostics/stats-dialog.js'
@@ -584,6 +585,7 @@ export function App({
   const [statsOpen, setStatsOpen] = useState(false)
   const [doctorOpen, setDoctorOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
+  const [teamOpen, setTeamOpen] = useState(false)
   // SP007 T9：子代理卡片状态（agent_* 事件驱动）与图片附件（MM-05）。
   const [agentCards, setAgentCards] = useState<Map<string, AgentCardInput>>(() => new Map())
   const [pastedImages, setPastedImages] = useState<
@@ -787,6 +789,10 @@ export function App({
       } else if (result.openTasks && commandContext.taskPanel) {
         setPosition(undefined)
         setTasksOpen(true)
+        await new Promise<void>((resolve) => { managerDone.current = resolve })
+      } else if (result.openTeam && commandContext.team) {
+        setPosition(undefined)
+        setTeamOpen(true)
         await new Promise<void>((resolve) => { managerDone.current = resolve })
       } else if (result.attachImage) {
         // SP007 MM-01 补：/image 把剪贴板/路径图片挂进输入区。
@@ -1868,6 +1874,15 @@ export function App({
       close={() => {
         const complete = managerDone.current
         setTasksOpen(false)
+        managerDone.current = undefined
+        complete?.()
+      }} />
+  }
+  if (teamOpen && commandContext.team) {
+    return <TeamPanel team={commandContext.team} lang={zh ? 'zh' : 'en'} input={managerInput}
+      close={() => {
+        const complete = managerDone.current
+        setTeamOpen(false)
         managerDone.current = undefined
         complete?.()
       }} />

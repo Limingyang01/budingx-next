@@ -6,13 +6,13 @@
 // 需要 BUDINGX_BASE_URL / BUDINGX_MODEL / BUDINGX_API_KEY；额度与请求数由外部配置约束。
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ConfigStore } from '../../src/tui/dist/storage/config-store.js'
 import { createProfile } from '../../src/tui/dist/storage/profiles.js'
 import { createAgentRuntime } from '../../src/tui/dist/tui/runtime.js'
-import { createTeamStore, createTeamSupervisor } from '../../src/tui/dist/team/index.js'
+import { createTeamStore, executeTeamReviewRemoval } from '../../src/tui/dist/team/index.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(here, '..', '..')
@@ -113,44 +113,65 @@ async function main() {
     maxMembers: 5, maxRunning: 3, leaseTtlMs: 180_000,
     ...(Number.isFinite(tokenBudget) && tokenBudget > 0 ? { tokenBudget } : {})
   })
-  const taskA = await store.createTask(team.id, { subject: 'feature A', createdBy: 'm-lead', assignee: 'm-worker-a' })
-  const taskB = await store.createTask(team.id, { subject: 'feature B', createdBy: 'm-lead', assignee: 'm-worker-b', dependsOn: [taskA.id] })
   const summary = { runId, teamId: team.id, model: env.BUDINGX_MODEL, phases: [], reviews: 0, merges: 0 }
   const artifactDir = join(ROOT, 'artifacts', 'quality-runs', 'SP011', 'live', runId)
 
   try {
     await teams.spawnMember({
-      name: 'worker-a', role: 'worker', prompt: workerPrompt(team, taskA.id, 'a', 'A'), isolation: 'worktree'
+      name: 'worker-a', role: 'worker',
+      prompt: `你是团队 ${team.name}（${team.id}）的成员。任务尚未创建：先调用 TeamTask list 确认，然后结束本回合等待系统唤醒；唤醒后用 TeamTask get 读取任务描述并按描述执行。只在自己的工作树内工作。`,
+      isolation: 'worktree'
     })
     await teams.spawnMember({
       name: 'worker-b', role: 'worker',
-      prompt: `你是团队 ${team.name} 的成员。任务 ${taskB.id} 依赖 ${taskA.id}，现在还没有就绪。先调用 TeamTask list 确认 ${taskA.id} 未完成，然后结束本回合；系统会在依赖完成后唤醒你，届时按“实现 b.txt + node:test + submit”的步骤执行。`,
+      prompt: `你是团队 ${team.name}（${team.id}）的成员。任务尚未创建且依赖另一个任务：先调用 TeamTask list 确认，然后结束本回合等待系统唤醒；唤醒后用 TeamTask get 读取任务描述并按描述执行。只在自己的工作树内工作。`,
       isolation: 'worktree'
+    })
+    const taskA = await store.createTask(team.id, {
+      subject: 'feature A', createdBy: 'm-lead', assignee: 'm-worker-a',
+      description: '在你的工作树创建 src/a.txt（内容 A）与 test/a.test.mjs（node:test 断言 trim()==="A"）；git add/commit 后用 node --test 验证；TeamTask submit 携带 commit 与 tests。提交后立即结束，不要再次 commit 或修改工作树。'
+    })
+    const taskB = await store.createTask(team.id, {
+      subject: 'feature B', createdBy: 'm-lead', assignee: 'm-worker-b', dependsOn: [taskA.id],
+      description: '在你的工作树创建 src/b.txt（内容 B）与 test/b.test.mjs（node:test 断言 trim()==="B"）；git add/commit 后用 node --test 验证；TeamTask submit 携带 commit 与 tests。提交后立即结束，不要再次 commit 或修改工作树。'
     })
     summary.phases.push({ phase: 'spawned workers', at: new Date().toISOString() })
 
     await waitFor(() => ['review', 'done'].includes(store.readTask(team.id, taskA.id).status), phaseTimeoutMs, 'worker-a 提交 t-1')
+    try { await teams.stopMember(team.id, 'worker-a') } catch { /* 已结束 */ }
     await teams.spawnMember({
       name: 'reviewer', role: 'reviewer',
       prompt: reviewerPrompt(team, taskA.id, `live-a`), isolation: 'shared', reviewTask: taskA.id
     })
     await waitFor(() => store.readTask(team.id, taskA.id).status === 'done', phaseTimeoutMs, 'reviewer 核验 t-1')
+    try { await teams.stopMember(team.id, 'reviewer') } catch { /* 已结束 */ }
+    const reviewCommitA = store.readTeam(team.id).members.find((member) => member.id === 'm-reviewer')?.review?.commit
+    await executeTeamReviewRemoval(store, team.id, 'reviewer', {
+      authorizationId: 'live-review-a', discardChanges: true, ...(reviewCommitA ? { expectedCommit: reviewCommitA } : {})
+    })
     summary.reviews += 1
     summary.phases.push({ phase: 'task A verified', at: new Date().toISOString() })
+    await teams.prepareMerge(team.id, taskA.id)
+    await teams.merge(team.id, taskA.id)
+    summary.merges += 1
 
     await waitFor(() => ['review', 'done'].includes(store.readTask(team.id, taskB.id).status), phaseTimeoutMs, 'worker-b 提交 t-2')
+    try { await teams.stopMember(team.id, 'worker-b') } catch { /* 已结束 */ }
     await teams.spawnMember({
       name: 'reviewer2', role: 'reviewer',
       prompt: reviewerPrompt(team, taskB.id, `live-b`), isolation: 'shared', reviewTask: taskB.id
     })
     await waitFor(() => store.readTask(team.id, taskB.id).status === 'done', phaseTimeoutMs, 'reviewer2 核验 t-2')
+    try { await teams.stopMember(team.id, 'reviewer2') } catch { /* 已结束 */ }
+    const reviewCommitB = store.readTeam(team.id).members.find((member) => member.id === 'm-reviewer2')?.review?.commit
+    await executeTeamReviewRemoval(store, team.id, 'reviewer2', {
+      authorizationId: 'live-review-b', discardChanges: true, ...(reviewCommitB ? { expectedCommit: reviewCommitB } : {})
+    })
     summary.reviews += 1
     summary.phases.push({ phase: 'task B verified', at: new Date().toISOString() })
-
-    await teams.prepareMerge(team.id, taskA.id)
-    await teams.merge(team.id, taskA.id)
+    await teams.prepareMerge(team.id, taskB.id)
     await teams.merge(team.id, taskB.id)
-    summary.merges = 2
+    summary.merges += 1
 
     if (!existsSync(join(repo, 'src', 'a.txt')) || !existsSync(join(repo, 'src', 'b.txt'))) {
       throw new Error('合并后缺少 src/a.txt 或 src/b.txt')
@@ -169,16 +190,18 @@ async function main() {
       if (member.role === 'lead') continue
       try { await teams.stopMember(team.id, member.id) } catch { /* 清理尽力而为 */ }
     }
-    mkdirSync(artifactDir, { recursive: true })
-    writeFileSync(join(artifactDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n')
-    throw error
   } finally {
-    runtime.session.dispose()
-    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    try { runtime.session.dispose() } catch { /* 已释放 */ }
+    try {
+      rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    } catch (cleanupError) {
+      process.stderr.write(`warning: 临时目录清理失败：${cleanupError.message}\n`)
+    }
   }
   mkdirSync(artifactDir, { recursive: true })
   writeFileSync(join(artifactDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n')
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
+  process.exit(summary.result === 'PASS' ? 0 : 2)
 }
 
 main().catch((error) => {

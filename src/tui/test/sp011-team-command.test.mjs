@@ -170,3 +170,12 @@ test('T9-7 /team 已注册到内置命令注册表', () => {
   assert.ok(registry.get('team'))
   assert.match(registry.get('team').summary, /团队/)
 })
+
+test('T9-10 /team 无参数在交互模式下打开团队面板', async () => {
+  const { surface } = makeSurface()
+  const registry = registerBuiltinCommands(createCommandRegistry())
+  const result = await registry.get('team').run('', { interactive: true, team: surface, lang: 'zh' })
+  assert.equal(result.kind, 'text')
+  assert.equal(result.outcome?.handled, true)
+  assert.equal(result.outcome?.openTeam, true)
+})

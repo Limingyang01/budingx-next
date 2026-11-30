@@ -15,6 +15,9 @@ const teamCommand: CommandDefinition = {
   kind: 'local',
   summary: '团队状态、恢复、合并与受控回收（/team status <name>）',
   async run(args, context) {
+    if (!args.trim() && context.interactive && context.team) {
+      return text('', { handled: true, openTeam: true })
+    }
     const result = await runTeamCommand(
       args,
       {

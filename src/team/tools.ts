@@ -118,6 +118,7 @@ function summarizeTask(task: TeamTask, tasks: TeamTask[]) {
   return {
     id: task.id,
     subject: task.subject,
+    description: task.description,
     status: task.status,
     readiness: task.status === 'pending' ? readinessOf(task, tasks) : undefined,
     owner: task.lease?.memberId ?? task.submission?.by,

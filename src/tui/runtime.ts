@@ -948,20 +948,41 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         }
       }
 
+  const teamAgentLabels = (): Map<string, { name: string; member: string }> => {
+    const labels = new Map<string, { name: string; member: string }>()
+    try {
+      for (const team of teamHost.store.listTeams()) {
+        for (const member of team.members) {
+          if (member.agentId) labels.set(member.agentId, { name: team.name, member: member.name })
+        }
+      }
+    } catch {
+      return labels
+    }
+    return labels
+  }
+
   const taskPanel: TasksPanelPort = {
-    list: () => [
-      ...runner.list().flatMap((result) => result.taskId ? [{
-        kind: 'shell' as const, id: result.taskId,
-        title: result.command ?? result.taskId,
-        status: result.outcome,
-        exitCode: result.exitCode,
-        exitReason: result.reason
-      }] : []),
-      ...registry.list().filter((agent) => agent.parentSessionId === session.id).map((agent) => ({
-        kind: 'agent' as const, id: agent.agentId, title: agent.description,
-        status: agent.state, exitReason: agent.error, tokens: agent.tokens
-      }))
-    ],
+    list: () => {
+      const labels = teamAgentLabels()
+      return [
+        ...runner.list().flatMap((result) => result.taskId ? [{
+          kind: 'shell' as const, id: result.taskId,
+          title: result.command ?? result.taskId,
+          status: result.outcome,
+          exitCode: result.exitCode,
+          exitReason: result.reason
+        }] : []),
+        ...registry.list().filter((agent) => agent.parentSessionId === session.id).map((agent) => {
+          const label = labels.get(agent.agentId)
+          return {
+            kind: 'agent' as const, id: agent.agentId, title: agent.description,
+            status: agent.state, exitReason: agent.error, tokens: agent.tokens,
+            ...(label ? { team: label } : {})
+          }
+        })
+      ]
+    },
     stop(row) {
       if (row.kind === 'shell') {
         const task = runner.status(row.id)

@@ -46,6 +46,8 @@ export type CommandOutcome = {
   openStats?: boolean
   openDoctor?: boolean
   openTasks?: boolean
+  /** SP011：团队面板（local-jsx，宿主挂 TeamPanel）。 */
+  openTeam?: boolean
   /**
    * SP007 MM-01 补：/image 已准备好的附件。终端无关——VS Code 等宿主会把
    * alt+v 当 chord 前缀吞掉，用户仍可用 /image 附上剪贴板图片。

@@ -82,7 +82,7 @@ function memberIdOf(name: string): string {
 function wakePrompt(team: TeamRecord, member: MemberRecord): string {
   return [
     `团队 ${team.name}（${team.id}）有新工作：成员 ${member.name}。`,
-    '先用 TeamMessage inbox 读取未读消息并处理，再用 TeamTask list 找到 assignee 为你或可认领的任务；',
+    '先用 TeamMessage inbox 读取未读消息并处理，再用 TeamTask list 找到 assignee 为你或可认领的任务，并 TeamTask get 读取任务描述；',
     '认领后开始工作，结束时用 TeamTask submit 提交结果，不要凭空声称完成。'
   ].join('')
 }
