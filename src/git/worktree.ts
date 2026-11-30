@@ -630,6 +630,75 @@ export async function exitWorktree(current: ExitWorktreeInput): Promise<Worktree
   }
 }
 
+/** 合并预览的差异摘要与文件清单（供命令面展示，不改变仓库状态）。 */
+export type MergePreview = {
+  stat: string
+  files: Array<{ status: string; path: string }>
+}
+
+export async function describeMergePreview(plan: WorktreeMergePlan): Promise<MergePreview> {
+  const range = `${plan.target.head}...${plan.source.head}`
+  const stat = await runGit(['diff', '--stat', '--no-renames', range], plan.target.path)
+  if (!stat.ok) throw new Error(`无法生成合并差异摘要：${stat.stderr.trim()}`)
+  const names = await runGit(['diff', '--name-status', '--no-renames', '-z', range], plan.target.path)
+  if (!names.ok) throw new Error(`无法列出合并文件：${names.stderr.trim()}`)
+  const tokens = names.stdout.split('\0').filter((token) => token.length > 0)
+  const files: Array<{ status: string; path: string }> = []
+  for (let index = 0; index + 1 < tokens.length; index += 2) {
+    files.push({ status: tokens[index], path: tokens[index + 1] })
+  }
+  return { stat: stat.stdout.trimEnd(), files }
+}
+
+export type ReviewWorktreeRemovalSnapshot = {
+  path: string
+  commit: string
+  pendingFiles: number
+}
+
+/** 核对 detached 审查工作树的身份与未提交改动（删除前必须复核）。 */
+export async function prepareReviewWorktreeRemoval(input: {
+  cwd: string
+  path: string
+}): Promise<ReviewWorktreeRemovalSnapshot> {
+  const entries = await listWorktrees(input.cwd)
+  const entry = entries.find((candidate) => comparablePath(candidate.path) === comparablePath(input.path))
+  if (!entry || !entry.detached || !entry.head || entry.prunable) {
+    throw new Error(`不是可删除的审查工作树：${input.path}`)
+  }
+  const status = await runGit(
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'],
+    input.path
+  )
+  if (!status.ok) throw new Error(`无法复核审查工作树状态：${input.path}`)
+  const pendingFiles = status.stdout.split('\0').filter((token) => token.length > 0).length
+  return { path: input.path, commit: entry.head, pendingFiles }
+}
+
+/** 删除审查工作树；有未提交改动时必须显式 discard，且提交身份必须未变化。 */
+export async function removeReviewWorktree(input: {
+  cwd: string
+  path: string
+  expectedCommit: string
+  discardChanges: boolean
+}): Promise<ReviewWorktreeRemovalSnapshot> {
+  const snapshot = await prepareReviewWorktreeRemoval({ cwd: input.cwd, path: input.path })
+  if (snapshot.commit !== input.expectedCommit) {
+    throw new Error(`审查工作树提交已变化：${input.path}`)
+  }
+  if (snapshot.pendingFiles > 0 && !input.discardChanges) {
+    throw new Error(`审查工作树有 ${snapshot.pendingFiles} 个未提交改动，需显式授权丢弃：${input.path}`)
+  }
+  const removed = await runGit(
+    ['worktree', 'remove', ...(input.discardChanges ? ['--force'] : []), input.path],
+    input.cwd
+  )
+  if (!removed.ok) {
+    throw new Error(`删除审查工作树失败：${removed.stderr.trim() || removed.stdout.trim()}`)
+  }
+  return snapshot
+}
+
 /** 真实路径助手：用于宿主核对 worktree 身份（测试与 T23 复用）。 */
 export function realPathOf(path: string): string | undefined {
   try {
