@@ -173,7 +173,7 @@ type TeamTask = {
   lease?: {
     id: string
     memberId: string
-    kind: 'work' | 'review'
+    kind: 'work'             // review 状态不持租约：submission 已落盘，核验幂等
     acquiredAt: number
     renewedAt: number
     expiresAt: number
@@ -260,9 +260,9 @@ type TeamMessage = {
 
 ### 5.3 租约与过期（OPEN-1）
 
-- TTL 默认 120 s，`host.leaseTtlMs` 可配；监督器每 30 s 为仍持有 work/review 租约且状态为 running 的成员续租（写 `renewedAt/expiresAt`，revision+1）。
+- TTL 默认 120 s，`host.leaseTtlMs` 可配；监督器每 30 s 为仍持有 work 租约且状态为 running 的成员续租（写 `renewedAt/expiresAt`，revision+1）。
 - 成员每次 `TeamTask update` 也顺带续租；续租失败（锁冲突重试耗尽、租约已被回收）返回 `TEAM_LEASE_LOST`，成员应停止依赖该任务的工作。
-- 过期判定：`expiresAt <= now` 即失效；任何读取把失效租约视为不存在。回收由监督器与工具层共用 `recoverExpiredLeases(team)`：任务 → `pending`（review 中 → `pending`），追加 `lease_expired` 事件与进度说明（attempt 保留），**不删除已有 submission 或工作树**。
+- 过期判定：`expiresAt <= now` 即失效；任何读取把失效租约视为不存在。回收由监督器与工具层共用 `recoverExpiredLeases(team)`：持 work 租约的任务 → `pending`，追加 `lease_expired` 事件与进度说明（attempt 保留），**不删除已有 submission 或工作树**。`review` 状态不持租约，核验只是对已落盘 submission 的幂等动作，因此审查者崩溃不会造成重复执行；恢复后 lead 或任一 reviewer 可继续核验，需要重做时才由 lead `reopen` 回 pending。
 - 防止「假过期导致双执行」：只对心跳停止的成员回收；回收前把成员状态置 `lost` 并调用宿主 `stop` 中止其运行；若 stop 失败，任务仍回到 pending，但事件记录 `stop_failed`，TUI 告警，新的认领者拿到独占租约，旧运行即使继续写也会因 leaseId 失效被拒。
 - 时钟：单机以内建时钟为准，`hostId` 不同的团队目录拒绝协作（`TEAM_FOREIGN_HOST`），不在本轮做跨机时钟同步。
 
