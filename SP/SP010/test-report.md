@@ -414,3 +414,15 @@ Windows Terminal 按键、选区复制与粘贴仍待人工取证。本次只更
 | 契约式校验弱于原生编译 | Go/Rust/C# 三类题目的校验为契约式，已在报告与 readiness 登记；工具链具备的环境可另行补原生校验 |
 | 评估器改动影响既有 SP007 套件 | `sp007-eval.test.mjs` 22/22 仍通过，作为回归基线 |
 | 回退 | 评估资产改动不影响产品运行时；产品缺陷修复按功能分支逐项回退；题集与快照版本化后可回退到上一版分母 |
+
+## 7. 集成与发布准备
+
+2026-11-30 按用户授权将 `bb295e6df1f25bd00d252da7cc6bab5790b849c6` 合入 `master`，合并提交为 `052f93f8a16d0614768ff1500fd0ef235e849c73`，合入前目标与 merge-base 为 `058fbfa50efe4229a162e2313b312b7677f595b2`。主工作区既有未提交取证修改留在原处。预演无冲突，功能分支七步门禁 GREEN。
+
+合入前自审逐项对照 §1 和 §4.17–§4.18。检查涉及题集、运行器、测试、候选制品以及产品资料。Git 路径扫描覆盖 14 个提交和 234 个文件，违规 0 项。产品依赖、Node 支持范围、许可与入口沿用上一版。正式 90 题次和真终端人工操作仍为 UNVERIFIED，恢复条件见 §4.17–§4.18。候选制品已完成三项真实模型定向验收，累计 11 次真实请求。
+
+官方 npm 当前 `latest` 为 0.9.2，0.10.0 的版本端点返回 404，台账保持 `prepared`。0.10.0 的正式上传由维护者手动触发。
+
+- 合入前自审：`artifacts/sp010-release-prep/20261130T025744691Z/integration-review.md`，功能门禁：`artifacts/sp010-release-prep/20261130T025744691Z/feature-SP010-coding-parity-implementation-2026-11-30T02-58-05-297Z.json`。
+- 发布候选的主分支门禁与本地演练回执：`artifacts/sp010-release-prep/20261130T025744691Z/master-gate.log`、`artifacts/sp010-release-prep/20261130T025744691Z/dry-run.log`、`artifacts/sp010-release-prep/20261130T025744691Z/dry-run-report.json`。
+- GitHub Actions 使用 `Publish TUI to npm`，分支 `master`，版本 `0.10.0`，tag `latest`。正式发布取消勾选 `dry_run`。

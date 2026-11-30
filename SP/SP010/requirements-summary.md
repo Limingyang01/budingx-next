@@ -1,6 +1,6 @@
 # SP010 · 中期编码效果检查
 
-状态：远端复审缺口已修，真实模型验收待补｜更新：2026-11-30｜输入基线：master `74c5156`｜SP009 0.9.2 已发布
+状态：已合入 master，0.10.0 待维护者发布，正式评测待执行｜更新：2026-11-30｜输入基线：master `74c5156`｜SP009 0.9.2 已发布
 
 ## 本轮目标与边界
 
@@ -26,8 +26,8 @@ T0 已冻结两个基线。评估输入为 0.9.2 发布源码 `74c5156`；实施
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `coding-parity-checkpoint` | 路线图 SP010 行、SP001 任务清单与统计纪律、USER_CONFIRMED 2026-11-24 指令 | CP-01…CP-10：任务集及盲测、预算、真实执行、统计、保护、长任务、制品、仪器和中期报告 | 评估与测量资产（`scripts/eval`）、Core 契约、制品与文档 | 复审缺陷修复及定向回归完成，真实模型验收待补 | [需求](coding-parity-checkpoint/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [STATUS](coding-parity-checkpoint/STATUS.md) · [验证报告](test-report.md) | 7 PASS / 3 部分 PASS | 功能分支 `feature/SP010/coding-parity-implementation` 工作区 | 在授权额度内补真实评测证据 |
-| `core-reliability` | 路线图 SP010 行「修复影响高级能力接入的 Core 缺陷」；SP011–SP014 接入前置；USER_CONFIRMED 2026-11-24 指令 | CR-01…CR-06：接入前置核查与 GAP 归属、Core 缺陷修复（红绿）、评估回合上限不一致必修、无头审批语义归类、大输出与图片上限行为、交接文档 | Core（`src/core`）、评估资产、文档与交接 | ✅需求→✅设计（自审通过）→✅计划→✅实施→✅测试→[~]交付 | [需求](core-reliability/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [STATUS](core-reliability/STATUS.md) · [readiness](core-reliability/readiness.md) · [验证报告](test-report.md) | 6 PASS（AC-CR-02 为「本轮无归因为 Core 的缺陷」） | 同上；本轮未修改 Core 产品代码 | SP011–SP014 接收 readiness 的 R-01…R-07 |
+| `coding-parity-checkpoint` | 路线图 SP010、SP001 任务清单与统计纪律、USER_CONFIRMED 2026-11-24 | CP-01…CP-10，任务集、预算、真实执行、统计、保护、长任务、制品、仪器和中期报告 | `scripts/eval`、Core 契约及制品验收 | 已实施，定向验收通过 | [需求](coding-parity-checkpoint/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [STATUS](coding-parity-checkpoint/STATUS.md) · [验证报告](test-report.md) | 9 PASS，CP-04 定向闭环通过、正式批次 UNVERIFIED | 合入 master | 冻结正式候选与额度后评测 |
+| `core-reliability` | 路线图 SP010，SP011–SP014 接入前置 | CR-01…CR-06，接入核查、预算、审批、媒体与交接 | Core 契约与后续接入 | 核查与交接完成 | [需求](core-reliability/requirements.md) · [STATUS](core-reliability/STATUS.md) · [readiness](core-reliability/readiness.md) | 6 PASS，已知 GAP 按归属登记 | 合入 master | SP011–SP014 接收 R-01…R-07 |
 
 SP010 的两项需求共用一份设计与计划（`SP/SP010/design/`）：它们共享同一测量基线、同一任务集与同一缺陷清单，拆成两份正本会产生互相矛盾的事实源。各项 AC 的证据分别登记在对应 STATUS 与 `test-report.md`。
 
@@ -40,8 +40,8 @@ SP010 的两项需求共用一份设计与计划（`SP/SP010/design/`）：它�
 | 正式设计 | ✅ | `design/design.zh.md` v1.4 自审通过 |
 | 实施计划 | ✅ | `design/plan.zh.md` v1.4，正式验收移至 T11 的最终候选 |
 | 实施 | ✅ | T0–T10 全部完成：任务集 30 题与快照、预算与 CAN 整题评分、真实执行与权限审批、任务级统计、续跑身份、12 条保护用例、主循环逐路径判据、接入前置核查、工具结果消费端核对、候选制品核对 |
-| 测试收口 | [~] | 复审修复后 137 项定向端到端通过，全量回归通过，本地门禁 GREEN。真实模型和真终端待补验 |
-| 交付 | [~] | 版本 0.10.0 已准备（台账 prepared、发行说明、文档版本号同步）；报告、两项 STATUS、迭代汇总、当前状态与产品说明书已同步；功能分支已推送，**合入 master 待用户指示** |
+| 测试收口 | [~] | 全量门禁与三项真实模型定向验收通过。正式题集与真 Windows Terminal 人工取证待补 |
+| 交付 | [~] | 0.10.0 台账为 prepared。已合入 master，发布由维护者通过 GitHub Actions 手动触发 |
 
 ## 自审记录（Agent 自审对象）
 
@@ -53,11 +53,11 @@ SP010 的两项需求共用一份设计与计划（`SP/SP010/design/`）：它�
 ## 验收与交接
 
 - 本轮出口门槛（路线图 SP010 行）：固定/盲测核对基本编码能力、长任务与 TUI npm 制品；修复影响高级能力接入的 Core 缺陷；交接稳定基线。**此轮只报告中期结果，不能称完整替代。**
-- 实际验收：16 条 AC 中 **13 条 PASS、3 条部分 PASS**。保护用例 12/12，本地工作区门禁 GREEN。逐条依据见[验证报告](test-report.md#1-ac-逐条结论)。
-- 未完成项：在授权额度内执行真实编码修复、长会话、制品定位及正式评测。Go/Rust/C# 的契约式校验限制见报告与 readiness。
+- 实际验收：16 条 AC 中 15 条通过，AC-CP-04 的编码修复闭环已通过，正式批次 UNVERIFIED。保护用例 12/12。见 [验收报告](test-report.md#1-ac-逐条结论)。
+- 未完成项：正式 30 题 × 3 次评测与 Windows Terminal 人工取证。三项已通过的真实模型定向验收见 [报告 §4.18](test-report.md#418-远端-081cc69-的真实模型定向验收)。
 - 下一轮输入（SP011–SP014）：[readiness](core-reliability/readiness.md) 的 R-01…R-07 缺口与归属、Core 契约清单、B1 盲测批次封版与 B2 预留位、候选制品摘要与复验记录。
 - 风险/回退：评估资产改动只影响测量口径，不改变产品运行时；产品缺陷修复按功能分支逐项回退；任务集与快照版本化后可回退到上一版分母。
-- Git/产品发布：功能分支 `feature/SP010/coding-parity-implementation` 已提交并推送远端；**本轮按用户指示不直接合入 master**（合入需先过交叉验证门禁 GREEN）。npm 发布、打标签与远端设置未执行。
+- Git/产品发布：源功能分支 `bb295e6` 以合并提交 `052f93f` 纳入 master。0.10.0 待维护者手动发布。
 
 ## 变更记录
 
@@ -72,3 +72,4 @@ SP010 的两项需求共用一份设计与计划（`SP/SP010/design/`）：它�
 | 2026-11-24 | 文档修订为 v1.4 | 用户复审意见及 0.9.2 截图 | CAN 须验证恢复回执和首回合历史，T7 缺证续跑分两条轨迹；另记正文被思考行拆开的显示问题。见[验收取证](test-report.md#v14-验收取证) |
 | 2026-11-25 | 实施与测试收口完成 | 用户 2026-11-25「/buding-sdd 看看 SP10 是否开发完成……没问题后提交并推送远端，先不要直接合入 master」 | T0–T10 全部完成；16 条 AC 中 13 PASS、3 部分 PASS（真实模型部分 UNVERIFIED）；保护用例 12/12；版本 0.10.0 已准备；功能分支已推送，**合入 master 待用户指示** |
 | 2026-11-30 | 修复远端干净检出复审发现的四处缺口 | 对 `c2b80c6` 重跑门禁、题集校验与反例 | 补合成夹具和实际题集门禁，修复 CAN 计划取消估算与副作用计数，制品改为精确 JSON 答案。干净候选题集校验、定向 85/85、七步门禁均通过。见 [验证报告 §4.15](test-report.md#415-远端复审缺口的修复与反例) |
+| 2026-11-30 | 合入 master 并准备 0.10.0 发布 | 用户授权合入、推送与发布前准备 | 门禁与发布预演见 [验收报告 §7](test-report.md#7-集成与发布准备)。正式评测与真终端取证继续登记。 |

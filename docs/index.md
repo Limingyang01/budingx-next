@@ -1,6 +1,6 @@
 # 文档导航
 
-npm `latest` 为 [0.9.2（SP009）](../release-notes/v0.9.2.md)。实现与证据见 [0.9.2 状态](../SP/SP009/tui-gap-optimizations/STATUS.md)。
+npm `latest` 为 [0.9.2（SP009）](../release-notes/v0.9.2.md)。[0.10.0（SP010）](../release-notes/v0.10.0.md) 已合入 master，待手动发布。
 
 本仓是 budingx-next 的独立开发起点，当前有文档、技能、维护工具及简易聊天 TUI，完整 Agent 尚未实现。
 
