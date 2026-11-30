@@ -1,0 +1,69 @@
+# SP011 · 多代理团队验证报告
+
+状态：10/10 AC PASS（VERIFYING，待门禁与合入）｜更新：2026-11-30｜基线：master `0d567af`｜分支：`feature/SP011/multi-agent-team`
+
+## 1. 已执行检查
+
+| 层 | 命令（cwd = 仓库根） | 结果 | 证据 |
+| --- | --- | --- | --- |
+| 团队层单元/跨进程 | `npm run build` + `node --test src/team/test/*.test.mjs` | 45/45 通过 | `team-store`（13）、`team-tasks`（11）、`team-mailbox`（7）、`team-tools`（7）、`team-supervisor`（7） |
+| AgentRegistry 成员扩展 | `node --test src/core/test/agent-runtime-options.test.mjs` | 6/6 通过 | 宿主工具表/环境/策略/审批覆盖、档位上限、协调器工具不继承 |
+| 成员/审查工作树 | `node --test src/team/test/team-worktree.test.mjs` | 7/7 通过（真实 git） | 独立路径/分支、脏主工作区保持、冲突不覆盖、detached 审查检出与提交校验 |
+| 合并与回收 | `node --test src/team/test/team-integration.test.mjs` | 7/7 通过（真实 git） | 合并预览/执行、未核验/脏区/冲突拒绝、核验后提交变化拒绝、成员/审查树上残留与授权、只删目标 |
+| TUI `/team` 命令 | `node --test src/tui/test/sp011-team-command.test.mjs` | 7/7 通过 | 列表/状态（依赖/负责人/租约）、合并与回收确认、拒绝不执行、授权 id、命令注册 |
+| 运行时团队端口 | `node --test src/tui/test/sp011-team-runtime.test.mjs` | 2/2 通过 | 数据根共享、团队端口读取/关闭/删除、lead 工具注册 |
+| 三成员确定性端到端 | `node scripts/team/e2e-three-members.mjs --run-id sp011-e2e-check` | PASS：2 任务核验、2 次真实 `node --test` 审查、2 次合并 | 真实 Git 工作树 + 监督器；依赖阻断后消息唤醒；主工作区忽略文件保留；`artifacts/quality-runs/SP011/e2e/` |
+| 真实 Provider 三成员 | `node scripts/team/live-three-members.mjs --env <外部 env> --run-id sp011-live-4 --token-budget 250000` | **PASS**：4 个真实成员、2 次独立审查（detached 工作树真实 `node --test`）、2 次合并、主工作区 `node --test` 通过 | MiniMax-M3.1-Flash；阶段：09:37:04 spawn → 09:39:11 t-1 verified → 09:40:27 t-2 verified → 09:40:29 merged+tested；`artifacts/quality-runs/SP011/live/` |
+| 真实运行时取消/关闭 | `node --test src/tui/test/sp011-team-cancel.test.mjs` | 1/1 通过 | 真实 Session/AgentRegistry + 挂起 Provider；取消后成员 stopped、agent 终止、租约清除；关闭团队停止成员；带工作树删除被拒 |
+| 进程级崩溃与恢复 | `node scripts/team/e2e-recovery.mjs --run-id sp011-recovery-1` | PASS | 真实子进程崩溃：foreign host 拒绝、resume 后成员 lost、任务 pending、旧租约写入拒绝、消息游标跨进程保持、工作树保留后授权删除 |
+| 全量单测 | `npm run test:unit` | 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属） | 构建 + `src/*/test` 与 host transport；耗时约 206 s |
+| 模块边界 | `npm run test:checks` | 通过 | 新增 `team` 层规则与反向依赖禁止 |
+| 规格自洽 | `npm run spec:check` | OK | 路线图、能力清单、任务清单自洽 |
+
+团队层用例使用真实临时数据根、真实文件锁与真实子进程；时间通过注入时钟推进，不用 mock 替代被锁/被写的契约。测试文件：`src/team/test/team-store.test.mjs`、`team-tasks.test.mjs`、`team-mailbox.test.mjs`、`team-tools.test.mjs`；辅助进程：`src/team/test/support/lock-holder.mjs`、`create-team.mjs`。
+
+## 2. 变异校验（一次即绿用例的有效性）
+
+对构建产物逐个注入单项缺陷，确认对应用例转红后再恢复并复跑全绿。T8 的「未核验」与「残留缺授权」单点变异未转红，因为任务状态检查与 SP009 `exitWorktree` 各自独立拦截（纵深防御），测试仍验证最终行为：
+
+| 注入缺陷 | 目标用例 | 观察 |
+| --- | --- | --- |
+| 关闭团队 revision CAS | T1-4 | 失败 |
+| 陈旧锁不再接管 | T1-9 | 失败（`TEAM_BUSY`） |
+| 依赖 blocked 恒定放行 | T2-3 | 失败 |
+| 关闭租约 leaseId 校验 | T3-3 | 失败 |
+| 关闭游标单调 | T5-2 | 失败 |
+| 关闭 lead 审计限制 | T5-5 | 失败 |
+| 关闭成员并发上限 | T6-6 | 失败 |
+| 关闭心跳续租 | T6-7 | 失败 |
+| 关闭核验后源提交一致性检查 | T8-7 | 失败 |
+| 移除「不能核验自己」 | T4-4 | 失败 |
+
+## 3. 真实 Provider 三成员（PASS，`sp011-live-4`）
+
+`node scripts/team/live-three-members.mjs --env <外部 .env.e2e.local> --run-id sp011-live-4 --token-budget 250000` 以 MiniMax-M3.1-Flash 运行通过：worker-a/worker-b 在独立 worktree 实现依赖任务，依赖完成后由消息+监督器唤醒；reviewer 与 reviewer2 在 detached 审查工作树真实执行 `node --test` 后核验；宿主合并两个提交并在主工作区运行 `node --test`（`# pass 2`）。证据见 `artifacts/quality-runs/SP011/live/sp011-live-4/summary.json`。
+
+残余缺口：乱序投递与模型级提示注入未单独构造端到端场景；由单收件箱序号、消费侧去重和工具身份闭包覆盖，不宣称模型行为不可被诱导，只声明权限/角色/跨团队边界不被消息改变。
+
+## 4. AC 状态
+
+| AC | 状态 | 依据 |
+| --- | --- | --- |
+| AC-TEAM-LIFE-01 | PASS | 真实 4 成员（worker-a/worker-b/reviewer/reviewer2）运行；成员数/并发/预算上限单测；`/team` 状态与面板用例 |
+| AC-TEAM-LIFE-02 | PASS | 进程级崩溃/接管（`sp011-recovery-1`）；关闭团队停止成员、带工作树删除被拒；关闭/删除需确认 |
+| AC-TEAM-TASK-01 | PASS | 真实依赖任务：t-2 在 t-1 完成前 blocked，完成后唤醒；并发认领唯一由真实锁单测（T3-1）覆盖 |
+| AC-TEAM-TASK-02 | PASS | 崩溃后任务回 pending、attempts 保留、旧租约写入 TEAM_LEASE_LOST；过期回收/重复提交幂等单测 |
+| AC-TEAM-TASK-03 | PASS | 真实 Session/AgentRegistry 取消任务停止成员；关闭团队停止成员；取消鉴权与 `/team` 展示用例 |
+| AC-TEAM-MSG-01 | PASS | 跨进程游标/确认（`sp011-recovery-1`）；重复读取/确认去重/广播/坏行单测 |
+| AC-TEAM-MSG-02 | PASS | 恶意指令正文被读取后，成员审计他人收件箱仍被拒；跨团队/身份闭包单测 |
+| AC-TEAM-WT-01 | PASS | 真实两成员独立 worktree；第三/第四成员 detached 审查运行真实测试；主工作区保留 |
+| AC-TEAM-WT-02 | PASS | 真实合并需核验通过；冲突/脏区/提交变化/授权复核由真实 git 用例（T8-1/2/3/7）覆盖 |
+| AC-TEAM-WT-03 | PASS | 崩溃后工作树保留、恢复后授权只删目标；取消/关闭停止运行；回收预览与授权单测/真实 git 用例 |
+
+计划映射见[实施计划](design/plan.zh.md#测试收口映射)。
+
+## 5. 残余风险与下一步
+
+- 乱序/重复投递的现场网络级复现未构造；语义由单收件箱序号、游标与消息 id 去重覆盖。
+- 工作树/消息规模上限（5 成员、1000 条/箱）未压测。
+- T11：全量 `npm test`、`merge:gate`、PRODUCT 同步、版本准备、合入 master 与推送。

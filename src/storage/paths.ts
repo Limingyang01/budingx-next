@@ -51,6 +51,16 @@ export function tasksDir(home?: string): string {
   return join(dataRoot(home), 'tasks')
 }
 
+/** 团队数据根（SP011）：~/.budingx/teams。 */
+export function teamsDir(home?: string): string {
+  return join(dataRoot(home), 'teams')
+}
+
+/** 单个团队目录（SP011）：~/.budingx/teams/<teamId>。 */
+export function teamDir(teamId: string, home?: string): string {
+  return join(teamsDir(home), teamId)
+}
+
 /** 图片附件缓存目录（SP007 MM-06）：~/.budingx/image-cache/<sessionId>。 */
 export function imageCacheDir(sessionId: string, home?: string): string {
   return join(dataRoot(home), 'image-cache', sessionId)

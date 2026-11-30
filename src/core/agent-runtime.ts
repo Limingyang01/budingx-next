@@ -98,6 +98,14 @@ export interface SpawnAgentOptions {
   /** Sync agents abort with the parent turn; background agents survive it. */
   parentSignal?: AbortSignal
   allowedToolNames?: readonly string[]
+  /** SP011：宿主装配的成员工具表；提供时只保留安全底线（ALWAYS_DENY）。 */
+  tools?: readonly ToolHandler[]
+  /** SP011：宿主装配的成员权限策略；档位不得高于父会话。 */
+  permissionPolicy?: PermissionPolicy
+  /** SP011：成员环境说明（工作树/团队简报），替代 registry 级 environment。 */
+  environment?: string
+  /** SP011：宿主审批网关（团队审批桥），替代后台代理一律拒绝的默认网关。 */
+  approval?: ApprovalGateway
 }
 
 export interface AgentRegistryOptions {
@@ -162,11 +170,21 @@ function trimTools(tools: readonly ToolHandler[], definition: AgentDefinition, b
   const deny = new Set(ALWAYS_DENY)
   for (const name of definition.disallowedTools ?? []) deny.add(name)
   return tools.filter((tool) => {
+    if (tool.coordinatorOnly) return false
     if (deny.has(tool.name)) return false
     if (background && !BACKGROUND_ALLOWED.includes(tool.name) && !tool.name.startsWith('mcp__')) return false
     if (definition.tools && !definition.tools.includes(tool.name)) return false
     return true
   })
+}
+
+/**
+ * SP011：宿主提供的成员工具表已按成员职责裁剪，只保留安全底线；
+ * 不再套用背景白名单与 agent 定义的允许/禁止清单，否则团队工具会被误删。
+ */
+function trimProvidedTools(tools: readonly ToolHandler[]): ToolHandler[] {
+  const deny = new Set(ALWAYS_DENY)
+  return tools.filter((tool) => !deny.has(tool.name))
 }
 
 /** Last assistant text, walking back over tool-only messages (reference behaviour). */
@@ -269,17 +287,38 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
 
     const modelOverride =
       spawnOptions.model ?? (definition.model && definition.model !== 'inherit' ? definition.model : undefined)
-    const childTools = trimTools(options.tools, definition, background).filter(
+    const childTools = (spawnOptions.tools
+      ? trimProvidedTools(spawnOptions.tools)
+      : trimTools(options.tools, definition, background)).filter(
       (tool) => !spawnOptions.allowedToolNames || spawnOptions.allowedToolNames.includes(tool.name)
     )
     const parentMode = options.policy.getMode()
-    const childPolicy = options.createChildPolicy(minMode(parentMode, definition.permissionMode ?? parentMode))
+    let childPolicy: PermissionPolicy
+    if (spawnOptions.permissionPolicy) {
+      const requestedMode = spawnOptions.permissionPolicy.getMode()
+      if (MODE_RANK[requestedMode] > MODE_RANK[parentMode]) {
+        release()
+        return {
+          status: 'failed',
+          agentId,
+          text: `Subagent policy ${requestedMode} exceeds the parent mode ${parentMode}.`,
+          code: 'AGENT_FAILED',
+          toolUses: 0,
+          tokens: 0,
+          durationMs: 0
+        }
+      }
+      childPolicy = spawnOptions.permissionPolicy
+    } else {
+      childPolicy = options.createChildPolicy(minMode(parentMode, definition.permissionMode ?? parentMode))
+    }
     const transcript = options.createTranscript?.(agentId)
+    const environment = spawnOptions.environment ?? options.environment
     const systemContext =
       `You are a budingx subagent (type: ${definition.name}). Complete the delegated task using the ` +
       `available tools, then reply with a concise final answer for the parent agent. Do not ask the user questions.\n\n` +
       definition.body +
-      (options.environment ? `\n\nEnvironment:\n${options.environment}` : '')
+      (environment ? `\n\nEnvironment:\n${environment}` : '')
 
     const record: AgentRecord = {
       agentId,
@@ -313,7 +352,7 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
       ...(transcript?.outputFile ? { outputFile: transcript.outputFile } : {})
     }
 
-    const childApproval: ApprovalGateway = {
+    const childApproval: ApprovalGateway = spawnOptions.approval ?? {
       request(request: ApprovalRequest): Promise<ApprovalDecision> {
         if (record.background || record.stopped) {
           return Promise.resolve({

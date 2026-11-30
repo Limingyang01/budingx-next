@@ -122,7 +122,8 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   status: { zh: '会话状态与配置来源', en: 'session status & config sources' },
   stats: { zh: '用量统计', en: 'usage statistics' },
   doctor: { zh: '安装与配置诊断', en: 'installation & config diagnostics' },
-  image: { zh: '挂载图片附件', en: 'attach an image' }
+  image: { zh: '挂载图片附件', en: 'attach an image' },
+  team: { zh: '团队状态与受控操作', en: 'team status & controls' }
 }
 
 export function commandDescription(name: string, lang: 'zh' | 'en'): string {

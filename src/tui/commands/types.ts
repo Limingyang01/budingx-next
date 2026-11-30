@@ -46,6 +46,8 @@ export type CommandOutcome = {
   openStats?: boolean
   openDoctor?: boolean
   openTasks?: boolean
+  /** SP011：团队面板（local-jsx，宿主挂 TeamPanel）。 */
+  openTeam?: boolean
   /**
    * SP007 MM-01 补：/image 已准备好的附件。终端无关——VS Code 等宿主会把
    * alt+v 当 chord 前缀吞掉，用户仍可用 /image 附上剪贴板图片。
@@ -179,6 +181,8 @@ export type CommandContext = {
   }
   mcpElicitation?: import('../mcp/elicitation.js').McpElicitationPort
   worktree?: import('../runtime.js').AgentRuntime['worktree']
+  /** SP011：团队状态与受控操作端口。 */
+  team?: import('../runtime.js').AgentRuntime['teams']
   /** SP006 CMD-07：删除类命令的宿主确认；返回 false 表示用户取消。 */
   confirm?: (request: { summary: string; preview: string[] }) => Promise<boolean>
   /** 当前工作区与数据根；缺省用 process.cwd()/homedir()。 */

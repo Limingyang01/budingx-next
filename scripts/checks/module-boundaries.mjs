@@ -73,25 +73,28 @@ const RULES = {
   core: {
     ui: UI_BANNED,
     io: CORE_IO_BANNED,
-    dirs: ['provider', 'storage', 'tui', 'host', 'workspace', 'exec', 'git', 'plan', 'observability']
+    dirs: ['provider', 'storage', 'tui', 'host', 'workspace', 'exec', 'git', 'plan', 'observability', 'team']
   },
-  provider: { ui: UI_BANNED, io: [], dirs: ['storage', 'tui'] },
-  storage: { ui: UI_BANNED, io: [], dirs: ['tui', 'host'] },
-  workspace: { ui: UI_BANNED, io: [], dirs: ['tui'] },
+  provider: { ui: UI_BANNED, io: [], dirs: ['storage', 'tui', 'team'] },
+  storage: { ui: UI_BANNED, io: [], dirs: ['tui', 'host', 'team'] },
+  workspace: { ui: UI_BANNED, io: [], dirs: ['tui', 'team'] },
   // 真实进程执行层：允许子进程/文件/路径 IO，但不得反向依赖宿主 UI 与其他能力层。
-  exec: { ui: UI_BANNED, io: [], dirs: ['tui', 'git', 'plan'] },
+  exec: { ui: UI_BANNED, io: [], dirs: ['tui', 'git', 'plan', 'team'] },
   // Git 能力层：允许子进程/文件/路径 IO，不得依赖执行层、计划层或 UI。
-  git: { ui: UI_BANNED, io: [], dirs: ['tui', 'exec', 'plan'] },
+  git: { ui: UI_BANNED, io: [], dirs: ['tui', 'exec', 'plan', 'team'] },
   // 计划层：状态机 + 持久化 + 宿主计划集成（T22 落盘用 node:fs，T15 读 Git HEAD 用 node:child_process）。
-  plan: { ui: UI_BANNED, io: [], dirs: ['tui', 'exec', 'git'] },
+  plan: { ui: UI_BANNED, io: [], dirs: ['tui', 'exec', 'git', 'team'] },
   // SP004 agent-observability：观测传输层只依赖 core 纯端口，不得依赖宿主 UI 或其他能力层。
-  observability: { ui: UI_BANNED, io: [], dirs: ['tui', 'exec', 'git', 'plan', 'workspace', 'provider', 'storage'] },
+  observability: { ui: UI_BANNED, io: [], dirs: ['tui', 'exec', 'git', 'plan', 'workspace', 'provider', 'storage', 'team'] },
+  // SP011 团队层：允许文件/子进程 IO，可依赖 core/storage/git/exec/workspace/plan，
+  // 不得反向依赖宿主 UI 或 host 传输层（由 tui 装配 TeamHost）。
+  team: { ui: UI_BANNED, io: [], dirs: ['tui', 'host'] },
   // SP008 宿主契约层：可依赖 core/storage 与 Node 内建，但不得反向依赖宿主 UI
   // 或其他能力层；传输适配器（stdio/HTTP/WS）在此层内实现。
   host: {
     ui: HOST_UI_BANNED,
     io: [],
-    dirs: ['tui', 'provider', 'workspace', 'exec', 'git', 'plan', 'observability']
+    dirs: ['tui', 'provider', 'workspace', 'exec', 'git', 'plan', 'observability', 'team']
   }
 }
 

@@ -1,13 +1,14 @@
 # budingx 产品说明书
 
 > **npm 已发布版本**：0.10.1（`latest`）。详见 [0.10.1 发行说明与发布回执](release-notes/v0.10.1.md)。
-> **本版**：0.10.1（SP010 补丁）。子代理完成信息进入对应工具结果，token 用量使用 K/M 缩写，手动压缩显示进度并刷新上下文占用状态，终端可对齐显示 Markdown 表格。 [0.10.1 发行说明](release-notes/v0.10.1.md)
-> **上一版本**：0.10.0（SP010 中期编码效果检查）。详见 [0.10.0 发行说明](release-notes/v0.10.0.md)。
+> **本版**：0.11.0（SP011 多代理团队，已准备、未发布）。团队创建/派发、共享任务与租约、成员消息、成员工作树与审查合并、`/team` 命令与面板。 [0.11.0 发行说明](release-notes/v0.11.0.md)。
+> **上一版本**：0.10.1（SP010 补丁）：子代理完成信息进入工具结果、K/M token 显示、手动压缩进度与 Markdown 表格。 [0.10.1 发行说明](release-notes/v0.10.1.md)。
+> **更早版本**：0.10.0（SP010 中期编码效果检查）。详见 [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.41（2026-11-30 同步 0.10.1 公开发布）
+> **说明书版本**：v1.42（2026-11-30 同步 SP011 0.11.0 准备）
 > **更新日期**：2026-11-30
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -57,7 +58,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP008 | 多端架构入口与共享边界  | shared-models-and-history、session-ownership、transport-boundaries                                         | **已实现并合入 master**（`feature/SP008/host-contract`）；宿主扩展（MCP/hooks）端到端矩阵已验证；`budingx serve` 提供进程内/stdio/WS 三种宿主入口；**0.8.0 已发布** |
 | SP009 | TUI 独立交付与 npm 发布工程 | tui-distribution、upgrade-compatibility、npm-publish-pipeline                                              | **0.9.0 与 0.9.1 已发布**（合并提交 `10704ab`/`2a918b3`，运行 #45100998785，源码 `aecd8b7`）：干净安装/覆盖升级/旧数据兼容/卸载/回退的真实 npm 门禁（`npm run test:install`、`npm run test:upgrade`）、版本一致性检查（`npm run version:check`）、发布失败分类与上传不确定判定（`npm run release:resolve`）、技能提示词不进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截。**0.9.2 已正式发布**，12 项优化已合入 master。WebFetch 和子代理通过真实 Provider 验证，见[状态](SP/SP009/tui-gap-optimizations/STATUS.md)。 |
 | SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
-| SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | 规划中；2026-11-24 补排已细化 task-coordination 与 worktree-isolation（PLANNED，见[需求](SP/SP011/requirements-summary.md)） |
+| SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、已准备 0.11.0**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 规划中 |
 | SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
 | SP014 | 定时任务                | schedule-management、durable-scheduler、scheduled-agent-run                                                | 规划中 |
@@ -469,6 +470,16 @@ budingx serve --transport ws --session my-session --port 0
 - **0.10.1 Markdown 表格**：标准 Markdown 表格与具有统一列数的多行竖线表格在终端对齐显示。长内容在单元格内换行，窗口过窄时按字段纵向展示。
 - **测量资产（不进入 npm 制品）**：仓库内新增中期评测任务集、评估器口径与保护用例验证脚本，用于测量本仓自身的能力，不改变产品的用户可见行为。
 
+### 5.12 SP011 · 多代理团队（0.11.0）
+
+- **团队工具**：模型可调用 `Team`（create/status/close/spawn/stop）、`TeamTask`（create/list/get/claim/update/submit/verify/cancel/reopen/note）、`TeamMessage`（send/inbox/ack）。身份由宿主按会话与成员绑定，模型不能切换团队或冒用成员；通用子代理不会继承这些协调器工具。
+- **任务与租约**：任务支持依赖、指派/认领、租约与 fencing、提交幂等、结果核验和取消。认领唯一性由团队锁 + revision + 租约保证；成员崩溃或租约过期后任务回到 pending，旧租约写入被拒；`done` 必须经过非 owner 的 lead/reviewer 核验。
+- **团队与成员**：一个会话同时只有一个活动团队。成员是真实后台子代理，拥有自己的 worktree（或共享工作区）、权限档位不超过 lead；成员数、并发与可选 token 预算在启动前生效；`/team resume` 显式接管崩溃进程留下的团队。
+- **消息**：点对点与广播消息落 `~/.budingx/teams/<团队>/mailbox/`，每收件箱单调序号与持久游标；只注入未读提醒，正文由成员主动读取并 ack；消息按不可信数据处理，不改变权限、角色或团队边界。
+- **工作树与合并**：成员在独立 worktree 工作；审查者在提交上创建 detached 审查工作树并运行真实测试。合并要求任务已核验、双方工作区干净、宿主确认；冲突保留 Git 状态，不自动 stash/reset/push。成员/审查工作树删除需预览、显式 `--discard` 与单次授权。
+- **命令**：`/team` 打开面板；`/team list|status <name>|resume <name>|close <name>|delete <name>|merge <taskId>|remove <member> [--discard]|remove-review <member> [--discard]`。`/tasks` 中团队成员运行行会标注团队与成员名。
+- **数据位置**：团队状态在 `~/.budingx/teams/`，成员工作树在 `~/.budingx/worktrees/<仓库>/`；不读写 `~/.claude`。团队目录与工作树不会自动删除。
+
 ## 6. 数据与隐私
 - 产品数据统一落在 `~/.budingx`；不读取、不回退、不写入 `~/.claude`。
 - 配置文件与凭据文件分离；密钥不作为普通共享明文配置保存，也不出现在日志与 UI 回显中。
@@ -498,6 +509,7 @@ budingx serve --transport ws --session my-session --port 0
 | 独立交付与发布工程（SP009） | 干净安装、覆盖升级、旧数据兼容、卸载保留数据、指定旧版回退已有真实 npm 证据；版本一致性检查只覆盖清单内的六个文件，不检查正文语义；发布失败分类覆盖 auth/permission/conflict/network/unknown；**真实 registry 上的回退安装与 dist-tag 移动未取证**（需发布授权）；上传不确定只能用 `npm run release:resolve` 判定，不会自动重发 | 见 [SP009 验收报告](SP/SP009/test-report.md) |
 | 主循环与子代理预算（0.9.1） | 交互主循环与子代理默认**无固定回合/预算上限**（对齐参考仓）；失控风险依赖工具失败熔断、上下文溢出恢复与用户中断；需要硬边界时可显式设置 `tokenLimit` 或无头 `--max-turns`；真实模型长循环端到端证据见 [SP009 验收报告](SP/SP009/test-report.md) | 视需要再加显式预算入口 |
 | 技能级别与压缩手段（0.9.1） | 技能支持用户级/项目级/内置级；managed/plugin/MCP 级别未实现（本仓尚无对应体系），技能的模型自动触发与 per-skill `allowed-tools` 强制未实现；自动/手动压缩会额外发起一次模型摘要请求（失败回退确定性裁剪） | 后续轮次扩展级别与自动调用 |
+| 多代理团队（0.11.0） | 三成员真实 Provider 与进程级崩溃恢复验收通过；团队规模按单机 ≤5 成员/≤3 并发设计，未做更大规模压测；消息箱上限约 1000 条；`workspace_edit` 下成员命令需经审批桥，无人值守建议 `full_access`；跨机器团队与跨进程权限协商不在本版范围 | 后续轮次按需扩展 |
 | 中期评测与媒体缺口（0.10.0） | 三项真实模型定向验收通过。正式 30 题 × 3 次共 90 个题次，实际请求预算待核定。工具返回图片的像素内容尚未进入模型上下文 | 媒体缺口归 SP012/SP013。正式评测的恢复条件见 [SP010 报告 §4.18](SP/SP010/test-report.md#418-远端-081cc69-的真实模型定向验收) |
 
 ---
@@ -506,6 +518,7 @@ budingx serve --transport ws --session my-session --port 0
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
+| 0.11.0 | 2026-11-30 | SP011 多代理团队：团队生命周期、共享任务与租约、成员消息、成员工作树与审查合并、`/team` 命令与面板。见 [发行说明](release-notes/v0.11.0.md) | 已准备，待维护者触发发布 |
 | 0.10.1 | 2026-11-30 | SP010 补丁：子代理完成摘要随工具结果滚动，统一 token 用量的 K/M 显示，补齐手动压缩进度、上下文占用刷新及 Markdown 表格布局。见 [发行说明](release-notes/v0.10.1.md)。 | 已发布，独立安装通过 |
 | 0.10.0 | 2026-11-30 | SP010 中期编码效果检查：评测任务集、保护用例和主循环取证。TUI 修复正文断行、单轮手动压缩，补旁路联网问答和中文退出恢复提示。见 [发行说明](release-notes/v0.10.0.md) | 已发布，独立安装通过 |
 | 0.1.0 | 2026-11-16 | 首个发布版：OpenAI 兼容流式聊天 TUI                      | 已发布           |

@@ -16,6 +16,8 @@ export type TasksPanelRow = {
   exitCode?: number
   exitReason?: string
   tokens?: number
+  /** SP011：团队成员运行行（与普通子代理区分）。 */
+  team?: { name: string; member: string }
 }
 
 type TaskLog = { text: string; truncated?: boolean } | { reason: 'no-log' | 'unavailable' }
@@ -90,7 +92,9 @@ export function TasksPanel({ tasks, lang, close, input }: {
   const maxLogOffset = Math.max(0, lines.length - viewportSize)
   const logEnd = lines.length - Math.min(logOffset, maxLogOffset)
   const typeLabel = (row: TasksPanelRow) =>
-    row.kind === 'shell' ? 'Shell' : pick('子代理', 'Agent')
+    row.kind === 'shell' ? 'Shell'
+      : row.team ? pick(`团队子代理 ${row.team.name}/${row.team.member}`, `Team agent ${row.team.name}/${row.team.member}`)
+        : pick('子代理', 'Agent')
   const statusLabel = (row: TasksPanelRow) =>
     lang === 'zh' ? ZH_STATUS[row.status] : row.status
   const title = (row: TasksPanelRow) => terminalLines(row.title).join(' ')

@@ -1,3 +1,5 @@
+**0.11.0（SP011 多代理团队）已准备，npm `latest` 仍为 0.10.1。** 团队创建/派发/停止、共享任务与租约、成员消息、成员工作树与审查合并、`/team` 命令与面板。真实 Provider 三成员与进程级崩溃恢复验收通过；发布由维护者在 GitHub 手动触发。 [0.11.0 发行说明](../release-notes/v0.11.0.md)
+
 # 当前状态
 
 **0.10.1（SP010 补丁）已公开发布，npm `latest` 指向 0.10.1。** 子代理完成摘要随工具结果滚动，token 用量统一使用 K/M 显示，手动压缩提供进度并在成功后清除旧的上下文占用率，终端表格随窗口宽度重排。Windows、Ubuntu、OIDC 及独立安装均通过。 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303) · [0.10.1 发行说明](../release-notes/v0.10.1.md)
@@ -5,6 +7,8 @@
 **0.10.0（SP010）此前已公开发布。** [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 使用源码 `3036b29`。Windows、Ubuntu 和 OIDC 发布通过，官方源隔离安装、CLI 流式 smoke、签名与来源核验通过。 [0.10.0 发布回执](../release-notes/v0.10.0.md)
 
 **0.9.2（SP009）此前已发布。** 发布源码 `74c5156`，可作为 0.10.0 的回退版本。 [0.9.2 发布回执](../release-notes/v0.9.2.md)
+
+2026-11-30，[SP011 多代理团队](../SP/SP011/requirements-summary.md)实施完成，10/10 AC PASS：真实 Provider 三成员（4 成员、2 次独立审查、2 次合并）与进程级崩溃/恢复 e2e 通过；版本 0.11.0 已准备，合入与发布回执待补。
 
 2026-11-30，[SP010 中期编码效果检查](../SP/SP010/requirements-summary.md)已合入 master，合并提交为 `052f93f8a16d0614768ff1500fd0ef235e849c73`，0.10.0 已完成 npm 发布。16 条 AC 中 15 条通过，AC-CP-04 的真实模型修复闭环通过，正式 30 题 × 3 次评测仍待执行。12 条确定性保护用例通过，真实模型的编码修复、长会话压缩与取消恢复、安装后定位共 11 次请求，真 Windows Terminal 操作尚待人工取证。见 [验收报告](../SP/SP010/test-report.md)和 [发行说明](../release-notes/v0.10.0.md)。
 
