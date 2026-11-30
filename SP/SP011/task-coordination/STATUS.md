@@ -12,14 +12,14 @@
 ## 进度（断线续接入口）
 
 - 阶段清单：[x] 需求 → [x] 设计 → [x] 计划 → [x] 实施（进行中）→ [ ] 测试 → [ ] 交付；当前停点：T1 团队存储与锁
-- 已完成：需求细化；设计固定 OPEN-1～03；T1 存储/锁、T2 任务域（状态机/依赖/幂等）与 T3 认领/租约/fencing 已实现并有用例
-- 待做（最小下一步）：T6 派发与监督 → T10 三成员验收（任务工具已接入）
-- 最新本地提交：`3a8bf59`（feat(SP011)：团队工具与身份鉴权（T4））
+- 已完成：需求细化；设计固定 OPEN-1～03；T1 存储/锁、T2 任务域（状态机/依赖/幂等）、T3 认领/租约/fencing、T4 工具与 T6 派发/监督已实现并有用例
+- 待做（最小下一步）：T10 三成员验收（T2/T3/T4/T6 已完成）
+- 最新本地提交：`eadc610`（feat(SP011)：AgentRegistry 成员扩展与团队监督器（T6））
 - 阻塞/恢复条件：无（SP010 已合入 master）；下一检查点为 T1 单元与跨进程用例
 
 ## 验证与验收
 
-状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 已覆盖并发认领唯一、依赖 waiting/blocked、过期回收与 fencing、重复 submission 幂等、取消鉴权；剩余：跨进程 kill 接管、TUI 显示与真实三成员。
+状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；T6 监督器 7/7、Registry 扩展 5/5；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 已覆盖并发认领唯一、依赖 waiting/blocked、过期回收与 fencing、重复 submission 幂等、取消鉴权；剩余：跨进程 kill 接管、TUI 显示与真实三成员。
 
 ## 集成与发布
 

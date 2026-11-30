@@ -6,7 +6,8 @@
 
 | 层 | 命令（cwd = 仓库根） | 结果 | 证据 |
 | --- | --- | --- | --- |
-| 团队层单元/跨进程 | `npm run build` + `node --test src/team/test/*.test.mjs` | 38/38 通过 | `team-store`（13）、`team-tasks`（11）、`team-mailbox`（7）、`team-tools`（7） |
+| 团队层单元/跨进程 | `npm run build` + `node --test src/team/test/*.test.mjs` | 45/45 通过 | `team-store`（13）、`team-tasks`（11）、`team-mailbox`（7）、`team-tools`（7）、`team-supervisor`（7） |
+| AgentRegistry 成员扩展 | `node --test src/core/test/agent-runtime-options.test.mjs` | 5/5 通过 | 宿主工具表/环境/策略/审批覆盖与档位上限 |
 | 全量单测 | `npm run test:unit` | 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属） | 构建 + `src/*/test` 与 host transport；耗时约 206 s |
 | 模块边界 | `npm run test:checks` | 通过 | 新增 `team` 层规则与反向依赖禁止 |
 | 规格自洽 | `npm run spec:check` | OK | 路线图、能力清单、任务清单自洽 |
@@ -25,6 +26,8 @@
 | 关闭租约 leaseId 校验 | T3-3 | 失败 |
 | 关闭游标单调 | T5-2 | 失败 |
 | 关闭 lead 审计限制 | T5-5 | 失败 |
+| 关闭成员并发上限 | T6-6 | 失败 |
+| 关闭心跳续租 | T6-7 | 失败 |
 | 移除「不能核验自己」 | T4-4 | 失败 |
 
 ## 3. AC 状态

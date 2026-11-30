@@ -142,6 +142,7 @@ type MemberRecord = {
   incarnation: number        // 重建次数
   worktree?: { path: string; branch: string; baseBranch: string }
   review?: { taskId: string; path: string; commit: string }
+  prompt?: string            // 成员简报，供 /team resume 重建
   joinedAt: number
   lastSeenAt: number
   usage: { tokens: number; toolUses: number }
