@@ -13,13 +13,13 @@
 
 - 阶段清单：[x] 需求 → [x] 设计 → [x] 计划 → [x] 实施（进行中）→ [ ] 测试 → [ ] 交付；当前停点：T1 团队存储与锁
 - 已完成：需求细化；设计固定 OPEN-1～03；T1 存储/锁、T2 任务域（状态机/依赖/幂等）、T3 认领/租约/fencing、T4 工具与 T6 派发/监督已实现并有用例
-- 待做（最小下一步）：真实 Provider 三成员验收（确定性 e2e 已 PASS）→ T11
+- 已完成：真实 Provider 三成员 PASS（依赖阻断→唤醒、两任务核验与合并）
 - 最新本地提交：`eaabf11`（feat(SP011)：三成员确定性端到端与真实 Provider 验收脚本（T10））
 - 阻塞/恢复条件：无（SP010 已合入 master）；下一检查点为 T1 单元与跨进程用例
 
 ## 验证与验收
 
-状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；T6 监督器 7/7、Registry 扩展 6/6；T9 `/team` 命令 7/7、T10 确定性 e2e（依赖阻断后唤醒、认领唯一、核验后合并）PASS；真实 Provider UNVERIFIED；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 已覆盖并发认领唯一、依赖 waiting/blocked、过期回收与 fencing、重复 submission 幂等、取消鉴权；剩余：跨进程 kill 接管、TUI 显示与真实三成员。
+状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；T6 监督器 7/7、Registry 扩展 6/6；T9 `/team` 7/7、T10 确定性 e2e 与真实 Provider 三成员 PASS；真实崩溃交接（TASK-02）与真实取消（TASK-03）UNVERIFIED；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 已覆盖并发认领唯一、依赖 waiting/blocked、过期回收与 fencing、重复 submission 幂等、取消鉴权；剩余：跨进程 kill 接管、TUI 显示与真实三成员。
 
 ## 集成与发布
 

@@ -13,6 +13,7 @@
 | TUI `/team` 命令 | `node --test src/tui/test/sp011-team-command.test.mjs` | 7/7 通过 | 列表/状态（依赖/负责人/租约）、合并与回收确认、拒绝不执行、授权 id、命令注册 |
 | 运行时团队端口 | `node --test src/tui/test/sp011-team-runtime.test.mjs` | 2/2 通过 | 数据根共享、团队端口读取/关闭/删除、lead 工具注册 |
 | 三成员确定性端到端 | `node scripts/team/e2e-three-members.mjs --run-id sp011-e2e-check` | PASS：2 任务核验、2 次真实 `node --test` 审查、2 次合并 | 真实 Git 工作树 + 监督器；依赖阻断后消息唤醒；主工作区忽略文件保留；`artifacts/quality-runs/SP011/e2e/` |
+| 真实 Provider 三成员 | `node scripts/team/live-three-members.mjs --env <外部 env> --run-id sp011-live-4 --token-budget 250000` | **PASS**：4 个真实成员、2 次独立审查（detached 工作树真实 `node --test`）、2 次合并、主工作区 `node --test` 通过 | MiniMax-M3.1-Flash；阶段：09:37:04 spawn → 09:39:11 t-1 verified → 09:40:27 t-2 verified → 09:40:29 merged+tested；`artifacts/quality-runs/SP011/live/` |
 | 全量单测 | `npm run test:unit` | 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属） | 构建 + `src/*/test` 与 host transport；耗时约 206 s |
 | 模块边界 | `npm run test:checks` | 通过 | 新增 `team` 层规则与反向依赖禁止 |
 | 规格自洽 | `npm run spec:check` | OK | 路线图、能力清单、任务清单自洽 |
@@ -36,15 +37,30 @@
 | 关闭核验后源提交一致性检查 | T8-7 | 失败 |
 | 移除「不能核验自己」 | T4-4 | 失败 |
 
-## 3. 真实 Provider 三成员（UNVERIFIED）
+## 3. 真实 Provider 三成员（PASS，`sp011-live-4`）
 
-`node scripts/team/live-three-members.mjs --env <外部 .env.e2e.local> --run-id <id>` 已实现（真实模型、独立工作树、reviewer detached 审查、宿主合并）。本轮**未执行**：需要真实凭据与请求/费用预算。恢复条件：提供外部 env 文件与额度后运行并回填证据；在此之前 AC-TEAM-LIFE-01 及真实模型部分不得记 PASS。
+`node scripts/team/live-three-members.mjs --env <外部 .env.e2e.local> --run-id sp011-live-4 --token-budget 250000` 以 MiniMax-M3.1-Flash 运行通过：worker-a/worker-b 在独立 worktree 实现依赖任务，依赖完成后由消息+监督器唤醒；reviewer 与 reviewer2 在 detached 审查工作树真实执行 `node --test` 后核验；宿主合并两个提交并在主工作区运行 `node --test`（`# pass 2`）。证据见 `artifacts/quality-runs/SP011/live/sp011-live-4/summary.json`。
+
+残余缺口：真实进程崩溃/重启、真实取消传播、真实消息重投/游标恢复与恶意消息越权尚未在新进程级别取证；这些 AC 记 UNVERIFIED，不以单元/确定性脚本冒充。
 
 ## 4. AC 状态
 
-10 条 AC 全部 UNVERIFIED（无真实三成员运行与 TUI 证据）：AC-TEAM-LIFE-01～02、AC-TEAM-TASK-01～03、AC-TEAM-MSG-01～02、AC-TEAM-WT-01～03。计划映射见[实施计划](design/plan.zh.md#测试收口映射)。
+| AC | 状态 | 依据 |
+| --- | --- | --- |
+| AC-TEAM-LIFE-01 | PASS | 真实 4 成员（worker-a/worker-b/reviewer/reviewer2）运行；成员数/并发/预算上限单测；`/team` 状态与面板用例 |
+| AC-TEAM-LIFE-02 | UNVERIFIED | 监督器 reap/resume 单测通过；真实进程崩溃/重启未取证 |
+| AC-TEAM-TASK-01 | PASS | 真实依赖任务：t-2 在 t-1 完成前 blocked，完成后唤醒；并发认领唯一由真实锁单测（T3-1）覆盖 |
+| AC-TEAM-TASK-02 | UNVERIFIED | 过期回收、旧租约拒绝、幂等单测通过；真实成员崩溃交接未取证 |
+| AC-TEAM-TASK-03 | UNVERIFIED | 取消鉴权/传播单测与 `/team` 展示用例通过；真实运行取消未取证 |
+| AC-TEAM-MSG-01 | UNVERIFIED | 重投/游标/广播/坏行单测与确定性消息唤醒通过；真实重启游标恢复未取证 |
+| AC-TEAM-MSG-02 | UNVERIFIED | 跨团队/审计拒绝单测通过；真实恶意消息端到端未取证 |
+| AC-TEAM-WT-01 | PASS | 真实两成员独立 worktree；第三/第四成员 detached 审查运行真实测试；主工作区保留 |
+| AC-TEAM-WT-02 | PASS | 真实合并需核验通过；冲突/脏区/提交变化/授权复核由真实 git 用例（T8-1/2/3/7）覆盖 |
+| AC-TEAM-WT-03 | UNVERIFIED | 回收预览/授权/只删目标真实 git 用例通过；取消/崩溃后真实回收未取证 |
+
+计划映射见[实施计划](design/plan.zh.md#测试收口映射)。
 
 ## 5. 未验证与下一步
 
-- T6 生命周期/成员派发/审批桥与 AgentRegistry 扩展；T7 成员与审查工作树；T8 合并与回收授权；T9 TUI 团队面板与通知；T10 三成员端到端与真实 Provider；T11 收口。
-- 真实 Provider 三成员、TUI Ink 交互、真实 Git 工作树、崩溃重启与跨进程 kill 接管均未取证，不得据现有团队层用例宣称 AC 通过。
+- 真实进程崩溃/重启（LIFE-02、TASK-02、WT-03）、真实取消传播（TASK-03）、真实消息重投/游标与恶意消息（MSG-01/02）仍未取证；恢复条件为在独立进程级脚本中复现并留存事件/状态。
+- T11：全量 `npm test`、`merge:gate`、文档与 PRODUCT 同步、合入 master 与推送。
