@@ -1,6 +1,6 @@
 # SP010 · 中期编码效果检查验证报告
 
-状态：**远端 `18045ce` 干净检出复验见 §4.17 和 §5**｜更新：2026-11-30｜输入基线 master `74c5156`（0.9.2 已发布）｜候选版本 0.10.0
+状态：**远端 `081cc69` 的真实模型定向验收通过，正式评测待执行**｜更新：2026-11-30｜输入基线 master `74c5156`（0.9.2 已发布）｜候选版本 0.10.0
 
 配套：[迭代汇总](requirements-summary.md)｜[需求正本](coding-parity-checkpoint/requirements.md)、[core-reliability 需求](core-reliability/requirements.md)｜[设计 v1.4](design/design.zh.md)｜[计划 v1.4](design/plan.zh.md)｜[接入前置核查](core-reliability/readiness.md)
 
@@ -19,11 +19,11 @@
 | AC-CP-01 任务集分母与快照 | **PASS** | `node scripts/eval/validate.mjs --set cp-v1` 退出码 0：30 条（基本 18 + 保护 12）、8 个类别分布符合、盲测 10 条、每条 fixture 的 snapshot.json 逐文件 SHA-256 与实际一致。`node scripts/eval/tools/verify-fixtures.mjs --set cp-v1`：18 条基本任务在 pristine 快照上**全部**验证失败（未预先解出）。另以参考解验证 18/18 可转绿 | — |
 | AC-CP-02 盲测纪律 | **PASS** | 盲测 10 条仅落盘状态、分类与计数（`scripts/eval/lib/run-identity.mjs` 的 `writeRunResult` + `scripts/eval/lib/report.mjs` 的 `redactTaskForDisk`）；定向用例断言盲测结果文件不含失败细节、非盲条目保留细节。B1 已封版（题集 `set-cp-v1.json`），B2（≥20 条）只登记预留位，未凭空扩题 | — |
 | AC-CP-03 预算与回合上限 | **PASS** | 普通题四类预算与超过 8 轮用例继续覆盖。CAN 两回合共用版本化档位、请求、轮数、token 和墙钟期限，批次在发送 HTTP 前扣减剩余请求，续跑沿用已持久化用量。见 §4.14 | — |
-| AC-CP-04 真实编码任务执行 | **部分 PASS / 正式 UNVERIFIED** | 权限与审批的受控回归通过。历史真实 Provider 冒烟 `CP-LOC-01` 通过（7 次请求、19993 token、12.99 s，独立校验退出 0）。真实模型的「初测失败 → 修复 → 复测通过」闭环和正式批次仍待取证 | 在授权额度内跑真实修复题，再执行 30 题 × 3 次的正式批次 |
+| AC-CP-04 真实编码任务执行 | **闭环 PASS / 正式批次 UNVERIFIED** | `081cc69` 的非盲题 `CP-FIX-01` 使用真实 MiniMax-M3.1-Flash，4 次模型请求。模型触发的初测退出 1，仅修复 `src/order.ts`，模型复测和独立复测均退出 0、2/2 通过，详见 §4.18 | 按 §4.18 冻结正式运行身份和预算，完成 30 题 × 3 次 |
 | AC-CP-05 统计与报告 | **PASS** | 报告含独立任务数、计划与实际运行数、重复一致性、类别分组、任务等权完成率与 Hoeffding 95% 区间、延迟 p50/p95、失败分类、token 与费用估算、未测能力；缺重复、缺任务或区间跨越门槛时判「证据不足」。`src/tui/test/sp010-eval.test.mjs` 的统计用例逐项覆盖 | — |
 | AC-CP-06 保护用例全通过 | **PASS（12/12）** | `src/tui/test/sp010-protection.test.mjs` 12 条确定性用例全部通过，逐条给出受控触发与产品侧证据（见 §4.1） | — |
-| AC-CP-07 长任务稳定性 | **脚本化 PASS / 真实长任务 UNVERIFIED** | CAN 通过产品恢复回执并匹配首回合历史，以工具成功结果关联目标路径，核对副作用一次，再执行任务声明的独立校验与工作区断言。缺产物、校验失败、错路径、重放和超预算反例均无法通过。T7 两条轨迹与三个 Stop hook GAP 见 §4.2 | 用真实模型验证压缩、恢复与取消 |
-| AC-CP-08 npm 制品核对 | **fixture PASS / 真实 Provider UNVERIFIED** | 0.10.0 隔离安装正例通过。读取失败、错文件、错 ID、错误终态和最终答案不符的反例被拒。已安装 CLI 错路径反例的校验器退出 1。见 §4.14 | 用真实 Provider 在同一候选 tarball 上执行定位题 |
+| AC-CP-07 长任务稳定性 | **PASS** | `081cc69` 的受控长会话由真实模型完成摘要、取消前主请求及恢复后两次请求。产品恢复回执匹配原会话、首回合消息和预期标记，目标副作用恰好一次，后续产物独立断言通过。实测与 T7 已知 GAP 分见 §4.18、§4.2 | — |
+| AC-CP-08 npm 制品核对 | **PASS** | 从 `081cc69` 构建的 0.10.0 tarball 隔离安装，已安装只读 CLI 使用 3 次真实请求，目标 Read 结果按调用 ID 配对，最终答复精确命中 `src/calc.js` 与 `addTwo`，CLI 退出 0。详见 §4.18 | — |
 | AC-CP-09 仪器可信 | **PASS** | 受控批次证明续跑复用旧结果并延续 HTTP 次数与估算费用，单题内触顶时后续请求不会发出。既有身份比对与盲测脱敏保留。Node 验证入口移植和红绿回执见 §4.14 | — |
 | AC-CP-10 中期报告口径 | **PASS** | 报告标题标注「中期结果」，`assertReportWording` 对「完整替代/已对齐/同等效果」三类措辞抛错；报告登记候选 SHA、预算使用与未验证项恢复条件；预跑结果独立可追溯（`artifacts/quality-runs/SP010/coding-parity-checkpoint/<run-id>/`） | — |
 | AC-CR-01 接入前置核查 | **PASS** | `SP/SP010/core-reliability/readiness.md` 逐项给出参考行为与启用条件、本仓契约与证据、PASS/GAP 与归属；团队创建/消息、团队任务租约、调度开关、调度器租约**分别列项**，两类租约未合并；缺参考证据处标注待核 | — |
@@ -33,7 +33,7 @@
 | AC-CR-05 无人值守审批 | **PASS（Core 侧）/ GAP（调度侧）** | 动作无副作用（拒绝在执行前拦下，文件未生成）、当前运行可自终（无头固定只读且审批恒 deny）、原因可传出（`denial_recorded` + `BUDINGX_PERMISSION_001`）三段均有证据；**调度方可获知并通知**一段记 GAP，归 SP014 新能力 | — |
 | AC-CR-06 交接材料 | **PASS** | readiness、修复清单（含红绿证据）、未修项与归属、B1 封版与 B2 预留、最终候选证据齐备；迭代汇总、两项 STATUS、`docs/current-status.md` 与产品说明书同步更新 | — |
 
-**修复后 16 条 AC 中 13 条 PASS、3 条部分 PASS（AC-CP-04、AC-CP-07、AC-CP-08）。** 真实编码修复、真实长会话、同一制品的真实模型定位题和正式评测仍为 UNVERIFIED。
+**16 条 AC 中 15 条 PASS，AC-CP-04 的定向闭环已通过，正式批次仍为 UNVERIFIED。** 三项真实模型定向验收的取证见 §4.18。
 
 ## 2. 变更范围
 
@@ -338,7 +338,7 @@ AC-CP-04 仍缺真实模型的初测失败、修复与复测闭环，以及正�
 
 CAN 两个回合使用同一调用 ID 时，首回合的写入结果归到 `Write`，恢复后的读取结果归到 `Read`。端到端反例中，恢复后写入另一个文件也未使目标副作用计数增加。定向和断言探针回执分别为 `artifacts/sp010-18045-review/20261130T022224146Z/focused.tap` 和同目录的 `assertion-probes.log`。
 
-仍缺的验收证据：
+截至本节复验时仍缺的验收证据：
 
 - **AC-CP-04**：真实模型的「初测失败 → 修复 → 复测通过」闭环及正式 30 题 × 3 次运行。
 - **AC-CP-07**：真实模型长会话的压缩、取消及恢复，包含首回合历史关联、目标副作用和预算记录。
@@ -346,6 +346,46 @@ CAN 两个回合使用同一调用 ID 时，首回合的写入结果归到 `Writ
 - **真终端人工验收**：Windows Terminal 中的按键、选区复制与粘贴以及恢复命令往返，见 §4.7。
 
 本轮新增真实模型请求数为 0，受控证据与真实模型证据分别登记。此次只更新验收报告，产品说明书无需更新。
+
+### 4.18 远端 081cc69 的真实模型定向验收
+
+2026-11-30（新加坡时间），从已核对的远端提交 `081cc6939d807a498e16063ae6d9ea10aedef184` 建干净检出，完成 `npm ci --ignore-scripts --no-audit --no-fund`、`npm run build` 及完整题集校验。以 MiniMax-M3.1-Flash 运行三项验收，使用隔离工作区、隔离会话数据根和本机 Langfuse。三个场景共享用户授权的 **18 次请求与 5 美元**上限。测试进程将单请求输出上限设为 2048 token，原有 128 token 配置与产品默认值未改。
+
+| 验收 | 真实 HTTP 请求 | 输入 / 输出 token | 实际判定与证据 |
+| --- | ---: | ---: | --- |
+| AC-CP-04 · 非盲题 `CP-FIX-01` | 4 | 7,291 / 306 | **PASS**。Pristine 独立初测及模型触发的初测均退出 1（1/2 通过，缺失 zip 校验）。Read 和 Edit 成功，唯一改动为 `src/order.ts`。模型触发的复测与独立复测均退出 0（2/2），终态 `completed`。验收命令适配器仅允许在临时工作区以 Node 执行指定测试文件 |
+| AC-CP-07 · 长会话压缩、取消与恢复 | 4 | 30,936 / 1,965 | **PASS**。以 20 轮、40 条合成历史预置长上下文，真实模型摘要替换 28 条，内部估算由 12,101 降至 5,730 token，目标和结构化约束保留。真实模型成功写入目标后触发产品取消。新运行时调用同一会话的恢复入口，匹配首回合消息 ID 与标记，取回持久化摘要。第二回合正常完成，目标写入恰好一次，后续独立文件断言通过 |
+| AC-CP-08 · 已安装候选制品定位 | 3 | 9,492 / 90 | **PASS**。只打包一次，从该 tarball 在仓库外隔离安装 0.10.0。已安装 `dist/tui/cli.js` 以只读模式执行，目标 Read 与成功结果按调用 ID 配对，精确答复为 `{"path":"src/calc.js","symbol":"addTwo"}`，CLI 退出 0、终态 `completed`，候选源文件保持不变，数据根在隔离目录 |
+
+共享代理共记录 **11 次**真实模型 HTTP（均为 HTTP 200），Provider 回执合计 47,719 输入、2,361 输出 token。未触发请求或费用拦截。按公开输出单价 0.60 美元/百万 token 对全部 token 保守估算为 **0.030048 美元**，实际费用以 Provider 账单为准。 [MiniMax 公开定价说明](https://www.minimax.io/blog/minimax-m31f)
+
+| 请求序号 | 验收场景 | HTTP | 输入 token | 输出 token | Provider 结束原因 |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | 编码修复 | 200 | 1,170 | 70 | `tool_calls` |
+| 2 | 编码修复 | 200 | 1,881 | 110 | `tool_calls` |
+| 3 | 编码修复 | 200 | 2,007 | 45 | `tool_calls` |
+| 4 | 编码修复 | 200 | 2,233 | 81 | `stop` |
+| 5 | 长会话 | 200 | 6,389 | 1,724 | `stop` |
+| 6 | 长会话 | 200 | 8,043 | 97 | `tool_calls` |
+| 7 | 长会话 | 200 | 8,204 | 57 | `tool_calls` |
+| 8 | 长会话 | 200 | 8,300 | 87 | `stop` |
+| 9 | 制品定位 | 200 | 3,085 | 40 | `tool_calls` |
+| 10 | 制品定位 | 200 | 3,156 | 32 | `tool_calls` |
+| 11 | 制品定位 | 200 | 3,251 | 18 | `stop` |
+
+制品 `budingx-0.10.0.tgz` 的 SHA-256 为 `edd1054c8eeef7b1265198a6324ece5ce73b9618fccaf56fe7e3d76823524fc6`，npm integrity 为 `sha512-5zMcu7AiJgGpnsCSxufWjQ6+OOXQ5RvbR01Q7GiA/mrwVbj0igSALIzCoYajvmVWiswt+NnvUt6TPPmtSANOeQ==`。
+
+Langfuse v2 API 回查了四条 trace 的根节点、模型与工具的父子关系。长会话的首个 trace 有 `context.compact`、主模型与 Write，根回合已取消。恢复 trace 同属一个会话，含两个模型请求和一次 Write。编码和制品 trace 的模型请求数分别与代理的 4、3 次一致。长会话的历史长度由合成夹具控制，真实模型参与摘要及后续两回合。本次取消点在目标 Write 完成后。 [编码闭环](http://localhost:3000/project/budingx-agent/traces/2b3905e9b149502a78942e2c2d99d29d) · [压缩与取消](http://localhost:3000/project/budingx-agent/traces/0cc6cc70707d9dd6760ab5d4a640e655) · [恢复](http://localhost:3000/project/budingx-agent/traces/99f6a753a008b0efb90a5f40da54d020) · [制品定位](http://localhost:3000/project/budingx-agent/traces/0e8abcfe42ae2cb3411014c5266dd04b)
+
+实测脱敏回执保存在 `artifacts/sp010-live-081cc69/20261130T023600711Z/`，包括 `live-receipt.json`、`long-session-receipt.json`、`artifact-package.json`、`artifact-result.json` 及 `langfuse-verification.json`。
+
+**正式 30 题 × 3 次评测仍为 UNVERIFIED。** 本轮 11 次调用是定向验收，未计入 90 个正式题次。启动正式批次前需落实：
+
+- 冻结最终候选 SHA 与 tarball integrity、评估器及题集版本和逐文件快照摘要、Provider、模型、工具能力和预算档。固定同一身份和新运行 ID，保留完整题集预检、阶段回执与候选对应关系。
+- 单独确定正式批次的请求与费用上限和任务分批方案。90 是题次，HTTP 请求数须按多回合工具执行、压缩、取消恢复和可能重试另行核定。本次 18 次授权仅适用本轮。正式运行的隔离配置须显式提供请求额度、费用额度与 `BUDINGX_E2E_PRICE_PER_1K_TOKENS`，以启用累计费用判断。
+- 在干净候选与隔离工作区执行 `node scripts/eval/live.mjs --set cp-v1 --repeats 3 --run-id <ID>`，同身份使用 `--resume <ID>`，延续账本与题次结果。盲测保留脱敏结果，注明预算停止后的未执行题次。汇总每题至少三次的判定，单独保留 12 条确定性保护用例记录。
+
+Windows Terminal 按键、选区复制与粘贴仍待人工取证。本次只更新验收报告，产品说明书无需更新。
 
 ## 5. 交叉验证门禁
 
