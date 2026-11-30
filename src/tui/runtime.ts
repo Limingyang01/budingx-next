@@ -1022,6 +1022,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     read: (teamId: string): TeamRecord => teamHost.store.readTeam(teamId),
     tasks: (teamId: string): TeamTask[] => teamHost.store.listTasks(teamId),
     activeTeamId: () => teamHost.activeTeamId(),
+    createTeam: (request) => teamHost.createTeam(request),
+    bindTeam: (teamId) => teamHost.bindTeam(teamId),
+    spawnMember: (request) => teamHost.spawnMember(request),
     resume: (teamId: string) => teamHost.supervisor.resume(teamId),
     stopMember: (teamId: string, ref: string) => teamHost.supervisor.stopMember(teamId, ref),
     cancelTask: (teamId: string, taskId: string, reason: string) =>

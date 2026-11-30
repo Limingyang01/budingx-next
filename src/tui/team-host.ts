@@ -42,11 +42,29 @@ export type TeamHostOptions = {
   approvalTimeoutMs?: number
 }
 
+export type CreateTeamRequest = {
+  name: string
+  originBranch?: string
+  maxMembers?: number
+  maxRunning?: number
+  leaseTtlMs?: number
+  tokenBudget?: number
+}
+
 export type TuiTeamSurface = {
   list(): TeamRecord[]
   read(teamId: string): TeamRecord
   tasks(teamId: string): TeamTask[]
   activeTeamId(): string | undefined
+  createTeam(request: CreateTeamRequest): Promise<TeamRecord>
+  bindTeam(teamId: string): void
+  spawnMember(request: {
+    name: string
+    role: 'worker' | 'reviewer'
+    prompt: string
+    isolation?: 'worktree' | 'shared'
+    reviewTask?: string
+  }): Promise<{ memberId: string; agentId?: string }>
   resume(teamId: string): Promise<MemberRecord[]>
   stopMember(teamId: string, ref: string): Promise<MemberRecord>
   cancelTask(teamId: string, taskId: string, reason: string): Promise<TeamTask>
@@ -73,6 +91,15 @@ export type TuiTeamHost = {
   supervisor: TeamSupervisor
   leadTools: ToolHandler[]
   activeTeamId: () => string | undefined
+  createTeam: (request: CreateTeamRequest) => Promise<TeamRecord>
+  bindTeam: (teamId: string) => void
+  spawnMember: (request: {
+    name: string
+    role: 'worker' | 'reviewer'
+    prompt: string
+    isolation?: 'worktree' | 'shared'
+    reviewTask?: string
+  }) => Promise<{ memberId: string; agentId?: string }>
   dispose: () => void
 }
 
@@ -233,12 +260,38 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     }
   })
 
+  async function createTeam(request: CreateTeamRequest): Promise<TeamRecord> {
+    const team = await store.createTeam({
+      name: request.name,
+      leadSessionId: options.session.id,
+      workspaceRoot: options.workspaceRoot,
+      ...(request.originBranch ? { originBranch: request.originBranch } : {}),
+      limits: {
+        ...(request.maxMembers !== undefined ? { maxMembers: request.maxMembers } : {}),
+        ...(request.maxRunning !== undefined ? { maxRunning: request.maxRunning } : {}),
+        ...(request.leaseTtlMs !== undefined ? { leaseTtlMs: request.leaseTtlMs } : {}),
+        ...(request.tokenBudget !== undefined ? { tokenBudget: request.tokenBudget } : {})
+      }
+    })
+    identity.teamId = team.id
+    supervisor.start(team.id)
+    return team
+  }
+
+  const bindTeam = (teamId: string): void => {
+    identity.teamId = teamId
+    supervisor.start(teamId)
+  }
+
   const dispose = (): void => supervisor.dispose()
   return {
     store,
     supervisor,
     leadTools,
     activeTeamId: () => identity.teamId,
+    createTeam,
+    bindTeam,
+    spawnMember,
     dispose
   }
 }
