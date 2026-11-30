@@ -202,17 +202,23 @@ function buildSession({
 
 export function collectToolResults(events) {
   const names = new Map()
+  const results = []
   for (const event of events) {
-    if (event.type === 'tool_call_completed') names.set(event.callId, event.name)
-  }
-  return events
-    .filter((event) => event.type === 'tool_result')
-    .map((event) => ({
+    if (event.type !== 'tool_call_completed' && event.type !== 'tool_result') continue
+    const key = JSON.stringify([event.turnId, event.callId])
+    if (event.type === 'tool_call_completed') {
+      names.set(key, event.name)
+      continue
+    }
+    results.push({
       callId: event.callId,
-      name: names.get(event.callId) ?? 'unknown',
+      name: names.get(key) ?? 'unknown',
       content: event.content,
       isError: event.isError === true
-    }))
+    })
+    names.delete(key)
+  }
+  return results
 }
 
 function collectAgents(registry) {

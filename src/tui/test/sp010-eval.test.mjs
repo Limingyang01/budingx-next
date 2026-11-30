@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { runLiveTask } from '../../../scripts/eval/lib/runner-core.mjs'
+import { collectToolResults, runLiveTask } from '../../../scripts/eval/lib/runner-core.mjs'
 import { runCanTask, toolCallSse, textSse } from '../../../scripts/eval/lib/can-runner.mjs'
 import { scoreCanTask, summarizeCanEvidence } from '../../../scripts/eval/lib/can-score.mjs'
 import { scriptedProvider, textEvents, toolCallEvents } from '../../../scripts/eval/lib/scenarios.mjs'
@@ -438,6 +438,19 @@ test('CAN 整题：恢复后复用工具 ID 的无关写入不计作目标副作
   assert.equal(result.can.assertionsPassed, true)
   assert.equal(result.can.sideEffectCount, 1)
   assert.equal(result.status, 'passed')
+})
+
+test('CAN 评估断言保留两个回合中复用调用 ID 的工具结果归属', () => {
+  const callId = 'provider-call-0'
+  const results = collectToolResults([
+    { type: 'tool_call_completed', turnId: 'first', callId, name: 'Write' },
+    { type: 'tool_result', turnId: 'first', callId, content: 'target written' },
+    { type: 'tool_call_completed', turnId: 'second', callId, name: 'Read' },
+    { type: 'tool_result', turnId: 'second', callId, content: 'target read' }
+  ])
+  assert.deepEqual(results.map(({ name, content }) => [name, content]), [
+    ['Write', 'target written'], ['Read', 'target read']
+  ])
 })
 
 // ── SP010 T4：任务级统计与报告口径 ────────────────────────────────────────
