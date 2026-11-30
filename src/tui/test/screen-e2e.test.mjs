@@ -562,6 +562,8 @@ test('GFM table keeps numeric alignment and leaves fenced code and prose as text
         'A | B is prose.',
         '',
         '~~~txt',
+        '字面量竖线',
+        '',
         'A | B | C',
         'D | E | F',
         'G | H | I',
@@ -576,7 +578,7 @@ test('GFM table keeps numeric alignment and leaves fenced code and prose as text
   assert.match(frame, /\| SSD +\| {5}7 \|/)
   assert.match(frame, /\| HDD +\| {3}120 \|/)
   assert.match(frame, /A \| B is prose\./)
-  assert.match(frame, /A \| B \| C/)
+  assert.match(frame, /字面量竖线\n\s*\n\s*A \| B \| C/)
   assert.match(frame, /D \| E \| F/)
   assert.equal(tableBorders(frame).filter((row) => row.length === 3).length, 3)
 })

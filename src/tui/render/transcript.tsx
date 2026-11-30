@@ -26,6 +26,8 @@ type MarkdownCacheEntry = {
   partial: string
   /** Tokens of the completed part (stable). */
   stable: Token[]
+  /** Cached prefix of a fenced block that crosses the tentative paragraph split. */
+  pendingBlock: string
   /** Tokens of the trailing part (rebuilt on every change). */
   tail: Token[]
 }
@@ -270,6 +272,21 @@ function ThinkingMessage({
   )
 }
 
+
+const isContentBlock = (token: Token) => token.type !== 'space'
+
+function endsInOpenFence(last: Token | undefined): boolean {
+  if (last?.type === 'blockquote') return endsInOpenFence((last as Tokens.Blockquote).tokens.findLast(isContentBlock))
+  if (last?.type === 'list') return endsInOpenFence((last as Tokens.List).items.at(-1)?.tokens.findLast(isContentBlock))
+  if (last?.type !== 'code') return false
+
+  const lines = last.raw.trimEnd().split('\n')
+  const opener = /^ {0,3}(~{3,}|\x60{3,})/.exec(lines[0])?.[1]
+  if (!opener) return false
+  const closer = /^ {0,3}(~+|\x60+)[ \t]*$/.exec(lines.at(-1) ?? '')?.[1]
+  return lines.length === 1 || !closer || closer[0] !== opener[0] || closer.length < opener.length
+}
+
 /**
  * Parse an assistant message into render tokens, reusing the tokens of the
  * already completed part. The cache key is the entry object, so it is freed
@@ -281,13 +298,18 @@ function assistantTokens(entry: TranscriptEntry, text: string): Token[] {
   if (cached && cached.complete === complete) {
     if (cached.partial !== partial) {
       cached.partial = partial
-      cached.tail = markdown.lexer(partial)
+      cached.tail = markdown.lexer(cached.pendingBlock + partial)
     }
     return [...cached.stable, ...cached.tail]
   }
   const stable = complete ? markdown.lexer(complete) : []
-  const tail = markdown.lexer(partial)
-  markdownCache.set(entry, { complete, partial, stable, tail })
+  // An empty line inside a fence is part of the code, not a Markdown block boundary.
+  const lastBlock = stable.findLastIndex(isContentBlock)
+  const pendingBlock = endsInOpenFence(stable[lastBlock])
+    ? stable.splice(lastBlock).map((token) => token.raw).join('') + '\n\n'
+    : ''
+  const tail = markdown.lexer(pendingBlock + partial)
+  markdownCache.set(entry, { complete, partial, stable, pendingBlock, tail })
   return [...stable, ...tail]
 }
 
