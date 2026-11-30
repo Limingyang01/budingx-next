@@ -1,0 +1,449 @@
+// SP011 团队监督器（design §6）：成员派发/停止/唤醒、心跳续租、预算与并发、
+// 重启 reap 与显式 resume。宿主通过端口提供真实子代理与会话操作。
+import {
+  buildTaskGraph,
+  taskReadiness
+} from './domain.js'
+import { hostname } from 'node:os'
+import { isProcessAlive } from './lock.js'
+import { TeamError, type MemberRecord, type TeamRecord, type TeamRole, type TeamTask } from './types.js'
+import type { TeamStore } from './store.js'
+import type { PermissionMode } from '../core/permissions.js'
+
+const MODE_RANK: Record<PermissionMode, number> = { read_only: 0, workspace_edit: 1, full_access: 2 }
+
+function minMode(a: PermissionMode, b: PermissionMode): PermissionMode {
+  return MODE_RANK[a] <= MODE_RANK[b] ? a : b
+}
+
+export type MemberSettlement = {
+  agentId: string
+  status: 'completed' | 'failed' | 'cancelled' | 'budget'
+  tokens: number
+  toolUses: number
+  text?: string
+}
+
+export type TeamSupervisorHost = {
+  launch(input: { team: TeamRecord; member: MemberRecord; prompt: string }): Promise<{ agentId: string }>
+  submit(agentId: string, prompt: string): boolean
+  stop(agentId: string): boolean
+  onSettled(listener: (settlement: MemberSettlement) => void): () => void
+  notify(text: string): void
+}
+
+export type SpawnMemberRequest = {
+  name: string
+  role: 'worker' | 'reviewer'
+  prompt: string
+  mode?: PermissionMode
+  worktree?: MemberRecord['worktree']
+  review?: MemberRecord['review']
+}
+
+export type TeamSupervisorOptions = {
+  store: TeamStore
+  host: TeamSupervisorHost
+  now?: () => number
+  /** 轮询间隔（唤醒/预算检查），默认 1000 ms。 */
+  pollMs?: number
+  /** 心跳/续租间隔，默认 30 s。 */
+  heartbeatMs?: number
+  /** 本机标识（默认 hostname）。 */
+  hostId?: string
+  /** 同一成员两次唤醒的最小间隔，默认 2 s。 */
+  minWakeIntervalMs?: number
+  onError?: (error: unknown) => void
+}
+
+export type TeamSupervisor = {
+  start(teamId: string): void
+  stop(teamId: string): void
+  dispose(): void
+  spawnMember(teamId: string, request: SpawnMemberRequest): Promise<MemberRecord>
+  stopMember(teamId: string, memberIdOrName: string): Promise<MemberRecord>
+  resume(teamId: string): Promise<MemberRecord[]>
+  tick(): Promise<void>
+  isRunning(teamId: string): boolean
+}
+
+type TeamRuntime = {
+  timer?: NodeJS.Timeout
+  lastHeartbeat: number
+  lastWake: Map<string, number>
+}
+
+const NAME_PATTERN = /^[a-z][a-z0-9_-]{0,23}$/
+
+function memberIdOf(name: string): string {
+  return `m-${name}`
+}
+
+function wakePrompt(team: TeamRecord, member: MemberRecord): string {
+  return [
+    `团队 ${team.name}（${team.id}）有新工作：成员 ${member.name}。`,
+    '先用 TeamMessage inbox 读取未读消息并处理，再用 TeamTask list 找到 assignee 为你或可认领的任务；',
+    '认领后开始工作，结束时用 TeamTask submit 提交结果，不要凭空声称完成。'
+  ].join('')
+}
+
+export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSupervisor {
+  const { store, host } = options
+  const now = options.now ?? Date.now
+  const pollMs = options.pollMs ?? 1_000
+  const heartbeatMs = options.heartbeatMs ?? 30_000
+  const minWakeIntervalMs = options.minWakeIntervalMs ?? 2_000
+  const hostId = options.hostId ?? hostname()
+  const runtimes = new Map<string, TeamRuntime>()
+  let disposed = false
+  let unsubscribe: (() => void) | undefined
+
+  function runtimeOf(teamId: string): TeamRuntime {
+    let runtime = runtimes.get(teamId)
+    if (!runtime) {
+      runtime = { lastHeartbeat: 0, lastWake: new Map() }
+      runtimes.set(teamId, runtime)
+    }
+    return runtime
+  }
+
+  function report(error: unknown): void {
+    options.onError?.(error)
+  }
+
+  function readMember(team: TeamRecord, memberIdOrName: string): MemberRecord {
+    const member = team.members.find((candidate) =>
+      candidate.id === memberIdOrName || candidate.name === memberIdOrName)
+    if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${memberIdOrName}`)
+    return member
+  }
+
+  function runningCount(team: TeamRecord): number {
+    return team.members.filter((member) => member.role !== 'lead' &&
+      (member.status === 'running' || member.status === 'starting')).length
+  }
+
+  async function releaseMemberLeases(teamId: string, member: MemberRecord, note: string): Promise<number> {
+    const tasks = store.listTasks(teamId)
+    let released = 0
+    for (const task of tasks) {
+      if (task.lease?.memberId !== member.id) continue
+      await store.updateTask(teamId, task.id, (current) => {
+        current.status = 'pending'
+        delete current.lease
+        current.progress.notes.push({ at: now(), by: 'system', text: note })
+      })
+      released += 1
+    }
+    return released
+  }
+
+  async function updateMember(
+    teamId: string,
+    memberId: string,
+    mutate: (member: MemberRecord) => void
+  ): Promise<MemberRecord> {
+    let updated: MemberRecord | undefined
+    await store.updateTeam(teamId, (team) => {
+      const member = team.members.find((candidate) => candidate.id === memberId)
+      if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${memberId}`)
+      mutate(member)
+      updated = { ...member }
+    })
+    if (!updated) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${memberId}`)
+    return updated
+  }
+
+  async function launchMember(teamId: string, memberId: string): Promise<MemberRecord> {
+    const team = store.readTeam(teamId)
+    const member = readMember(team, memberId)
+    try {
+      const launched = await host.launch({ team, member, prompt: member.prompt ?? '' })
+      return await updateMember(teamId, memberId, (current) => {
+        current.status = 'running'
+        current.agentId = launched.agentId
+        current.lastSeenAt = now()
+        delete current.error
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      await updateMember(teamId, memberId, (current) => {
+        current.status = 'failed'
+        current.error = message
+      })
+      throw error
+    }
+  }
+
+  async function spawnMember(teamId: string, request: SpawnMemberRequest): Promise<MemberRecord> {
+    const name = typeof request.name === 'string' ? request.name.trim() : ''
+    if (!NAME_PATTERN.test(name)) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', `非法成员名：${JSON.stringify(request.name)}（小写字母开头，≤24 字符）`)
+    }
+    if (request.role !== 'worker' && request.role !== 'reviewer') {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', '成员角色必须是 worker 或 reviewer')
+    }
+    if (!request.prompt.trim()) throw new TeamError('TEAM_INVALID_ARGUMENT', '成员 prompt 不能为空')
+    const memberId = memberIdOf(name)
+    let created: MemberRecord | undefined
+    let teamSnapshot: TeamRecord | undefined
+    await store.updateTeam(teamId, (team) => {
+      if (team.status !== 'active' && team.status !== 'paused') {
+        throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${team.id}`)
+      }
+      if (team.members.some((member) => member.id === memberId)) {
+        throw new TeamError('TEAM_MEMBER_EXISTS', `成员已存在：${name}`)
+      }
+      if (team.members.length + 1 > team.limits.maxMembers) {
+        throw new TeamError('TEAM_LIMIT', `成员数超过上限 ${team.limits.maxMembers}`)
+      }
+      if (runningCount(team) + 1 > team.limits.maxRunning) {
+        throw new TeamError('TEAM_CONCURRENCY', `运行中成员超过上限 ${team.limits.maxRunning}`)
+      }
+      const lead = team.members.find((member) => member.role === 'lead')
+      const leadMode = lead?.mode ?? 'workspace_edit'
+      created = {
+        id: memberId,
+        name,
+        role: request.role as TeamRole,
+        status: 'starting',
+        mode: minMode(leadMode, request.mode ?? leadMode),
+        incarnation: 1,
+        prompt: request.prompt.trim().slice(0, 20_000),
+        ...(request.worktree ? { worktree: request.worktree } : {}),
+        ...(request.review ? { review: request.review } : {}),
+        joinedAt: now(),
+        lastSeenAt: now(),
+        usage: { tokens: 0, toolUses: 0 }
+      }
+      team.members.push(created)
+      teamSnapshot = { ...team, members: [...team.members] }
+    })
+    if (!created || !teamSnapshot) throw new TeamError('TEAM_MEMBER_NOT_FOUND', '成员创建失败')
+    await store.appendEvent(teamId, { type: 'member_added', memberId, detail: request.role })
+    return launchMember(teamId, memberId)
+  }
+
+  async function stopMember(teamId: string, memberIdOrName: string): Promise<MemberRecord> {
+    const team = store.readTeam(teamId)
+    const member = readMember(team, memberIdOrName)
+    if (member.role === 'lead') throw new TeamError('TEAM_FORBIDDEN', '不能停止 lead')
+    if (member.agentId) {
+      try {
+        host.stop(member.agentId)
+      } catch (error) {
+        report(error)
+      }
+    }
+    await releaseMemberLeases(teamId, member, `成员 ${member.name} 已停止`)
+    await store.appendEvent(teamId, { type: 'member_status', memberId: member.id, detail: 'stopped' })
+    return updateMember(teamId, member.id, (current) => {
+      current.status = 'stopped'
+      delete current.agentId
+      current.lastSeenAt = now()
+    })
+  }
+
+  async function settle(settlement: MemberSettlement): Promise<void> {
+    for (const [teamId] of runtimes) {
+      const team = store.readTeam(teamId)
+      const member = team.members.find((candidate) => candidate.agentId === settlement.agentId)
+      if (!member) continue
+      const state = settlement.status === 'completed' ? 'idle'
+        : settlement.status === 'cancelled' ? 'stopped' : 'failed'
+      const leased = store.listTasks(teamId).some((task) => task.lease?.memberId === member.id)
+      if (leased && state !== 'idle') await releaseMemberLeases(teamId, member, `成员 ${member.name} 异常结束`)
+      if (leased && state === 'idle') await releaseMemberLeases(teamId, member, `成员 ${member.name} 结束回合但未提交`)
+      await updateMember(teamId, member.id, (current) => {
+        current.status = state
+        current.usage.tokens += settlement.tokens
+        current.usage.toolUses += settlement.toolUses
+        current.lastSeenAt = now()
+        if (state === 'failed') current.error = settlement.text?.slice(0, 500) ?? 'member failed'
+      })
+      await store.updateTeam(teamId, (record) => {
+        record.usage.tokens += settlement.tokens
+      })
+      host.notify(`<team-notification type="member_${state}" team="${team.name}" member="${member.name}" status="${settlement.status}">`)
+      return
+    }
+  }
+
+  function unreadCount(teamId: string, memberId: string): number {
+    try {
+      return store.readInbox(teamId, memberId).messages.length
+    } catch {
+      return 0
+    }
+  }
+
+  function assignedReadyTask(teamId: string, member: MemberRecord): TeamTask | undefined {
+    const tasks = store.listTasks(teamId)
+    const graph = buildTaskGraph(tasks)
+    return tasks.find((task) =>
+      task.status === 'pending' &&
+      (!task.assignee || task.assignee === member.id) &&
+      taskReadiness(task, graph).state === 'ready'
+    )
+  }
+
+  async function heartbeat(teamId: string, team: TeamRecord, runtime: TeamRuntime): Promise<void> {
+    runtime.lastHeartbeat = now()
+    for (const member of team.members) {
+      if (member.status !== 'running') continue
+      const leased = member.agentId
+        ? store.listTasks(teamId).filter((task) => task.lease?.memberId === member.id)
+        : []
+      for (const task of leased) {
+        try {
+          await store.renewTaskLease(teamId, task.id, member.id, task.lease!.id)
+        } catch (error) {
+          report(error)
+        }
+      }
+      await updateMember(teamId, member.id, (current) => {
+        current.lastSeenAt = now()
+      })
+    }
+  }
+
+  async function enforceBudget(teamId: string, team: TeamRecord): Promise<boolean> {
+    if (team.limits.tokenBudget === undefined) return false
+    if (team.usage.tokens < team.limits.tokenBudget) return false
+    for (const member of team.members) {
+      if (member.status === 'running' || member.status === 'starting') {
+        try {
+          await stopMember(teamId, member.id)
+        } catch (error) {
+          report(error)
+        }
+      }
+    }
+    await store.updateTeam(teamId, (record) => {
+      record.status = 'paused'
+    })
+    await store.appendEvent(teamId, {
+      type: 'budget_exhausted',
+      detail: `${team.usage.tokens}/${team.limits.tokenBudget}`
+    })
+    host.notify(`<team-notification type="budget_exhausted" team="${team.name}" usage="${team.usage.tokens}" limit="${team.limits.tokenBudget}">`)
+    return true
+  }
+
+  async function wakeIdle(teamId: string, team: TeamRecord, runtime: TeamRuntime): Promise<void> {
+    for (const member of team.members) {
+      if (member.status !== 'idle' || !member.agentId) continue
+      const last = runtime.lastWake.get(member.id) ?? 0
+      if (now() - last < minWakeIntervalMs) continue
+      const unread = unreadCount(teamId, member.id)
+      const assigned = assignedReadyTask(teamId, member)
+      if (unread === 0 && !assigned) continue
+      const submitted = host.submit(member.agentId, wakePrompt(team, member))
+      if (!submitted) continue
+      runtime.lastWake.set(member.id, now())
+      await updateMember(teamId, member.id, (current) => {
+        current.status = 'running'
+        current.lastSeenAt = now()
+      })
+    }
+  }
+
+  async function tickTeam(teamId: string, runtime: TeamRuntime): Promise<void> {
+    const team = store.readTeam(teamId)
+    if (team.status !== 'active') return
+    if (await enforceBudget(teamId, team)) return
+    if (now() - runtime.lastHeartbeat >= heartbeatMs) {
+      await heartbeat(teamId, team, runtime)
+    }
+    await wakeIdle(teamId, store.readTeam(teamId), runtime)
+  }
+
+  async function tick(): Promise<void> {
+    if (disposed) return
+    for (const teamId of [...runtimes.keys()]) {
+      try {
+        await tickTeam(teamId, runtimeOf(teamId))
+      } catch (error) {
+        report(error)
+      }
+    }
+  }
+
+  function start(teamId: string): void {
+    const team = store.readTeam(teamId)
+    if (team.status === 'closed') throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${team.id}`)
+    if (team.host.pid !== process.pid) {
+      const ownedElsewhere = team.host.pid > 0 && isProcessAlive(team.host.pid)
+      throw new TeamError(
+        ownedElsewhere ? 'TEAM_BUSY' : 'TEAM_FOREIGN_HOST',
+        `团队由其他进程持有（pid ${team.host.pid}）；使用 /team resume ${team.name} 显式接管`
+      )
+    }
+    const runtime = runtimeOf(teamId)
+    if (runtime.timer) return
+    runtime.timer = setInterval(() => {
+      void tick()
+    }, pollMs)
+    runtime.timer.unref?.()
+  }
+
+  function stop(teamId: string): void {
+    const runtime = runtimes.get(teamId)
+    if (runtime?.timer) clearInterval(runtime.timer)
+    runtimes.delete(teamId)
+  }
+
+  async function resume(teamId: string): Promise<MemberRecord[]> {
+    const team = store.readTeam(teamId)
+    if (team.status === 'closed') throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${team.id}`)
+    const lost = team.members.filter((member) =>
+      member.role !== 'lead' && (member.status === 'running' || member.status === 'starting' || member.status === 'idle'))
+    for (const member of lost) {
+      await releaseMemberLeases(teamId, member, `团队接管，成员 ${member.name} 状态作废`)
+    }
+    await store.updateTeam(teamId, (record) => {
+      record.host.pid = process.pid
+      record.host.hostId = hostId
+      record.status = record.status === 'paused' ? 'active' : record.status
+      for (const member of record.members) {
+        if (member.role === 'lead') continue
+        if (member.status === 'running' || member.status === 'starting' || member.status === 'idle') {
+          member.status = 'lost'
+          delete member.agentId
+        }
+      }
+    })
+    await store.appendEvent(teamId, { type: 'team_reaped', detail: 'resume' })
+    const resumed: MemberRecord[] = []
+    for (const member of lost) {
+      if (!member.prompt) continue
+      await updateMember(teamId, member.id, (current) => {
+        current.status = 'starting'
+        current.incarnation += 1
+        delete current.error
+      })
+      resumed.push(await launchMember(teamId, member.id))
+    }
+    start(teamId)
+    return resumed
+  }
+
+  unsubscribe = host.onSettled((settlement) => {
+    void settle(settlement).catch(report)
+  })
+
+  return {
+    start,
+    stop,
+    dispose: () => {
+      disposed = true
+      unsubscribe?.()
+      for (const teamId of [...runtimes.keys()]) stop(teamId)
+    },
+    spawnMember,
+    stopMember,
+    resume,
+    tick,
+    isRunning: (teamId) => runtimes.has(teamId) && runtimes.get(teamId)!.timer !== undefined
+  }
+}

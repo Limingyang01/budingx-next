@@ -47,6 +47,8 @@ export type MemberRecord = {
   incarnation: number
   worktree?: MemberWorktree
   review?: MemberReviewCheckout
+  /** 成员简报（用于重启后 /team resume 重建）。 */
+  prompt?: string
   joinedAt: number
   lastSeenAt: number
   usage: { tokens: number; toolUses: number }
