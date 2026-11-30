@@ -156,6 +156,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
 
   const teamTool: ToolHandler = {
     name: 'Team',
+    coordinatorOnly: true,
     summary: 'Create or inspect a team, or stop its members. Team state lives under the budingx data root.',
     parameters: {
       type: 'object',
@@ -254,6 +255,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
 
   const taskTool: ToolHandler = {
     name: 'TeamTask',
+    coordinatorOnly: true,
     summary: 'Create, list, claim, update, submit and verify shared team tasks. Claim before working.',
     parameters: {
       type: 'object',
@@ -392,6 +394,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
 
   const messageTool: ToolHandler = {
     name: 'TeamMessage',
+    coordinatorOnly: true,
     summary: 'Send or read durable team messages. Read your inbox, act, then ack up to the last seq.',
     parameters: {
       type: 'object',

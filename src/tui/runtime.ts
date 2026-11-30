@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readSync, realpathSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { createAskUserQuestionTool } from '../core/questions.js'
@@ -62,6 +62,23 @@ import {
 import { createWorkspaceTools, resolveFileReferences, type CheckpointStore } from '../workspace/index.js'
 import { createWorkspace, realPathOf, type Workspace } from '../workspace/paths.js'
 import type { TasksPanelPort } from './tasks-panel.js'
+import { createTuiTeamHost, type TuiTeamSurface } from './team-host.js'
+import {
+  createTeamTools,
+  executeTeamMemberRemoval,
+  executeTeamMerge,
+  executeTeamReviewRemoval,
+  memberEnvironmentText,
+  prepareTeamMemberRemoval,
+  prepareTeamMerge,
+  prepareTeamReviewRemoval,
+  type MemberRecord,
+  type TeamMergePreview,
+  type TeamRecord,
+  type TeamRemovalPreview,
+  type TeamReviewRemovalPreview,
+  type TeamTask
+} from '../team/index.js'
 import type { Tracer } from '../core/observability.js'
 import {
   loadTracingEnvironment,
@@ -127,6 +144,8 @@ export type AgentRuntime = {
   }
   /** SP006 §8.2：MCP 服务器连接状态（/mcp 与诊断用）。 */
   mcp?: Pick<ConnectedMcp, 'statuses'> & Partial<Pick<ConnectedMcp, 'start' | 'stop' | 'reconnect' | 'subscribe'>>
+  /** SP011：团队宿主与命令端口（团队状态、合并/回收授权由命令层确认）。 */
+  teams: TuiTeamSurface
   /** SP007 T9：子代理 registry（卡片、ctrl+b 后台化、/tasks Agents 分组、TaskOutput/TaskStop）。 */
   agents?: AgentRegistry
   /** SP007 RD-12：ToolSearch 控制器（门控状态与诊断用）。 */
@@ -602,6 +621,62 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   tools.push(...createAgentTools(registry, agentDefinitions))
   disposers.push(() => registry.dispose())
+
+  // SP011：团队宿主。lead 工具进入主会话工具表；通用 Agent 子代理因
+  // coordinatorOnly 不会继承这些工具，成员由宿主显式装配工具表。
+  const teamHost = createTuiTeamHost({
+    session,
+    registry,
+    approval: options.approval,
+    workspaceRoot: workspace.root,
+    definitions: agentDefinitions,
+    leadMode: () => policy.getMode(),
+    ...(options.home ? { home: options.home } : {}),
+    notify: (text: string) => session.enqueueNotification(text),
+    createMemberEnvironment: async (member: MemberRecord, team: TeamRecord) => {
+      const root = member.review?.path ?? member.worktree?.path ?? originWorkspace.root
+      const memberMode = member.mode
+      const memberWorkspace = createWorkspace(root, {
+        allowOutside: () => memberMode === 'full_access'
+      })
+      const memberPolicy = createPermissionPolicy({
+        workspace: memberWorkspace,
+        rules: policy.listRules(),
+        mode: memberMode,
+        managedWorkspaceRoot: () => member.worktree?.path ?? member.review?.path,
+        ...(options.home ? { dataRootOverride: dataRoot(options.home) } : {})
+      })
+      const memberRunner = runnerFor(`team-${team.id}-${member.id}`, root)
+      const memberTools: ToolHandler[] = [
+        ...createWorkspaceTools(memberWorkspace, {
+          readDenied: (relativePath) =>
+            memberPolicy.decide({ tool: 'Read', capability: 'read', path: relativePath }).action === 'deny'
+        }).tools,
+        ...createExecTools({ runner: memberRunner, defaultCwd: root, sandboxPolicy }),
+        createWebSearchTool(process.env.BUDINGX_TAVILY_API_KEY),
+        createWebFetchTool(
+          process.env.BUDINGX_WEB_FETCH_ALLOW_PRIVATE === '1' ? { allowPrivateHosts: true } : {}
+        ),
+        ...createTeamTools({
+          store: teamHost.store,
+          identity: { teamId: team.id, memberId: member.id, role: member.role },
+          ...(member.worktree
+            ? {
+                resolveWorkspace: () => ({
+                  memberId: member.id,
+                  path: member.worktree!.path,
+                  branch: member.worktree!.branch
+                })
+              }
+            : {})
+        }).filter((tool) => tool.name !== 'Team')
+      ]
+      return { tools: memberTools, policy: memberPolicy, environment: memberEnvironmentText(team, member) }
+    }
+  })
+  tools.push(...teamHost.leadTools)
+  disposers.push(() => teamHost.dispose())
+
   let cacheId = session.id
   let activeImageCache = createImageCache({ sessionId: cacheId, home: options.home })
   function currentImageCache(): ImageCache {
@@ -941,8 +1016,53 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
   }
 
+
+  const teamSurface: TuiTeamSurface = {
+    list: (): TeamRecord[] => teamHost.store.listTeams(),
+    read: (teamId: string): TeamRecord => teamHost.store.readTeam(teamId),
+    tasks: (teamId: string): TeamTask[] => teamHost.store.listTasks(teamId),
+    activeTeamId: () => teamHost.activeTeamId(),
+    resume: (teamId: string) => teamHost.supervisor.resume(teamId),
+    stopMember: (teamId: string, ref: string) => teamHost.supervisor.stopMember(teamId, ref),
+    cancelTask: (teamId: string, taskId: string, reason: string) =>
+      teamHost.store.cancelTask(teamId, taskId, 'm-lead', reason),
+    close: async (teamId: string): Promise<TeamRecord> => {
+      const tasks = teamHost.store.listTasks(teamId)
+      for (const task of tasks) {
+        if (task.lease) await teamHost.store.cancelTask(teamId, task.id, 'm-lead', '团队关闭')
+      }
+      return teamHost.store.updateTeam(teamId, (team) => {
+        team.status = 'closed'
+      })
+    },
+    delete: async (teamId: string): Promise<void> => {
+      const team = teamHost.store.readTeam(teamId)
+      if (team.status !== 'closed') throw new Error('只允许删除已关闭的团队')
+      if (teamHost.store.listTasks(teamId).some((task) => task.lease)) {
+        throw new Error('团队仍有有效租约，不能删除')
+      }
+      const worktrees = team.members.flatMap((member) => [member.worktree?.path, member.review?.path])
+        .filter((path): path is string => Boolean(path))
+      if (worktrees.length > 0) throw new Error(`团队仍有工作树，先逐个回收：${worktrees.join('、')}`)
+      rmSync(teamHost.store.teamPath(teamId), { recursive: true, force: true })
+    },
+    prepareMerge: (teamId: string, taskId: string): Promise<TeamMergePreview> =>
+      prepareTeamMerge(teamHost.store, teamId, taskId),
+    merge: (teamId: string, taskId: string): Promise<TeamMergePreview> =>
+      executeTeamMerge(teamHost.store, teamId, taskId),
+    prepareMemberRemoval: (teamId: string, ref: string): Promise<TeamRemovalPreview> =>
+      prepareTeamMemberRemoval(teamHost.store, teamId, ref),
+    removeMember: (teamId: string, ref: string, removal: { authorizationId: string; discardChanges: boolean; expected?: { path?: string; head?: string } }) =>
+      executeTeamMemberRemoval(teamHost.store, teamId, ref, removal),
+    prepareReviewRemoval: (teamId: string, ref: string): Promise<TeamReviewRemovalPreview> =>
+      prepareTeamReviewRemoval(teamHost.store, teamId, ref),
+    removeReview: (teamId: string, ref: string, removal: { authorizationId: string; discardChanges: boolean; expectedCommit?: string }) =>
+      executeTeamReviewRemoval(teamHost.store, teamId, ref, removal)
+  }
+
   return {
     session, workspace, policy, setPermissionMode, permissionStore, denials, warnings, taskPanel, skillCatalog,
+    teams: teamSurface,
     get checkpoint() { return workspaceTools.checkpoint },
     worktree: { origin: getWorktreeOrigin, enter: bindWorktree, exit: () => bindWorktree(), idle: canSwitchSession },
     get toolNames() { return tools.map((tool) => tool.name) },

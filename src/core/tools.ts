@@ -47,6 +47,11 @@ export type ToolHandler = {
   parameters?: Record<string, unknown>
   /** Short static description used for the provider tool specification. */
   summary?: string
+  /**
+   * SP011：协调器工具（Team/TeamTask/TeamMessage）。只对主会话与宿主显式
+   * 装配的成员工具表可见，通用 Agent 子代理不得通过继承获得。
+   */
+  coordinatorOnly?: boolean
   describe(input: unknown): string
   requiresApproval?(input: unknown): boolean
   /**

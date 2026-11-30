@@ -49,12 +49,13 @@ function fakePolicy(mode, decide = () => ({ action: 'allow', reason: 'test allow
   }
 }
 
-function toolStub(name, capability = 'read') {
+function toolStub(name, capability = 'read', extra = {}) {
   return {
     name,
     describe: () => name,
     capability: () => capability,
-    execute: async () => `${name} result`
+    execute: async () => `${name} result`,
+    ...extra
   }
 }
 
@@ -217,4 +218,37 @@ test('T6-5 宿主审批网关替代后台默认拒绝', async () => {
   assert.equal(decisions.length, 1)
   assert.equal(decisions[0].tool ?? decisions[0].name, 'Write')
   await sleep(10)
+})
+
+test('T6-6 通用子代理不继承协调器工具，宿主工具表保留', async () => {
+  const { registry, provider } = makeRegistry({
+    tools: [toolStub('Read'), toolStub('TeamTask', 'read', { coordinatorOnly: true })]
+  })
+  const sync = await registry.spawn({
+    definition: { ...definition, background: false },
+    prompt: 'task',
+    description: 'normal',
+    callId: 'c1',
+    turnId: 't1',
+    runInBackground: false
+  })
+  assert.equal(sync.status, 'completed')
+  const names = (provider.requests[0].tools ?? []).map((tool) => tool.name)
+  assert.ok(names.includes('Read'))
+  assert.ok(!names.includes('TeamTask'))
+
+  const providedProvider = makeProvider([textEvents('done')])
+  const second = makeRegistry({ childProvider: providedProvider })
+  const result = await second.registry.spawn({
+    definition,
+    prompt: 'task',
+    description: 'member',
+    callId: 'c2',
+    turnId: 't1',
+    runInBackground: true,
+    tools: [toolStub('Read'), toolStub('TeamTask', 'read', { coordinatorOnly: true })]
+  })
+  await settle(second.registry, result.agentId)
+  const memberNames = (providedProvider.requests[0].tools ?? []).map((tool) => tool.name)
+  assert.ok(memberNames.includes('TeamTask'))
 })

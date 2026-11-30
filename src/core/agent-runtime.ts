@@ -170,6 +170,7 @@ function trimTools(tools: readonly ToolHandler[], definition: AgentDefinition, b
   const deny = new Set(ALWAYS_DENY)
   for (const name of definition.disallowedTools ?? []) deny.add(name)
   return tools.filter((tool) => {
+    if (tool.coordinatorOnly) return false
     if (deny.has(tool.name)) return false
     if (background && !BACKGROUND_ALLOWED.includes(tool.name) && !tool.name.startsWith('mcp__')) return false
     if (definition.tools && !definition.tools.includes(tool.name)) return false

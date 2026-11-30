@@ -179,6 +179,8 @@ export type CommandContext = {
   }
   mcpElicitation?: import('../mcp/elicitation.js').McpElicitationPort
   worktree?: import('../runtime.js').AgentRuntime['worktree']
+  /** SP011：团队状态与受控操作端口。 */
+  team?: import('../runtime.js').AgentRuntime['teams']
   /** SP006 CMD-07：删除类命令的宿主确认；返回 false 表示用户取消。 */
   confirm?: (request: { summary: string; preview: string[] }) => Promise<boolean>
   /** 当前工作区与数据根；缺省用 process.cwd()/homedir()。 */

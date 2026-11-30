@@ -275,6 +275,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
         ...(runtime.taskPanel ? { taskPanel: runtime.taskPanel } : {}),
         ...(runtime.skillCatalog ? { skillCatalog: runtime.skillCatalog } : {}),
         ...(runtime.worktree ? { worktree: runtime.worktree } : {}),
+        ...(runtime.teams ? { team: runtime.teams } : {}),
         ...(runtime.mcp ? { mcp: runtime.mcp, mcpElicitation } : {}),
         ...(runtime.contextUsage ? { contextUsage: runtime.contextUsage } : {}),
         ...(runtime.sessions ? { sessions: runtime.sessions } : {}),
