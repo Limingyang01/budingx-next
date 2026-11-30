@@ -154,6 +154,7 @@ export type TeamEventType =
   | 'lock_taken_over'
   | 'budget_exhausted'
   | 'team_reaped'
+  | 'message_sent'
   | 'message_corrupt_line'
 
 export type TeamEvent = {

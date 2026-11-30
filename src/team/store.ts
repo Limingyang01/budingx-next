@@ -1,6 +1,6 @@
 // SP011 团队存储（design §4）：一团队一目录，团队文档 + 任务/邮箱/游标/事件。
 // 写操作统一走「团队锁 → 读 → 校验 revision/租约 → 原子写 → 释放」。
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +27,7 @@ import {
   DEFAULT_LEASE_TTL_MS,
   DEFAULT_MAX_MEMBERS,
   DEFAULT_MAX_RUNNING,
+  MAX_MESSAGE_BYTES,
   MEMBER_ID_PATTERN,
   TASK_ID_PATTERN,
   TEAM_ID_PATTERN,
@@ -37,6 +38,8 @@ import {
   type TeamEvent,
   type TeamEventType,
   type TeamLimits,
+  type TeamMessage,
+  type TeamMessageKind,
   type TeamRecord,
   type TeamRole,
   type TeamTask
@@ -93,6 +96,27 @@ export type ClaimOptions = {
   workspace?: TeamTask['workspace']
 }
 
+export type SendMessageInput = {
+  from: string
+  to: string
+  kind?: TeamMessageKind
+  text: string
+  refs?: TeamMessage['refs']
+}
+
+export type InboxOptions = {
+  /** lead 审计读取其他成员收件箱；成员只能读自己。 */
+  member?: string
+  afterSeq?: number
+  limit?: number
+}
+
+export type InboxResult = {
+  messages: TeamMessage[]
+  cursor: number
+  hasMore: boolean
+}
+
 export interface TeamStore {
   readonly root: string
   teamPath(teamId: string): string
@@ -131,6 +155,9 @@ export interface TeamStore {
   cancelTask(teamId: string, taskId: string, actor: string, reason: string): Promise<TeamTask>
   reopenTask(teamId: string, taskId: string, actor: string): Promise<TeamTask>
   recoverExpiredLeases(teamId: string): Promise<TeamTask[]>
+  sendMessage(teamId: string, input: SendMessageInput): Promise<{ messages: TeamMessage[]; broadcastId?: string }>
+  readInbox(teamId: string, readerId: string, options?: InboxOptions): InboxResult
+  ackMessages(teamId: string, readerId: string, upToSeq: number): Promise<number>
 }
 
 /** 团队名 → 目录 slug；无法转写时使用名字哈希，保证唯一可寻址。 */
@@ -276,6 +303,49 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
 
   function readTask(teamId: string, taskId: string): TeamTask {
     return readTaskFile(taskPath(teamId, taskId), teamId, taskId)
+  }
+
+  const messagePath = (teamId: string, memberId: string): string =>
+    join(teamPath(teamId), MAILBOX_DIR, `${memberId}.jsonl`)
+
+  const cursorPath = (teamId: string, memberId: string): string =>
+    join(teamPath(teamId), CURSORS_DIR, `${memberId}.json`)
+
+  function readMailboxMessages(teamId: string, memberId: string): TeamMessage[] {
+    let text: string
+    try {
+      text = readFileSync(messagePath(teamId, memberId), 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const messages: TeamMessage[] = []
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const parsed = JSON.parse(line) as TeamMessage
+        if (parsed?.schema === TEAM_SCHEMA && typeof parsed.id === 'string' &&
+          typeof parsed.seq === 'number' && parsed.teamId === teamId) {
+          messages.push(parsed)
+        }
+      } catch {
+        // 坏行跳过；读取方继续消费其余消息（design §10）。
+      }
+    }
+    return messages.sort((a, b) => a.seq - b.seq)
+  }
+
+  function readCursor(teamId: string, memberId: string): number {
+    try {
+      const parsed = JSON.parse(readFileSync(cursorPath(teamId, memberId), 'utf8')) as { seq?: unknown }
+      return typeof parsed.seq === 'number' && Number.isInteger(parsed.seq) && parsed.seq >= 0 ? parsed.seq : 0
+    } catch {
+      return 0
+    }
+  }
+
+  function writeCursor(teamId: string, memberId: string, seq: number): void {
+    writeJsonAtomic(cursorPath(teamId, memberId), { seq, updatedAt: now() })
   }
 
   function listTeams(): TeamRecord[] {
@@ -701,6 +771,99 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     }
   }
 
+  async function sendMessage(
+    teamId: string,
+    input: SendMessageInput
+  ): Promise<{ messages: TeamMessage[]; broadcastId?: string }> {
+    const text = typeof input.text === 'string' ? input.text.trim() : ''
+    if (!text) throw new TeamError('TEAM_INVALID_ARGUMENT', '消息正文不能为空')
+    if (Buffer.byteLength(text, 'utf8') > MAX_MESSAGE_BYTES) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', `消息超过 ${MAX_MESSAGE_BYTES} 字节上限，请拆分`)
+    }
+    const kinds: TeamMessageKind[] = ['note', 'question', 'answer', 'handoff', 'system']
+    const kind = input.kind ?? 'note'
+    if (!kinds.includes(kind)) throw new TeamError('TEAM_INVALID_ARGUMENT', `非法消息类型：${String(kind)}`)
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      memberOf(team, input.from)
+      const recipients = input.to === '*'
+        ? team.members.filter((member) => member.id !== input.from && member.status !== 'stopped' && member.status !== 'lost')
+        : [memberOf(team, input.to)]
+      const broadcastId = input.to === '*' ? randomUUID() : undefined
+      const messages: TeamMessage[] = []
+      for (const recipient of recipients) {
+        const existing = readMailboxMessages(teamId, recipient.id)
+        const seq = (existing.at(-1)?.seq ?? 0) + 1
+        const message: TeamMessage = {
+          schema: TEAM_SCHEMA,
+          id: randomUUID(),
+          seq,
+          teamId,
+          from: input.from,
+          to: recipient.id,
+          ...(broadcastId ? { broadcastId } : {}),
+          kind,
+          text,
+          ...(input.refs ? { refs: input.refs } : {}),
+          createdAt: now()
+        }
+        appendPrivateLine(messagePath(teamId, recipient.id), JSON.stringify(message) + '\n')
+        messages.push(message)
+      }
+      if (messages.length > 0) {
+        appendEventLine(directory, teamId, 'message_sent', {
+          memberId: input.from,
+          ...(broadcastId ? { detail: `broadcast:${messages.length}` } : { detail: input.to })
+        })
+      }
+      return { messages, ...(broadcastId ? { broadcastId } : {}) }
+    } finally {
+      handle.release()
+    }
+  }
+
+  function readInbox(teamId: string, readerId: string, inboxOptions: InboxOptions = {}): InboxResult {
+    const team = readTeam(teamId)
+    const reader = memberOf(team, readerId)
+    const targetId = inboxOptions.member ?? readerId
+    if (targetId !== readerId && reader.role !== 'lead') {
+      throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以读取其他成员的收件箱')
+    }
+    if (!team.members.some((member) => member.id === targetId)) {
+      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${targetId}`)
+    }
+    const cursor = readCursor(teamId, targetId)
+    const afterSeq = inboxOptions.afterSeq ?? cursor
+    const limit = Math.min(100, Math.max(1, inboxOptions.limit ?? 20))
+    const pending = readMailboxMessages(teamId, targetId).filter((message) => message.seq > afterSeq)
+    return {
+      messages: pending.slice(0, limit),
+      cursor,
+      hasMore: pending.length > limit
+    }
+  }
+
+  async function ackMessages(teamId: string, readerId: string, upToSeq: number): Promise<number> {
+    const directory = teamPath(teamId)
+    const handle = await acquireTeamLock(directory, lockOptions)
+    try {
+      const team = readTeam(teamId)
+      memberOf(team, readerId)
+      if (!Number.isInteger(upToSeq) || upToSeq < 0) {
+        throw new TeamError('TEAM_INVALID_ARGUMENT', 'upToSeq 必须是非负整数')
+      }
+      const lastSeq = readMailboxMessages(teamId, readerId).at(-1)?.seq ?? 0
+      const next = Math.min(upToSeq, lastSeq)
+      const current = readCursor(teamId, readerId)
+      if (next > current) writeCursor(teamId, readerId, next)
+      return Math.max(current, next)
+    } finally {
+      handle.release()
+    }
+  }
+
   async function recoverExpiredLeases(teamId: string): Promise<TeamTask[]> {
     const directory = teamPath(teamId)
     const handle = await acquireTeamLock(directory, lockOptions)
@@ -742,6 +905,9 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     verifyTask,
     cancelTask,
     reopenTask,
-    recoverExpiredLeases
+    recoverExpiredLeases,
+    sendMessage,
+    readInbox,
+    ackMessages
   }
 }
