@@ -1,32 +1,32 @@
 # SP011 · 多代理团队
 
-状态：DESIGNED（设计与计划自审通过，未实施）｜更新：2026-11-30｜输入基线：master `0d567af`（0.10.1 已发布；SP010 功能分支未合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
+状态：ACTIVE（T0 完成，实施中）｜更新：2026-11-30｜输入基线：master `0d567af`（0.10.1；SP010 已完成并合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
 
 ## 本轮目标与边界
 
 - 目标：至少三成员真实并行，团队共享任务可唯一认领、可交接、依赖可阻断，成员在独立工作树互不污染，审查后按授权整合，崩溃与重启后可核对且无孤儿执行。
 - 不包含：浏览器、Computer Use、定时调度与全能力制品打包（属 SP012–SP016）；通用后台任务操作与单会话 Worktree 闭环（属 [SP009 0.9.2](../SP009/tui-gap-optimizations/requirements.md)）；远程/IM（已移出 r8）。
-- 输入基线：master `0d567af`；SP009 0.9.2 已合入并发布（`74c5156`）；SP010 实施在 `feature/SP010/coding-parity-implementation`，**按用户指示未合入 master**。
-- 依赖与启动条件：SP009 0.9.2 的通用任务与 Worktree 已可用；本轮设计不依赖 SP010 未合入代码，但**实施起点门**要求 SP010 先合入 master，再让本功能分支合入最新 master 后写代码。
-- 计划/批准身份：范围 USER_CONFIRMED（高级能力计划；2026-11-24 补排；2026-11-30 开轮指令）；AC 细化与设计为 MODEL_PROPOSED。设计为 Agent 自审对象（2026-11-17 委托），v1.0 自审通过；本轮只交付文档，未写产品代码。
+- 输入基线：master `0d567af`（含 SP010 全部提交；用户 2026-11-30 确认完成）；SP009 0.9.2 已合入并发布（`74c5156`）。
+- 依赖与启动条件：SP009 0.9.2 的通用任务与 Worktree 已可用；SP010 已完成并合入 master，起点门解除，T0 核对通过，T1 起进入实施。
+- 计划/批准身份：范围 USER_CONFIRMED（高级能力计划；2026-11-24 补排；2026-11-30 开轮指令）；AC 细化与设计为 MODEL_PROPOSED。设计为 Agent 自审对象（2026-11-17 委托），v1.0 自审通过；设计与计划 v1.0 自审通过；T0 后进入实施。
 
 ## 需求索引
 
 | 功能目录 | 来源 / 身份 | 交付范围 | 阶段 | 需求与状态 | 验证 |
 | --- | --- | --- | --- | --- | --- |
-| team-lifecycle | 高级能力计划 SP011、2026-11-24 补排、2026-11-30 开轮。AC 细化 MODEL_PROPOSED | 团队创建/关闭、角色、成员派发/唤醒/停止、存活与孤儿、并发/预算、权限上限、TUI 可见 | 设计/计划完成，实施未开始 | [需求](team-lifecycle/requirements.md) · [状态](team-lifecycle/STATUS.md) | UNVERIFIED |
-| task-coordination | 高级能力计划、盘点 #36、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 团队共享任务、依赖、分派/认领、租约、交接与核验 | 设计/计划完成，实施未开始 | [需求](task-coordination/requirements.md) · [状态](task-coordination/STATUS.md) | UNVERIFIED |
-| team-messaging | 高级能力计划 SP011 team-messaging、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 点对点/广播、消息 ID 与序号、持久游标、确认去重、隔离与不可信边界 | 设计/计划完成，实施未开始 | [需求](team-messaging/requirements.md) · [状态](team-messaging/STATUS.md) | UNVERIFIED |
-| worktree-isolation | 高级能力计划、盘点 #39、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 成员独立工作树、审查工作树、合并授权、冲突停止与受控回收 | 设计/计划完成，实施未开始 | [需求](worktree-isolation/requirements.md) · [状态](worktree-isolation/STATUS.md) | UNVERIFIED |
+| team-lifecycle | 高级能力计划 SP011、2026-11-24 补排、2026-11-30 开轮。AC 细化 MODEL_PROPOSED | 团队创建/关闭、角色、成员派发/唤醒/停止、存活与孤儿、并发/预算、权限上限、TUI 可见 | 设计/计划完成，实施中 | [需求](team-lifecycle/requirements.md) · [状态](team-lifecycle/STATUS.md) | UNVERIFIED |
+| task-coordination | 高级能力计划、盘点 #36、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 团队共享任务、依赖、分派/认领、租约、交接与核验 | 设计/计划完成，实施中 | [需求](task-coordination/requirements.md) · [状态](task-coordination/STATUS.md) | UNVERIFIED |
+| team-messaging | 高级能力计划 SP011 team-messaging、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 点对点/广播、消息 ID 与序号、持久游标、确认去重、隔离与不可信边界 | 设计/计划完成，实施中 | [需求](team-messaging/requirements.md) · [状态](team-messaging/STATUS.md) | UNVERIFIED |
+| worktree-isolation | 高级能力计划、盘点 #39、2026-11-24 补排。AC 细化 MODEL_PROPOSED | 成员独立工作树、审查工作树、合并授权、冲突停止与受控回收 | 设计/计划完成，实施中 | [需求](worktree-isolation/requirements.md) · [状态](worktree-isolation/STATUS.md) | UNVERIFIED |
 
 设计与计划正文：[设计 v1.0](design/design.zh.md) · [实施计划 v1.0](design/plan.zh.md)。10 条 AC：AC-TEAM-LIFE-01～02、AC-TEAM-TASK-01～03、AC-TEAM-MSG-01～02、AC-TEAM-WT-01～03。
 
 ## 验收与交接
 
 - 本轮出口门槛：10 条 AC 逐条 PASS（真实进程与真实 Git 证据，不用模拟请求冒充团队运行）；至少三成员真实并行，任务认领唯一、租约可恢复、依赖可阻断，成员隔离下互不污染；不得用 SP009 的通用能力冒充团队能力。
-- 实际验收：UNVERIFIED；本轮只完成需求、设计与计划，无产品代码与运行证据。
+- 实际验收：UNVERIFIED；T0 基线核对完成，T1 起有代码与用例证据（逐项回填）。
 - 实施顺序：T0 起点门（SP010 合入后基线复核）→ T1 存储/锁 → T2 任务域 → T3 租约 → T4/T5 工具与消息 → T6 生命周期与派发 → T7 成员/审查工作树 → T8 合并与回收 → T9 TUI → T10 三成员验收 → T11 收口与集成。
-- 未完成/延期项：全部实施与验证；SP010 未合入是当前唯一明确阻塞，恢复条件为 SP010 通过门禁并合入 master。
+- 未完成/延期项：全部 T1–T11 实施与验证；T0 已完成，无当前阻塞。
 - 下一轮输入：SP015 以团队任务与成员工作树的实际交付做组合验收。
 - 风险/回退：同进程成员随进程崩溃、空闲唤醒依赖子会话可复用、团队预算只能按请求边界停止；回退方式是保留 SP009 既有行为，团队能力单独回退（新模块不改变既有子代理/Worktree 语义）。
 - Git/产品发布：设计与计划提交 `618e6d2` 在 `feature/SP011/multi-agent-team`（从 master `0d567af` 创建的独立 worktree）；随后回填 SHA、修订参考事实的文档提交见 `git log`；合并、推送、打标签、npm 发布均未执行。
@@ -36,4 +36,5 @@
 | 日期 | 范围或状态变化 | 原因/来源 | 影响及处理 |
 | --- | --- | --- | --- |
 | 2026-11-24 | 建立本轮汇总与两项交接需求 | 用户 2026-11-24 补排指令；盘点 #36、#39 | 需求登记，未授权实施 |
-| 2026-11-30 | 开轮：补写 team-lifecycle/team-messaging 需求；设计 v1.0、计划 v1.0；四项 STATUS 与汇总同步 | 用户 2026-11-30「进行 SP11 开发工作，先完成设计文档和计划文档，不要开始写代码」 | 阶段进入 DESIGNED；实施被 SP010 合入阻塞；本轮无产品代码 |
+| 2026-11-30 | 开轮：补写 team-lifecycle/team-messaging 需求；设计 v1.0、计划 v1.0；四项 STATUS 与汇总同步 | 用户 2026-11-30「进行 SP11 开发工作，先完成设计文档和计划文档，不要开始写代码」 | 阶段进入 DESIGNED；本轮无产品代码 |
+| 2026-11-30 16:37 | 起点门解除：SP010 完成并合入 master；设计/计划升 v1.1；T0 完成，进入 T1 | 用户 2026-11-30「SP010已经完成」；实时 refs 核对 | 阶段进入 ACTIVE；基线 `0d567af`；开始实施 |

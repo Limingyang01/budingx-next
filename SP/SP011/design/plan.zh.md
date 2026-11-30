@@ -1,6 +1,6 @@
 # SP011 · 多代理团队实施计划
 
-版本 v1.0｜2026-11-30｜输入基线 master `0d567af`（SP010 未合入）｜实施分支 `feature/SP011/multi-agent-team`（已从 master `0d567af` 创建独立 worktree，本轮只提交文档）
+版本 v1.1｜2026-11-30｜输入基线 master `0d567af`（SP010 已完成合入）｜实施分支 `feature/SP011/multi-agent-team`（已从 master `0d567af` 创建独立 worktree，本轮只提交文档）
 
 目标：交付四份需求正本的 10 条 AC（LIFE-01～02、TASK-01～03、MSG-01～02、WT-01～03）。设计依据为[设计 v1.0](design.zh.md)；进度见[迭代汇总](../requirements-summary.md)与四项 STATUS。
 
@@ -8,13 +8,13 @@
 
 沿用 Core、Storage、Workspace、Exec、Git 与宿主边界：TypeScript + Node test runner + Node 22.18+，不引入 Bun 与新运行时依赖。新增 `src/team` 能力层，依赖 core/storage/git/exec/workspace，不依赖 tui/host（`scripts/checks/module-boundaries.mjs` 新增规则）。每项行为改动先写有意义的失败用例（RED），再做最小实现，复跑到 GREEN，再跑定向套件与 `npm test`。命令 cwd 为仓库根；测试注入临时 `home` 与隔离 Git 仓；不读写真实 `~/.budingx`、不触碰 `~/.claude`。禁止自动 stash/reset、未授权推送与删除；破坏性操作只在命令面二次确认。消息正文、工作树路径与团队数据不进入日志或文档明文证据（只留脱敏摘要）。
 
-**实施起点门**：SP010 功能分支合入 master 后，`feature/SP011/multi-agent-team` 先合入最新 master 并复跑受影响门禁，再开始 T1；未合入时 T0 记 BLOCKED 并保留原因，不抢跑基于未合入基线的实现。
+**实施起点门（已解除）**：SP010 已完成并合入 master（`0d567af`），SP011 分支已基于该提交创建；T0 已完成，实施从 T1 开始。
 
 ## 任务表
 
 | 任务 | 改动路径与责任 | Consumes → Produces | 单元 RED → GREEN | 功能 RED → GREEN |
 | --- | --- | --- | --- | --- |
-| T0 基线与起点门（前置，无 AC） | Git 与文档；`SP/SP011/requirements-summary.md` | master `0d567af`、SP010 分支状态 → 经核对的实施起点 | — | `git log/status/worktree list` 核对分支祖先与工作区；确认 SP010 已合入 master 后才解除 BLOCKED；记录真实 Provider 运行前提 |
+| T0 基线与起点门（前置，无 AC，**已完成**） | Git 与文档；`SP/SP011/requirements-summary.md` | master `0d567af`、SP010 状态 → 经核对的实施起点 | — | `git branch --contains bb295e6` 显示 master 含 SP010；SP011 分支基于 `0d567af`；工作区仅 SP011 文档改动；用户 2026-11-30 确认 SP010 完成 |
 | T1 团队存储、锁与 schema（AC-TEAM-LIFE-02 存储面） | `src/team/types.ts`、`lock.ts`、`store.ts`、`index.ts`（均拟新增）、`src/storage/paths.ts`、`scripts/checks/module-boundaries.mjs`、`src/tui/tsconfig.json` | 数据根/私有文件/原子写 → 团队目录、`team.json`/任务/邮箱/游标/事件的读写与锁 | 锁：并发获取仅一个成功、陈旧锁接管、token 不符拒绝释放；schema 不支持拒绝；原子写失败不留半成品；revision CAS 失败不写盘 | 两个真实子进程并发写入同一团队文档 100 次，最终 revision 连续、无丢失更新；kill 持锁子进程后接管并记录事件 |
 | T2 任务域：状态机、依赖、幂等（AC-TEAM-TASK-01、AC-TEAM-TASK-02 单元面） | `src/team/domain.ts`（拟新增）、`store.ts`、`src/team/test/domain.test.mjs` | 需求状态表与依赖语义 → 合法转移、readiness、环检测、幂等键 | 每个非法转移拒绝且 revision 不变；自依赖/环拒绝并报路径；依赖失败 → blocked；重复 submission.id 幂等；旧 revision 拒绝 | 脚本化直接调用域与存储：三任务链 A→B→C，A 未完成时 B 不可认领，A 失败后 B blocked、C 仍 waiting |
 | T3 认领、租约与恢复（AC-TEAM-TASK-01、AC-TEAM-TASK-02、AC-TEAM-TASK-03 单元面） | `src/team/domain.ts`、`store.ts`、`supervisor.ts`（拟新增）、`src/team/test/lease.test.mjs` | 锁 + CAS + TTL/心跳 → 唯一认领、过期回收、fencing | 两成员并发认领仅一成功；过期后回收且旧 leaseId 写入被拒；续租延长；时钟注入下边界（TTL-1/精确 TTL）；stop 失败仍拒绝旧租约 | 真实子进程 A 持有租约后 kill，B 在 TTL 后认领成功；A 的迟到提交被拒且任务不被覆盖 |
@@ -77,7 +77,7 @@ node scripts/team/live-three-members.mjs --run-id sp011-live --members 3
 
 ## 完成事实
 
-实施阶段逐项回填：实际变更文件、执行命令与 cwd、实际数量与结果、证据位置、缺口。当前全部为「未执行」；本轮只完成设计与计划文档。
+实施阶段逐项回填：实际变更文件、执行命令与 cwd、实际数量与结果、证据位置、缺口。T0 已完成（基线核对）；T1–T11 待执行。
 
 ## 复审重点
 
