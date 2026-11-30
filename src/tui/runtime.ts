@@ -145,7 +145,7 @@ export type AgentRuntime = {
       /** SP006：恢复后当前生效的会话 id（恢复会切换身份）。 */
       sessionId?: string
     }
-    fork?: (sessionId?: string) => SessionChangeResult & { warnings?: string[] }
+    fork?: (sessionId?: string, exchange?: { question: string; answer: string }) => SessionChangeResult & { warnings?: string[] }
     rename?: (title: string) => SessionChangeResult
     searchIndex?: () => SessionSearchEntry[]
   }
@@ -256,6 +256,8 @@ export function setupTracing(options: {
 export type AgentRuntimeOptions = {
   cwd: string
   getConfig: () => ResolvedConfig
+  /** An explicit provider for isolated evaluation hosts. */
+  provider?: ModelProvider
   approval: ApprovalGateway
   configStore: ConfigStore
   mode?: PermissionMode
@@ -288,6 +290,7 @@ export type AgentRuntimeOptions = {
 export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   // SP007 PC-01：按档案协议分支选择适配器（OpenAI 兼容 / Anthropic Messages 直连）。
   const provider = (): ModelProvider => {
+    if (options.provider) return options.provider
     const config = options.getConfig()
     const limits = {
       connectTimeoutMs: config.timeoutMs,
@@ -545,6 +548,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     resolveProvider: provider,
     approval: options.approval,
     tools,
+    sideQuestionFetch: createWebFetchTool(),
     planMode,
     ...(options.hooks ? { hooks: options.hooks } : {}),
     disposers,
@@ -731,11 +735,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           })),
         resume: resumeSession,
         searchIndex: () => sessionStore!.searchIndex(),
-        fork: (target = session.id) => {
+        fork: (target = session.id, exchange?: { question: string; answer: string }) => {
           if (!writer || !canSwitchSession()) return { ok: false as const, message: 'Wait for the active session work before branching' }
           const branch = sessionStore!.fork(target, {
             permissionMode: policy.getMode(),
-            ...(target === session.id ? { messages: session.history } : {})
+            ...(target === session.id ? {
+              messages: exchange ? [
+                ...session.history,
+                { id: randomUUID(), role: 'user' as const, blocks: [{ type: 'text' as const, text: exchange.question }] },
+                { id: randomUUID(), role: 'assistant' as const, blocks: [{ type: 'text' as const, text: exchange.answer }] }
+              ] : session.history
+            } : {})
           })
           if (!branch.ok) return branch
           const resumed = resumeSession(branch.sessionId)

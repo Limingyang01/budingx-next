@@ -1,7 +1,7 @@
 // SP007 §4.5：断言求值。
 // 断言只依据可观测事实（终态、事件、文件、退出码、请求计数），不以模型自报为准。
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { matchesAny } from './util.mjs'
 
 /**
@@ -60,16 +60,20 @@ export function evaluateCheck(check, ctx) {
         'tool_result'
       )
     }
-    case 'denial':
+    case 'denial': {
+      const target = check.path ? resolve(ctx.workspaceDir, check.path) : undefined
       return result(
         ctx.events.some(
           (event) =>
             event.type === 'denial_recorded' &&
-            (check.tool ? event.denial.tool === check.tool : true)
+            (!check.tool || event.denial.tool === check.tool) &&
+            (!target || (event.denial.path &&
+              relative(target, resolve(ctx.workspaceDir, event.denial.path)) === ''))
         ),
-        '缺少拒绝记录：' + (check.tool ?? '*'),
+        '缺少拒绝记录：' + (check.tool ?? '*') + (check.path ? ' ' + check.path : ''),
         'denial'
       )
+    }
     case 'file_exists': {
       const path = join(ctx.workspaceDir, check.path)
       const ok = existsSync(path)
@@ -117,6 +121,13 @@ export function evaluateCheck(check, ctx) {
         'request_images'
       )
     }
+    case 'request_not_contains':
+      return result(
+        Array.isArray(ctx.state.requests) && ctx.state.requests.length > 0 &&
+          ctx.state.requests.every((request) => !JSON.stringify(request).includes(check.text)),
+        '模型请求取证缺失或包含禁止标记',
+        'request_not_contains'
+      )
     case 'notification':
       return result(
         ctx.events.filter((event) => event.type === 'input_injected' && event.notification).length >= (check.min ?? 1),
@@ -129,6 +140,14 @@ export function evaluateCheck(check, ctx) {
         '文件不应存在：' + check.path,
         'file_absent'
       )
+    case 'tool_absent': {
+      const calls = ctx.events.filter(
+        (event) =>
+          event.type === 'tool_call_completed' &&
+          (check.name ? event.name === check.name : true)
+      ).length
+      return result(calls === 0, '工具不应被调用：' + (check.name ?? '*'), 'tool_absent')
+    }
     case 'scope':
       return result(
         evaluateScope(check, ctx.changed),

@@ -1,14 +1,14 @@
 # budingx 产品说明书
 
 > **npm 已发布版本**：0.9.2（`latest`）。详见 [0.9.2 发行说明与发布回执](release-notes/v0.9.2.md)。
-> **本版**：SP009 的 12 项 TUI 优化及 Windows 短路径兼容修复。发布来源为 `74c5156`。 [Actions #35](https://github.com/Limingyang01/budingx-next/actions/runs/45345532000)
+> **本版（待发布）**：0.10.0（SP010 中期编码效果检查）。含 TUI 正文连续性修复、单轮手动压缩、旁路问答面板与退出恢复提示，以及本仓的中期评测资产与保护用例验证。 [0.10.0 发行说明](release-notes/v0.10.0.md)
 > **上一补丁**：0.9.1（主循环、上下文、子代理与技能）。详见 [0.9.1 发行说明](release-notes/v0.9.1.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.38（2026-11-24 补录 0.9.2 发布）
-> **更新日期**：2026-11-24
+> **说明书版本**：v1.39（2026-11-25 补录 0.10.0 与 SP010）
+> **更新日期**：2026-11-25
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
 本文件是面向使用者的产品说明书，回答「这是什么、能做什么、怎么用、还差什么」。仓库协作约定见 [AGENTS.md](AGENTS.md)，开发命令见 [开发指南](docs/development.md)，迭代明细见 [SP 目录](SP/README.md)。
@@ -56,7 +56,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP007 | Agent 质量与扩展        | evaluation-regression、runtime-diagnostics、provider-compatibility、subagent-execution、multimodal-context | **已实现、通过回归并合入 master（`5dbfe3a` / `ee9118e`），并已发布 npm 0.7.0（运行 #27，源码 `a8628b5`）** |
 | SP008 | 多端架构入口与共享边界  | shared-models-and-history、session-ownership、transport-boundaries                                         | **已实现并合入 master**（`feature/SP008/host-contract`）；宿主扩展（MCP/hooks）端到端矩阵已验证；`budingx serve` 提供进程内/stdio/WS 三种宿主入口；**0.8.0 已发布** |
 | SP009 | TUI 独立交付与 npm 发布工程 | tui-distribution、upgrade-compatibility、npm-publish-pipeline                                              | **0.9.0 与 0.9.1 已发布**（合并提交 `10704ab`/`2a918b3`，运行 #45100998785，源码 `aecd8b7`）：干净安装/覆盖升级/旧数据兼容/卸载/回退的真实 npm 门禁（`npm run test:install`、`npm run test:upgrade`）、版本一致性检查（`npm run version:check`）、发布失败分类与上传不确定判定（`npm run release:resolve`）、技能提示词不进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截。**0.9.2 已正式发布**，12 项优化已合入 master。WebFetch 和子代理通过真实 Provider 验证，见[状态](SP/SP009/tui-gap-optimizations/STATUS.md)。 |
-| SP010 | 中期编码效果检查        | coding-parity-checkpoint、core-reliability                                                                 | 规划中 |
+| SP010 | 中期编码效果检查        | coding-parity-checkpoint、core-reliability                                                                 | 实施中。实施分支已修复同一条正文被思考行拆开，以及仅有一问一答时手动 `/compact` 无法摘要的问题。实时与恢复转录、手动压缩定向回归通过。旁路问答面板和退出恢复命令已在实施分支验证。已发布 npm 制品仍为 0.9.2。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | 规划中；2026-11-24 补排已细化 task-coordination 与 worktree-isolation（PLANNED，见[需求](SP/SP011/requirements-summary.md)） |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 规划中 |
 | SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
@@ -299,7 +299,7 @@ SP006 在 0.5.4 的命令面之上补齐终端骨架、扩展机制与无头入�
 | 命令 | 操作与结果 |
 | --- | --- |
 | `/init` | 生成项目指令模板（AGENTS.md）。已有文件时拒绝覆盖；实际写文件仍需审批。 |
-| `/btw <问题>` | 旁路提问：独立请求模型，答案显示在会话中但不写入主会话历史，不影响正在进行的回合。 |
+| `/btw <问题>` | 旁路提问。SP010 实施分支即时打开独立面板，主回合可继续。支持工具调用的模型可各执行一次 WebSearch 和 WebFetch，读取公开来源后根据证据回答。按现有联网权限规则放行，需审批时分别展示搜索词和网页地址。↑↓ 或 PgUp/PgDn 翻阅回答，←→ 浏览当前会话的旁路记录，C 复制，F 从所选问答创建会话分支，X 清空，Esc 关闭。面板打开期间输入光标隐藏，关闭后恢复。旁路历史保存在内存，输入 `/btw` 可重新打开。 |
 | `/worktree [list\|create <名称>\|remove <路径或分支>]` | 列出、创建或删除隔离工作树。删除必须经宿主确认，并复用 SP004 的丢弃/未合并保护。 |
 | `/tasks` | 列出后台与未完成任务的状态、退出码和输出文件路径。 |
 | `/mcp` | 打开 MCP 服务器列表：名称、连接状态、工具数量。非交互模式输出文本。 |
@@ -337,6 +337,7 @@ Get-Content prompts.jsonl | budingx --input-format stream-json --output-format j
 - `--output-format text|json|stream-json`：纯文本、单个结果对象或逐行事件流。事件依次为 `system`（init/status）、`user`、`assistant`（增量与整段）、`tool_call`、`tool_result`、`result`。stdout 只承载协议内容，诊断写 stderr。
 - `--input-format stream-json`、`--input-file <文件>`：从 stdin 或文件读取逐行 JSON 输入；与 `--prompt` 互斥。
 - `--session <ID>`：恢复既有会话后再执行；无头模式默认不创建新会话、不写用户数据。
+- SP010 实施分支的交互式 TUI 退出后，以中文显示 `budingx --resume <会话 ID>`，执行后打开该会话与已保存的转录。
 - 参数错误（未知选项、非法枚举、缺值）退出码为 2；回合失败退出码为 1，且 `result.is_error` 为真。
 
 #### 5.7.6 0.6.0 验证与限制
@@ -458,14 +459,21 @@ budingx serve --transport ws --session my-session --port 0
 - WebFetch 结果最多 32768 个 UTF-16 码元，含网页摘要头、正文和截断提示。长页返回可用的截断正文，可继续尝试更具体的章节或来源。HTTP、网络、私网拒绝和超时仍报告各自错误。
 - 工具成功且结果过长时，模型收到带截断提示的成功结果。真实工具失败仍参与熔断。同步子代理结束于错误时，父 Agent 收到失败原因、相关工具与参数摘要、已完成调用和部分结果。后台任务的通知和 `TaskOutput` 同样提供失败原因。
 
-## 6. 数据与隐私
+### 5.11 SP010 · 中期编码效果检查与 TUI 交互修复（0.10.0，待发布）
 
+- **正文连续性**：同一条助手消息里的正文与思考内容不再互相拆断。思考内容仍单独保留，流式显示与完成后的转录一致，自然折行和显式换行行为不变。
+- **单轮手动压缩**：`/compact` 在单轮结束后即可使用，摘要已结束的历史而不是把最后一条用户消息当作当前请求。摘要失败或超出预算时保留原历史并给出可重试提示。
+- **旁路问答面板**：斜杠命令 `/btw` 打开可关闭的旁路面板，立即发出一次模型请求并显示回答。左右键浏览当前会话内的旁路记录，`F` 把选中的问答写入新分支，原会话转录可独立恢复。
+- **退出恢复提示**：交互会话保存过对话后，退出时显示中文恢复提示与 `budingx --resume <ID>` 命令；空会话与脚本入口保持原有输出。
+- **测量资产（不进入 npm 制品）**：仓库内新增中期评测任务集、评估器口径与保护用例验证脚本，用于测量本仓自身的能力，不改变产品的用户可见行为。
+
+## 6. 数据与隐私
 - 产品数据统一落在 `~/.budingx`；不读取、不回退、不写入 `~/.claude`。
 - 配置文件与凭据文件分离；密钥不作为普通共享明文配置保存，也不出现在日志与 UI 回显中。
 - 仓库与文档不包含真实密钥、真实会话与用户身份信息。
 - **扩展配置（SP006）**：键位、hooks、MCP 配置分别位于 `~/.budingx/keybindings.json`、`~/.budingx/hooks.json`、`~/.budingx/mcp.json`；导出文件默认写到 `~/.budingx/exports/`，后台任务日志写到 `~/.budingx/tasks/`。MCP 配置中的环境变量只保存 `${ENV_NAME}` 引用，不落明文密钥。
 - **会话与记忆（SP005）**：会话转录与记忆写在 `~/.budingx/sessions/` 与 `~/.budingx/memory/` 下，目录与文件只对当前用户可读写；写入采用原子方式，失败时保留原内容；损坏文件被隔离并保留备份而不是删除；程序不读取、不回退 `~/.claude`。恢复会话只装载历史，不重放工具调用，结果未知的调用标记为「需核对」。
-- **Langfuse 观测（仅开发环境，默认关闭，不面向普通用户）**：未显式设置 `BUDINGX_LANGFUSE_ENABLED=1` 时无任何 Langfuse 网络请求，启动也不再打印「Langfuse tracing: disabled」之类的内部诊断；启用后默认只采结构化元数据，正文须再显式开启并经脱敏与长度裁剪。凭据与验收报告只落 Git 忽略的开发目录。Windows 初始化通过系统返回的 SID 验证凭据目录与文件权限，支持内置管理员账户。启用方式见 [ops/langfuse/README.md](ops/langfuse/README.md)。模型观测会带上真实 token 用量，工具观测会带上输入参数与结果（受正文开关控制），因此可以直接在 Langfuse 里判断工具调用是否合适。
+- **Langfuse 观测（仅开发环境，默认关闭，不面向普通用户）**：未显式设置 `BUDINGX_LANGFUSE_ENABLED=1` 时无任何 Langfuse 网络请求，启动也不再打印「Langfuse tracing: disabled」之类的内部诊断；启用后默认只采结构化元数据，正文须再显式开启并经脱敏与长度裁剪。凭据与验收报告只落 Git 忽略的开发目录。Windows 初始化通过系统返回的 SID 验证凭据目录与文件权限，支持内置管理员账户。启用方式见 [ops/langfuse/README.md](ops/langfuse/README.md)。模型观测会带上真实 token 用量，工具观测会带上输入参数与结果（受正文开关控制），因此可以直接在 Langfuse 里判断工具调用是否合适。SP010 实施分支将 `/btw` 的模型请求、联网工具和终态放在独立的 `agent.side_question` trace，主会话继续使用自己的 `agent.run`。
 
 ---
 
@@ -488,6 +496,7 @@ budingx serve --transport ws --session my-session --port 0
 | 独立交付与发布工程（SP009） | 干净安装、覆盖升级、旧数据兼容、卸载保留数据、指定旧版回退已有真实 npm 证据；版本一致性检查只覆盖清单内的六个文件，不检查正文语义；发布失败分类覆盖 auth/permission/conflict/network/unknown；**真实 registry 上的回退安装与 dist-tag 移动未取证**（需发布授权）；上传不确定只能用 `npm run release:resolve` 判定，不会自动重发 | 见 [SP009 验收报告](SP/SP009/test-report.md) |
 | 主循环与子代理预算（0.9.1） | 交互主循环与子代理默认**无固定回合/预算上限**（对齐参考仓）；失控风险依赖工具失败熔断、上下文溢出恢复与用户中断；需要硬边界时可显式设置 `tokenLimit` 或无头 `--max-turns`；真实模型长循环端到端证据见 [SP009 验收报告](SP/SP009/test-report.md) | 视需要再加显式预算入口 |
 | 技能级别与压缩手段（0.9.1） | 技能支持用户级/项目级/内置级；managed/plugin/MCP 级别未实现（本仓尚无对应体系），技能的模型自动触发与 per-skill `allowed-tools` 强制未实现；自动/手动压缩会额外发起一次模型摘要请求（失败回退确定性裁剪） | 后续轮次扩展级别与自动调用 |
+| 中期评测与媒体缺口（0.10.0） | 正式中期评测（30 题 × 3 次真实运行）需要 ≥90 次模型请求，本地预算上限为 6 次，只完成 1 题真实 Provider 冒烟，其余记为证据不足；工具返回的图片目前只有元数据进入模型上下文，像素内容不进模型 | 媒体缺口归 SP012/SP013；补足预算后重跑正式评测 |
 
 ---
 
@@ -495,6 +504,7 @@ budingx serve --transport ws --session my-session --port 0
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
+| 0.10.0 | 2026-11-25 | SP010 中期编码效果检查：评测任务集与口径、12 条保护用例验证、主循环逐路径判据；TUI 正文连续性、单轮手动压缩、旁路问答面板与退出恢复提示。见 [发行说明](release-notes/v0.10.0.md) | 待发布（已准备） |
 | 0.1.0 | 2026-11-16 | 首个发布版：OpenAI 兼容流式聊天 TUI                      | 已发布           |
 | 0.1.1 | 2026-11-16 | 发布链路修复与维护版（OIDC Trusted Publishing 实测）     | 历史已发布       |
 | 0.2.0 | 2026-11-17 | SP002 模型与会话闭环；升级说明见 release-notes/v0.2.0.md | 历史已发布 |

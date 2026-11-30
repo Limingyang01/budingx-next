@@ -1,10 +1,14 @@
 # 当前状态
 
+**0.10.0（SP010）已准备发布，npm `latest` 仍为 0.9.2。** 0.10.0 含中期编码效果检查的测量资产与口径、12 条保护用例的确定性验证、主循环逐路径判据，以及 TUI 正文连续性、单轮手动压缩、旁路问答面板与退出恢复提示的修复。发布由维护者在 GitHub 手动触发。 [0.10.0 发行说明](../release-notes/v0.10.0.md)
+
 **0.9.2（SP009）已发布，npm `latest` 指向 0.9.2。** 发布源码为 `74c5156`。Windows、Ubuntu 验证及 npm OIDC 发布作业均通过。已从官方 npm 独立安装，命令版本、签名及本地 HTTP 流式验证通过。 [0.9.2 发布回执](../release-notes/v0.9.2.md) · [Actions #35](https://github.com/Limingyang01/budingx-next/actions/runs/45345532000)
+
+2026-11-25，[SP010 中期编码效果检查](../SP/SP010/requirements-summary.md)的实施与测试收口已完成：任务集 `cp-v1`（30 题）落地并通过校验器与「未预先解出」自检；取消恢复整题评分、任务等权完成率与 95% 区间、运行身份续跑校验已实现；12 条保护用例确定性验证全部通过；主循环逐路径判据逐行取证，Stop hook 三个参考出口按 GAP 登记；[接入前置核查](../SP/SP010/core-reliability/readiness.md)确认 Core 侧无待修缺陷。候选制品在仓库外隔离安装后完成只读定位题核对，真实 Provider 冒烟 1 题通过；正式 30 题 × 3 次评测因本地请求预算上限（6 次）标 UNVERIFIED，并写明恢复条件。版本 0.10.0 已准备，合入 master 与推送待门禁与用户指示。
 
 2026-11-24，[SP009 0.9.2 的 12 项 TUI 差距优化与缺陷修复](../SP/SP009/tui-gap-optimizations/requirements.md)已实施并完成定向验收。#42 通过 3 次真实 Provider 子代理验证。集成及版本准备见 [0.9.2 状态](../SP/SP009/tui-gap-optimizations/STATUS.md)和[验证记录](../SP/SP009/tui-gap-optimizations/test-report.md)。团队交接及 P1 新入口分别进入 [SP011](../SP/SP011/requirements-summary.md)和 [SP015](../SP/SP015/requirements-summary.md)。
 
-2026-11-24，[SP010 中期编码效果检查](../SP/SP010/requirements-summary.md)的[设计 v1.4](../SP/SP010/design/design.zh.md)、[实施计划 v1.4](../SP/SP010/design/plan.zh.md)和[验收取证](../SP/SP010/test-report.md#v14-验收取证)已同步。本版补齐 CAN 恢复入口与首回合历史的证据，以及缺完成证据时受控注入和真实命令的请求轨迹。复审已记录 CAN 正反例，以及 T7 两种路径分别为 1 次和 2 次后续主请求的实测结果。0.9.2 TUI 正文断行已受控复现，待修复。SP010 实施待启动，16 条 AC 均为 UNVERIFIED。
+2026-11-24，[SP010 中期编码效果检查](../SP/SP010/requirements-summary.md)的[设计 v1.4](../SP/SP010/design/design.zh.md)、[实施计划 v1.4](../SP/SP010/design/plan.zh.md)和[验收取证](../SP/SP010/test-report.md#v14-验收取证)已同步。本版补齐 CAN 恢复入口与首回合历史的证据，以及缺完成证据时受控注入和真实命令的请求轨迹。复审已记录 CAN 正反例，以及 T7 两种路径分别为 1 次和 2 次后续主请求的实测结果。0.9.2 TUI 正文断行与单轮手动压缩已在实施分支修复并完成定向回归。SP010 已完成 T0，16 条 AC 均为 UNVERIFIED。
 
 截至 2026-11-23，**npm `latest` 为 0.9.1**（SP009 补丁）：主循环去固定回合上限、上下文窗口按模型动态解析并支持自定义、自动压缩默认开启且改模型摘要、子代理默认无 token 预算且通知按系统消息渲染、技能多级别与 `/skillify` `/reload-skills`；台账已登记。 [0.9.1 发布回执](../release-notes/v0.9.1.md)
 

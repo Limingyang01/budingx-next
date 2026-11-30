@@ -21,6 +21,7 @@ import type {
   Usage
 } from './events.js'
 import { normalizeForApi } from './normalize.js'
+import { runSideQuestion, type ConfirmSideSearch, type SideQuestionResult } from './side-question.js'
 import { isImageUnsupportedError } from './image-errors.js'
 import {
   COMPACTION_CIRCUIT_LIMIT,
@@ -86,6 +87,8 @@ export type SessionOptions = {
   approval: ApprovalGateway
   resolveSnapshot: () => TurnSnapshot
   tools?: ToolHandler[]
+  /** Public-only fetch implementation for isolated side questions. */
+  sideQuestionFetch?: ToolHandler
   /**
    * SP004 §4.4/§6.1：会话标识，用于后台输出目录与会话计划文件的隔离。
    * 宿主未提供时自动生成，保证同一进程内不同会话不互相覆盖。
@@ -453,7 +456,7 @@ export class Session {
 
   /**
    * 0.5.4 /compact：手动压缩（忽略触发阈值），可附自定义摘要指令。
-   * 复用 SP005 确定性压缩核心，指令作为保留约束写入，压缩后仍保留。
+   * 空闲时用模型摘要已结束的历史，指令作为压缩后的保留约束。
    */
   async compactNow(instruction?: string): Promise<{ ok: boolean; before: number; after: number; message?: string }> {
     const budget = this.budget
@@ -462,36 +465,43 @@ export class Session {
       this.options.contextBudget?.maxTokens ?? 0,
       this.options.contextBudget?.reservedOutputTokens
     )
-    const before = budget.estimate({ messages: this.messages, ...shape })
+    const messages = [...this.messages]
+    const before = budget.estimate({ messages, ...shape })
+    if (this.isBusy) return { ok: false, before, after: before, message: '请等待当前回合结束后再压缩' }
+    if (messages.length === 0) return { ok: false, before, after: before, message: '没有可压缩的历史' }
     const preserved = this.preservedItems()
     if (instruction && instruction.trim()) {
       preserved.push({ kind: 'constraint', id: 'compact-instruction', text: instruction.trim(), reason: '用户自定义压缩指令' })
     }
-    // SP009 0.9.1 LC-06：手动 /compact 同样走模型摘要（对齐参考仓）。
-    // 无真实预算 / 无快照解析器时不发摘要请求，直接做确定性裁剪。
-    const probe = budget.compact({ messages: this.messages, ...shape, force: true }, preserved)
-    let summaryText: string | undefined
-    if (shape.maxTokens > 0 && probe.compacted && probe.replacedRange && this.options.resolveSnapshot) {
-      const dropped = this.messages.slice(probe.replacedRange.from, probe.replacedRange.to + 1)
-      const provider = this.options.resolveProvider?.() ?? this.options.provider
-      const snapshot = this.options.resolveSnapshot()
-      summaryText = await this.generateCompactionSummary({
-        provider,
+    const snapshot = shape.maxTokens > 0 ? this.options.resolveSnapshot?.() : undefined
+    const input = { messages, ...shape, force: true, includeCompletedHistory: snapshot !== undefined }
+    const probe = budget.compact(input, preserved)
+    if (!probe.compacted || !probe.replacedRange) {
+      return { ok: false, before, after: before, message: '没有可压缩的历史' }
+    }
+
+    const turnId = `manual-${Date.now()}`
+    let result = probe
+    if (snapshot) {
+      const summaryText = await this.generateCompactionSummary({
+        provider: this.options.resolveProvider?.() ?? this.options.provider,
         model: snapshot.model,
-        dropped,
+        dropped: messages.slice(probe.replacedRange.from, probe.replacedRange.to + 1),
         signal: new AbortController().signal,
         instruction,
-        turnId: `manual-${Date.now()}`
+        turnId
       })
+      if (!summaryText) return { ok: false, before, after: before, message: '未能生成完整的历史摘要' }
+      if (this.isBusy || this.messages.length !== messages.length ||
+          this.messages.some((message, index) => message !== messages[index])) {
+        return { ok: false, before, after: before, message: '会话在压缩期间已变化，请重试' }
+      }
+      result = budget.compact({ ...input, summaryText }, preserved)
+      if (!result.withinBudget) {
+        return { ok: false, before, after: before, message: '摘要超出上下文预算' }
+      }
     }
-    const result = budget.compact(
-      { messages: this.messages, ...shape, force: true, ...(summaryText ? { summaryText } : {}) },
-      preserved
-    )
-    if (!result.compacted) {
-      return { ok: false, before, after: before, message: result.overflowReason ?? '没有可压缩的历史' }
-    }
-    this.applyCompaction(`manual-${Date.now()}`, result, before)
+    this.applyCompaction(turnId, result, before)
     return { ok: true, before, after: result.estimatedTokens }
   }
 
@@ -1283,39 +1293,52 @@ export class Session {
     await this.runTurn(turn, snapshot)
   }
 
-  /**
-   * SP006 §6.3 /btw：旁路问答。复制当前上下文向模型单独提问，回答不写回
-   * 会话历史、不触发工具与审批，因此不会污染主回合语义（CMD-06）。
-   */
-  async submitSideQuestion(question: string): Promise<{ ok: boolean; text?: string; error?: string }> {
+  /** An isolated question can use the host's existing WebSearch permission. */
+  async submitSideQuestion(
+    question: string,
+    signal = new AbortController().signal,
+    confirmSearch?: ConfirmSideSearch
+  ): Promise<SideQuestionResult> {
+    if (signal.aborted) return { ok: false }
     const trimmed = question.trim()
     if (!trimmed) return { ok: false, error: '旁路问题不能为空' }
     const provider = this.options.resolveProvider?.() ?? this.options.provider
     const snapshot = this.options.resolveSnapshot()
-    const messages = normalizeForApi(this.messages as Message[])
-    messages.unshift({
-      role: 'system',
-      content:
-        '你是 budingx，一款在终端运行的编程助手。这是一次不影响主会话的旁路问答：' +
-        '回答简短、不要调用工具、不要修改文件，也不要假装已经执行任何操作。'
+    const policy = this.options.permissionPolicy
+    const sideTools = [
+      this.tools.find((candidate) => candidate.name === 'WebSearch'),
+      this.options.sideQuestionFetch?.name === 'WebFetch' ? this.options.sideQuestionFetch : undefined
+    ].filter((tool): tool is ToolHandler => tool !== undefined)
+    const attributes = { 'session.id': this.id, 'turn.id': 'btw-' + randomUUID() }
+    const root = this.traceBegin('agent.side_question', {
+      ...attributes,
+      'langfuse.observation.type': 'agent',
+      'langfuse.trace.name': 'agent.side_question'
     })
-    messages.push({ role: 'user', content: trimmed })
-    const controller = new AbortController()
-    try {
-      let text = ''
-      for await (const event of provider.stream({
-        model: snapshot.model,
-        messages,
-        signal: controller.signal
-      })) {
-        if (event.type === 'text_delta') text += event.text
-        else if (event.type === 'failed') return { ok: false, error: event.error.message }
-        else if (event.type === 'message_completed') break
+    if (root) this.tracePayload(root, 'input', [{ role: 'user', content: trimmed }])
+    const trace = root ? {
+      root, attributes,
+      tracer: {
+        begin: this.traceBegin.bind(this),
+        end: this.traceEnd.bind(this),
+        setAttributes: this.traceAttributes.bind(this),
+        setPayload: this.tracePayload.bind(this)
       }
-      const answer = text.trim()
-      return answer ? { ok: true, text: answer } : { ok: false, error: '模型没有返回内容' }
+    } : undefined
+    try {
+      const answer = await runSideQuestion({
+        provider, model: snapshot.model, question: trimmed, signal, trace,
+        history: normalizeForApi(this.messages),
+        ...(snapshot.capabilities.tools && policy && sideTools.length
+          ? { network: { tools: sideTools, policy, confirm: confirmSearch } }
+          : {})
+      })
+      this.tracePayload(root, 'output', answer)
+      this.traceEnd(root, signal.aborted ? 'cancelled' : answer.ok ? 'success' : 'error')
+      return answer
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : '旁路请求失败' }
+      this.traceEnd(root, signal.aborted ? 'cancelled' : 'error', error)
+      throw error
     }
   }
 
@@ -1505,14 +1528,20 @@ export class Session {
         signal: opts.signal
       }
       let raw = ''
+      let completed = false
       for await (const event of opts.provider.stream(request)) {
         if (opts.signal.aborted) {
           this.traceEnd(trace, 'cancelled')
           return undefined
         }
+        if (event.type === 'failed') {
+          this.traceEnd(trace, 'error', event.error)
+          return undefined
+        }
         if (event.type === 'text_delta') raw += event.text
+        if (event.type === 'message_completed') completed = event.finishReason === 'stop'
       }
-      const summary = extractSummary(raw)
+      const summary = completed ? extractSummary(raw) : ''
       this.tracePayload(trace, 'output', summary)
       this.traceEnd(trace, summary ? 'success' : 'error')
       return summary || undefined

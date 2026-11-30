@@ -152,14 +152,21 @@ export function crossValidate(options = {}) {
   const branch = options.branch ?? git(['rev-parse', '--abbrev-ref', 'HEAD'])
   const target = options.target ?? 'master'
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const steps = [
+  const steps = []
+  const checkpointValidator = 'scripts/eval/validate.mjs'
+  const checkpointManifest = 'scripts/eval/tasks/set-cp-v1.json'
+  const checkpointBranch = /^feature\/SP010(?:\/|$)/.test(branch)
+  if (checkpointBranch || existsSync(path.join(ROOT, checkpointManifest)) || existsSync(path.join(ROOT, checkpointValidator))) {
+    steps.push(run('node', [checkpointValidator, '--set', 'cp-v1']))
+  }
+  steps.push(
     run('npm', ['test']),
     run('npm', ['run', 'spec:check']),
     run('npm', ['run', 'skills:check']),
     run('npm', ['run', 'version:check']),
     run('node', ['scripts/release/pack-smoke.mjs']),
     run('npm', ['run', 'test:upgrade'])
-  ]
+  )
   const base = git(['merge-base', target, 'HEAD'])
   const outgoing = git(['diff', '--name-only', `${base}..HEAD`]).split('\n').filter(Boolean)
   const violations = scanOutgoingPaths(outgoing)
