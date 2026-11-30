@@ -8,7 +8,7 @@
 
 **0.9.2（SP009）此前已发布。** 发布源码 `74c5156`，可作为 0.10.0 的回退版本。 [0.9.2 发布回执](../release-notes/v0.9.2.md)
 
-2026-11-30，[SP011 多代理团队](../SP/SP011/requirements-summary.md)实施完成，10/10 AC PASS：真实 Provider 三成员（4 成员、2 次独立审查、2 次合并）与进程级崩溃/恢复 e2e 通过；版本 0.11.0 已准备，合入与发布回执待补。
+2026-11-30，[SP011 多代理团队](../SP/SP011/requirements-summary.md)实施完成，10/10 AC PASS：真实 Provider 三成员（4 成员、2 次独立审查、2 次合并）与进程级崩溃/恢复 e2e 通过；`npm run merge:gate` GREEN 后以 `23d87be` 合入 master 并推送。版本 0.11.0 已准备，npm `latest` 仍为 0.10.1，实际发布由维护者触发。
 
 2026-11-30，[SP010 中期编码效果检查](../SP/SP010/requirements-summary.md)已合入 master，合并提交为 `052f93f8a16d0614768ff1500fd0ef235e849c73`，0.10.0 已完成 npm 发布。16 条 AC 中 15 条通过，AC-CP-04 的真实模型修复闭环通过，正式 30 题 × 3 次评测仍待执行。12 条确定性保护用例通过，真实模型的编码修复、长会话压缩与取消恢复、安装后定位共 11 次请求，真 Windows Terminal 操作尚待人工取证。见 [验收报告](../SP/SP010/test-report.md)和 [发行说明](../release-notes/v0.10.0.md)。
 

@@ -67,3 +67,9 @@
 - 乱序/重复投递的现场网络级复现未构造；语义由单收件箱序号、游标与消息 id 去重覆盖。
 - 工作树/消息规模上限（5 成员、1000 条/箱）未压测。
 - T11：全量 `npm test`、`merge:gate`、PRODUCT 同步、版本准备、合入 master 与推送。
+
+## 6. 集成与门禁
+
+- 2026-11-30 `npm run merge:gate` **GATE GREEN**（分支 `feature/SP011/multi-agent-team` → master，outgoing 29 commits / 62 files，全部步骤退出码 0）。报告：`artifacts/merge-gate/feature-SP011-multi-agent-team-2026-11-30T10-02-57-009Z.md`。
+- 合并提交 `23d87be`（`合入 SP011 多代理团队（0.11.0）`）已推送到 `origin/master`（`0d567af..23d87be`）。
+- 版本 0.11.0 已准备（`src/tui/package.json`、`release-ledger.json` prepared、`release-notes/v0.11.0.md`）；npm `latest` 仍为 0.10.1，实际发布由维护者在 GitHub Actions 手动触发。

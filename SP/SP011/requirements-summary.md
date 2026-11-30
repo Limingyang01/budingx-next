@@ -1,6 +1,6 @@
 # SP011 · 多代理团队
 
-状态：VERIFYING（10/10 AC PASS，待门禁与合入）｜更新：2026-11-30｜输入基线：master `0d567af`（0.10.1；SP010 已完成并合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
+状态：ACCEPTED（10/10 AC PASS；已合入 master `23d87be` 并推送；0.11.0 已准备待发布）｜更新：2026-11-30｜输入基线：master `0d567af`（0.10.1；SP010 已完成并合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
 
 ## 本轮目标与边界
 
@@ -29,7 +29,7 @@
 - 未完成/延期项：全部 T1–T11 实施与验证；T0 已完成，无当前阻塞。
 - 下一轮输入：SP015 以团队任务与成员工作树的实际交付做组合验收。
 - 风险/回退：同进程成员随进程崩溃、空闲唤醒依赖子会话可复用、团队预算只能按请求边界停止；回退方式是保留 SP009 既有行为，团队能力单独回退（新模块不改变既有子代理/Worktree 语义）。
-- Git/产品发布：设计与计划提交 `618e6d2` 在 `feature/SP011/multi-agent-team`（从 master `0d567af` 创建的独立 worktree）；随后回填 SHA、修订参考事实的文档提交见 `git log`；合并、推送、打标签、npm 发布均未执行。
+- Git/产品发布：`feature/SP011/multi-agent-team` 经 `npm run merge:gate` GREEN 后以合并提交 `23d87be` 合入 master 并推送 `origin/master`（`0d567af..23d87be`）。0.11.0 已准备（台账 `prepared`），npm `latest` 仍为 0.10.1；实际发布由维护者在 GitHub 手动触发。
 
 ## 变更记录
 
@@ -47,3 +47,4 @@
 | 2026-11-30 20:40 | T10 确定性三成员端到端 PASS；真实 Provider 脚本就绪未执行 | 设计 §8；计划 T10 | 提交 `eaabf11`；真实模型验收与 T11 待做 |
 | 2026-11-30 20:55 | 真实 Provider 三成员 PASS（sp011-live-4）；面板/标签与 live 脚本修复；4/10 AC PASS | 设计 §9/§10；计划 T10 | 提交 `dceb0cc`；6 条 AC 保留 UNVERIFIED |
 | 2026-11-30 21:20 | 进程级崩溃/恢复与取消/关闭传播完成；10/10 AC PASS，进入 VERIFYING | 设计 §5/§6/§7/§8；计划 T10 | 待全量门禁、版本文档与合入 |
+| 2026-11-30 22:05 | 合并入 master 并推送；版本 0.11.0 prepared | `npm run merge:gate` GREEN；buding-merge 规程 | 合并提交 `23d87be`；进入 ACCEPTED，发布待维护者触发 |
