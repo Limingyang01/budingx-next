@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { AgentState } from '../core/agent-runtime.js'
 import type { CommandOutcome } from '../core/exec.js'
 import { usePanelInput, type PanelInput } from './panels.js'
+import { formatTokens } from './render/format-tokens.js'
 
 type TaskStatus = AgentState | CommandOutcome
 
@@ -14,6 +15,7 @@ export type TasksPanelRow = {
   status: TaskStatus
   exitCode?: number
   exitReason?: string
+  tokens?: number
 }
 
 type TaskLog = { text: string; truncated?: boolean } | { reason: 'no-log' | 'unavailable' }
@@ -186,7 +188,7 @@ export function TasksPanel({ tasks, lang, close, input }: {
       {detail && (
         <>
           <Text bold wrap="truncate-end">{title(detail)} [{detail.id.slice(0, 8)}]</Text>
-          <Text>{typeLabel(detail)} · {statusLabel(detail)}</Text>
+          <Text>{typeLabel(detail)} · {statusLabel(detail)}{detail.tokens !== undefined ? ' · ' + formatTokens(detail.tokens) + ' tokens' : ''}</Text>
           {detail.exitCode !== undefined && <Text>{pick('退出码', 'Exit code')} {detail.exitCode}</Text>}
           {!isRunning(detail) && detail.exitReason && (
             <Text wrap="truncate-end">{pick('退出原因', 'Exit reason')} {terminalLines(detail.exitReason).join(' ')}</Text>

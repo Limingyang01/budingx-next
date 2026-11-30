@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Session } from '../dist/core/session.js'
 import { mountTty } from './helpers/mount-tty.mjs'
 import { createWorkspace } from '../dist/workspace/paths.js'
 import { createPermissionPolicy } from '../dist/workspace/policy.js'
@@ -36,4 +37,77 @@ test('0.5.4 底部元信息合并：模式/上下文/推理强度同区，不再
   assert.match(frame, /○ 1\.5%/)
   // 不再有单独的「可获准的写入免审批」行。
   assert.doesNotMatch(frame, /可获准的写入免审批/)
+})
+
+test('100% 后按 Enter 手动压缩，等待有反馈，成功后清除旧百分比并刷新真实用量', async (t) => {
+  const summaryReady = Promise.withResolvers()
+  t.after(() => summaryReady.resolve())
+  const requests = []
+  const compactions = []
+  let session
+  const ui = await mountTty(t, {
+    fullScreen: true, columns: 100, rows: 40, config: { model: 'fixture' },
+    sessionFactory: ({ gateway }) => {
+      session = new Session({
+        approval: gateway,
+        contextBudget: { maxTokens: 100_000 },
+        resolveSnapshot: () => ({ modelId: 'fixture', model: 'fixture', baseUrlHost: 'fixture.invalid', capabilities: {} }),
+        provider: { async *stream(request) {
+          requests.push(request)
+          if (requests.length === 2) {
+            await summaryReady.promise
+            yield { type: 'text_delta', text: '<summary>保留已确认的项目目标</summary>' }
+            yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 23, outputTokens: 9 } }
+          } else if (requests.length === 4) {
+            yield { type: 'text_delta', text: '不完整摘要' }
+            yield { type: 'failed', error: { class: 'network', code: 'fixture', message: 'fixture', retryable: false } }
+          } else {
+            const first = requests.length === 1
+            const text = first ? '第一轮已确认\n\n' + '补充项目决策和验证记录。'.repeat(65) : '带着摘要继续'
+            yield { type: 'text_delta', text }
+            yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: first ? 120_000 : 5_000, outputTokens: 10 } }
+          }
+        } }
+      })
+      session.on((event) => { if (event.type === 'context_compacted') compactions.push(event) })
+      return session
+    },
+    commandOverrides: {
+      contextUsage: { usage: () => {
+        const usedTokens = session.usage?.inputTokens
+        return usedTokens === undefined
+          ? { source: 'none' }
+          : { source: 'provider', usedTokens, maxTokens: 100_000, percentUsed: Math.min(100, usedTokens / 1000) }
+      } }
+    }
+  })
+
+  await ui.send('项目目标是什么？\r')
+  await ui.waitFor((frame) => frame.includes('第一轮已确认') && frame.includes('100.0%'))
+  await ui.send('/compact')
+  await ui.waitFor((frame) => frame.includes('手动压缩历史') && frame.includes('100.0%'))
+  await ui.send('\r')
+  await ui.waitFor((frame) => frame.includes('正在压缩上下文') && frame.includes('100.0%'), 1500)
+  assert.equal(requests.length, 2)
+  summaryReady.resolve()
+
+  const compacted = await ui.waitFor((frame) => frame.includes('已压缩'))
+  assert.doesNotMatch(compacted, /100\.0%|正在压缩/)
+  assert.equal(compactions.length, 1)
+  assert.ok(compactions[0].estimatedAfter < compactions[0].estimatedBefore)
+  assert.match(JSON.stringify(session.history), /保留已确认的项目目标/)
+  assert.equal(session.usageTotals.inputTokens, 120_000)
+  assert.equal(session.usageTotals.requests, 1)
+
+  await ui.send('按目标继续\r')
+  await ui.waitFor((frame) => frame.includes('带着摘要继续') && frame.includes('5.0%'))
+  assert.match(JSON.stringify(requests[2].messages), /保留已确认的项目目标/)
+
+  await ui.send('/compact\r')
+  const failed = await ui.waitFor((frame) => frame.includes('压缩失败'))
+  assert.match(failed, /未能生成完整的历史摘要/)
+  assert.match(failed, /5\.0%/)
+  assert.match(JSON.stringify(session.history), /保留已确认的项目目标.*带着摘要继续/)
+  assert.equal(requests.length, 4)
+  assert.equal(compactions.length, 1)
 })

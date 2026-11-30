@@ -125,14 +125,14 @@ test('RD-06 热力图：7 行×weeks 列；强度分档；未来留空', () => {
   assert.equal(grid.total, 10)
 })
 
-test('RD-07 折线：<2 点不画；尺寸公式；formatCount k/M', () => {
+test('RD-07 折线：<2 点不画；尺寸公式；formatCount K/M', () => {
   assert.deepEqual(lineChart([5]), [])
   assert.deepEqual(lineChart([]), [])
   const chart = lineChart([1, 2, 3, 4], { height: 8, width: 10 })
   assert.equal(chart.length, 9)
   assert.ok(chart[0].includes('4'))
   assert.equal(formatCount(999), '999')
-  assert.equal(formatCount(1500), '1.5k')
+  assert.equal(formatCount(1500), '1.5K')
   assert.equal(formatCount(2000000), '2M')
 })
 
@@ -141,7 +141,7 @@ test('RD-08 renderAnsi：含 ANSI 色与字段', () => {
   assert.ok(ansi.includes('\x1b['))
   assert.ok(ansi.includes('Statistics'))
   assert.ok(ansi.includes('m1'))
-  assert.ok(ansi.includes('1.5k'))
+  assert.ok(ansi.includes('1.5K'))
 })
 
 test('RD-01/02/03 status 字段：不显权限模式；MCP 计数；RSS/p50/p95；来源仅非空', () => {
@@ -149,7 +149,7 @@ test('RD-01/02/03 status 字段：不显权限模式；MCP 计数；RSS/p50/p95�
     version: '0.6.0', sessionId: 'sid', cwd: '/work', model: 'm1', profileLabel: '档', baseUrlHost: 'api.x.com',
     credentialSource: 'file', mcp: { connected: 2, failed: 1, pending: 0 }, settingSources: ['file', '', 'env'],
     warnings: ['项目指令过长'], config: { source: 'file', protocol: 'anthropic', model: 'm1', tools: true, vision: false },
-    usage: { requests: 3, inputTokens: 100, outputTokens: 50, elapsedMs: 1200 },
+    usage: { requests: 3, inputTokens: 204857, outputTokens: 1500000, elapsedMs: 1200 },
     performance: { requestMs: { p50: 100, p95: 300, last: 200 }, firstTokenMs: { p50: 20, p95: 60, last: 30 }, memoryRssBytes: 100 * 1024 * 1024 }
   })
   const all = [...report.status, ...report.config, ...report.usage]
@@ -159,6 +159,8 @@ test('RD-01/02/03 status 字段：不显权限模式；MCP 计数；RSS/p50/p95�
   assert.ok(report.usage.some((field) => field.label === '进程 RSS' && field.value === '100.0 MB'))
   assert.ok(report.usage.some((field) => field.label === '请求 p50/p95' && field.value.includes('100ms') && field.value.includes('300ms')))
   assert.ok(report.config.some((field) => field.label === '协议' && field.value === 'anthropic'))
+  assert.equal(report.usage.find((field) => field.label === '输入 token').value, '204.9K')
+  assert.equal(report.usage.find((field) => field.label === '输出 token').value, '1.5M')
 })
 
 test('RD-09/11 doctor 警告阈值：40000 字符/15000 token/25000 token/不可达规则', () => {
@@ -174,8 +176,8 @@ test('RD-09/11 doctor 警告阈值：40000 字符/15000 token/25000 token/不可
     unreachableRules: [{ rule: 'deny Write', reason: '被更高优先级 allow 覆盖' }]
   })
   assert.ok(warnings.some((w) => w.issue.includes('40000') && w.section === 'Context Usage Warnings'))
-  assert.ok(warnings.some((w) => w.issue.includes('15000') && w.issue.includes('a1')))
-  assert.ok(warnings.some((w) => w.issue.includes('srv') && w.issue.includes('25000')))
+  assert.ok(warnings.some((w) => w.issue.includes('15K') && w.issue.includes('a1')))
+  assert.ok(warnings.some((w) => w.issue.includes('srv') && w.issue.includes('25K')))
   assert.ok(warnings.some((w) => w.section === 'Unreachable Permission Rules' && w.fix.includes('覆盖')))
 })
 

@@ -1,10 +1,10 @@
-import { stripVTControlCharacters } from 'node:util'
 import { Box, measureElement, type DOMElement } from 'ink'
 import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import stringWidth from 'string-width'
 import { TranscriptMessage } from './transcript.js'
 import { displayThinkingText, thinkingBody } from './thinking.js'
 import type { ToolTranscriptEntry, TranscriptEntry } from './types.js'
+import { toolResultDisplay } from './tool-summary.js'
 
 const virtualThreshold = 64
 /**
@@ -86,8 +86,9 @@ function textRows(text: string, columns: number): number {
 function estimate(entry: TranscriptEntry, width: number, expanded: boolean, ascii: boolean): number {
   const columns = Math.max(1, width - 4)
   if (entry.kind === 'tool') {
-    const result = expanded ? stripVTControlCharacters(entry.result ?? '').trim() : ''
-    return 2 + (result ? textRows(result, Math.max(1, columns - 2)) : Number(Boolean(entry.result) || entry.status === 'interrupted'))
+    if (!expanded) return 2 + Number(Boolean(entry.result) || entry.status === 'interrupted')
+    const detail = toolResultDisplay(entry, ascii, true)
+    return 2 + (detail ? textRows(detail, Math.max(1, columns - 2)) : 0)
   }
   if (entry.kind === 'thinking') {
     const text = expanded ? displayThinkingText(entry) : ''
@@ -180,7 +181,7 @@ export function HistoryWindow({
       return hit.node
     }
     frozenMisses += 1
-    const node = <TranscriptMessage entry={entry} ascii={ascii} expanded={variant === 'expanded'} selected={selected} />
+    const node = <TranscriptMessage entry={entry} ascii={ascii} width={width} expanded={variant === 'expanded'} selected={selected} />
     cache.set(entry, { width, ascii, variant, selected, node })
     return node
   }

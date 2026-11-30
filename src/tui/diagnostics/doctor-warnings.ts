@@ -1,5 +1,6 @@
 // SP007 T10 — /doctor 上下文警告（design §4.2，AC RD-09/RD-11）。纯函数，阈值同参考。
 import { estimateText } from '../../core/context-budget.js'
+import { formatTokens } from '../render/format-tokens.js'
 
 export const MAX_INSTRUCTION_CHARS = 40000
 export const MAX_AGENT_DESCRIPTION_TOKENS = 15000
@@ -30,8 +31,8 @@ export function contextWarnings(input: ContextWarningInput): DoctorWarning[] {
     const top = [...agentTokens].sort((a, b) => b.tokens - a.tokens).slice(0, 5)
     warnings.push({
       section: 'Context Usage Warnings',
-      issue: '代理描述总量超过 ' + MAX_AGENT_DESCRIPTION_TOKENS + ' token（实际 ' + agentTotal + '）：' +
-        top.map((entry) => entry.name + '(' + entry.tokens + ')').join('、'),
+      issue: '代理描述总量超过 ' + formatTokens(MAX_AGENT_DESCRIPTION_TOKENS) + ' token（实际 ' + formatTokens(agentTotal) + '）：' +
+        top.map((entry) => entry.name + '(' + formatTokens(entry.tokens) + ')').join('、'),
       fix: '精简代理 description（whenToUse），避免每个代理都注入冗长说明'
     })
   }
@@ -43,7 +44,7 @@ export function contextWarnings(input: ContextWarningInput): DoctorWarning[] {
   for (const server of serverTokens) {
     warnings.push({
       section: 'Context Usage Warnings',
-      issue: 'MCP 服务器 ' + server.name + ' 工具 schema 超过 ' + MAX_MCP_SCHEMA_TOKENS + ' token（实际 ' + server.tokens + '）',
+      issue: 'MCP 服务器 ' + server.name + ' 工具 schema 超过 ' + formatTokens(MAX_MCP_SCHEMA_TOKENS) + ' token（实际 ' + formatTokens(server.tokens) + '）',
       fix: '减少该服务器暴露的工具数量，或启用 ToolSearch 延迟加载（BUDINGX_TOOL_SEARCH=auto）'
     })
   }

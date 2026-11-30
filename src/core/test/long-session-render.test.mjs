@@ -53,10 +53,13 @@ test('0.5.2 虚拟范围在长历史下保持有界', () => {
 test('0.5.2 token 文本紧凑且不丢量级', () => {
   assert.equal(formatTokens(0), '0')
   assert.equal(formatTokens(999), '999')
-  assert.equal(formatTokens(1234), '1.2k')
-  assert.equal(formatTokens(12000), '12k')
-  assert.equal(formatTokens(200000), '200k')
+  assert.equal(formatTokens(1234), '1.2K')
+  assert.equal(formatTokens(12000), '12K')
+  assert.equal(formatTokens(200000), '200K')
   assert.equal(formatTokens(1500000), '1.5M')
+  assert.equal(formatTokens(204857), '204.9K')
+  assert.equal(formatTokens(999999), '1M')
+  assert.equal(formatTokens(1000000), '1M')
 })
 
 test('0.5.2 会话记录 provider 汇报的真实用量，并随清空重置', async () => {

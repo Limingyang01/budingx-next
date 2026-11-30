@@ -28,6 +28,7 @@ const STREAM_FRAME_MS = 16
 import type { Message, SessionEvent } from '../core/events.js'
 import type { Session } from '../core/session.js'
 import type { InkApprovalGateway } from './approval.js'
+import { parseCommandInput } from './commands/registry.js'
 import { changePermissionMode, discoverSkillCommands, effortDisplayLabel, formatTokens, interactiveModeLabel, runCommand, type CommandContext, type CommandOutcome } from './commands.js'
 import { EditorBuffer, INPUT_LENGTH_LIMIT } from './editor/buffer.js'
 import { useWheel } from './editor/mouse.js'
@@ -282,11 +283,11 @@ export function App({
   useEffect(() => {
     if (fullScreen) stdout.write(terminalTitle(topic, working))
   }, [stdout, fullScreen, topic, working])
-  // 0.5.2：常驻上下文用量。刷新点很少（每回合结束/清空），不参与流式重绘。
+  // 常驻上下文用量只在回合边界和压缩时刷新。
   const [contextInfo, setContextInfo] = useState<
     { usedTokens?: number; maxTokens?: number; percentUsed?: number; source: 'provider' | 'none' } | undefined
   >(undefined)
-  useEffect(() => {
+  const refreshContextInfo = useCallback(() => {
     const read = commandContext.contextUsage?.usage()
     // 0.5.4：没有真实用量（source=none）时就不显示，绝不用估算顶替。
     setContextInfo(read && read.source === 'provider' ? {
@@ -295,7 +296,8 @@ export function App({
       ...(read.percentUsed === undefined ? {} : { percentUsed: read.percentUsed }),
       source: read.source
     } : undefined)
-  }, [commandContext.contextUsage, frame.status.state, frame.transcript.length])
+  }, [commandContext.contextUsage])
+  useEffect(refreshContextInfo, [refreshContextInfo, frame.status.state, frame.transcript.length])
   // SP006 §4.4：外部状态栏命令（可选）。触发源只有「最后一条消息 / 权限模式 /
   // 模型」变化，300ms 去抖；失败静默回落到内置状态栏。
   const [statusConfig] = useState(() => {
@@ -711,6 +713,9 @@ export function App({
         })
       }
       if (!mounted.current) return
+      if (parseCommandInput(text)?.name === 'compact') {
+        setHint(pick('正在压缩上下文…', 'Compacting context…'))
+      }
       const result = await runCommand(text, {
         ...context,
         session,
@@ -1011,6 +1016,7 @@ export function App({
           ? session.toolElapsedMs(event.turnId, event.callId)
           : undefined
         deliverEvent(event, toolElapsedMs)
+        if (event.type === 'context_compacted') refreshContextInfo()
         if (event.type === 'conversation_cleared') {
           dismissSideQuestion(true)
           setTopic(undefined)
@@ -1029,6 +1035,7 @@ export function App({
           if (editorSessionId.current !== session.id) {
             dismissSideQuestion(true)
             editorSessionId.current = session.id
+            setAgentCards(new Map())
             editor.resetDraft()
             setInput('')
             setLongPasteOpen(false)
@@ -1078,19 +1085,11 @@ export function App({
           })
         }
         if (event.type === 'agent_finished') {
-          const finished = event
+          // Terminal results belong to the tool transcript or background notification.
           setAgentCards((previous) => {
-            const existing = previous.get(finished.agentId)
-            if (!existing) return previous
+            if (!previous.has(event.agentId)) return previous
             const next = new Map(previous)
-            next.set(finished.agentId, {
-              ...existing,
-              state: finished.outcome === 'completed' ? 'completed' : finished.outcome === 'cancelled' ? 'cancelled' : 'failed',
-              toolUses: finished.toolUses,
-              tokens: finished.tokens,
-              finishedAt: Date.now(),
-              background: finished.background
-            })
+            next.delete(event.agentId)
             return next
           })
         }
@@ -1111,7 +1110,7 @@ export function App({
           else clearSuggestion()
         }
       }),
-    [session, gateway, editor, deliverEvent, requestSuggestion, clearSuggestion]
+    [session, gateway, editor, deliverEvent, refreshContextInfo, requestSuggestion, clearSuggestion]
   )
   usePaste((text) => {
     if (mcpPrompt) return
@@ -2137,7 +2136,7 @@ export function App({
             targetIndex={messageMatch ?? (transcriptMode ? thinkingTarget : undefined)}
             onTargetOffset={revealHistory} onPriorRowsChanged={correctPriorRows} />
           {liveEntry && (
-            <TranscriptMessage entry={liveEntry} ascii={!zh} />
+            <TranscriptMessage entry={liveEntry} ascii={!zh} width={width} />
           )}
           {previewTools.map((name, index) => (
             <Text key={index} color={ACCENT} wrap="truncate-end">
@@ -2170,20 +2169,18 @@ export function App({
           {agentTreeLines([...agentCards.values()]).map((line, index) => (
             <Text key={'agent-tree-' + index} color={ACCENT} wrap="truncate-end">{line}</Text>
           ))}
-          {[...agentCards.values()]
-            .sort((a, b) => Number(b.state === 'running' || b.state === 'backgrounded') - Number(a.state === 'running' || a.state === 'backgrounded'))
-            .map((record) => {
-              const card = agentCardLines(record)
-              return (
-                <Box key={record.agentId} flexDirection="column">
-                  <Text color={card.color} bold wrap="truncate-end">{card.title}</Text>
-                  {card.lines.map((line, index) => (
-                    <Text key={index} color={card.color} wrap="truncate-end">{line}</Text>
-                  ))}
-                  {card.footer ? <Text dimColor wrap="truncate-end">{card.footer}</Text> : null}
-                </Box>
-              )
-            })}
+          {[...agentCards.values()].map((record) => {
+            const card = agentCardLines(record)
+            return (
+              <Box key={record.agentId} flexDirection="column">
+                <Text color={card.color} bold wrap="truncate-end">{card.title}</Text>
+                {card.lines.map((line, index) => (
+                  <Text key={index} color={card.color} wrap="truncate-end">{line}</Text>
+                ))}
+                {card.footer ? <Text dimColor wrap="truncate-end">{card.footer}</Text> : null}
+              </Box>
+            )
+          })}
         </Box>
       )}
       {rejectEntry && (

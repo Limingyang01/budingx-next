@@ -4,6 +4,7 @@
 // ≥2s 显 ctrl+b 后台化提示，完成显 Done(工具数·tokens·时长)，并行≥2 显树行。
 import { AGENT_COLORS } from '../../core/agent-definitions.js'
 import type { AgentState } from '../../core/agent-runtime.js'
+import { formatTokens } from './format-tokens.js'
 
 export type AgentCardInput = {
   agentId: string
@@ -46,8 +47,17 @@ export function formatDuration(ms: number): string {
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
 }
 
-function usageSuffix(record: AgentCardInput): string {
-  return `${record.toolUses} tool uses · ${record.tokens} tokens`
+function usageSuffix({ toolUses, tokens }: Pick<AgentCardInput, 'toolUses' | 'tokens'>): string {
+  return toolUses + (toolUses === 1 ? ' tool use' : ' tool uses') + ' · ' + formatTokens(tokens) + ' tokens'
+}
+
+export function agentCompletionSummary(
+  state: 'completed' | 'failed' | 'cancelled',
+  usage: Pick<AgentCardInput, 'toolUses' | 'tokens'>,
+  durationMs: number
+): string {
+  const label = { completed: 'Done', failed: 'Failed', cancelled: 'Cancelled' }[state]
+  return label + ' (' + usageSuffix(usage) + ' · ' + formatDuration(durationMs) + ')'
 }
 
 /** 单张代理卡片。compact＝高度不足单行；now 用于运行时长与 ctrl+b 提示。 */
@@ -75,14 +85,9 @@ export function agentCardLines(record: AgentCardInput, options?: { now?: number;
     if (elapsed >= 2000) footer += ' · ctrl+b to background'
     return { title, color, lines, footer }
   }
-  const duration = formatDuration((record.finishedAt ?? now) - record.startedAt)
-  if (record.state === 'completed') {
-    return { title, color, lines: [`Done (${usageSuffix(record)} · ${duration})`] }
-  }
-  if (record.state === 'cancelled') {
-    return { title, color: 'red', lines: [`Cancelled (${usageSuffix(record)} · ${duration})`] }
-  }
-  return { title, color: 'red', lines: [`Failed (${usageSuffix(record)} · ${duration})`] }
+  const terminalColor = record.state === 'completed' ? color : 'red'
+  const summary = agentCompletionSummary(record.state, record, (record.finishedAt ?? now) - record.startedAt)
+  return { title, color: terminalColor, lines: [summary] }
 }
 
 /** 并行代理树：≥2 个运行中代理时显「Running N agents…」＋├─/└─ 树行。 */

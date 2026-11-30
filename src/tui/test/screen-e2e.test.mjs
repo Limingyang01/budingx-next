@@ -509,3 +509,76 @@ test('Ctrl+R recalls input without sending, and transcript search finds a past r
   await ui.waitFor((frame) => frame.includes('> alpha question') && frame.includes('Late transcript'))
   assert.equal(round, 2)
 })
+
+
+function tableBorders(frame) {
+  return frame.split('\n').filter((line) => /^\s*[│|]/.test(line))
+    .map((line) => Array.from(line.matchAll(/[│|]/g), ({ index }) => stringWidth(line.slice(0, index))))
+}
+
+test('assistant pipe-delimited Chinese table aligns while streaming and reflows on resize', async (t) => {
+  const stream = gatedStream([
+    { type: 'text_delta', text: '预算建议\n\n档位 | 大致价位 | 说明\n1TB PCIe 4.0 | 550–750 元 | 性能过剩\n2TB TLC | 900–1100 元 | ✅ 推荐优先购买。就近保修。' },
+    '@gate',
+    done
+  ])
+  t.after(stream.release)
+  const ui = await mountTty(t, { fullScreen: true, columns: 86, rows: 38, strategy: 'pixel',
+    provider: stream.provider, config: { model: 'fixture' } })
+  await ui.send('对比预算\r')
+  await ui.waitFor((frame) => frame.includes('2TB TLC'))
+  assert.match(ui.last(), /┌─+┬─+┬─+┐/)
+  assert.match(ui.last(), /│ 2TB TLC +│ 900–1100 元 +│ ✅ 推荐优先购买。就近保修。 +│/)
+  stream.release()
+  await ui.waitFor((frame) => frame.includes('已完成'))
+
+  for (const columns of [43, 86]) {
+    await ui.resize(columns, 38)
+    const frame = ui.last()
+    const borders = tableBorders(frame)
+    assert.ok(borders.length >= 3)
+    assert.ok(borders.every((row) => row.length === 4 && row.join() === borders[0].join()))
+    assert.ok(frameWidths(frame, stringWidth).every((width) => width <= columns))
+    assert.match(frame, /就近保修/)
+  }
+
+  await ui.resize(22, 38)
+  assert.match(ui.last(), /档位：2TB TLC/)
+  assert.match(ui.last(), /900–1100\s+元/)
+  assert.match(ui.last(), /就近保修/)
+  assert.ok(frameWidths(ui.last(), stringWidth).every((width) => width <= 22))
+})
+
+test('GFM table keeps numeric alignment and leaves fenced code and prose as text', async (t) => {
+  const ui = await mountTty(t, {
+    fullScreen: true, columns: 80, rows: 38, strategy: 'ascii', config: { model: 'fixture' },
+    provider: { async *stream() {
+      yield { type: 'text_delta', text: [
+        '| Model | Count |',
+        '| :--- | ---: |',
+        '| **SSD** | 7 |',
+        '| HDD | 120 |',
+        '',
+        'A | B is prose.',
+        '',
+        '~~~txt',
+        '字面量竖线',
+        '',
+        'A | B | C',
+        'D | E | F',
+        'G | H | I',
+        '~~~'
+      ].join('\n') }
+      yield done
+    } }
+  })
+  await ui.send('Compare\r')
+  const frame = await ui.waitFor((current) => current.includes('G | H | I'))
+  assert.match(frame, /\+-+\+-+\+/)
+  assert.match(frame, /\| SSD +\| {5}7 \|/)
+  assert.match(frame, /\| HDD +\| {3}120 \|/)
+  assert.match(frame, /A \| B is prose\./)
+  assert.match(frame, /字面量竖线\n\s*\n\s*A \| B \| C/)
+  assert.match(frame, /D \| E \| F/)
+  assert.equal(tableBorders(frame).filter((row) => row.length === 3).length, 3)
+})

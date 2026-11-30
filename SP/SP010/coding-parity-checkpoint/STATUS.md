@@ -47,7 +47,7 @@
 
 - 源：`bb295e6` → `master` 合并提交 `052f93f`。
 - 门禁与发布预演见[报告 §7](../test-report.md#7-集成与发布准备)。
-- 版本：0.10.0 已由 [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 发布，`latest` 指向该版本。见[报告 §8](../test-report.md#8-0100-正式发布回执)。
+- 版本：0.10.0 已发布。0.10.1 表格、子代理显示与压缩补丁待发布，见 [0.10.1 发行说明](../../../release-notes/v0.10.1.md)。
 - 发布由维护者手动触发。agent 核对公开安装与发布证据。
 
 ## 交接与历史

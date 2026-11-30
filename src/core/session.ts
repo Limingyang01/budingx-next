@@ -552,7 +552,7 @@ export class Session {
     return this.state
   }
 
-  /** Provider-reported usage of the last request, when it sent one. */
+  /** Provider-reported usage of the last request since the context was compacted. */
   get usage(): Usage | undefined {
     return this.lastUsage
   }
@@ -1557,6 +1557,8 @@ export class Session {
    */
   private applyCompaction(turnId: string, result: CompactionResult, estimatedBefore: number): void {
     this.messages.splice(0, this.messages.length, ...result.messages)
+    // The prior request measured the context before compaction. Keep the cumulative totals.
+    this.lastUsage = undefined
     this.emit({
       type: 'context_compacted',
       turnId,
