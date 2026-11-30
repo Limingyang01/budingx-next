@@ -1,6 +1,6 @@
 # SP011 · 团队任务协调状态
 
-生命周期：ACTIVE｜更新：2026-11-30｜负责人：Agent（用户 2026-11-17 审查与集成委托）
+生命周期：VERIFYING｜更新：2026-11-30｜负责人：Agent（用户 2026-11-17 审查与集成委托）
 
 ## 当前范围与依据
 
@@ -19,7 +19,7 @@
 
 ## 验证与验收
 
-状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；T6 监督器 7/7、Registry 扩展 6/6；T9 `/team` 7/7、T10 确定性 e2e 与真实 Provider 三成员 PASS；真实崩溃交接（TASK-02）与真实取消（TASK-03）UNVERIFIED；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 已覆盖并发认领唯一、依赖 waiting/blocked、过期回收与 fencing、重复 submission 幂等、取消鉴权；剩余：跨进程 kill 接管、TUI 显示与真实三成员。
+状态：依赖阻断、真实认领与核验（live-4）；崩溃后租约回收/旧写入拒绝（recovery-1）；取消停止真实成员
 
 ## 集成与发布
 

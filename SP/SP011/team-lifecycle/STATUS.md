@@ -1,6 +1,6 @@
 # SP011 · 团队成员生命周期状态
 
-生命周期：ACTIVE｜更新：2026-11-30｜负责人：Agent（用户 2026-11-17 审查与集成委托）
+生命周期：VERIFYING｜更新：2026-11-30｜负责人：Agent（用户 2026-11-17 审查与集成委托）
 
 ## 当前范围与依据
 
@@ -19,7 +19,7 @@
 
 ## 验证与验收
 
-状态：UNVERIFIED（AC 尚未取证）。T1–T3、T5 团队层用例共 31/31 通过（`node --test src/team/test/*.test.mjs`，真实文件/锁/跨进程）；关键规则另做变异校验（CAS、陈旧锁、readiness、leaseId、游标、审计权限、自核验）均能令对应用例失败。T4 工具 7/7；T6 监督器 7/7、Registry 扩展 6/6；T9 `/team` 命令 7/7、运行时 2/2；T10 确定性 e2e 与真实 Provider 三成员（MiniMax-M3.1-Flash）PASS；真实进程崩溃/重启（LIFE-02）UNVERIFIED；全量 `npm run test:unit` 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属）。详见[验证报告](../test-report.md)。 计划 T6/T9/T10 覆盖：成员数/并发/预算拒绝、档位上限、idle 唤醒与重建、reap/resume、停止传播、TUI 状态可见、真实 Provider 三成员并行。
+状态：真实 4 成员运行（sp011-live-4）；进程崩溃/接管与关闭/删除守卫（sp011-recovery-1、运行时用例）
 
 ## 集成与发布
 

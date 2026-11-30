@@ -14,7 +14,8 @@
 | 运行时团队端口 | `node --test src/tui/test/sp011-team-runtime.test.mjs` | 2/2 通过 | 数据根共享、团队端口读取/关闭/删除、lead 工具注册 |
 | 三成员确定性端到端 | `node scripts/team/e2e-three-members.mjs --run-id sp011-e2e-check` | PASS：2 任务核验、2 次真实 `node --test` 审查、2 次合并 | 真实 Git 工作树 + 监督器；依赖阻断后消息唤醒；主工作区忽略文件保留；`artifacts/quality-runs/SP011/e2e/` |
 | 真实 Provider 三成员 | `node scripts/team/live-three-members.mjs --env <外部 env> --run-id sp011-live-4 --token-budget 250000` | **PASS**：4 个真实成员、2 次独立审查（detached 工作树真实 `node --test`）、2 次合并、主工作区 `node --test` 通过 | MiniMax-M3.1-Flash；阶段：09:37:04 spawn → 09:39:11 t-1 verified → 09:40:27 t-2 verified → 09:40:29 merged+tested；`artifacts/quality-runs/SP011/live/` |
-| 真实运行时取消 | `node --test src/tui/test/sp011-team-cancel.test.mjs` | 1/1 通过 | 真实 Session/AgentRegistry + 挂起 Provider；取消后成员 stopped、agent 终止、租约清除、事件留痕 |
+| 真实运行时取消/关闭 | `node --test src/tui/test/sp011-team-cancel.test.mjs` | 1/1 通过 | 真实 Session/AgentRegistry + 挂起 Provider；取消后成员 stopped、agent 终止、租约清除；关闭团队停止成员；带工作树删除被拒 |
+| 进程级崩溃与恢复 | `node scripts/team/e2e-recovery.mjs --run-id sp011-recovery-1` | PASS | 真实子进程崩溃：foreign host 拒绝、resume 后成员 lost、任务 pending、旧租约写入拒绝、消息游标跨进程保持、工作树保留后授权删除 |
 | 全量单测 | `npm run test:unit` | 1517 项 / 1516 通过 / 0 失败 / 1 跳过（POSIX 专属） | 构建 + `src/*/test` 与 host transport；耗时约 206 s |
 | 模块边界 | `npm run test:checks` | 通过 | 新增 `team` 层规则与反向依赖禁止 |
 | 规格自洽 | `npm run spec:check` | OK | 路线图、能力清单、任务清单自洽 |
@@ -42,26 +43,27 @@
 
 `node scripts/team/live-three-members.mjs --env <外部 .env.e2e.local> --run-id sp011-live-4 --token-budget 250000` 以 MiniMax-M3.1-Flash 运行通过：worker-a/worker-b 在独立 worktree 实现依赖任务，依赖完成后由消息+监督器唤醒；reviewer 与 reviewer2 在 detached 审查工作树真实执行 `node --test` 后核验；宿主合并两个提交并在主工作区运行 `node --test`（`# pass 2`）。证据见 `artifacts/quality-runs/SP011/live/sp011-live-4/summary.json`。
 
-残余缺口：真实进程崩溃/重启、真实取消传播、真实消息重投/游标恢复与恶意消息越权尚未在新进程级别取证；这些 AC 记 UNVERIFIED，不以单元/确定性脚本冒充。
+残余缺口：乱序投递与模型级提示注入未单独构造端到端场景；由单收件箱序号、消费侧去重和工具身份闭包覆盖，不宣称模型行为不可被诱导，只声明权限/角色/跨团队边界不被消息改变。
 
 ## 4. AC 状态
 
 | AC | 状态 | 依据 |
 | --- | --- | --- |
 | AC-TEAM-LIFE-01 | PASS | 真实 4 成员（worker-a/worker-b/reviewer/reviewer2）运行；成员数/并发/预算上限单测；`/team` 状态与面板用例 |
-| AC-TEAM-LIFE-02 | UNVERIFIED | 监督器 reap/resume 单测通过；真实进程崩溃/重启未取证 |
+| AC-TEAM-LIFE-02 | PASS | 进程级崩溃/接管（`sp011-recovery-1`）；关闭团队停止成员、带工作树删除被拒；关闭/删除需确认 |
 | AC-TEAM-TASK-01 | PASS | 真实依赖任务：t-2 在 t-1 完成前 blocked，完成后唤醒；并发认领唯一由真实锁单测（T3-1）覆盖 |
-| AC-TEAM-TASK-02 | UNVERIFIED | 过期回收、旧租约拒绝、幂等单测通过；真实成员崩溃交接未取证 |
-| AC-TEAM-TASK-03 | PASS | 真实 Session/AgentRegistry 取消任务停止成员（`sp011-team-cancel`）；取消鉴权/展示用例；`/team` 显示依赖/负责人/终态 |
-| AC-TEAM-MSG-01 | UNVERIFIED | 重投/游标/广播/坏行单测与确定性消息唤醒通过；真实重启游标恢复未取证 |
-| AC-TEAM-MSG-02 | UNVERIFIED | 跨团队/审计拒绝单测通过；真实恶意消息端到端未取证 |
+| AC-TEAM-TASK-02 | PASS | 崩溃后任务回 pending、attempts 保留、旧租约写入 TEAM_LEASE_LOST；过期回收/重复提交幂等单测 |
+| AC-TEAM-TASK-03 | PASS | 真实 Session/AgentRegistry 取消任务停止成员；关闭团队停止成员；取消鉴权与 `/team` 展示用例 |
+| AC-TEAM-MSG-01 | PASS | 跨进程游标/确认（`sp011-recovery-1`）；重复读取/确认去重/广播/坏行单测 |
+| AC-TEAM-MSG-02 | PASS | 恶意指令正文被读取后，成员审计他人收件箱仍被拒；跨团队/身份闭包单测 |
 | AC-TEAM-WT-01 | PASS | 真实两成员独立 worktree；第三/第四成员 detached 审查运行真实测试；主工作区保留 |
 | AC-TEAM-WT-02 | PASS | 真实合并需核验通过；冲突/脏区/提交变化/授权复核由真实 git 用例（T8-1/2/3/7）覆盖 |
-| AC-TEAM-WT-03 | UNVERIFIED | 回收预览/授权/只删目标真实 git 用例通过；取消/崩溃后真实回收未取证 |
+| AC-TEAM-WT-03 | PASS | 崩溃后工作树保留、恢复后授权只删目标；取消/关闭停止运行；回收预览与授权单测/真实 git 用例 |
 
 计划映射见[实施计划](design/plan.zh.md#测试收口映射)。
 
-## 5. 未验证与下一步
+## 5. 残余风险与下一步
 
-- 真实进程崩溃/重启（LIFE-02、TASK-02、WT-03）、真实取消传播（TASK-03）、真实消息重投/游标与恶意消息（MSG-01/02）仍未取证；恢复条件为在独立进程级脚本中复现并留存事件/状态。
-- T11：全量 `npm test`、`merge:gate`、文档与 PRODUCT 同步、合入 master 与推送。
+- 乱序/重复投递的现场网络级复现未构造；语义由单收件箱序号、游标与消息 id 去重覆盖。
+- 工作树/消息规模上限（5 成员、1000 条/箱）未压测。
+- T11：全量 `npm test`、`merge:gate`、PRODUCT 同步、版本准备、合入 master 与推送。
