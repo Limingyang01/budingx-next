@@ -477,3 +477,11 @@ Windows Terminal 按键、选区复制与粘贴仍待人工取证。本次只更
 表格加入后的定向回归覆盖 6 个文件，68 通过、0 失败、0 跳过，见 `artifacts/0.10.1-subagent-display/table-targeted.tap`。该结果是终端帧与受控模型证据。§9 前段的发布预演对应表格修复加入前的候选。
 
 核对完整引入差异。表格复用本仓 Marked 和 Ink，参考 TUI 只用于核对列宽测量、换行和窄屏降级机制。修改仅涉及 TUI 渲染、相关会话用量快照、回归和版本文档。依赖与锁文件、存储格式、默认模型与上下文阈值、第三方许可均保持原样。提交范围不含凭据、日志、构建制品或旧仓材料。需要回退时可隔离安装已发布的 0.10.0。
+
+
+### 9.2 0.10.1 合入与发布准备
+
+- 原 `master` 为 `21ef8af339cb2ddae2d70bded40337a6980cac65`，功能提交为 `9d4db596f8d889ee8ab4b754b1bc78d2c7d8d759`。合并预演无冲突，`master` 合并提交为 `024506e175ab687a717c76ccf40dad35de50a922`，实测树与预演一致。
+- 功能分支交叉验证门禁为 GREEN，七步均退出 0。包括完整 cp-v1 题集校验、全量回归、规格、技能、版本、隔离制品验证，以及 0.10.0 → 0.10.1 → 0.10.0 升级回退。报告为 `artifacts/merge-gate/feature-SP010-fix-0.10.1-terminal-display-2026-11-30T07-10-12-714Z.json`。
+- 从干净检出的功能提交执行锁定安装和 CI 模式发布预演，退出 0。运行时与 TUI 测试 1,478 通过、0 失败、1 项按 Windows 条件跳过。包清单包含 189 个文件，隔离安装后的 CLI 报告 0.10.1，本地流式 smoke 发出 1 次环回请求。预演回执为 `artifacts/0.10.1-subagent-display/integrated-candidate-dry-run-report.json`。合入后的跟踪提交仅更新验收与进度记录。
+- 台账保留 `prepared`。维护者在 GitHub Actions 的 **Publish TUI to npm** 选择 `master`，使用 `version=0.10.1`、`tag=latest`，取消勾选 `dry_run`。GitHub 托管 Windows、Linux 和 npm 发布回执在正式运行后核验。
