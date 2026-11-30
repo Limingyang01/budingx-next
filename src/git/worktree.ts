@@ -312,6 +312,74 @@ async function branchExists(cwd: string, branch: string): Promise<boolean> {
 }
 
 /** 进入（或复用）一个隔离 worktree；失败时保持原 cwd、不留半成品。 */
+export type ReviewWorktreeInput = {
+  cwd: string
+  /** 审查工作树名称（同一根目录内唯一，≤41 字符）。 */
+  name: string
+  /** 被审查的提交（sha 或 ref）。 */
+  commit: string
+  root?: string
+  home?: string
+}
+
+export type ReviewWorktreeResult = {
+  path: string
+  /** 解析后的完整提交 sha。 */
+  commit: string
+  detached: true
+}
+
+/** 解析提交并确认它属于该仓库；失败抛错（不返回原始输入）。 */
+export async function resolveRepoCommit(cwd: string, commit: string): Promise<string> {
+  const trimmed = commit.trim()
+  if (!trimmed || /[\s~^:?*\[\]\\]/.test(trimmed)) {
+    throw new Error(`非法提交引用：${JSON.stringify(commit)}`)
+  }
+  const resolved = await runGit(['rev-parse', '--verify', `${trimmed}^{commit}`], cwd)
+  const sha = resolved.stdout.trim()
+  if (!resolved.ok || !OBJECT_ID_PATTERN.test(sha)) {
+    throw new Error(`提交不存在或不属于该仓库：${trimmed}`)
+  }
+  return sha
+}
+
+/**
+ * 在提交上创建 detached 审查工作树（SP011 design §8.3）：
+ * 路径必须在 worktree 根内；已存在时只接受同一提交的复用。
+ */
+export async function createDetachedReviewWorktree(input: ReviewWorktreeInput): Promise<ReviewWorktreeResult> {
+  const { cwd, name } = input
+  if (!isValidWorktreeName(name)) {
+    throw new Error(`非法名称：${JSON.stringify(name)}；仅允许小写字母/数字/连字符/下划线，≤41 字符`)
+  }
+  const gitStatus = await readGitStatus(cwd)
+  if (!gitStatus.gitAvailable) throw new Error('git 不可用，无法创建审查工作树')
+  if (!gitStatus.isRepository) throw new Error(`非 Git 仓库，无法创建审查工作树：${cwd}`)
+  const commit = await resolveRepoCommit(cwd, input.commit)
+  const root = input.root ?? join(dataRoot(input.home), 'worktrees')
+  const targetPath = join(root, repoSlug(cwd), name)
+  if (!isInside(root, targetPath)) {
+    throw new Error(`目标路径越界：${targetPath} 不在 worktree 根目录内`)
+  }
+  if (existsSync(targetPath)) {
+    const entry = await findWorktreeEntry(cwd, targetPath)
+    if (entry?.detached && entry.head === commit) {
+      const real = realPathOf(targetPath)
+      if (!real) throw new Error(`无法解析审查工作树路径：${targetPath}`)
+      return { path: real, commit, detached: true }
+    }
+    throw new Error(`目标路径已存在且不是同一提交的审查工作树：${targetPath}`)
+  }
+  mkdirSync(dirname(targetPath), { recursive: true })
+  const added = await runGit(['worktree', 'add', '--detach', targetPath, commit], cwd)
+  if (!added.ok) {
+    throw new Error(`创建审查工作树失败：${added.stderr.trim() || added.stdout.trim()}`)
+  }
+  const real = realPathOf(targetPath)
+  if (!real) throw new Error(`无法解析审查工作树路径：${targetPath}`)
+  return { path: real, commit, detached: true }
+}
+
 export async function enterWorktree(input: EnterWorktreeInput): Promise<WorktreeEnterResult> {
   const { cwd, name } = input
   if (!isValidWorktreeName(name)) {
