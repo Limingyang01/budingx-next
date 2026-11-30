@@ -14,7 +14,7 @@
 
 ## 参考对照
 
-- 参考仓为后台子代理提供 `isolation: 'worktree'`（`src/tools/AgentTool/AgentTool.tsx:99`），并在 swarm 侧回收成员工作树（`src/utils/swarm/teamHelpers.ts:533-544`）。
+- 参考仓为普通子代理提供 `isolation: 'worktree'`（`src/tools/AgentTool/AgentTool.tsx:99`），按「有无改动」决定保留/删除（`src/utils/worktree.ts`）；但**团队成员没有工作树写入点**（`members[].worktreePath` 从未赋值），swarm 侧只有销毁函数 `destroyWorktree`，无创建与合并（`src/utils/swarm/teamHelpers.ts:533-544`，实际无调用路径）。
 - 参考仓**没有** `/worktree` 斜杠命令，也**没有** worktree 合并能力；本轮的成员级工作树管理面板与合并均为本仓自研/扩展（合并依据见 [SP009 0.9.2 #39](../../SP009/tui-gap-optimizations/requirements.md#39-通用-worktree)）。
 
 ## 验收条件

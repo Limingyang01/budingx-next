@@ -14,8 +14,8 @@
 
 ## 参考对照
 
-- 参考仓有任务六件套与团队工具（`src/tools/TaskCreateTool`、`TaskGetTool`、`TaskListTool`、`TaskUpdateTool`、`TaskOutputTool`、`TaskStopTool`、`TeamCreateTool`、`TeamDeleteTool`），任务支持 `blockedBy`/`dependsOn` 依赖（`src/tools/TaskCreateTool/TaskCreateTool.ts`）。
-- 参考仓的**认领唯一性与租约恢复**未见明确对应实现；本项这两条属本仓自研，失败判据须在设计阶段写死（OPEN-1）。
+- 参考仓有任务六件套与团队工具，但它们**跨两套互不相通的任务系统**：`TaskCreate/TaskGet/TaskList/TaskUpdate` 操作文件型任务清单（`~/.claude/tasks/<list>/<id>.json`），`TaskOutput/TaskStop` 只操作进程内后台任务。清单任务支持 `blocks`/`blockedBy` 双向依赖（`TaskCreateTool`/`TaskUpdateTool`、`src/utils/tasks.ts`），**没有 `dependsOn` 字段**，也没有无环检测与失败状态。
+- 参考仓的 `TaskUpdate` 可覆盖任意 owner、不校验成员身份，内部 `claimTask` 虽有冲突检查但没有租约；**认领唯一性与租约恢复无对应实现**，本项这两条属本仓自研，失败判据须在设计阶段写死（OPEN-1、OPEN-2）。
 
 ## 验收条件
 
