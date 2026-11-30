@@ -1,0 +1,453 @@
+// SP011 团队工具（design §6.2/§9.1）：Team / TeamTask / TeamMessage。
+// 身份由闭包绑定（teamId + memberId + role），不接受模型传入；协调元数据
+// 写入沿用 Agent 派发先例，声明 capability='read'，不绕过工作区权限。
+import { randomUUID } from 'node:crypto'
+import type { ToolHandler } from '../core/tools.js'
+import type { PermissionMode } from '../core/permissions.js'
+import {
+  TeamError,
+  type TaskReadiness,
+  type TeamMessageKind,
+  type TeamRecord,
+  type TeamRole,
+  type TeamTask
+} from './types.js'
+import type { TeamStore } from './store.js'
+
+export type TeamToolIdentity = {
+  teamId?: string
+  memberId: string
+  role: TeamRole
+}
+
+export type TeamSpawnRequest = {
+  name: string
+  role: 'worker' | 'reviewer'
+  prompt: string
+  isolation?: 'worktree' | 'shared'
+  reviewTask?: string
+}
+
+export type TeamToolOptions = {
+  store: TeamStore
+  identity: TeamToolIdentity
+  bindTeam?: (teamId: string) => void
+  leadSessionId?: string
+  workspaceRoot?: string
+  leadMode?: PermissionMode
+  resolveWorkspace?: () => TeamTask['workspace'] | undefined
+  spawnMember?: (request: TeamSpawnRequest) => Promise<{ memberId: string; agentId?: string }>
+  stopMember?: (memberName: string) => Promise<{ stopping: boolean }>
+  now?: () => number
+}
+
+const TEAM_ACTIONS = ['create', 'status', 'close', 'spawn', 'stop'] as const
+const TASK_ACTIONS = [
+  'create', 'list', 'get', 'claim', 'update', 'submit', 'verify', 'cancel', 'reopen', 'note'
+] as const
+const MESSAGE_ACTIONS = ['send', 'inbox', 'ack'] as const
+
+function text(value: unknown): string {
+  return JSON.stringify(value, null, 2)
+}
+
+function invalid(message: string): never {
+  throw new TeamError('TEAM_INVALID_ARGUMENT', message)
+}
+
+function readString(input: Record<string, unknown>, key: string): string | undefined {
+  const value = input[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function requireString(input: Record<string, unknown>, key: string): string {
+  const value = readString(input, key)
+  if (!value) invalid(`缺少参数 ${key}`)
+  return value
+}
+
+function readInteger(input: Record<string, unknown>, key: string): number | undefined {
+  const value = input[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value)) invalid(`参数 ${key} 必须是整数`)
+  return value
+}
+
+function readStringArray(input: Record<string, unknown>, key: string): string[] | undefined {
+  const value = input[key]
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    invalid(`参数 ${key} 必须是字符串数组`)
+  }
+  return value as string[]
+}
+
+function readAction<T extends readonly string[]>(input: Record<string, unknown>, actions: T): T[number] {
+  const action = readString(input, 'action')
+  if (!action || !actions.includes(action)) {
+    invalid(`action 必须是 ${actions.join('/')}，实际 ${JSON.stringify(action)}`)
+  }
+  return action as T[number]
+}
+
+function teamIdOf(options: TeamToolOptions): string {
+  const teamId = options.identity.teamId
+  if (!teamId) {
+    throw new TeamError('TEAM_NOT_FOUND', '当前会话没有活动团队；先使用 Team create')
+  }
+  return teamId
+}
+
+function currentTaskOf(team: TeamRecord, tasks: TeamTask[], memberId: string): TeamTask | undefined {
+  return tasks.find((task) => task.lease?.memberId === memberId)
+}
+
+function readinessOf(task: TeamTask, tasks: TeamTask[]): TaskReadiness {
+  const byId = new Map(tasks.map((candidate) => [candidate.id, candidate]))
+  let waiting = false
+  for (const dependencyId of task.dependsOn) {
+    const dependency = byId.get(dependencyId)
+    if (!dependency) return 'blocked'
+    if (dependency.status === 'failed' || dependency.status === 'cancelled') return 'blocked'
+    if (dependency.status !== 'done') waiting = true
+  }
+  return waiting ? 'waiting' : 'ready'
+}
+
+function summarizeTask(task: TeamTask, tasks: TeamTask[]) {
+  return {
+    id: task.id,
+    subject: task.subject,
+    status: task.status,
+    readiness: task.status === 'pending' ? readinessOf(task, tasks) : undefined,
+    owner: task.lease?.memberId ?? task.submission?.by,
+    dependsOn: task.dependsOn,
+    blocks: task.blocks,
+    leaseExpiresAt: task.lease?.expiresAt,
+    attempts: task.progress.attempts,
+    lastError: task.lastError?.code
+  }
+}
+
+function summarizeTeam(team: TeamRecord, tasks: TeamTask[]) {
+  return {
+    id: team.id,
+    name: team.name,
+    status: team.status,
+    revision: team.revision,
+    limits: team.limits,
+    usage: team.usage,
+    members: team.members.map((member) => ({
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      status: member.status,
+      mode: member.mode,
+      worktree: member.worktree?.branch,
+      currentTask: currentTaskOf(team, tasks, member.id)?.id
+    })),
+    tasks: tasks.map((task) => summarizeTask(task, tasks))
+  }
+}
+
+export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
+  const { store, identity } = options
+  const now = options.now ?? Date.now
+
+  const teamTool: ToolHandler = {
+    name: 'Team',
+    summary: 'Create or inspect a team, or stop its members. Team state lives under the budingx data root.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...TEAM_ACTIONS] },
+        name: { type: 'string', description: 'Team name for create.' },
+        max_members: { type: 'integer', minimum: 1, maximum: 50 },
+        max_running: { type: 'integer', minimum: 1, maximum: 50 },
+        token_budget: { type: 'integer', minimum: 1 },
+        lease_ttl_ms: { type: 'integer', minimum: 1000 },
+        member_name: { type: 'string', description: 'Member name for spawn/stop.' },
+        role: { type: 'string', enum: ['worker', 'reviewer'] },
+        prompt: { type: 'string' },
+        isolation: { type: 'string', enum: ['worktree', 'shared'] },
+        review_task: { type: 'string' }
+      },
+      required: ['action']
+    },
+    capability: () => 'read',
+    describe: (input) => `Team(${String((input as Record<string, unknown>).action ?? '?')})`,
+    async execute(input: Record<string, unknown>): Promise<string> {
+      const action = readAction(input, TEAM_ACTIONS)
+      if (action === 'create') {
+        if (!options.bindTeam) throw new TeamError('TEAM_FORBIDDEN', '只有 lead 会话可以创建团队')
+        if (identity.teamId) throw new TeamError('TEAM_LIMIT', '当前会话已有活动团队；先关闭再创建')
+        const name = requireString(input, 'name')
+        const maxMembers = readInteger(input, 'max_members')
+        const maxRunning = readInteger(input, 'max_running')
+        const tokenBudget = readInteger(input, 'token_budget')
+        const leaseTtl = readInteger(input, 'lease_ttl_ms')
+        if (!options.workspaceRoot) invalid('宿主未提供工作区根目录，无法创建团队')
+        if (!options.leadSessionId) invalid('宿主未提供 lead 会话身份，无法创建团队')
+        const team = await store.createTeam({
+          name,
+          leadSessionId: options.leadSessionId,
+          workspaceRoot: options.workspaceRoot,
+          ...(options.leadMode ? { leadMode: options.leadMode } : {}),
+          limits: {
+            ...(maxMembers !== undefined ? { maxMembers } : {}),
+            ...(maxRunning !== undefined ? { maxRunning } : {}),
+            ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+            ...(leaseTtl !== undefined ? { leaseTtlMs: leaseTtl } : {})
+          }
+        })
+        options.bindTeam(team.id)
+        identity.teamId = team.id
+        return text({
+          teamId: team.id,
+          name: team.name,
+          limits: team.limits,
+          next: 'Use Team spawn to add members, then TeamTask create to plan work.'
+        })
+      }
+      const teamId = teamIdOf(options)
+      if (action === 'status') {
+        const team = store.readTeam(teamId)
+        return text(summarizeTeam(team, store.listTasks(teamId)))
+      }
+      if (action === 'close') {
+        if (identity.role !== 'lead') throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以关闭团队')
+        const tasks = store.listTasks(teamId)
+        const active = tasks.filter((task) => task.lease !== undefined)
+        for (const task of active) {
+          await store.cancelTask(teamId, task.id, identity.memberId, '团队关闭')
+        }
+        const team = await store.updateTeam(teamId, (record) => {
+          record.status = 'closed'
+        })
+        return text({ teamId, status: team.status, cancelledTasks: active.length })
+      }
+      if (action === 'spawn') {
+        if (identity.role !== 'lead') throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以派发成员')
+        if (!options.spawnMember) invalid('宿主尚未接入成员派发')
+        const memberName = requireString(input, 'member_name')
+        const role = readString(input, 'role') ?? 'worker'
+        if (role !== 'worker' && role !== 'reviewer') invalid('role 必须是 worker 或 reviewer')
+        const prompt = requireString(input, 'prompt')
+        const isolation = readString(input, 'isolation')
+        if (isolation && isolation !== 'worktree' && isolation !== 'shared') invalid('isolation 必须是 worktree 或 shared')
+        const result = await options.spawnMember({
+          name: memberName,
+          role,
+          prompt,
+          ...(isolation ? { isolation: isolation as 'worktree' | 'shared' } : {}),
+          ...(readString(input, 'review_task') ? { reviewTask: readString(input, 'review_task')! } : {})
+        })
+        return text({ memberId: result.memberId, agentId: result.agentId, status: 'running' })
+      }
+      if (!options.stopMember) invalid('宿主尚未接入成员停止')
+      if (identity.role !== 'lead') throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以停止成员')
+      const memberName = requireString(input, 'member_name')
+      const stopped = await options.stopMember(memberName)
+      return text({ member: memberName, ...stopped })
+    }
+  }
+
+  const taskTool: ToolHandler = {
+    name: 'TeamTask',
+    summary: 'Create, list, claim, update, submit and verify shared team tasks. Claim before working.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...TASK_ACTIONS] },
+        task_id: { type: 'string' },
+        subject: { type: 'string' },
+        description: { type: 'string' },
+        depends_on: { type: 'array', items: { type: 'string' } },
+        assignee: { type: 'string' },
+        verifier: { type: 'string' },
+        lease_id: { type: 'string' },
+        note: { type: 'string' },
+        submission_id: { type: 'string' },
+        summary: { type: 'string' },
+        commit: { type: 'string' },
+        branch: { type: 'string' },
+        tests: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              command: { type: 'string' },
+              exit_code: { type: 'integer' },
+              note: { type: 'string' }
+            },
+            required: ['command', 'exit_code']
+          }
+        },
+        verdict: { type: 'string', enum: ['accepted', 'rejected'] },
+        evidence: { type: 'string' },
+        command: { type: 'string' },
+        exit_code: { type: 'integer' },
+        reason: { type: 'string' },
+        status: { type: 'string' }
+      },
+      required: ['action']
+    },
+    capability: () => 'read',
+    concurrencySafe: false,
+    describe: (input) => `TeamTask(${String((input as Record<string, unknown>).action ?? '?')})`,
+    async execute(input: Record<string, unknown>): Promise<string> {
+      const action = readAction(input, TASK_ACTIONS)
+      const teamId = teamIdOf(options)
+      if (action === 'create') {
+        const tests = readStringArray(input, 'depends_on')
+        const task = await store.createTask(teamId, {
+          subject: requireString(input, 'subject'),
+          ...(readString(input, 'description') ? { description: readString(input, 'description')! } : {}),
+          createdBy: identity.memberId,
+          ...(tests ? { dependsOn: tests } : {}),
+          ...(readString(input, 'assignee') ? { assignee: readString(input, 'assignee')! } : {}),
+          ...(readString(input, 'verifier') ? { verifier: readString(input, 'verifier')! } : {})
+        })
+        return text({ task: summarizeTask(task, store.listTasks(teamId)) })
+      }
+      if (action === 'list') {
+        const tasks = store.listTasks(teamId)
+        return text({ tasks: tasks.map((task) => summarizeTask(task, tasks)) })
+      }
+      if (action === 'get') {
+        const taskId = requireString(input, 'task_id')
+        const tasks = store.listTasks(teamId)
+        return text({ task: summarizeTask(store.readTask(teamId, taskId), tasks) })
+      }
+      if (action === 'claim') {
+        const taskId = requireString(input, 'task_id')
+        const task = await store.claimTask(teamId, taskId, identity.memberId,
+          options.resolveWorkspace ? { workspace: options.resolveWorkspace() } : {})
+        return text({
+          task: summarizeTask(task, store.listTasks(teamId)),
+          leaseId: task.lease?.id,
+          expiresAt: task.lease?.expiresAt
+        })
+      }
+      if (action === 'update' || action === 'note') {
+        const taskId = requireString(input, 'task_id')
+        const leaseId = requireString(input, 'lease_id')
+        const note = readString(input, 'note') ?? (action === 'update' ? '' : '')
+        const task = await store.updateTaskProgress(teamId, taskId, identity.memberId, leaseId, note)
+        return text({ task: summarizeTask(task, store.listTasks(teamId)), leaseExpiresAt: task.lease?.expiresAt })
+      }
+      if (action === 'submit') {
+        const taskId = requireString(input, 'task_id')
+        const leaseId = requireString(input, 'lease_id')
+        const submissionId = readString(input, 'submission_id') ?? randomUUID()
+        const rawTests = input.tests
+        const tests = Array.isArray(rawTests)
+          ? rawTests.map((entry) => {
+              const test = entry as Record<string, unknown>
+              return {
+                command: requireString(test, 'command'),
+                exitCode: readInteger(test, 'exit_code') ?? invalid('tests.exit_code 必须是整数')
+              }
+            })
+          : undefined
+        const result = await store.submitTask(teamId, taskId, identity.memberId, leaseId, {
+          id: submissionId,
+          summary: requireString(input, 'summary'),
+          ...(readString(input, 'commit') ? { commit: readString(input, 'commit')! } : {}),
+          ...(readString(input, 'branch') ? { branch: readString(input, 'branch')! } : {}),
+          ...(tests ? { tests } : {})
+        })
+        return text({
+          duplicate: result.duplicate,
+          submissionId,
+          task: summarizeTask(result.task, store.listTasks(teamId))
+        })
+      }
+      if (action === 'verify') {
+        const taskId = requireString(input, 'task_id')
+        const verdict = readString(input, 'verdict')
+        if (verdict !== 'accepted' && verdict !== 'rejected') invalid('verdict 必须是 accepted 或 rejected')
+        const result = await store.verifyTask(teamId, taskId, identity.memberId, {
+          submissionId: requireString(input, 'submission_id'),
+          verdict,
+          evidence: requireString(input, 'evidence'),
+          ...(readString(input, 'command') ? { command: readString(input, 'command')! } : {}),
+          ...(readInteger(input, 'exit_code') !== undefined ? { exitCode: readInteger(input, 'exit_code')! } : {})
+        })
+        return text({
+          duplicate: result.duplicate,
+          task: summarizeTask(result.task, store.listTasks(teamId))
+        })
+      }
+      if (action === 'cancel') {
+        const taskId = requireString(input, 'task_id')
+        const task = await store.cancelTask(teamId, taskId, identity.memberId, readString(input, 'reason') ?? '')
+        return text({ task: summarizeTask(task, store.listTasks(teamId)) })
+      }
+      const taskId = requireString(input, 'task_id')
+      const task = await store.reopenTask(teamId, taskId, identity.memberId)
+      return text({ task: summarizeTask(task, store.listTasks(teamId)) })
+    }
+  }
+
+  const messageTool: ToolHandler = {
+    name: 'TeamMessage',
+    summary: 'Send or read durable team messages. Read your inbox, act, then ack up to the last seq.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...MESSAGE_ACTIONS] },
+        to: { type: 'string', description: 'Member id or * for broadcast.' },
+        kind: { type: 'string', enum: ['note', 'question', 'answer', 'handoff', 'system'] },
+        text: { type: 'string' },
+        task_id: { type: 'string' },
+        commit: { type: 'string' },
+        path: { type: 'string' },
+        member: { type: 'string', description: 'Lead-only audit read of another inbox.' },
+        after_seq: { type: 'integer', minimum: 0 },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        up_to_seq: { type: 'integer', minimum: 0 }
+      },
+      required: ['action']
+    },
+    capability: () => 'read',
+    concurrencySafe: false,
+    describe: (input) => `TeamMessage(${String((input as Record<string, unknown>).action ?? '?')})`,
+    async execute(input: Record<string, unknown>): Promise<string> {
+      const action = readAction(input, MESSAGE_ACTIONS)
+      const teamId = teamIdOf(options)
+      if (action === 'send') {
+        const refs = {
+          ...(readString(input, 'task_id') ? { taskId: readString(input, 'task_id')! } : {}),
+          ...(readString(input, 'commit') ? { commit: readString(input, 'commit')! } : {}),
+          ...(readString(input, 'path') ? { path: readString(input, 'path')! } : {})
+        }
+        const sent = await store.sendMessage(teamId, {
+          from: identity.memberId,
+          to: requireString(input, 'to'),
+          text: requireString(input, 'text'),
+          ...(readString(input, 'kind') ? { kind: readString(input, 'kind') as never } : {}),
+          ...(Object.keys(refs).length > 0 ? { refs } : {})
+        })
+        return text({
+          broadcastId: sent.broadcastId,
+          messages: sent.messages.map((message) => ({ id: message.id, seq: message.seq, to: message.to }))
+        })
+      }
+      if (action === 'inbox') {
+        const inbox = store.readInbox(teamId, identity.memberId, {
+          ...(readString(input, 'member') ? { member: readString(input, 'member')! } : {}),
+          ...(readInteger(input, 'after_seq') !== undefined ? { afterSeq: readInteger(input, 'after_seq')! } : {}),
+          ...(readInteger(input, 'limit') !== undefined ? { limit: readInteger(input, 'limit')! } : {})
+        })
+        return text(inbox)
+      }
+      const upToSeq = readInteger(input, 'up_to_seq')
+      if (upToSeq === undefined) invalid('ack 需要 up_to_seq')
+      const cursor = await store.ackMessages(teamId, identity.memberId, upToSeq)
+      return text({ cursor })
+    }
+  }
+
+  return [teamTool, taskTool, messageTool]
+}
