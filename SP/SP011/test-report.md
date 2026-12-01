@@ -167,3 +167,11 @@ Actions #38 使用 master 提交 e57413f。Windows 与 Ubuntu 的候选包检查
 在隔离 Linux 环境的旧版本完整 dry-run，以及 Windows 禁止自动推断 Git 身份的复现中，T8-3 都在执行真实合并时因缺少提交者身份退出，未进入冲突断言。旧 fixture 只向自建 Git 命令传递身份环境，生产合并使用独立子进程。修订改为在每个临时 Git 仓库写入本地 user.name 与 user.email。原有合并冲突和 MERGE_HEAD 断言保留。无生产代码、版本或依赖变更。
 
 Windows 修订后运行 node --test src/team/test/team-integration.test.mjs。禁用 Git 身份自动推断时 7 项通过，0 失败。完整两端 dry-run 和合并门禁回执见本轮汇总的集成记录。
+
+## 13. 2026-12-01 Windows 工作树路径断言复验
+
+Actions #39 绑定 master 提交 2de37ec。维护者提供的运行日志显示 Ubuntu dry-run 通过，Windows 唯一失败项为 T7-2。失败发生在判断成员工作树路径是否包含 fixture 路径字符串的断言，OIDC 发布步骤被跳过。
+
+成员工作树返回规范化后的实际路径，fixture 临时目录保留原输入拼写。在 Windows 使用同一个临时目录的小写路径作为 TEMP 和 TMP，可以在本机复现与 CI 日志相同的断言失败。修订对工作树与预期目录都读取实际路径，再用相对路径严格判断子目录关系。分支、主工作区脏文件、重复创建复用和工作区隔离断言均保留。只修改了测试及验收记录。
+
+同一小写路径 fixture 在修订后运行 node --test src/team/test/team-worktree.test.mjs，7 项全部通过。原始附件仅用于确定错误，脱敏的本地 RED 和 GREEN 日志位于 artifacts/quality-runs/SP011/npm-0.11.0-windows-path/。完整两端发布预演和合并门禁见本轮汇总的集成记录。
