@@ -2,9 +2,9 @@
 // 真实 git 仓库与真实数据根；主工作区脏改动必须保持。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { test } from 'node:test'
 import {
   createMemberWorktree,
@@ -96,7 +96,12 @@ test('T7-2 创建成员工作树：独立路径/分支，脏主工作区保持�
     assert.ok(existsSync(join(worktree.path, 'base.txt')))
     assert.equal(worktree.baseBranch, 'main')
     assert.match(worktree.branch, /^main-budingx\//)
-    assert.ok(worktree.path.includes(join(env.home, '.budingx', 'worktrees')))
+    const worktreeRoot = realpathSync.native(join(env.home, '.budingx', 'worktrees'))
+    const relativePath = relative(worktreeRoot, realpathSync.native(worktree.path))
+    assert.ok(
+      relativePath && relativePath !== '..' && !relativePath.startsWith('..' + sep) && !isAbsolute(relativePath),
+      'member worktree must be inside the fixture worktree directory'
+    )
     const status = git(env.repo, ['status', '--porcelain=v1'])
     assert.ok(status.includes('dirty.txt'), status)
 
