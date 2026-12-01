@@ -4,6 +4,7 @@ import type { AgentDefinition } from '../core/agent-definitions.js'
 import type { PermissionMode, PermissionPolicy } from '../core/permissions.js'
 import type { Session } from '../core/session.js'
 import type { SessionEvent } from '../core/events.js'
+import type { TraceOutcome } from '../core/observability.js'
 import type { AgentRegistry } from '../core/agent-runtime.js'
 import type { ApprovalDecision, ApprovalGateway, ApprovalRequest, ToolHandler } from '../core/tools.js'
 import {
@@ -19,6 +20,7 @@ import {
   type TeamRemovalPreview,
   type TeamReviewRemovalPreview,
   type TeamStore,
+  type TeamStoreOptions,
   type TeamSupervisor,
   type TeamTask
 } from '../team/index.js'
@@ -40,6 +42,7 @@ export type TeamHostOptions = {
   notify: (text: string) => void
   home?: string
   approvalTimeoutMs?: number
+  onEvent?: TeamStoreOptions['onEvent']
 }
 
 export type CreateTeamRequest = {
@@ -52,6 +55,7 @@ export type CreateTeamRequest = {
 }
 
 export type TuiTeamSurface = {
+  traceOperation?(action: string, source?: 'tui' | 'system'): (outcome: TraceOutcome, error?: unknown) => void
   list(): TeamRecord[]
   read(teamId: string): TeamRecord
   tasks(teamId: string): TeamTask[]
@@ -115,7 +119,7 @@ function fallbackDefinition(): AgentDefinition {
 }
 
 export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
-  const store = createTeamStore({ home: options.home })
+  const store = createTeamStore({ home: options.home, onEvent: options.onEvent })
   const identity: { teamId?: string; memberId: string; role: 'lead' } = {
     memberId: 'm-lead',
     role: 'lead'
@@ -170,6 +174,7 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
           callId: `team-${team.id}-${member.id}`,
           turnId: `team-${team.id}`,
           runInBackground: true,
+          traceScope: 'team_member',
           tools: environment.tools,
           permissionPolicy: environment.policy,
           environment: environment.environment,
@@ -216,28 +221,25 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   }): Promise<{ memberId: string; agentId?: string }> {
     const teamId = identity.teamId
     if (!teamId) throw new Error('当前会话没有活动团队')
-    const team = store.readTeam(teamId)
-    let worktree: MemberRecord['worktree']
-    let review: MemberRecord['review']
-    if (request.isolation !== 'shared') {
-      worktree = await createMemberWorktree({ team, memberName: request.name, home: options.home })
-    }
-    if (request.role === 'reviewer' && request.reviewTask) {
-      const task = store.readTask(teamId, request.reviewTask)
-      if (!task.submission?.commit) throw new Error('审查任务缺少提交，不能派发审查成员')
-      review = await createReviewCheckout({
-        team,
-        taskId: task.id,
-        commit: task.submission.commit,
-        home: options.home
-      })
-    }
     const member = await supervisor.spawnMember(teamId, {
       name: request.name,
       role: request.role,
       prompt: request.prompt,
-      ...(worktree ? { worktree } : {}),
-      ...(review ? { review } : {})
+      prepareWorkspace: async (team, name, workspace) => {
+        const reviewTask = request.role === 'reviewer' && request.reviewTask
+          ? store.readTask(teamId, request.reviewTask)
+          : undefined
+        const commit = reviewTask?.submission?.commit
+        if (reviewTask && !commit) throw new Error('审查任务缺少提交，不能派发审查成员')
+        if (request.isolation !== 'shared') {
+          workspace.worktree = await createMemberWorktree({ team, memberName: name, home: options.home })
+        }
+        if (reviewTask && commit) {
+          workspace.review = await createReviewCheckout({
+            team, taskId: reviewTask.id, commit, home: options.home
+          })
+        }
+      }
     })
     return { memberId: member.id, ...(member.agentId ? { agentId: member.agentId } : {}) }
   }

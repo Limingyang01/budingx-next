@@ -444,3 +444,21 @@ test('shutdown returns within its budget even when the platform hangs', async ()
   const elapsed = Date.now() - started
   assert.ok(elapsed < 5000, `shutdown took ${elapsed}ms, must stay bounded`)
 })
+
+test('concurrent runs never adopt an observation without its parent handle', async () => {
+  const runtime = new TracingRuntime({
+    config: { enabled: true, publicKey: 'pk-local', secretKey: 'sk-local' },
+    sessionId: 'lead',
+    fetch: async () => new Response('{}')
+  })
+  const lead = runtime.begin('agent.run', { 'turn.id': 'lead-turn', 'session.id': 'lead' })
+  const member = runtime.begin('agent.run', { 'turn.id': 'member-turn', 'session.id': 'member' })
+  assert.ok(lead && member)
+  try {
+    assert.equal(runtime.begin('model.request', { 'session.id': 'unrelated' }), undefined)
+  } finally {
+    runtime.end(lead, 'success')
+    runtime.end(member, 'success')
+    await runtime.shutdown()
+  }
+})

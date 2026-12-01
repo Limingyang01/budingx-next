@@ -151,7 +151,7 @@ function findMember(team: TeamRecord, ref: string): MemberRecord {
 
 function assertRemovable(store: TeamStore, teamId: string, member: MemberRecord): void {
   if (member.role === 'lead') throw new TeamError('TEAM_FORBIDDEN', '不能删除 lead 的工作树')
-  if (member.status === 'running' || member.status === 'starting') {
+  if (member.workspacePending || member.status === 'running' || member.status === 'starting') {
     throw new TeamError('TEAM_INVALID_ARGUMENT', `成员仍在运行，先停止成员：${member.name}`)
   }
   const leased = store.listTasks(teamId).some((task) => task.lease?.memberId === member.id)

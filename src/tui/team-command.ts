@@ -65,8 +65,16 @@ export async function runTeamCommand(
   const team = options.team
   if (!team) return fail(language === 'en' ? 'Team host is unavailable.' : '当前宿主未启用团队能力。')
   const [command = 'list', argument = ''] = args.trim().match(/^(\S+)(?:\s+([\s\S]+))?$/)?.slice(1) ?? []
-  const confirm = options.confirm
-  try {
+  const commandNames = ['list', 'status', 'resume', 'close', 'delete', 'merge', 'remove', 'remove-review']
+  const endTrace = team.traceOperation?.(commandNames.includes(command) ? command : 'invalid-command')
+  const requestConfirmation = options.confirm
+  let declined = false
+  const confirm: TeamCommandOptions['confirm'] = requestConfirmation && (async (request) => {
+    const approved = await requestConfirmation(request)
+    declined = !approved
+    return approved
+  })
+  const execute = async (): Promise<{ ok: boolean; text: string }> => {
     if (command === 'list' || command === '') {
       const teams = team.list()
       if (teams.length === 0) return { ok: true, text: language === 'en' ? 'No teams.' : '暂无团队。' }
@@ -182,7 +190,13 @@ export async function runTeamCommand(
     return fail(
       '用法：/team [list|status <name>|resume <name>|close <name>|delete <name>|merge <taskId>|remove <member> [--discard]|remove-review <member> [--discard]]'
     )
+  }
+  try {
+    const result = await execute()
+    endTrace?.(result.ok ? 'success' : declined ? 'cancelled' : 'error')
+    return result
   } catch (error) {
+    endTrace?.('error', error)
     return fail(error instanceof Error ? error.message : String(error))
   }
 }

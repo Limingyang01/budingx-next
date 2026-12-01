@@ -32,6 +32,8 @@ export type TeamSupervisorHost = {
   notify(text: string): void
 }
 
+type MemberWorkspace = Pick<MemberRecord, 'worktree' | 'review'>
+
 export type SpawnMemberRequest = {
   name: string
   role: 'worker' | 'reviewer'
@@ -39,6 +41,7 @@ export type SpawnMemberRequest = {
   mode?: PermissionMode
   worktree?: MemberRecord['worktree']
   review?: MemberRecord['review']
+  prepareWorkspace?: (team: TeamRecord, name: string, workspace: MemberWorkspace) => Promise<void>
 }
 
 export type TeamSupervisorOptions = {
@@ -141,13 +144,13 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   async function updateMember(
     teamId: string,
     memberId: string,
-    mutate: (member: MemberRecord) => void
+    mutate: (member: MemberRecord, team: TeamRecord) => void
   ): Promise<MemberRecord> {
     let updated: MemberRecord | undefined
     await store.updateTeam(teamId, (team) => {
       const member = team.members.find((candidate) => candidate.id === memberId)
       if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${memberId}`)
-      mutate(member)
+      mutate(member, team)
       updated = { ...member }
     })
     if (!updated) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${memberId}`)
@@ -157,19 +160,33 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   async function launchMember(teamId: string, memberId: string): Promise<MemberRecord> {
     const team = store.readTeam(teamId)
     const member = readMember(team, memberId)
+    const canLaunch = (current: MemberRecord, record: TeamRecord) =>
+      !disposed && record.status !== 'closed' && current.status === 'starting' &&
+      !current.workspacePending && current.incarnation === member.incarnation
+    const stopped = () => new TeamError('TEAM_FORBIDDEN', `成员派发已停止：${member.name}`)
+    if (!canLaunch(member, team)) throw stopped()
+    let agentId: string | undefined
     try {
-      const launched = await host.launch({ team, member, prompt: member.prompt ?? '' })
-      return await updateMember(teamId, memberId, (current) => {
+      agentId = (await host.launch({ team, member, prompt: member.prompt ?? '' })).agentId
+      let started = false
+      const updated = await updateMember(teamId, memberId, (current, record) => {
+        if (!canLaunch(current, record)) return
+        started = true
         current.status = 'running'
-        current.agentId = launched.agentId
+        current.agentId = agentId
         current.lastSeenAt = now()
         delete current.error
       })
+      if (!started) throw stopped()
+      return updated
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      await updateMember(teamId, memberId, (current) => {
+      if (agentId) {
+        try { host.stop(agentId) } catch (stopError) { report(stopError) }
+      }
+      await updateMember(teamId, memberId, (current, record) => {
+        if (!canLaunch(current, record)) return
         current.status = 'failed'
-        current.error = message
+        current.error = error instanceof Error ? error.message : String(error)
       })
       throw error
     }
@@ -185,9 +202,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     }
     if (!request.prompt.trim()) throw new TeamError('TEAM_INVALID_ARGUMENT', '成员 prompt 不能为空')
     const memberId = memberIdOf(name)
-    let created: MemberRecord | undefined
-    let teamSnapshot: TeamRecord | undefined
-    await store.updateTeam(teamId, (team) => {
+    const reservedTeam = await store.updateTeam(teamId, (team) => {
       if (team.status !== 'active' && team.status !== 'paused') {
         throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${team.id}`)
       }
@@ -202,7 +217,9 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       }
       const lead = team.members.find((member) => member.role === 'lead')
       const leadMode = lead?.mode ?? 'workspace_edit'
-      created = {
+      // Persist the starting slot before any slow Git work. Other writers
+      // can proceed, and concurrent spawns count this reservation.
+      team.members.push({
         id: memberId,
         name,
         role: request.role as TeamRole,
@@ -212,14 +229,39 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
         prompt: request.prompt.trim().slice(0, 20_000),
         ...(request.worktree ? { worktree: request.worktree } : {}),
         ...(request.review ? { review: request.review } : {}),
+        ...(request.prepareWorkspace ? { workspacePending: true } : {}),
         joinedAt: now(),
         lastSeenAt: now(),
         usage: { tokens: 0, toolUses: 0 }
-      }
-      team.members.push(created)
-      teamSnapshot = { ...team, members: [...team.members] }
+      })
     })
-    if (!created || !teamSnapshot) throw new TeamError('TEAM_MEMBER_NOT_FOUND', '成员创建失败')
+    if (request.prepareWorkspace) {
+      const workspace: MemberWorkspace = {}
+      let preparationFailed = false
+      let preparationError: string | undefined
+      try {
+        await request.prepareWorkspace(reservedTeam, name, workspace)
+      } catch (error) {
+        preparationFailed = true
+        preparationError = error instanceof Error ? error.message : String(error)
+        throw error
+      } finally {
+        await store.updateTeam(teamId, (team) => {
+          const member = readMember(team, memberId)
+          Object.assign(member, workspace)
+          delete member.workspacePending
+          if (member.status !== 'starting') return
+          if (team.status === 'closed' || disposed) {
+            member.status = 'stopped'
+          } else if (preparationFailed && (member.worktree || member.review)) {
+            member.status = 'failed'
+            member.error = preparationError
+          } else if (preparationFailed) {
+            team.members = team.members.filter((entry) => entry.id !== memberId)
+          }
+        })
+      }
+    }
     await store.appendEvent(teamId, { type: 'member_added', memberId, detail: request.role })
     return launchMember(teamId, memberId)
   }
@@ -228,14 +270,15 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     const team = store.readTeam(teamId)
     const member = readMember(team, memberIdOrName)
     if (member.role === 'lead') throw new TeamError('TEAM_FORBIDDEN', '不能停止 lead')
-    if (member.agentId) {
-      try {
-        host.stop(member.agentId)
-      } catch (error) {
-        report(error)
-      }
+    const stopping = member.status === 'starting'
+      ? await updateMember(teamId, member.id, (current) => {
+          if (current.status === 'starting') current.status = 'stopped'
+        })
+      : member
+    if (stopping.agentId) {
+      try { host.stop(stopping.agentId) } catch (error) { report(error) }
     }
-    await releaseMemberLeases(teamId, member, `成员 ${member.name} 已停止`)
+    await releaseMemberLeases(teamId, stopping, `成员 ${member.name} 已停止`)
     await store.appendEvent(teamId, { type: 'member_status', memberId: member.id, detail: 'stopped' })
     return updateMember(teamId, member.id, (current) => {
       current.status = 'stopped'
@@ -394,29 +437,34 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   }
 
   async function resume(teamId: string): Promise<MemberRecord[]> {
-    const team = store.readTeam(teamId)
-    if (team.status === 'closed') throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${team.id}`)
-    const lost = team.members.filter((member) =>
-      member.role !== 'lead' && (member.status === 'running' || member.status === 'starting' || member.status === 'idle'))
-    for (const member of lost) {
-      await releaseMemberLeases(teamId, member, `团队接管，成员 ${member.name} 状态作废`)
-    }
+    let lost: MemberRecord[] = []
     await store.updateTeam(teamId, (record) => {
+      if (record.status === 'closed') throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${record.id}`)
+      if (record.members.some((member) => member.workspacePending) && isProcessAlive(record.host.pid)) {
+        throw new TeamError('TEAM_BUSY', '团队正在准备成员工作树')
+      }
+      lost = record.members.filter((member) =>
+        member.role !== 'lead' && (member.status === 'running' || member.status === 'starting' || member.status === 'idle'))
+        .map((member) => ({ ...member }))
       record.host.pid = process.pid
       record.host.hostId = hostId
       record.status = record.status === 'paused' ? 'active' : record.status
       for (const member of record.members) {
         if (member.role === 'lead') continue
+        delete member.workspacePending
         if (member.status === 'running' || member.status === 'starting' || member.status === 'idle') {
           member.status = 'lost'
           delete member.agentId
         }
       }
     })
+    for (const member of lost) {
+      await releaseMemberLeases(teamId, member, `团队接管，成员 ${member.name} 状态作废`)
+    }
     await store.appendEvent(teamId, { type: 'team_reaped', detail: 'resume' })
     const resumed: MemberRecord[] = []
     for (const member of lost) {
-      if (!member.prompt) continue
+      if (!member.prompt || member.workspacePending) continue
       await updateMember(teamId, member.id, (current) => {
         current.status = 'starting'
         current.incarnation += 1

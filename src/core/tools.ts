@@ -52,6 +52,8 @@ export type ToolHandler = {
    * 装配的成员工具表可见，通用 Agent 子代理不得通过继承获得。
    */
   coordinatorOnly?: boolean
+  /** Fixed action names that may be traced without recording tool input. */
+  traceActions?: readonly string[]
   describe(input: unknown): string
   requiresApproval?(input: unknown): boolean
   /**

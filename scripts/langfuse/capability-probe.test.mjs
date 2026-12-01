@@ -91,6 +91,20 @@ test('summarizeTraces prefers metadata.outcome over statusMessage', () => {
   assert.equal(s.rootOutcome, 'blocked')
 })
 
+test('summarizeTraces exposes member parent identity and team operation metadata', () => {
+  const summaries = summarizeTraces([
+    obs({ sessionId: 'member', metadata: { agentScope: 'team_member', parentSessionId: 'lead' } }),
+    obs({ traceId: 't2', name: 'team.operation', sessionId: 'lead', level: 'WARNING',
+      metadata: { action: 'merge', source: 'tui', outcome: 'cancelled' } })
+  ])
+  const [member, operation] = summaries
+  assert.equal(member.agentScope, 'team_member')
+  assert.equal(member.parentSessionId, 'lead')
+  assert.equal(operation.action, 'merge')
+  assert.equal(operation.source, 'tui')
+  assert.equal(operation.rootOutcome, 'cancelled')
+})
+
 test('loadLangfuseConfig lets process env override the agent.env file', () => {
   const config = loadLangfuseConfig({
     LANGFUSE_BASE_URL: 'http://localhost:9999',
@@ -116,7 +130,7 @@ test('fetchObservations queries v2 with basic auth and returns data', async () =
   assert.equal(rows.length, 1)
   assert.ok(seen.url.includes('/api/public/v2/observations'))
   assert.ok(seen.url.includes('traceId=t1'))
-  assert.ok(seen.url.includes('fields=core%2Cbasic%2Cio') || seen.url.includes('fields=core,basic,io'))
+  assert.equal(new URL(seen.url).searchParams.get('fields'), 'core,basic,io,metadata')
   assert.ok(seen.init.headers.authorization.startsWith('Basic '))
 })
 

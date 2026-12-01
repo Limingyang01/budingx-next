@@ -10,6 +10,7 @@ import { Session, type SessionOptions } from './session.js'
 import type { AgentDefinition } from './agent-definitions.js'
 import type { ErrorInfo, TurnOutcome, TurnSnapshot } from './events.js'
 import type { ModelProvider } from './provider.js'
+import type { Tracer } from './observability.js'
 import type { PermissionMode, PermissionPolicy } from './permissions.js'
 import { sliceToolOutput } from './tools.js'
 import type { ApprovalDecision, ApprovalGateway, ApprovalRequest, ToolHandler } from './tools.js'
@@ -106,10 +107,12 @@ export interface SpawnAgentOptions {
   environment?: string
   /** SP011：宿主审批网关（团队审批桥），替代后台代理一律拒绝的默认网关。 */
   approval?: ApprovalGateway
+  traceScope?: 'team_member'
 }
 
 export interface AgentRegistryOptions {
   parentSession: Session
+  tracer?: Tracer
   /** Parent tool table (live reference); children receive trimmed copies. */
   tools: readonly ToolHandler[]
   provider: ModelProvider
@@ -375,6 +378,11 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
       },
       tools: childTools,
       id: agentId,
+      ...(options.tracer ? {
+        tracer: options.tracer,
+        traceParentSessionId: options.parentSession.id,
+        traceScope: spawnOptions.traceScope ?? 'subagent'
+      } : {}),
       permissionPolicy: childPolicy,
       // SP009 0.9.1 LF-03：对齐参考仓常规子代理 `maxTurns ?? definition.maxTurns`，
       // 不再硬编码默认迭代上限；未显式设置时子代理与主循环一样无迭代上限，

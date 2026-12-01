@@ -16,6 +16,7 @@ const teamCommand: CommandDefinition = {
   summary: '团队状态、恢复、合并与受控回收（/team status <name>）',
   async run(args, context) {
     if (!args.trim() && context.interactive && context.team) {
+      context.team.traceOperation?.('open-panel')('success')
       return text('', { handled: true, openTeam: true })
     }
     const result = await runTeamCommand(
