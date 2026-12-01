@@ -51,3 +51,4 @@
 | 2026-12-01 | 超限派发修复与 Langfuse 团队观测合入 master | 功能提交 `cba88c3`；门禁 `artifacts/merge-gate/feature-SP011-reject-spawn-before-worktree-2026-12-01T02-00-26-466Z.md` 七项 GREEN | 合并提交 `c7ddc65`；文件树与门禁版本一致，master 聚焦复验 50 项通过。详见[验证报告](test-report.md) |
 | 2026-12-01 | TUI 建队来源分支修复合入 master | 功能提交 55bea64 与两条 TUI 回归。门禁 artifacts/merge-gate/feature-SP011-team-create-origin-branch-2026-12-01T03-10-40-617Z.md 七项 GREEN | 合并提交 900a176，文件树与门禁版本一致。独立工作树派发与分离 HEAD 共享派发已复验 |
 | 2026-12-01 | 发布验证 fixture 修复合入 master | 功能提交 bd3235c。Windows Node 22.22.0 与 Ubuntu 24.04 Node 24.22.3 均使用 npm 11.21.2 完成 0.11.0 dry-run。合并门禁七项 GREEN | 合并提交 d6c30f6，文件树与门禁版本一致。两端预演和门禁证据见本机 artifacts/quality-runs/SP011/npm-0.11.0-ci-repair/ |
+| 2026-12-01 | Windows 工作树路径断言修复合入 master | 按 Actions #39 日志定位 T7-2，提交 9bdad01。Windows 和 Ubuntu 24.04 的 0.11.0 dry-run 均通过。合并门禁七项 GREEN | 合并提交 ef94d5c，文件树与门禁版本一致。验证回执见本机 artifacts/quality-runs/SP011/npm-0.11.0-windows-path/ |
