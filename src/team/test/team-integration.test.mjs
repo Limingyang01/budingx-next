@@ -27,11 +27,7 @@ function git(cwd, args, allowFailure = false) {
       env: {
         ...process.env,
         GIT_CONFIG_NOSYSTEM: '1',
-        HOME: cwd,
-        GIT_AUTHOR_NAME: 'Agent',
-        GIT_AUTHOR_EMAIL: 'agent@example.test',
-        GIT_COMMITTER_NAME: 'Agent',
-        GIT_COMMITTER_EMAIL: 'agent@example.test'
+        HOME: cwd
       }
     }).trimEnd()
   } catch (error) {
@@ -45,6 +41,9 @@ function makeRepo() {
   const repo = join(base, 'repo')
   mkdirSync(repo)
   git(repo, ['init', '-q', '-b', 'main'])
+  // The production merge subprocess does not inherit the fixture helper's environment.
+  git(repo, ['config', '--local', 'user.name', 'SP011 Fixture'])
+  git(repo, ['config', '--local', 'user.email', 'fixture@example.test'])
   writeFileSync(join(repo, 'base.txt'), 'v1\n')
   git(repo, ['add', '.'])
   git(repo, ['commit', '-qm', 'init'])
