@@ -159,3 +159,11 @@
 在 SP011 功能分支根目录运行 npm run build，再用 node --test 执行 src/tui/test/sp011-team-create-worktree.test.mjs、src/tui/test/sp011-team-spawn-limits.test.mjs、src/tui/test/sp011-team-runtime.test.mjs 和 src/team/test/team-tools.test.mjs。回归使用真实 Ink、Session、团队宿主与隔离 Git 仓库。工具调用由模型 fixture 驱动，本次不重复发送真实模型请求。
 
 自审核对了 TUI 建队入口、显式来源分支、共享派发与真实 Git 工作树结果。变更限于宿主解析、数据写入、回归和文档。没有依赖、制品、凭据或 schema 迁移。修订适用于新建团队。旧验收数据中的缺失来源分支不作自动推断。
+
+## 12. 2026-12-01 0.11.0 发布验证 fixture 修复
+
+Actions #38 使用 master 提交 e57413f。Windows 与 Ubuntu 的候选包检查步骤失败，OIDC 发布步骤跳过。公开接口没有返回两端的详细失败日志。
+
+在隔离 Linux 环境的旧版本完整 dry-run，以及 Windows 禁止自动推断 Git 身份的复现中，T8-3 都在执行真实合并时因缺少提交者身份退出，未进入冲突断言。旧 fixture 只向自建 Git 命令传递身份环境，生产合并使用独立子进程。修订改为在每个临时 Git 仓库写入本地 user.name 与 user.email。原有合并冲突和 MERGE_HEAD 断言保留。无生产代码、版本或依赖变更。
+
+Windows 修订后运行 node --test src/team/test/team-integration.test.mjs。禁用 Git 身份自动推断时 7 项通过，0 失败。完整两端 dry-run 和合并门禁回执见本轮汇总的集成记录。
