@@ -48,3 +48,4 @@
 | 2026-11-30 20:55 | 真实 Provider 三成员 PASS（sp011-live-4）；面板/标签与 live 脚本修复；4/10 AC PASS | 设计 §9/§10；计划 T10 | 提交 `dceb0cc`；6 条 AC 保留 UNVERIFIED |
 | 2026-11-30 21:20 | 进程级崩溃/恢复与取消/关闭传播完成；10/10 AC PASS，进入 VERIFYING | 设计 §5/§6/§7/§8；计划 T10 | 待全量门禁、版本文档与合入 |
 | 2026-11-30 22:05 | 合并入 master 并推送；版本 0.11.0 prepared | `npm run merge:gate` GREEN；buding-merge 规程 | 合并提交 `23d87be`；进入 ACCEPTED，发布待维护者触发 |
+| 2026-12-01 | 超限派发修复与 Langfuse 团队观测合入 master | 功能提交 `cba88c3`；门禁 `artifacts/merge-gate/feature-SP011-reject-spawn-before-worktree-2026-12-01T02-00-26-466Z.md` 七项 GREEN | 合并提交 `c7ddc65`；文件树与门禁版本一致，master 聚焦复验 50 项通过。详见[验证报告](test-report.md) |
