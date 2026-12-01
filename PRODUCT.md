@@ -8,7 +8,7 @@
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.43（2026-12-01 同步 SP011 派发修复与团队观测）
+> **说明书版本**：v1.44（2026-12-01 同步 SP011 建队分支修复）
 > **更新日期**：2026-12-01
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -474,7 +474,7 @@ budingx serve --transport ws --session my-session --port 0
 
 - **团队工具**：模型可调用 `Team`（create/status/close/spawn/stop）、`TeamTask`（create/list/get/claim/update/submit/verify/cancel/reopen/note）、`TeamMessage`（send/inbox/ack）。身份由宿主按会话与成员绑定，模型不能切换团队或冒用成员；通用子代理不会继承这些协调器工具。
 - **任务与租约**：任务支持依赖、指派/认领、租约与 fencing、提交幂等、结果核验和取消。认领唯一性由团队锁 + revision + 租约保证；成员崩溃或租约过期后任务回到 pending，旧租约写入被拒；`done` 必须经过非 owner 的 lead/reviewer 核验。
-- **团队与成员**：一个会话同时只有一个活动团队。成员是真实后台子代理，拥有自己的 worktree（或共享工作区）、权限档位不超过 lead。成员数和运行并发上限在准备 Git 工作树前检查，超限派发会报错并保留原 Git 状态。可选 token 预算在启动前生效。`/team resume` 显式接管崩溃进程留下的团队。
+- **团队与成员**：一个会话同时只有一个活动团队。建队时记录团队工作目录所在的 Git 分支，供独立工作树派发和合并使用。分离 HEAD 或非 Git 目录仍可派发共享工作区成员。成员是真实后台子代理，拥有自己的 worktree（或共享工作区）、权限档位不超过 lead。成员数和运行并发上限在准备 Git 工作树前检查，超限派发会报错并保留原 Git 状态。可选 token 预算在启动前生效。`/team resume` 显式接管崩溃进程留下的团队。
 - **消息**：点对点与广播消息落 `~/.budingx/teams/<团队>/mailbox/`，每收件箱单调序号与持久游标；只注入未读提醒，正文由成员主动读取并 ack；消息按不可信数据处理，不改变权限、角色或团队边界。
 - **工作树与合并**：成员在独立 worktree 工作；审查者在提交上创建 detached 审查工作树并运行真实测试。合并要求任务已核验、双方工作区干净、宿主确认；冲突保留 Git 状态，不自动 stash/reset/push。成员/审查工作树删除需预览、显式 `--discard` 与单次授权。
 - **命令**：`/team` 打开面板；`/team list|status <name>|resume <name>|close <name>|delete <name>|merge <taskId>|remove <member> [--discard]|remove-review <member> [--discard]`。`/tasks` 中团队成员运行行会标注团队与成员名。

@@ -143,3 +143,19 @@
 | worker-cancel | 2 | 1 | 认领及真实模型调用取消 |
 
 本节补齐 §9 的真实外部模型端到端证据。真终端仍为 UNVERIFIED，恢复条件见 §9。分段用量、只读回查和 Trace ID 保存在本机 Git 忽略目录 `artifacts/quality-runs/SP011/live/` 下，详细验收为 `sp011-master-live-70a009f-20261201d/acceptance.md` 和 `sp011-master-live-70a009f-20261201d/platform-verification.json`。
+
+## 11. 2026-12-01 TUI 建队来源分支发布阻塞复验
+
+此前的真实模型验收通过测试宿主显式指定来源分支，所以没有走模型调用 Team create 的产品入口。0.11.0 首次 dry-run 基线 d557f57 上，真实 Ink 会话选择命名分支并发起 Team create，紧接着 Team spawn 派发独立工作树成员，返回 WORKTREE_UNAVAILABLE。单独发布预演的成功没有覆盖这条业务路径。
+
+修订后，TUI 宿主在创建团队时读取团队工作目录的命名 Git 分支，并随团队记录写入。宿主直接创建团队时保留显式来源分支。分离 HEAD 或非 Git 目录仍支持共享工作区成员。PRODUCT §5.12 与 0.11.0 发行说明已同步。
+
+| 回归范围 | 结果 | 证据 |
+| --- | --- | --- |
+| TUI 建队和派发独立工作树 | PASS | 新验收先因旧错误失败，修订后通过。真实 Git 的来源分支为 isolated-origin，成员工作树位于独立分支且初始提交与来源一致。 |
+| 分离 HEAD 的共享派发 | PASS | 记录无来源分支，Team create 和 Team spawn 仍成功，来源仓库继续保持分离 HEAD。 |
+| 团队工具、超限派发、运行时及 Langfuse | PASS | 构建和 15 项聚焦测试通过，0 失败，0 跳过。 |
+
+在 SP011 功能分支根目录运行 npm run build，再用 node --test 执行 src/tui/test/sp011-team-create-worktree.test.mjs、src/tui/test/sp011-team-spawn-limits.test.mjs、src/tui/test/sp011-team-runtime.test.mjs 和 src/team/test/team-tools.test.mjs。回归使用真实 Ink、Session、团队宿主与隔离 Git 仓库。工具调用由模型 fixture 驱动，本次不重复发送真实模型请求。
+
+自审核对了 TUI 建队入口、显式来源分支、共享派发与真实 Git 工作树结果。变更限于宿主解析、数据写入、回归和文档。没有依赖、制品、凭据或 schema 迁移。修订适用于新建团队。旧验收数据中的缺失来源分支不作自动推断。

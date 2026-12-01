@@ -5,6 +5,7 @@ import type { PermissionMode, PermissionPolicy } from '../core/permissions.js'
 import type { Session } from '../core/session.js'
 import type { SessionEvent } from '../core/events.js'
 import type { TraceOutcome } from '../core/observability.js'
+import { getWorktreeBranch } from '../git/worktree.js'
 import type { AgentRegistry } from '../core/agent-runtime.js'
 import type { ApprovalDecision, ApprovalGateway, ApprovalRequest, ToolHandler } from '../core/tools.js'
 import {
@@ -244,6 +245,7 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     return { memberId: member.id, ...(member.agentId ? { agentId: member.agentId } : {}) }
   }
 
+  const resolveOriginBranch = () => getWorktreeBranch(options.workspaceRoot)
   const leadTools = createTeamTools({
     store,
     identity,
@@ -253,6 +255,7 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     },
     leadSessionId: options.session.id,
     workspaceRoot: options.workspaceRoot,
+    resolveOriginBranch,
     leadMode: options.leadMode(),
     spawnMember,
     stopMember: async (memberName) => {
@@ -267,11 +270,12 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   })
 
   async function createTeam(request: CreateTeamRequest): Promise<TeamRecord> {
+    const originBranch = request.originBranch ?? await resolveOriginBranch()
     const team = await store.createTeam({
       name: request.name,
       leadSessionId: options.session.id,
       workspaceRoot: options.workspaceRoot,
-      ...(request.originBranch ? { originBranch: request.originBranch } : {}),
+      ...(originBranch ? { originBranch } : {}),
       limits: {
         ...(request.maxMembers !== undefined ? { maxMembers: request.maxMembers } : {}),
         ...(request.maxRunning !== undefined ? { maxRunning: request.maxRunning } : {}),
