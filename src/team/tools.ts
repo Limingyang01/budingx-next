@@ -34,6 +34,7 @@ export type TeamToolOptions = {
   bindTeam?: (teamId: string) => void
   leadSessionId?: string
   workspaceRoot?: string
+  resolveOriginBranch?: () => Promise<string | undefined>
   leadMode?: PermissionMode
   resolveWorkspace?: () => TeamTask['workspace'] | undefined
   spawnMember?: (request: TeamSpawnRequest) => Promise<{ memberId: string; agentId?: string }>
@@ -193,10 +194,12 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         const leaseTtl = readInteger(input, 'lease_ttl_ms')
         if (!options.workspaceRoot) invalid('宿主未提供工作区根目录，无法创建团队')
         if (!options.leadSessionId) invalid('宿主未提供 lead 会话身份，无法创建团队')
+        const originBranch = await options.resolveOriginBranch?.()
         const team = await store.createTeam({
           name,
           leadSessionId: options.leadSessionId,
           workspaceRoot: options.workspaceRoot,
+          ...(originBranch ? { originBranch } : {}),
           ...(options.leadMode ? { leadMode: options.leadMode } : {}),
           limits: {
             ...(maxMembers !== undefined ? { maxMembers } : {}),
