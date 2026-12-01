@@ -82,6 +82,7 @@ export type TeamStoreOptions = {
   now?: () => number
   hostId?: string
   lock?: TeamLockOptions
+  onEvent?: (type: TeamEventType) => void
 }
 
 export type UpdateTeamOptions = {
@@ -365,9 +366,15 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     memberId?: string
     taskId?: string
     detail?: string
-  } = {}): void {
+  } = {}): TeamEvent {
     const event: TeamEvent = { at: now(), teamId, type, ...extra }
     appendPrivateLine(join(directory, EVENTS_FILE), JSON.stringify(event) + '\n')
+    try {
+      options.onEvent?.(type)
+    } catch {
+      // Observing a stored event must not change the operation's result.
+    }
+    return event
   }
 
   function memberOf(team: TeamRecord, memberId: string): MemberRecord {
@@ -482,9 +489,8 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     const handle = await acquireTeamLock(directory, lockOptions)
     try {
       readTeam(teamId)
-      const record: TeamEvent = { at: now(), teamId, ...event }
-      appendPrivateLine(join(directory, EVENTS_FILE), JSON.stringify(record) + '\n')
-      return record
+      const { type, ...extra } = event
+      return appendEventLine(directory, teamId, type, extra)
     } finally {
       handle.release()
     }

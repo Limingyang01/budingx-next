@@ -116,7 +116,7 @@ export class TracingRuntime implements Tracer {
   ): TraceHandle | undefined {
     if (!this.enabled || this.disabled || this.closed) return undefined
     try {
-      if (name === 'agent.run' || name === 'agent.side_question') {
+      if (name === 'agent.run' || name === 'agent.side_question' || name === 'team.operation') {
         const turnId = String(attributes?.['turn.id'] ?? '')
         if (!turnId) return undefined
         const sessionId = String(attributes?.['session.id'] ?? this.sessionId)
@@ -131,7 +131,7 @@ export class TracingRuntime implements Tracer {
         this.byHandle.set(root.id, trace)
         return root
       }
-      const trace = parent ? this.byHandle.get(parent.id) : [...this.traces.values()].at(-1)
+      const trace = parent ? this.byHandle.get(parent.id) : undefined
       const child = trace?.context.begin(name, attributes ?? {}, parent)
       if (child && trace) {
         this.byHandle.set(child.id, trace)

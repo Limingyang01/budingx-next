@@ -34,7 +34,7 @@ export function summarizeTraces(observations) {
   }
   const summaries = []
   for (const [traceId, obs] of byTrace) {
-    const root = obs.find((o) => o.name === 'agent.run' || o.name === 'agent.side_question')
+    const root = obs.find((o) => o.name === 'agent.run' || o.name === 'agent.side_question' || o.name === 'team.operation')
     summaries.push({
       traceId,
       sessionId: root?.sessionId ?? obs[0]?.sessionId ?? '',
@@ -44,6 +44,9 @@ export function summarizeTraces(observations) {
       errors: obs.filter((o) => o.level === 'ERROR').length,
       warnings: obs.filter((o) => o.level === 'WARNING').length,
       rootLevel: root?.level ?? null,
+      ...(root?.metadata?.agentScope ? { agentScope: root.metadata.agentScope } : {}),
+      ...(root?.metadata?.parentSessionId ? { parentSessionId: root.metadata.parentSessionId } : {}),
+      ...(root?.metadata?.action ? { action: root.metadata.action, source: root.metadata.source } : {}),
       rootOutcome: root?.metadata?.outcome ?? root?.statusMessage ?? null,
       startTime: root?.startTime ?? obs[0]?.startTime ?? null
     })
@@ -52,13 +55,13 @@ export function summarizeTraces(observations) {
   return summaries
 }
 
-/** 拉取观测（v2 API，Basic 认证，fields=core,basic,io）。 */
+/** 拉取观测（v2 API，Basic 认证，fields=core,basic,io,metadata）。 */
 export async function fetchObservations(config, { traceId, limit = 200 } = {}, fetchImpl = fetch) {
   if (!config.publicKey || !config.secretKey) {
     throw new Error('Missing Langfuse keys; run scripts/langfuse/init-local.mjs first.')
   }
   const url = new URL('/api/public/v2/observations', config.baseUrl)
-  url.searchParams.set('fields', 'core,basic,io')
+  url.searchParams.set('fields', 'core,basic,io,metadata')
   url.searchParams.set('limit', String(limit))
   if (traceId) url.searchParams.set('traceId', traceId)
   const auth = 'Basic ' + Buffer.from(`${config.publicKey}:${config.secretKey}`).toString('base64')
@@ -94,7 +97,9 @@ async function main() {
   for (const s of summaries) {
     console.log(
       `- ${s.traceId} | 观测:${s.total} model:${s.models} tool:${s.tools} ` +
-      `ERROR:${s.errors} WARNING:${s.warnings} | root:${s.rootLevel ?? '?'} outcome:${s.rootOutcome ?? '?'} | session:${s.sessionId}`
+      `ERROR:${s.errors} WARNING:${s.warnings} | root:${s.rootLevel ?? '?'} outcome:${s.rootOutcome ?? '?'} | session:${s.sessionId}` +
+      (s.agentScope ? ` | scope:${s.agentScope}` : '') +
+      (s.action ? ` | action:${s.action} (${s.source})` : '')
     )
   }
   if (summaries.length === 0) {

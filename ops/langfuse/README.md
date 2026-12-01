@@ -69,6 +69,10 @@ npm start
 
 需要 Sessions 对话回放时，必须同时确认追踪与 content capture 均开启。仅有追踪开关会产生调用链和用量，但 Input/Output 为空。旧的未采集记录不能补回；配置改变后先重启 TUI，再创建新任务。
 
+SP011 团队运行时，lead、团队成员和普通子代理各有独立会话。展开 agent.run 观测查看 agentScope 与 parentSessionId，模型与工具观测都挂在对应回合下。Team、TeamTask、TeamMessage 的 action 可区分具体动作。团队操作与系统事件使用 team.operation，action 和 source 标记发生的操作与入口，outcome 区分完成、失败、取消和阻断。
+
+使用 `node scripts/langfuse/query-traces.mjs --trace <traceId> --json` 回查单条 trace 的会话归属和操作摘要。开启正文采集后才能看到模型或工具的 Input/Output。
+
 ## 4. 无界面验证
 
 真实模型三场景验收见 [验收脚本](../../scripts/langfuse/verify-agent.mjs)：

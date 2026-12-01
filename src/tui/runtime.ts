@@ -72,6 +72,7 @@ import {
   prepareTeamMemberRemoval,
   prepareTeamMerge,
   prepareTeamReviewRemoval,
+  TeamError,
   type MemberRecord,
   type TeamMergePreview,
   type TeamRecord,
@@ -589,6 +590,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   const agentDefinitions: AgentDefinition[] = agentLoad.agents
   const registry = createAgentRegistry({
     parentSession: session,
+    ...(tracing.tracer ? { tracer: tracing.tracer } : {}),
     tools,
     provider: provider(),
     resolveProvider: provider,
@@ -624,6 +626,19 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
   // SP011：团队宿主。lead 工具进入主会话工具表；通用 Agent 子代理因
   // coordinatorOnly 不会继承这些工具，成员由宿主显式装配工具表。
+  const tracer = tracing.tracer
+  const traceTeamOperation: TuiTeamSurface['traceOperation'] = tracer
+    ? (action, source = 'tui') => {
+        const root = tracer.begin('team.operation', {
+          'turn.id': randomUUID(),
+          'session.id': session.id,
+          'langfuse.trace.name': 'team.operation',
+          'langfuse.observation.metadata.action': action,
+          'langfuse.observation.metadata.source': source
+        })
+        return (outcome, error) => tracer.end(root, outcome, error instanceof TeamError ? { code: error.code } : undefined)
+      }
+    : undefined
   const teamHost = createTuiTeamHost({
     session,
     registry,
@@ -631,6 +646,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     workspaceRoot: workspace.root,
     definitions: agentDefinitions,
     leadMode: () => policy.getMode(),
+    ...(traceTeamOperation ? {
+      onEvent: (type) => {
+        if (type === 'budget_exhausted') traceTeamOperation(type, 'system')('blocked')
+        if (type === 'message_corrupt_line') traceTeamOperation(type, 'system')('error')
+        if (type === 'lease_expired' || type === 'team_reaped' || type === 'lock_taken_over') {
+          traceTeamOperation(type, 'system')('success')
+        }
+      }
+    } : {}),
     ...(options.home ? { home: options.home } : {}),
     notify: (text: string) => session.enqueueNotification(text),
     createMemberEnvironment: async (member: MemberRecord, team: TeamRecord) => {
@@ -1039,6 +1063,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
 
   const teamSurface: TuiTeamSurface = {
+    ...(traceTeamOperation ? { traceOperation: traceTeamOperation } : {}),
     list: (): TeamRecord[] => teamHost.store.listTeams(),
     read: (teamId: string): TeamRecord => teamHost.store.readTeam(teamId),
     tasks: (teamId: string): TeamTask[] => teamHost.store.listTasks(teamId),
@@ -1057,8 +1082,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return task
     },
     close: async (teamId: string): Promise<TeamRecord> => {
-      const members = teamHost.store.readTeam(teamId).members
-      for (const member of members) {
+      const closing = await teamHost.store.updateTeam(teamId, (team) => {
+        team.status = 'closed'
+      })
+      for (const member of closing.members) {
         if (member.role === 'lead') continue
         if (member.status === 'running' || member.status === 'starting') {
           try { await teamHost.supervisor.stopMember(teamId, member.id) } catch { /* 已结束 */ }
@@ -1068,13 +1095,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       for (const task of tasks) {
         if (task.lease) await teamHost.store.cancelTask(teamId, task.id, 'm-lead', '团队关闭')
       }
-      return teamHost.store.updateTeam(teamId, (team) => {
-        team.status = 'closed'
-      })
+      return teamHost.store.readTeam(teamId)
     },
     delete: async (teamId: string): Promise<void> => {
       const team = teamHost.store.readTeam(teamId)
       if (team.status !== 'closed') throw new Error('只允许删除已关闭的团队')
+      if (team.members.some((member) => member.workspacePending)) {
+        throw new TeamError('TEAM_BUSY', '团队仍在准备成员工作树')
+      }
       if (teamHost.store.listTasks(teamId).some((task) => task.lease)) {
         throw new Error('团队仍有有效租约，不能删除')
       }

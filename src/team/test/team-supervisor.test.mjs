@@ -19,10 +19,10 @@ function assertTeamError(code) {
   }
 }
 
-function makeEnv() {
+function makeEnv(lock) {
   const home = mkdtempSync(join(tmpdir(), 'budingx-team-supervisor-'))
   const clock = { value: 1_700_000_000_000 }
-  const store = createTeamStore({ home, now: () => clock.value })
+  const store = createTeamStore({ home, now: () => clock.value, lock })
   return {
     home,
     store,
@@ -231,6 +231,79 @@ test('T6-12 重启接管：拒绝静默占用，resume 显式重建 lost 成员'
     assert.ok(env.store.readEvents(teamId).some((event) => event.type === 'team_reaped'))
     assert.ok(supervisor.isRunning(teamId))
   } finally {
+    env.cleanup()
+  }
+})
+
+test('准备工作树时保留并发名额，其他团队写操作与停止仍可完成', async () => {
+  const env = makeEnv({ timeoutMs: 150, pollMs: 5 })
+  const { teamId, supervisor, fake } = await setup(env, { maxRunning: 1 })
+  const entered = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const worktree = { path: '/worktrees/worker', branch: 'team-worker', baseBranch: 'main' }
+  const spawn = supervisor.spawnMember(teamId, {
+    name: 'worker', role: 'worker', prompt: 'x',
+    prepareWorkspace: async (_team, _name, workspace) => {
+      entered.resolve()
+      await finish.promise
+      workspace.worktree = worktree
+      return workspace
+    }
+  })
+  const result = spawn.catch((error) => error)
+  try {
+    await entered.promise
+    const task = await env.store.createTask(teamId, { subject: 'work during preparation', createdBy: 'm-lead' })
+    assert.equal(task.status, 'pending')
+    await assert.rejects(supervisor.spawnMember(teamId, {
+      name: 'overflow', role: 'worker', prompt: 'x',
+      prepareWorkspace: async () => { assert.fail('overflow must not prepare a workspace') }
+    }), assertTeamError('TEAM_CONCURRENCY'))
+    await supervisor.stopMember(teamId, 'worker')
+    finish.resolve()
+
+    assertTeamError('TEAM_FORBIDDEN')(await result)
+    assert.deepEqual(fake.calls.launch, [])
+    const member = env.store.readTeam(teamId).members.find(({ id }) => id === 'm-worker')
+    assert.equal(member.status, 'stopped')
+    assert.deepEqual(member.worktree, worktree)
+    assert.equal(member.workspacePending, undefined)
+  } finally {
+    finish.resolve()
+    await result
+    supervisor.dispose()
+    env.cleanup()
+  }
+})
+
+test('关闭团队后，尚未完成工作树准备的派发不会启动成员', async () => {
+  const env = makeEnv({ timeoutMs: 150, pollMs: 5 })
+  const { teamId, supervisor, fake } = await setup(env)
+  const entered = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const spawn = supervisor.spawnMember(teamId, {
+    name: 'reviewer', role: 'reviewer', prompt: 'x',
+    prepareWorkspace: async () => {
+      entered.resolve()
+      await finish.promise
+      return {}
+    }
+  })
+  const result = spawn.catch((error) => error)
+  try {
+    await entered.promise
+    await env.store.updateTeam(teamId, (team) => { team.status = 'closed' })
+    finish.resolve()
+
+    assertTeamError('TEAM_FORBIDDEN')(await result)
+    assert.deepEqual(fake.calls.launch, [])
+    const member = env.store.readTeam(teamId).members.find(({ id }) => id === 'm-reviewer')
+    assert.equal(member.status, 'stopped')
+    assert.equal(member.workspacePending, undefined)
+  } finally {
+    finish.resolve()
+    await result
+    supervisor.dispose()
     env.cleanup()
   }
 })

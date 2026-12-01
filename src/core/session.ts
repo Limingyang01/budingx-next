@@ -110,6 +110,8 @@ export type SessionOptions = {
   disposers?: (() => void)[]
   /** SP004 agent-observability §4.2：可选追踪端口。未注入时跳过埋点。 */
   tracer?: Tracer
+  traceScope?: 'team_member' | 'subagent'
+  traceParentSessionId?: string
   /**
    * SP005 §5：会话转录端口。未注入时不落盘；注入后每条消息、回合与工具步骤
    * 都会追加到转录，跨进程恢复只读取，不重放任何副作用。
@@ -1244,6 +1246,10 @@ export class Session {
       'session.id': this.id,
       'turn.id': turn.id,
       'langfuse.trace.metadata.runId': randomUUID(),
+      'langfuse.observation.metadata.agentScope': this.options.traceScope ?? 'lead',
+      ...(this.options.traceParentSessionId
+        ? { 'langfuse.observation.metadata.parentSessionId': this.options.traceParentSessionId }
+        : {}),
       'langfuse.observation.type': 'agent',
       'langfuse.trace.name': 'agent.run'
     })
@@ -2160,6 +2166,12 @@ export class Session {
     if (preTool?.updatedInput !== undefined) {
       input = preTool.updatedInput as Record<string, unknown>
     }
+    const action = input && typeof input === 'object' && 'action' in input && typeof input.action === 'string'
+      ? input.action.trim()
+      : undefined
+    if (action && handler.traceActions?.includes(action)) {
+      this.traceAttributes(toolTrace, { 'langfuse.observation.metadata.action': action })
+    }
     // SP003: with a policy the verdict decides; without one the SP002
     // requiresApproval hook keeps its exact behaviour.
     const policy = this.options.permissionPolicy
@@ -2489,7 +2501,7 @@ export class Session {
   ): void {
     if (toolTrace) {
       this.tracePayload(toolTrace, 'output', content)
-      this.traceEnd(toolTrace, isError ? 'error' : 'success')
+      this.traceEnd(toolTrace, isError ? 'error' : 'success', isError && code ? { code } : undefined)
     }
     const message: Message = {
       id: randomUUID(),

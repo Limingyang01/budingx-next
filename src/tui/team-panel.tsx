@@ -74,6 +74,7 @@ export function TeamPanel({ team, lang, input, close }: {
     const action = pending
     if (!action || !current) return
     setPending(undefined)
+    const endTrace = team.traceOperation?.(action.kind === 'member' ? 'stop-member' : 'cancel-task')
     try {
       if (action.kind === 'member') {
         await team.stopMember(current.id, action.id)
@@ -82,7 +83,9 @@ export function TeamPanel({ team, lang, input, close }: {
         await team.cancelTask(current.id, action.id, 'user cancel')
         setNotice(pick(`已取消 ${action.name}。`, `Cancelled ${action.name}.`))
       }
+      endTrace?.('success')
     } catch (error) {
+      endTrace?.('error', error)
       setNotice(error instanceof Error ? error.message : String(error))
     }
   }
@@ -91,7 +94,10 @@ export function TeamPanel({ team, lang, input, close }: {
     const shortcut = !key.ctrl && !key.meta && !key.super ? text.toLowerCase() : ''
     if (pending) {
       if (shortcut === 'y') void applyPending()
-      if (shortcut === 'n' || key.escape) setPending(undefined)
+      if (shortcut === 'n' || key.escape) {
+        team.traceOperation?.(pending.kind === 'member' ? 'stop-member' : 'cancel-task')('cancelled')
+        setPending(undefined)
+      }
       return
     }
     if (key.escape) {

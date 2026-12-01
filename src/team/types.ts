@@ -37,6 +37,7 @@ export type MemberWorktree = { path: string; branch: string; baseBranch: string 
 export type MemberReviewCheckout = { taskId: string; path: string; commit: string }
 
 export type MemberRecord = {
+  workspacePending?: boolean
   id: string
   name: string
   role: TeamRole

@@ -73,3 +73,39 @@
 - 2026-11-30 `npm run merge:gate` **GATE GREEN**（分支 `feature/SP011/multi-agent-team` → master，outgoing 29 commits / 62 files，全部步骤退出码 0）。报告：`artifacts/merge-gate/feature-SP011-multi-agent-team-2026-11-30T10-02-57-009Z.md`。
 - 合并提交 `23d87be`（`合入 SP011 多代理团队（0.11.0）`）已推送到 `origin/master`（`0d567af..23d87be`）。
 - 版本 0.11.0 已准备（`src/tui/package.json`、`release-ledger.json` prepared、`release-notes/v0.11.0.md`）；npm `latest` 仍为 0.10.1，实际发布由维护者在 GitHub Actions 手动触发。
+
+## 7. 2026-12-01 超限派发修复复验
+
+- 本次复验覆盖 AC-TEAM-LIFE-01 和 AC-TEAM-WT-03。成员数及运行并发检查在团队锁内预留派发名额，Git 工作树在锁外准备。超限返回原错误码，Git 分支及工作树列表无多余条目。说明书已更新 §5.12「团队与成员」。
+- 执行了 `node --test src/tui/test/sp011-team-spawn-limits.test.mjs`。修复前两例都因多出 Git 资源而失败，修复后两例通过。并发用例同时派发两名成员争用最后一个运行名额，只有获准成员获得分支和工作树。
+- 端到端脚本 `e2e-three-members` 和 `e2e-recovery` 通过。分别覆盖两次真实 Git 审查和两次合并，以及进程退出后的接管、旧租约拒绝和工作树定向回收。伪 TTY 结合本地 HTTP Provider 验证三个成员同时运行、任务唯一认领、面板取消，以及 lead 工具派发超限时 Git 列表保持一致。
+- Windows 聚焦回归 101 项通过，0 失败，0 跳过。Langfuse 脚本用例 81 项通过。模块边界与规格自洽检查通过。
+- 团队观测扩展前，本机 Langfuse 4.78.0 通过 v2 Observations API 核对了两条 lead trace。每条有一个 agent.run、两个 model.request 和一个工具观测，父子层级及会话一致。TeamTask 列表成功，超限的 Team spawn 标为 ERROR，两条回合均正常结束。采集仅含元数据。三名团队成员均到达终态（两完成、一取消），其会话观测各为 0。核对源码后确认 AgentRegistry 创建的子 Session 尚未接入 tracer。
+- 测试模型由本地 HTTP fixture 提供，未重跑外部模型。日志留在忽略的 artifacts/quality-runs/SP011/2026-12-01-spawn-limit-fix/。
+
+## 8. 2026-12-01 团队 Langfuse 覆盖补验
+
+- 首次平台回查只有 lead 的观测。补齐追踪后，lead、团队成员和普通子代理均由同一宿主追踪器导出独立会话。成员回合以自身会话 ID 区分，通过 parentSessionId 关联发起会话，模型和工具观测归属该回合。没有父句柄的观测直接丢弃。
+- Team、TeamTask、TeamMessage 记录固定的动作名与结果。TUI 的团队面板及控制命令记录成功、取消和失败。系统记录预算耗尽、恢复、租约及锁等运行事件。PRODUCT §5.12 与本机 Langfuse 操作指南已同步。
+- 使用本地 HTTP 模型 fixture 运行实际 TUI 和团队工作树，在 Langfuse 4.78.0 v2 API 回查指定测试会话。两条 lead 回合与四名成员各自的 trace 均可查。覆盖超限派发错误、唯一认领及竞争失败、团队消息发送、独立审查核验。两次真实 node:test 分别在审查树和合并后的主工作区通过。
+- 平台回查确认团队面板打开、列表和状态、停止成员、取消任务、审核合并、工作树与审查树回收、团队关闭和删除、恢复接管及预算耗尽。取消和预算阻断标为 WARNING，预期的超限与认领冲突工具调用标为 ERROR。所有已回查观测的 Input/Output 均为空。
+- 关闭功能追踪不会发送观测。网络不可用、上报队列超限或进程异常退出时，部分观测可能缺失。外部模型未重跑。
+- 仓库外临时目录的全仓验证避免 Git 从上级目录继承仓库。初次错误隔离设置产生的一个测试分支和对应失效工作树登记已获授权精确移除。最终 npm test 退出 0，运行时套件 1560 项中 1559 通过、0 失败、1 项 POSIX 检查在 Windows 跳过。82 项 Langfuse 维护用例通过，隔离安装和 CLI 流式 smoke 通过。相关回归及本机平台原始回执保存在忽略的 artifacts 目录。
+
+## 9. 2026-12-01 合并前自审
+
+| 验收点 | 结论 | 本次证据 |
+| --- | --- | --- |
+| 成员数上限 | PASS | 真实 Git fixture 达到成员限额后返回 TEAM_LIMIT，成员、工作树和分支保持原状。 |
+| 并发上限 | PASS | 并发派发争用最后一个名额，只有一方获准和获得工作树。准备工作树期间保留名额，其他团队写入仍可完成。 |
+| 停止与关闭 | PASS | 延迟工作树准备的两条回归先因锁阻塞失败，改为短锁预留后通过。准备期间停止或关闭团队会阻止成员启动，已准备好的资源仍有成员记录。 |
+| Agent 与团队 Langfuse | PASS | 本地 OTLP 接收器和实际 Langfuse v2 回查验证 2 条 lead 回合、4 个成员回合和 19 条团队操作，验证会话隔离、父会话 ID、动作和级别，且 Input/Output 为空。 |
+| 外部模型与真终端 | UNVERIFIED | 本次使用本地 HTTP 模型 fixture 和 Ink 伪 TTY。 |
+
+使用修订源代码运行 npm run build 和 15 项聚焦回归均通过。e2e-three-members 与 e2e-recovery 均退出 0，Langfuse 平台端到端复跑 1 项通过。原始回执目录为 artifacts/quality-runs/SP011/2026-12-01-spawn-limit-fix/，文件为 three-members-premerge.log、recovery-premerge.log 和 tui-langfuse-premerge.tap。
+
+差异复核覆盖团队生命周期、TUI、Core Tracer、Langfuse 导出和本地回查、测试与相关文档。无新增依赖、许可变动、真实配置或生成产物。准备状态为旧记录可省略的字段，无数据迁移。参考项目只核对父子 Agent 登记机制。
+
+### 恢复条件
+
+需要补真实外部模型或真终端证据时，在同一版本上使用经授权的测试模型与真实终端复跑。团队已关闭且宿主在 Git 准备过程中异常退出时，需先核对团队记录和实际 Git 资源，再按授权处理，避免把准备中标记误当成可安全删除的资源。合入后需要整体回退时保留历史并撤销本次合并提交。
