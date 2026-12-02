@@ -140,16 +140,25 @@ function summarizeTask(task: TeamTask, tasks: TeamTask[]) {
 }
 
 function submissionDetail(submission: TeamTask['submission']) {
-  if (!submission?.tests) return submission
+  if (!submission) return undefined
+  const { leaseId: _leaseId, ...detail } = submission
+  if (!detail.tests) return detail
   const maxTestTextLength = 500
-  const tests = submission.tests.slice(0, 10).map((test) => {
+  const tests = detail.tests.slice(0, 10).map((test) => {
     const command = sliceToolOutput(test.command, maxTestTextLength)
     const note = test.note === undefined ? undefined : sliceToolOutput(test.note, maxTestTextLength)
     const truncated = command !== test.command || note !== test.note
     return { command, exitCode: test.exitCode, note, ...(truncated ? { truncated } : {}) }
   })
-  const omittedTests = submission.tests.length - tests.length
-  return { ...submission, tests, ...(omittedTests ? { omittedTests } : {}) }
+  const omittedTests = detail.tests.length - tests.length
+  return { ...detail, tests, ...(omittedTests ? { omittedTests } : {}) }
+}
+
+function verificationDetail(task: TeamTask) {
+  const { verification, submission } = task
+  if (!verification || verification.submissionId !== submission?.id || task.status === 'review') return undefined
+  if (!verification.command || verification.command.length <= 500) return verification
+  return { ...verification, command: sliceToolOutput(verification.command, 500), commandTruncated: true }
 }
 
 function summarizeTeam(team: TeamRecord, tasks: TeamTask[]) {
@@ -295,6 +304,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
       properties: {
         action: { type: 'string', enum: [...TASK_ACTIONS] },
         task_id: { type: 'string' },
+        expected_team_id: { type: 'string', description: 'For get: team ID from a submission notice. Checks the current binding before reading.' },
         subject: { type: 'string', description: 'A short title identifying one distinct scope. If an active task has this title, use its existing ID.' },
         description: { type: 'string', description: 'State what to change, the boundaries with other tasks, and the expected outcome.' },
         depends_on: { type: 'array', items: { type: 'string' } },
@@ -302,7 +312,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         verifier: { type: 'string', description: 'Optional independent reviewer member ID.' },
         lease_id: { type: 'string' },
         note: { type: 'string' },
-        submission_id: { type: 'string' },
+        submission_id: { type: 'string', description: 'Use a new ID for each new submission. Reuse it only to retry the original submit.' },
         summary: { type: 'string', description: 'For submit: the result, supporting evidence, and source references the lead needs to use or verify the work.' },
         commit: { type: 'string' },
         branch: { type: 'string' },
@@ -351,12 +361,15 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
       }
       if (action === 'get') {
         const taskId = requireString(input, 'task_id')
+        if (input.expected_team_id !== undefined && requireString(input, 'expected_team_id') !== teamId) {
+          throw new TeamError('TEAM_FORBIDDEN', '任务通知属于另一个团队。请选择通知中的团队后重试。')
+        }
         const tasks = store.listTasks(teamId)
         const task = store.readTask(teamId, taskId)
-        const verification = task.verification?.submissionId === task.submission?.id && task.status !== 'review'
-          ? task.verification
-          : undefined
-        return text({ task: { ...summarizeTask(task, tasks), submission: submissionDetail(task.submission), verification } })
+        return text({
+          teamId,
+          task: { ...summarizeTask(task, tasks), submission: submissionDetail(task.submission), verification: verificationDetail(task) }
+        })
       }
       if (action === 'claim') {
         const taskId = requireString(input, 'task_id')

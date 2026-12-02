@@ -216,10 +216,17 @@ test('TeamTask get exposes a rejected result and its evidence until a replacemen
   assert.equal(review.verification, undefined)
 
   const evidence = 'Date verified. ' + 'b'.repeat(4000)
-  await env.store.verifyTask(teamId, task.id, 'm-lead', { submissionId: 'confirmed', verdict: 'accepted', evidence })
+  await env.store.verifyTask(teamId, task.id, 'm-lead', { submissionId: 'confirmed', verdict: 'accepted', evidence, command: 'c'.repeat(200_000) })
   const done = await get()
   assert.equal(done.verification.verdict, 'accepted')
   assert.equal(done.verification.evidence, evidence.slice(0, 4000))
+  assert.equal(done.verification.command, 'c'.repeat(500))
+  assert.equal(done.verification.commandTruncated, true)
+  assert.equal(done.submission.leaseId, undefined)
+  await assert.rejects(leadTask.execute({
+    action: 'get', task_id: task.id, expected_team_id: 'another-team'
+  }, {}), assertTeamError('TEAM_FORBIDDEN'))
+  assert.equal((await get()).id, task.id)
   await env.store.reopenTask(teamId, task.id, 'm-lead')
   const reopened = await get()
   assert.equal(reopened.status, 'pending')

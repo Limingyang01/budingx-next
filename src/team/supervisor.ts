@@ -29,7 +29,7 @@ export type TeamSupervisorHost = {
   submit(agentId: string, prompt: string): boolean
   stop(agentId: string): boolean
   onSettled(listener: (settlement: MemberSettlement) => void): () => void
-  notify(text: string, display?: string): void
+  notify(text: string, display?: string, scope?: { teamId: string; isCurrent?: () => boolean }): void
 }
 
 type MemberWorkspace = Pick<MemberRecord, 'worktree' | 'review'>
@@ -66,7 +66,7 @@ export type TeamSupervisor = {
   dispose(): void
   spawnMember(teamId: string, request: SpawnMemberRequest): Promise<MemberRecord>
   stopMember(teamId: string, memberIdOrName: string): Promise<MemberRecord>
-  resume(teamId: string, leadSessionId?: string): Promise<MemberRecord[]>
+  resume(teamId: string, leadSessionId?: string, onOwned?: () => void): Promise<MemberRecord[]>
   tick(): Promise<void>
   isRunning(teamId: string): boolean
 }
@@ -289,15 +289,25 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
 
   function notifyTaskSubmitted(teamId: string, task: TeamTask): void {
     const runtime = runtimes.get(teamId)
-    if (disposed || !runtime || !task.submission || task.status !== 'review') return
+    const submission = task.submission
+    if (disposed || !runtime || !submission || task.status !== 'review') return
     try {
       host.notify(
         '<team-notification type="task_submitted" team_id="' + teamId + '" task_id="' + task.id + '">' +
-        'Team task ' + task.id + ' is ready for review. In the submitting team, use TeamTask get with this task ID to read the saved result and submission ID.' +
+        'Team task ' + task.id + ' has a submitted result. Use TeamTask get with task_id="' + task.id +
+        '" and expected_team_id="' + teamId + '" to read its current status and result.' +
         '</team-notification>',
-        '团队任务 ' + task.id + ' 已提交，待核验'
+        '团队任务 ' + task.id + ' 已提交',
+        {
+          teamId,
+          isCurrent: () => {
+            if (store.readTeam(teamId).status === 'closed') return false
+            const current = store.readTask(teamId, task.id)
+            return current.submission?.id === submission.id && (current.status === 'review' || current.status === 'done')
+          }
+        }
       )
-      runtime.submittedThisTurn.add(task.submission.by)
+      runtime.submittedThisTurn.add(submission.by)
     } catch (error) {
       report(error)
     }
@@ -327,7 +337,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       })
       const submitted = settled && runtime.submittedThisTurn.delete(member.id)
       if (settled && team.status === 'active' && member.status === 'running' && !(state === 'idle' && submitted)) {
-        host.notify(`<team-notification type="member_${state}" team="${team.name}" member="${member.name}" status="${settlement.status}">`)
+        host.notify(`<team-notification type="member_${state}" team="${team.name}" member="${member.name}" status="${settlement.status}">`, undefined, { teamId })
       }
       return
     }
@@ -383,7 +393,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       type: 'budget_exhausted',
       detail: `${team.usage.tokens}/${team.limits.tokenBudget}`
     })
-    host.notify(`<team-notification type="budget_exhausted" team="${team.name}" usage="${team.usage.tokens}" limit="${team.limits.tokenBudget}">`)
+    host.notify(`<team-notification type="budget_exhausted" team="${team.name}" usage="${team.usage.tokens}" limit="${team.limits.tokenBudget}">`, undefined, { teamId })
     return true
   }
 
@@ -471,7 +481,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     runtimes.delete(teamId)
   }
 
-  async function resume(teamId: string, leadSessionId?: string): Promise<MemberRecord[]> {
+  async function resume(teamId: string, leadSessionId?: string, onOwned?: () => void): Promise<MemberRecord[]> {
     let lost: MemberRecord[] = []
     let alreadyOwned = false
     await store.updateTeam(teamId, (record) => {
@@ -505,7 +515,12 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
         }
       }
     })
-    if (alreadyOwned) return []
+    if (alreadyOwned) {
+      onOwned?.()
+      return []
+    }
+    start(teamId)
+    onOwned?.()
     for (const member of lost) {
       await releaseMemberLeases(teamId, member, `团队接管，成员 ${member.name} 状态作废`)
     }
@@ -520,7 +535,6 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       })
       resumed.push(await launchMember(teamId, member.id))
     }
-    start(teamId)
     return resumed
   }
 

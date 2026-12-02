@@ -46,7 +46,7 @@ export type TeamHostOptions = {
   definitions: readonly AgentDefinition[]
   leadMode: () => PermissionMode
   createMemberEnvironment: (member: MemberRecord, team: TeamRecord) => Promise<MemberEnvironment>
-  notify: (text: string, display?: string) => void
+  notify: (text: string, display?: string, shouldDeliver?: () => boolean) => void
   home?: string
   approvalTimeoutMs?: number
   onEvent?: TeamStoreOptions['onEvent']
@@ -209,7 +209,9 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
         })
         return unsubscribe
       },
-      notify: (text, display) => options.notify(text, display)
+      notify: (text, display, scope) => options.notify(text, display, scope
+        ? () => identity.teamId === scope.teamId && (scope.isCurrent?.() ?? true)
+        : undefined)
     }
   })
 
@@ -318,9 +320,7 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
 
   async function resumeTeam(teamId: string): Promise<MemberRecord[]> {
     assertWorkspace(store.readTeam(teamId))
-    const resumed = await supervisor.resume(teamId, options.session.id)
-    bindTeam(teamId)
-    return resumed
+    return supervisor.resume(teamId, options.session.id, () => { identity.teamId = teamId })
   }
 
   async function updateTeamSettings(teamId: string, settings: TeamSettings): Promise<TeamRecord> {

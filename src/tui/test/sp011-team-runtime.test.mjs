@@ -325,3 +325,127 @@ test('Langfuse sees lead, team member, tool actions and /team results with conte
   assert.deepEqual(operations, { list: 'success', close: 'cancelled', merge: 'error', budget_exhausted: 'blocked' })
   assert.doesNotMatch(JSON.stringify(spans), /private fixture|langfuse\.observation\.(?:input|output)/)
 })
+
+function handoffProvider() {
+  const release = Promise.withResolvers()
+  const submitted = Promise.withResolvers()
+  const leadRequests = []
+  const call = (id, input) => ({
+    type: 'tool_call_delta', index: 0, callId: id, nameDelta: 'TeamTask', argsDelta: JSON.stringify(input)
+  })
+  return {
+    release, submitted, leadRequests,
+    provider: {
+      async *stream({ messages, tools, signal }) {
+        if (tools.some(({ name }) => name === 'Team')) {
+          leadRequests.push(...messages.filter((message) => message.role === 'user').map((message) => message.content))
+          yield { type: 'message_completed', finishReason: 'stop' }
+          return
+        }
+        if (!messages.some((message) => message.role === 'user' && message.content === 'Finish assigned work.')) {
+          if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+          return
+        }
+        const result = (id) => {
+          const row = messages.find((message) => message.role === 'tool' && message.tool_call_id === id)
+          return row && JSON.parse(row.content)
+        }
+        const claim = result('claim')
+        if (!claim) {
+          await release.promise
+          yield call('claim', { action: 'claim', task_id: 't-1' })
+          yield { type: 'message_completed', finishReason: 'tool_calls' }
+          return
+        }
+        if (!result('submit')) {
+          yield call('submit', {
+            action: 'submit', task_id: 't-1', lease_id: claim.leaseId, submission_id: 'finished', summary: 'Findings'
+          })
+          yield { type: 'message_completed', finishReason: 'tool_calls' }
+          return
+        }
+        submitted.resolve()
+        yield { type: 'message_completed', finishReason: 'stop' }
+      }
+    }
+  }
+}
+
+async function waitForHandoff(predicate, description) {
+  const deadline = Date.now() + 3500
+  while (!predicate() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 15))
+  assert.ok(predicate(), description)
+}
+
+test('queued team submission is dropped when another team is selected before consumption', async (t) => {
+  const { provider, release, submitted, leadRequests } = handoffProvider()
+  const { runtime, home, cwd } = fixture(t, provider)
+  t.after(() => release.resolve())
+  const { session, teams } = runtime
+  const store = createTeamStore({ home })
+  const a = await teams.createTeam({ name: 'Team A' })
+  await store.createTask(a.id, { subject: 'First team result', createdBy: 'm-lead' })
+  const b = await store.createTeam({
+    name: 'Team B', leadSessionId: 'old-session', workspaceRoot: cwd, pid: 2_147_483_640
+  })
+  session.setQueuePaused(true)
+  await teams.spawnMember({ name: 'worker', role: 'worker', isolation: 'shared', prompt: 'Finish assigned work.' })
+  release.resolve()
+  await submitted.promise
+  assert.ok(session.queuedInputs.some((item) => item.text.includes('type="task_submitted"')))
+  await teams.resume(b.id)
+  assert.equal(teams.activeTeamId(), b.id)
+  session.enqueueNotification('A valid queued follow-up.')
+  session.setQueuePaused(false)
+  await waitForHandoff(() => leadRequests.includes('A valid queued follow-up.'), 'valid input after stale notice should still run')
+  assert.equal(session.queuedInputs.length, 0)
+  assert.ok(!leadRequests.some((text) => String(text).includes('type="task_submitted"')))
+  assert.equal(store.readTask(a.id, 't-1').submission.summary, 'Findings')
+})
+
+test('takeover routes a quick worker submission and settlement before other members finish launching', async (t) => {
+  const { provider, release, submitted, leadRequests } = handoffProvider()
+  const { runtime, home, cwd } = fixture(t, provider)
+  const { teams } = runtime
+  const store = createTeamStore({ home })
+  const team = await store.createTeam({
+    name: 'Recovered team', leadSessionId: 'old-session', workspaceRoot: cwd, pid: 2_147_483_640,
+    limits: { maxMembers: 5, maxRunning: 4 }
+  })
+  await store.updateTeam(team.id, (record) => {
+    for (const name of ['first', 'second', 'third', 'fourth']) record.members.push({
+      id: 'm-' + name, name, role: 'worker', status: 'idle', mode: 'read_only', incarnation: 1,
+      prompt: name === 'first' ? 'Finish assigned work.' : 'Wait for assignment.',
+      joinedAt: 1, lastSeenAt: 1, usage: { tokens: 0, toolUses: 0 }
+    })
+  })
+  await store.createTask(team.id, { subject: 'Resumed work', assignee: 'm-first', createdBy: 'm-lead' })
+  release.resolve()
+  await teams.resume(team.id)
+  await submitted.promise
+  await waitForHandoff(() => leadRequests.some((text) => String(text).includes('type="task_submitted"')),
+    'lead should receive the early handoff from its recovered team')
+  await waitForHandoff(() => teams.read(team.id).members.find((member) => member.id === 'm-first').status === 'idle',
+    'early completion should settle the member')
+})
+
+test('cancelled result notification is discarded while a following valid input is delivered', async (t) => {
+  const { provider, release, submitted, leadRequests } = handoffProvider()
+  const { runtime, home } = fixture(t, provider)
+  const { session, teams } = runtime
+  const store = createTeamStore({ home })
+  const team = await teams.createTeam({ name: 'Cancelled result' })
+  const task = await store.createTask(team.id, { subject: 'Discarded work', createdBy: 'm-lead' })
+
+  session.setQueuePaused(true)
+  await teams.spawnMember({ name: 'worker', role: 'worker', isolation: 'shared', prompt: 'Finish assigned work.' })
+  release.resolve()
+  await submitted.promise
+  assert.equal(session.queuedInputs.filter((item) => item.text.includes('type="task_submitted"')).length, 1)
+  await teams.cancelTask(team.id, task.id, 'No longer needed')
+  session.enqueueNotification('Current follow-up.')
+  session.setQueuePaused(false)
+  await waitForHandoff(() => leadRequests.includes('Current follow-up.'), 'valid notification should run')
+  assert.ok(!leadRequests.some((text) => String(text).includes('type="task_submitted"')))
+  assert.equal(store.readTask(team.id, task.id).status, 'cancelled')
+})

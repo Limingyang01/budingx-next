@@ -103,7 +103,9 @@ export type TeamTask = {
   lease?: TeamLease
   workspace?: { memberId: string; path: string; branch?: string }
   progress: { attempts: number; notes: TaskNote[] }
+  retiredSubmissionIds?: string[]
   submission?: {
+    leaseId?: string
     id: string
     by: string
     at: number
