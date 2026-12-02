@@ -18,10 +18,10 @@
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| browser-session | 高级能力计划 SP012；路线图 SP012 行 | 隔离浏览器会话、导航与就绪、断连诊断、空闲回收、宿主边界（AC-BS-01～07） | 新增 `src/browser/`（cdp、launcher、manager、url-policy、config） | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](browser-session/requirements.md) · [状态](browser-session/STATUS.md) | UNVERIFIED | 未提交 | 设计审阅通过后进计划/实施 |
-| page-actions | 高级能力计划 SP012；CAP-L2-15 | 定位/点击/输入/选择/滚动/弹窗/新页；过期定位不误点；页面内容不授权（AC-PA-01～09） | `src/browser/`（page、snapshot、actions、grants、intercept） | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](page-actions/requirements.md) · [状态](page-actions/STATUS.md) | UNVERIFIED | 未提交 | 同上 |
-| browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | UNVERIFIED | 未提交 | 同上 |
-| tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～05） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | UNVERIFIED | 未提交 | 同上 |
+| browser-session | 高级能力计划 SP012；路线图 SP012 行 | 隔离浏览器会话、导航与就绪、断连诊断、空闲回收、宿主边界（AC-BS-01～07） | 新增 `src/browser/`（cdp、launcher、manager、url-policy、config） | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](browser-session/requirements.md) · [状态](browser-session/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 设计审阅通过后进计划/实施 |
+| page-actions | 高级能力计划 SP012；CAP-L2-15 | 定位/点击/输入/选择/滚动/弹窗/新页；过期定位不误点；页面内容不授权（AC-PA-01～09） | `src/browser/`（page、snapshot、actions、grants、intercept） | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](page-actions/requirements.md) · [状态](page-actions/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
+| browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
+| tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～05） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
 
 设计正本：[design.zh.md](design/design.zh.md)。计划正本：[plan.zh.md](design/plan.zh.md)。
 
@@ -38,7 +38,7 @@
 - 无新增运行时依赖：继续使用 Node 内建能力与已安装浏览器；模块边界、依赖白名单与制品白名单保持不变（`src/browser`、`src/imaging` 仅增加源码模块）。
 - 下一轮输入：SP015 以本条真实会话/动作/证据链与截图图片通道做组合验收与全能力制品打包；SP013 复用本轮的权限、审批与不可信内容边界。
 - 风险/回退：本机缺少浏览器或 CDP 版本漂移时对应能力记 UNVERIFIED，不用 WebFetch 冒充；回退方式是不装配 `Browser` 工具，其余产品行为不变。
-- Git/产品发布：设计/计划文档提交后将按 buding-merge 规程推进；实际合入、推送、版本准备与发布回执在交付阶段记录，未执行前写「未执行」。
+- Git/产品发布：本轮文档提交 `9b71a2d`（`feature/SP012/browser-operations`，基于 master `01ea04e`）；后续按 buding-merge 规程推进，实际合入、推送、版本准备与发布回执在交付阶段记录，未执行前写「未执行」。
 - 产品说明书：本轮用户可见行为变化（新增 `Browser` 工具、`~/.budingx/browser` 数据路径、`browser.json` 配置、截图图片进入模型）在交付时同步 PRODUCT.md 对应章节；设计阶段不改说明书，理由是无已交付行为。
 
 ## 变更记录
