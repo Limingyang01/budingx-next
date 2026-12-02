@@ -1,7 +1,7 @@
 // SP011 T9 · 运行时团队宿主装配冒烟（plan T9）。
 // 只验证宿主端口接入、团队目录隔离与命令面读取；真实成员运行由 T10 覆盖。
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -57,7 +57,10 @@ test('T9-8 运行时暴露团队端口且与外部 store 共享数据根', async
   assert.match(list.text, /暂无团队|No teams/)
 
   const store = createTeamStore({ home })
-  const team = await store.createTeam({ name: 'smoke', leadSessionId: 'sp011-runtime', workspaceRoot: cwd })
+  const alias = join(home, 'repo-alias')
+  symlinkSync(cwd, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const team = await store.createTeam({ name: 'smoke', leadSessionId: 'sp011-runtime', workspaceRoot: alias })
+  assert.equal(team.host.workspaceRoot, realpathSync.native(cwd))
   const teams = runtime.teams.list()
   assert.equal(teams.length, 1)
   assert.equal(teams[0].id, team.id)
