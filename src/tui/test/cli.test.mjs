@@ -241,11 +241,17 @@ test('a fresh CLI process can select a grouped model and authenticates with the 
   assert.doesNotMatch(out + err, /fixture-shared-key|Orphan credentials/)
 })
 
-test('交互退出输出中文恢复提示，--resume 能恢复到同一会话', async (t) => {
+async function resumeFixture(t, onTrace) {
   const home = mkdtempSync(join(tmpdir(), 'budingx-cli-resume-'))
   t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
   const server = createServer(async (req, res) => {
     for await (const _ of req) {}
+    if (onTrace && req.url === '/api/public/otel/v1/traces') {
+      await onTrace()
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{}')
+      return
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.end('data: {"choices":[{"delta":{"content":"RESUME_FIXTURE_ANSWER"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
   })
@@ -253,14 +259,17 @@ test('交互退出输出中文恢复提示，--resume 能恢复到同一会话',
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
   const preload = 'process.stdin.isTTY=true;process.stdin.setRawMode=()=>{};process.stdout.isTTY=true;process.stdout.columns=100;process.stdout.rows=40;'
-  function open(args = []) {
+  const baseUrl = 'http://127.0.0.1:' + server.address().port
+  function open(args = [], env = {}) {
     const child = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload), cli, ...args], {
       cwd: home, windowsHide: true,
       env: {
         ...process.env, HOME: home, USERPROFILE: home,
         BUDINGX_MODEL: 'fixture', BUDINGX_API_KEY: 'fixture',
-        BUDINGX_BASE_URL: 'http://127.0.0.1:' + server.address().port + '/v1',
-        CI: 'false', TERM: 'xterm-256color', BUDINGX_FORCE_ASCII_LOGO: '1'
+        BUDINGX_BASE_URL: baseUrl + '/v1', BUDINGX_PROMPT_SUGGESTIONS: '0',
+        BUDINGX_LANGFUSE_ENABLED: '0', BUDINGX_LANGFUSE_ENV_FILE: '',
+        CI: 'false', TERM: 'xterm-256color', BUDINGX_FORCE_PIXEL_LOGO: '', BUDINGX_FORCE_ASCII_LOGO: '1',
+        ...env
       }
     })
     t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill() })
@@ -270,13 +279,14 @@ test('交互退出输出中文恢复提示，--resume 能恢复到同一会话',
     child.stderr.on('data', (chunk) => { error += chunk })
     return {
       closed: once(child, 'close'), out: () => out, error: () => error,
-      async wait(pattern) {
-        const deadline = Date.now() + 5000
+      async wait(pattern, timeout = 5000) {
+        const deadline = Date.now() + timeout
         while (!pattern.test(out) && child.exitCode === null && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 25))
         }
         assert.match(out, pattern, error)
       },
+      key: (key) => child.stdin.write(key),
       async send(text) {
         child.stdin.write(text)
         await new Promise((resolve) => setTimeout(resolve, 60))
@@ -284,6 +294,11 @@ test('交互退出输出中文恢复提示，--resume 能恢复到同一会话',
       }
     }
   }
+  return { open, baseUrl }
+}
+
+test('交互退出输出中文恢复提示，--resume 能恢复到同一会话', async (t) => {
+  const { open } = await resumeFixture(t)
   const first = open()
   await first.wait(/fixture/)
   await first.send('/exit')
@@ -307,4 +322,43 @@ test('交互退出输出中文恢复提示，--resume 能恢复到同一会话',
   await restored.send('/exit')
   assert.equal((await restored.closed)[0], 0, restored.error())
   assert.ok(restored.out().includes('budingx --resume ' + id))
+})
+
+test('全屏 Ctrl+C 在异步追踪清理之前于主屏幕打印恢复命令', { timeout: 15_000 }, async (t) => {
+  const traced = Promise.withResolvers()
+  const releaseTrace = Promise.withResolvers()
+  t.after(() => releaseTrace.resolve())
+  const { open, baseUrl } = await resumeFixture(t, async () => {
+    traced.resolve()
+    await releaseTrace.promise
+  })
+  const active = open([], {
+    BUDINGX_FORCE_ASCII_LOGO: '', BUDINGX_FORCE_PIXEL_LOGO: '1',
+    BUDINGX_LANGFUSE_ENABLED: '1', LANGFUSE_BASE_URL: baseUrl,
+    LANGFUSE_PUBLIC_KEY: 'fixture-public', LANGFUSE_SECRET_KEY: 'fixture-secret'
+  })
+  await active.wait(/\x1b\[\?1049h/)
+  await active.wait(/fixture/)
+  await active.send('resume-before-trace-cleanup')
+  await active.wait(/RESUME_FIXTURE_ANSWER/)
+  await traced.promise
+
+  active.key('\x03')
+  await active.wait(/再按一次 Ctrl\+C 退出/)
+  active.key('\x03')
+  const altExit = '\x1b[?1049l'
+  await active.wait(/\x1b\[\?1049l/)
+  await active.wait(/budingx --resume [\w-]+/, 1500)
+  releaseTrace.resolve()
+  assert.equal((await active.closed)[0], 0, active.error())
+  const output = active.out()
+  const commands = [...output.matchAll(/budingx --resume ([\w-]+)/g)]
+  assert.equal(commands.length, 1)
+  assert.ok(output.lastIndexOf(altExit) < commands[0].index, 'restores the main terminal buffer before the hint')
+
+  const restored = open(['--resume', commands[0][1]])
+  await restored.wait(/RESUME_FIXTURE_ANSWER/)
+  assert.match(restored.out(), /resume-before-trace-cleanup/)
+  await restored.send('/exit')
+  assert.equal((await restored.closed)[0], 0, restored.error())
 })

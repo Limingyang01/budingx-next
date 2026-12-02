@@ -37,6 +37,14 @@ async function mountTeamScreen(t, { provider = { async *stream() { yield done } 
   return { ui, runtime }
 }
 
+test('typing /t and selecting /team opens the team manager', async (t) => {
+  const { ui } = await mountTeamScreen(t)
+  await ui.send('/t')
+  await ui.waitFor((frame) => frame.includes('/tasks') && frame.includes('/team'))
+  await ui.send('\x1b[B\r')
+  await ui.waitFor((frame) => frame.includes('Team management') && frame.includes('N New'))
+})
+
 test('two team members occupy one prompt row and keep their results in /tasks', { timeout: 15_000 }, async (t) => {
   const involved = ['first-worker', 'second-worker', 'ordinary-agent']
   const entered = new Map(involved.map((name) => [name, Promise.withResolvers()]))

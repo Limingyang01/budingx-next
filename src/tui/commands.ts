@@ -51,7 +51,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
     ? `命令：
   /help                 显示本帮助
   /models               打开模型管理（管道模式列出档案）
-  /permissions          权限白名单/规则面板（Shift+Tab 切换模式）
+  /permissions          权限白名单/规则面板（别名 /allowed-tools，Shift+Tab 切换模式）
   /rules                管理权限规则（交互模式打开面板；管道模式列出）
   /rules add <allow|deny> <tool|*> [path-glob]  新增规则
   /rules rm <id>        删除规则
@@ -68,14 +68,14 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /compact [指令]       手动压缩历史释放 token
   /cost                 累计 token 与预估费用（别名 /usage）
   /plan                 进入/退出规划模式（只读，审批后执行；Shift+Tab）
-  /permissions          权限白名单面板（别名 /allowed-tools）
   /memory               查看项目/会话记忆
   /memory <范围> add <标题>：<正文>  写入记忆
   /effort [low|medium|high]  选择或直接设置思考强度
   /init                 生成项目指令（AGENTS.md）骨架
   /btw <问题>           旁路提问，不进入主会话上下文
   /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
-  /tasks                列出后台或未完成任务
+  /tasks                列出后台或未完成任务（别名 /bashes）
+  /team                 管理团队、成员和共享任务
   /agents               子代理管理面板（列表/新建向导/查看）
   /agent <类型> <任务>   直接派发一个子代理
   /status               会话状态、配置来源与用量性能
@@ -87,11 +87,11 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /reload-skills        重新发现技能（新建/修改 SKILL.md 后刷新）
   /export [--format jsonl|text] [--path <路径>]  导出会话
   /clear                清空会话（别名 /new /reset，保留项目规则）
-  /exit                 退出 budingx`
+  /exit                 退出 budingx（别名 /quit）`
     : `Commands:
   /help                 show this help
   /models               open model management (list profiles in pipes)
-  /permissions          permission whitelist/rules panel (Shift+Tab cycles mode)
+  /permissions          permission whitelist/rules panel (alias /allowed-tools, Shift+Tab cycles mode)
   /rules                manage permission rules (opens a panel interactively; lists in pipes)
   /rules add <allow|deny> <tool|*> [path-glob]  add a rule
   /rules rm <id>        remove a rule
@@ -108,14 +108,14 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /compact [instruction]  manually compact history to free tokens
   /cost                 cumulative tokens and estimated cost (alias /usage)
   /plan                 enter/exit plan mode (read-only until approved; Shift+Tab)
-  /permissions          permission whitelist panel (alias /allowed-tools)
   /memory               show project/session memory
   /memory <scope> add <title>: <body>   store a memory entry
   /effort [low|medium|high]  choose or set the reasoning effort
   /init                 generate project instructions (AGENTS.md) skeleton
   /btw <question>       side question without polluting the main context
   /worktree [list|create <name>|remove <path>]  manage isolated worktrees
-  /tasks                list background or unfinished tasks
+  /tasks                list background or unfinished tasks (alias /bashes)
+  /team                 manage teams, members and shared tasks
   /agents               subagent manager (list / create wizard / inspect)
   /agent <type> <task>  dispatch one subagent directly
   /status               session status, config sources, usage and performance
@@ -127,7 +127,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /reload-skills        rediscover skills after adding/editing SKILL.md
   /export [--format jsonl|text] [--path <path>]  export the session
   /clear                clear the conversation (aliases /new /reset, keeps project rules)
-  /exit                 leave budingx`
+  /exit                 leave budingx (alias /quit)`
 }
 
 let registryPromise:
