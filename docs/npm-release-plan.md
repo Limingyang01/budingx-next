@@ -88,4 +88,4 @@ bootstrap 的 0.1.0/0.1.1 已发布，0.1.1 的 Windows/Linux Actions 验证及�
 
 0.1.0 已发布到官方 npm，latest=0.1.0；integrity、发布时间和实际安装回执见 release-ledger.json 与首发 STATUS。npm trust 配置已通过账号查询核实，首次真实 OIDC 上传仍待下个有实际变更的新版本，不能重复上传 0.1.0。publish:otp 已移除；当前账号通过 Passkey 认证，本机交互发布和 CI/OIDC 分别保留。
 
-首发实测出现“上传成功但元数据延迟可见”：发布脚本现只对版本尚不可见及已知临时网络错误做有限查询（默认最多 31 次、间隔 10 秒，单次查询 10 秒超时），不重复上传，不重试认证错误或错误 JSON，最终 integrity/tag/安装校验保持必需。超过窗口保留 uploaded-awaiting-receipt 状态并要求核对原版本，不能自动 bump 重发。
+上传获 npm 接受后，脚本轮询精确版本、制品 integrity 和目标 dist-tag。默认查询间隔 10 秒，最多 61 次，按单调时钟给可见性等待分配 10 分钟，最后一次查询可用完自身的 10 秒超时。旧标签或暂缺元数据继续查询；发现摘要不符、认证失败或无效 JSON 时立即报错。超过窗口保留 `uploaded-awaiting-receipt`，由维护者查询原版本回执。安装验证在完整回执匹配后执行。详见 [SP011 发布记录](../SP/SP011/test-report.md)。

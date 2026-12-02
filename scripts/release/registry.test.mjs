@@ -70,3 +70,25 @@ test('registry polling is bounded and tells the maintainer not to republish an a
   )
   assert.equal(calls, 2)
 })
+
+test('slow registry reads consume the visibility window and permit a final check', async () => {
+  let clock = 0
+  let calls = 0
+  const sleeps = []
+  await assert.rejects(waitForRegistryVersion(async () => {
+    calls++
+    clock += 8_000
+    throw pending('E404')
+  }, '0.1.0', {
+    maxWaitMs: 20_000, now: () => clock,
+    sleep: async (ms) => { sleeps.push(ms); clock += ms }
+  }), /do not publish again/)
+  assert.equal(calls, 2)
+  assert.deepEqual(sleeps, [10_000])
+})
+
+test('a visible different integrity fails immediately even while the dist-tag is stale', async () => {
+  await assert.rejects(waitForRegistryVersion(async () => ({
+    version: '0.1.0', dist: { integrity: 'sha512-other' }, 'dist-tags': { latest: '0.0.9' }
+  }), '0.1.0', { integrity: 'sha512-expected', tag: 'latest', sleep: async () => assert.fail('unexpected retry') }), /integrity differs/)
+})

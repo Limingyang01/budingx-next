@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { runPublish } from './publish-core.mjs'
+import { waitForRegistryVersion } from './registry.mjs'
 
 const VERSION = '1.2.3'
 
@@ -308,6 +309,30 @@ test('a complete publication updates the ledger and the report state', async () 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('run #43: an accepted upload that becomes visible after five minutes completes without a second publish', async (t) => {
+  const root = fixture()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const npm = fakeNpm()
+  let elapsed = 0
+  npm.handlers.view = () => {
+    if (elapsed < 310_000) throw npmError('E404', 'not visible yet')
+    return JSON.stringify({ version: VERSION, dist: { integrity: tarballIntegrity(npm) },
+      'dist-tags': { latest: elapsed < 320_000 ? '1.2.2' : VERSION } })
+  }
+  const result = await runPublish({
+    root, options: { dryRun: false, tag: 'latest', authMode: 'session', expectedVersion: VERSION },
+    npm, smoke, log() {},
+    waitForRegistry: (read, version, options) => waitForRegistryVersion(read, version, {
+      ...options, now: () => elapsed, sleep: async (ms) => { elapsed += ms }
+    })
+  })
+  assert.equal(result.exitCode, 0, result.report.failure?.message)
+  assert.equal(result.report.state, 'published-and-installed')
+  assert.equal(result.report.registrySmoke.version, VERSION)
+  assert.equal(ledgerOf(root).releases.at(-1).status, 'published')
+  assert.equal(npm.calls.filter(([command]) => command === 'publish').length, 1)
 })
 
 test('release notes without the required sections block the release', async () => {
