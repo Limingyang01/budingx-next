@@ -236,6 +236,7 @@ export type SessionEvent =
   | { type: 'denial_recorded'; denial: DenialRecord }
   | { type: 'permission_changed'; mode: PermissionMode }
   | { type: 'input_queued'; queueId: string; preview: string; notification?: boolean }
+  | { type: 'input_discarded'; queueId: string }
   | {
       type: 'input_injected'
       turnId: string

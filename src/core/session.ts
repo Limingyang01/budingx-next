@@ -166,7 +166,7 @@ export type SubmitOptions = {
   preserveWhitespace?: boolean
 }
 
-type QueuedInput = { id: string; text: string; options?: SubmitOptions; notification?: boolean; notice?: string }
+type QueuedInput = { id: string; text: string; options?: SubmitOptions; notification?: boolean; notice?: string; shouldDeliver?: () => boolean }
 
 type ActiveTurn = {
   provider: ModelProvider
@@ -595,14 +595,14 @@ export class Session {
    * 空闲时自动开启回合，回合内按 intra_turn 注入；notification 标记
    * 让宿主把它渲染成系统消息而不是用户输入。
    */
-  enqueueNotification(text: string, notice?: string): void {
+  enqueueNotification(text: string, notice?: string, shouldDeliver?: () => boolean): void {
     const trimmed = text.trim()
     if (!trimmed) return
-    const item: QueuedInput = { id: randomUUID(), text: trimmed, notification: true, ...(notice ? { notice } : {}) }
+    const item: QueuedInput = { id: randomUUID(), text: trimmed, notification: true, notice, shouldDeliver }
     this.queue.push(item)
     // SP009 0.9.1：队列预览用简洁通知文本，不把原始 XML 首行展示给用户。
     this.emit({ type: 'input_queued', queueId: item.id, preview: notice ?? previewOf(trimmed), notification: true })
-    if (notice) this.emit({ type: 'notice', level: 'info', code: 'agent_notification', text: notice })
+    if (notice && !shouldDeliver) this.emit({ type: 'notice', level: 'info', code: 'agent_notification', text: notice })
     this.scheduleQueueDrain()
   }
 
@@ -1052,8 +1052,8 @@ export class Session {
       clearTimeout(this.queueTimer)
       this.queueTimer = undefined
     }
-    const texts = this.queue.map((item) => item.text)
-    if (texts.length > 0) {
+    const texts = this.queue.filter((item) => !item.shouldDeliver).map((item) => item.text)
+    if (this.queue.length > 0) {
       this.queue.length = 0
       this.emit({
         type: 'notice',
@@ -2607,6 +2607,7 @@ export class Session {
     if (this.queue.length === 0) return
     const items = this.queue.splice(0, this.queue.length)
     for (const item of items) {
+      if (!this.deliverQueuedInput(item)) continue
       this.limitSkillTools(turn, item.options?.allowedSkillTools)
       const message = this.userMessage(item.text, item.options)
       if (item.notification) message.notificationDisplay = item.notice ?? 'Background task finished'
@@ -2799,9 +2800,20 @@ export class Session {
     this.queueTimer = timer
   }
 
+  private deliverQueuedInput(item: QueuedInput): boolean {
+    try {
+      if (!item.shouldDeliver || item.shouldDeliver()) return true
+    } catch {
+      // A deleted or unreadable source no longer supplies a current notification.
+    }
+    this.emit({ type: 'input_discarded', queueId: item.id })
+    return false
+  }
+
   private drainQueue(): void {
     if (this.state !== 'idle') return
-    const item = this.queue.shift()
+    let item = this.queue.shift()
+    while (item && !this.deliverQueuedInput(item)) item = this.queue.shift()
     if (!item) return
     void this.startTurn(item.text, item, item.options).catch(() => {})
   }

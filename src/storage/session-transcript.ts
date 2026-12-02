@@ -85,6 +85,15 @@ function isToolStepStatus(value: unknown): value is ToolStepStatus {
   return value === 'completed' || value === 'failed' || value === 'needs_review'
 }
 
+function isReplayableCompaction(record: Extract<TranscriptRecord, { type: 'compaction' }>): boolean {
+  return Array.isArray(record.order) && record.order.every((id) => typeof id === 'string') &&
+    Array.isArray(record.synthetic) && record.synthetic.every((message) =>
+      message != null && typeof message.id === 'string' &&
+      (message.role === 'user' || message.role === 'assistant' || message.role === 'tool') &&
+      Array.isArray(message.blocks) && message.blocks.every((block) => typeof block?.type === 'string')
+    )
+}
+
 /**
  * Create the transcript store for one session. Nothing is written until the
  * first append, so creating a session never creates a file on disk.
@@ -138,7 +147,8 @@ function makeTranscript(directory: string, file: string, now: () => string): Ses
             return { records: [], corruptLines, unsupported: true, schemaVersion: version }
           }
         }
-        if (parsed.type === 'tool_step' && !isToolStepStatus(parsed.status)) {
+        if ((parsed.type === 'tool_step' && !isToolStepStatus(parsed.status)) ||
+            (parsed.type === 'compaction' && !isReplayableCompaction(parsed))) {
           corruptLines += 1
           continue
         }

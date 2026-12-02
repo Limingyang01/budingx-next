@@ -381,3 +381,34 @@ test('会话列表跳过启动空壳，恢复旧转录标题和实际消息数',
   assert.equal(restored.messages.length, listed.messageCount)
   assert.equal(store.readMeta('old').title, 'Untitled session', '读取旧会话不写回元数据')
 })
+
+test('损坏的压缩记录不阻断同工作区的会话列表或可靠历史恢复', (t) => {
+  const home = tempHome()
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  const store = new SessionStore({ home, workspaceRoot: home })
+  const ts = '2026-12-02T00:00:00.000Z'
+  function addMessage(transcript, id, text) {
+    transcript.append({ type: 'message', ts, id, role: 'user', blocks: [{ type: 'text', text }] })
+  }
+  const { transcript: healthy } = startSession({ sessionId: 'healthy', home, workspaceRoot: home, now: () => ts })
+  addMessage(healthy, 'hello', '正常会话')
+  const { transcript: damaged } = startSession({ sessionId: 'damaged', home, workspaceRoot: home, now: () => ts })
+  addMessage(damaged, 'first', '未损坏的开头')
+  const compaction = { type: 'compaction', ts, turnId: 'turn', droppedIds: [], order: [], synthetic: [] }
+  damaged.append({ ...compaction, synthetic: {} })
+  damaged.append({ ...compaction, order: {} })
+  damaged.append({ ...compaction, synthetic: [null] })
+  addMessage(damaged, 'last', '未损坏的结尾')
+  const file = join(sessionDir(home, 'damaged'), 'transcript.jsonl')
+  const before = readFileSync(file)
+
+  const rows = store.list()
+  assert.equal(rows.find(({ sessionId }) => sessionId === 'healthy')?.title, '正常会话')
+  assert.equal(rows.find(({ sessionId }) => sessionId === 'damaged')?.messageCount, 2)
+  assert.equal(damaged.read().corruptLines, 3)
+  const restored = store.restore('damaged')
+  assert.equal(restored.status, 'restored')
+  assert.deepEqual(restored.messages.map(({ id }) => id), ['first', 'last'])
+  assert.match(restored.warnings[0], /3 transcript line\(s\).*skipped/)
+  assert.deepEqual(readFileSync(file), before)
+})

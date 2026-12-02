@@ -251,6 +251,10 @@ export function reduceFrame(
       next.queue = [...next.queue, { id: event.queueId, preview: event.preview }]
       return next
     }
+    case 'input_discarded': {
+      next.queue = next.queue.filter((item) => item.id !== event.queueId)
+      return next
+    }
     case 'input_injected': {
       if (event.boundary === 'intra_turn' && event.text) {
         if (event.notification) {

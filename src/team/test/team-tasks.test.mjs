@@ -407,3 +407,38 @@ test('T3-7 批量回收过期租约并记录事件', async () => {
     env.cleanup()
   }
 })
+
+test('a submission ID is immutable across rejection and reopening and its accepted receipt is retryable', async (t) => {
+  const env = makeEnv()
+  t.after(env.cleanup)
+  const teamId = await setupTeam(env, [['m-worker', 'worker', 'worker'], ['m-worker2', 'worker2', 'worker']])
+  const task = await env.store.createTask(teamId, { subject: 'Independent review', createdBy: 'm-lead' })
+  const submit = (lease, id, summary, actor = 'm-worker') =>
+    env.store.submitTask(teamId, task.id, actor, lease, { id, summary })
+  const verify = (id, verdict) =>
+    env.store.verifyTask(teamId, task.id, 'm-lead', { submissionId: id, verdict, evidence: 'Reviewed exact draft' })
+
+  const first = await env.store.claimTask(teamId, task.id, 'm-worker')
+  await submit(first.lease.id, 'version-one', 'First draft')
+  await verify('version-one', 'rejected')
+  assert.equal((await submit(first.lease.id, 'version-one', 'First draft')).duplicate, true)
+  const second = await env.store.claimTask(teamId, task.id, 'm-worker')
+  await assert.rejects(submit(second.lease.id, 'version-one', 'Replacement'), assertTeamError('TEAM_ALREADY_SUBMITTED'))
+  await submit(second.lease.id, 'version-two', 'Replacement')
+  await assert.rejects(verify('version-one', 'accepted'), assertTeamError('TEAM_INVALID_ARGUMENT'))
+  await verify('version-two', 'accepted')
+  assert.equal((await submit(second.lease.id, 'version-two', 'Replacement')).duplicate, true)
+  await assert.rejects(submit(second.lease.id, 'version-two', 'Replacement', 'm-worker2'), assertTeamError('TEAM_ALREADY_SUBMITTED'))
+
+  await env.store.updateTask(teamId, task.id, (legacy) => { delete legacy.submission.leaseId })
+  assert.equal((await submit(second.lease.id, 'version-two', 'Replacement')).duplicate, true)
+
+  await env.store.reopenTask(teamId, task.id, 'm-lead')
+  const third = await env.store.claimTask(teamId, task.id, 'm-worker')
+  for (const prior of ['version-one', 'version-two']) {
+    await assert.rejects(submit(third.lease.id, prior, 'Reopened work'), assertTeamError('TEAM_ALREADY_SUBMITTED'))
+  }
+  await submit(third.lease.id, 'version-three', 'Reopened work')
+  await assert.rejects(verify('version-two', 'accepted'), assertTeamError('TEAM_INVALID_ARGUMENT'))
+  assert.equal(env.store.readTask(teamId, task.id).submission.summary, 'Reopened work')
+})

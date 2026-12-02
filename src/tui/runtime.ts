@@ -656,7 +656,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
     } : {}),
     ...(options.home ? { home: options.home } : {}),
-    notify: (text, display) => session.enqueueNotification(text, display),
+    notify: (text, display, shouldDeliver) => session.enqueueNotification(text, display, shouldDeliver),
     createMemberEnvironment: async (member: MemberRecord, team: TeamRecord) => {
       const root = member.review?.path ?? member.worktree?.path ?? originWorkspace.root
       const memberMode = member.mode

@@ -595,8 +595,10 @@ test('执行中输入的排队项在工具结果回填后按序注入且不重�
   session.submit('start')
   await tick()
   session.submit('补充一')
+  session.enqueueNotification('Stale team notification', undefined, () => false)
+  const staleId = session.queuedInputs.at(-1).id
   session.submit('补充二')
-  assert.equal(session.queuedInputs.length, 2)
+  assert.equal(session.queuedInputs.length, 3)
   gate.resolve()
   await finalized
 
@@ -610,6 +612,8 @@ test('执行中输入的排队项在工具结果回填后按序注入且不重�
     .map((message) => message.content)
   assert.ok(secondCallTexts.includes('补充一'))
   assert.ok(secondCallTexts.includes('补充二'))
+  assert.ok(!secondCallTexts.includes('Stale team notification'))
+  assert.ok(events.some((event) => event.type === 'input_discarded' && event.queueId === staleId))
   assert.ok(secondCallTexts.indexOf('补充一') < secondCallTexts.indexOf('补充二'))
   const toolResults = calls[1].messages.filter((m) => m.role === 'tool')
   assert.equal(toolResults.length, 1)

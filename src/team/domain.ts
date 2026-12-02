@@ -183,8 +183,16 @@ export function submitTask(
   submission: SubmissionInput,
   now: number
 ): { task: TeamTask; duplicate: boolean } {
-  if (task.status === 'review' && task.submission?.id === submission.id) {
-    return { task, duplicate: true }
+  const prior = task.submission
+  if (prior?.id === submission.id) {
+    // Older records predate lease receipts. Only their recorded submitter may
+    // retry, and a fresh active lease cannot reuse the old ID.
+    const legacyRetry = prior.leaseId === undefined && task.status !== 'in_progress'
+    if (prior.by === memberId && (prior.leaseId === leaseId || legacyRetry)) return { task, duplicate: true }
+    throw new TeamError('TEAM_ALREADY_SUBMITTED', '请为新的提交使用新的 submission_id')
+  }
+  if (task.retiredSubmissionIds?.includes(submission.id)) {
+    throw new TeamError('TEAM_ALREADY_SUBMITTED', '请为新的提交使用新的 submission_id')
   }
   if (task.status !== 'in_progress') {
     throw new TeamError('TEAM_INVALID_ARGUMENT', `任务不在执行中，无法提交：${task.id}`, { status: task.status })
@@ -193,9 +201,12 @@ export function submitTask(
   if (!submission.id || !submission.summary.trim()) {
     throw new TeamError('TEAM_INVALID_ARGUMENT', '提交需要 id 与非空 summary')
   }
+  if (prior) (task.retiredSubmissionIds ??= []).push(prior.id)
   task.status = 'review'
+  delete task.verification
   task.submission = {
     id: submission.id,
+    leaseId,
     by: memberId,
     at: now,
     summary: submission.summary.trim().slice(0, 4000),
@@ -292,6 +303,7 @@ export function reopenTask(task: TeamTask, actor: string, role: TeamRole, now: n
   }
   task.status = 'pending'
   delete task.lease
+  if (task.submission) (task.retiredSubmissionIds ??= []).push(task.submission.id)
   delete task.submission
   delete task.verification
   delete task.lastError

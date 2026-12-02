@@ -191,6 +191,16 @@ test('真实运行时 /export 与 /resume 显示历史标题并跳过启动空�
   savedTranscript.append({ type: 'turn', ts: now(), turnId: 'turn', outcome: 'completed' })
   const { transcript: empty } = startSession({ home, workspaceRoot: cwd, sessionId: 'unopened', now })
   empty.append({ type: 'permission_mode', ts: now(), mode: 'read_only' })
+  const damagedAt = '2026-11-19T00:00:00.000Z'
+  const { transcript: damaged } = startSession({
+    home, workspaceRoot: cwd, sessionId: 'damaged-list', now: () => damagedAt
+  })
+  damaged.append({
+    ...history[0], type: 'message', ts: damagedAt, blocks: [{ type: 'text', text: '另一个会话的可用历史' }]
+  })
+  damaged.append({
+    type: 'compaction', ts: damagedAt, turnId: 'damaged', droppedIds: [], order: {}, synthetic: []
+  })
   const ui = await mountTty(t, {
     strategy: 'ascii', columns: 100, rows: 30, config: { model: 'fixture' }, commandOverrides,
     sessionFactory({ gateway, configStore, getConfig }) {
@@ -214,6 +224,7 @@ test('真实运行时 /export 与 /resume 显示历史标题并跳过启动空�
   const picker = await ui.waitFor((frame) => frame.includes('Export session'), 5000)
   assert.match(picker, /Current session\s+73 messages/)
   assert.match(picker, /旧历史真实标题.+2 messages/)
+  assert.match(picker, /另一个会话的可用历史.+1 message/)
   assert.doesNotMatch(picker, /Untitled session/)
 
   await ui.send('\x1b[B\r')
