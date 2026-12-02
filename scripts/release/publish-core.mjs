@@ -258,10 +258,10 @@ export async function runPublish({
       },
       pkg.version,
       {
+        tag,
+        integrity,
         onPending: (attempt, attempts) =>
-          log(
-            `Upload accepted; waiting for npm visibility (${attempt}/${attempts})`
-          )
+          log(`Upload accepted; waiting for npm version, integrity and ${tag} tag (${attempt}/${attempts})`)
       }
     )
     if (
