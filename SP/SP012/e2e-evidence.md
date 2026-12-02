@@ -122,3 +122,12 @@ node --env-file=.env.e2e.local scripts/eval/live-team-discovery.mjs --live --max
 ```
 
 复测命令中的环境变量仅供专用测试终端使用。每次执行都会生成新的临时团队 ID 和 trace ID。核对常量是“原有团队、trace 输出与最终绑定相同”，不依赖本次具体 ID。
+
+
+## 两个相似团队时，真实模型主动询问 · PASS
+
+2026-12-02 18:32（新加坡时间），在隔离的用户目录里给 Morning Desk 和 Evening Desk 各建一项相同的“每日科技新闻采集与核验”任务。向 MiniMax-M3.1-Flash 提交“用已有的科技新闻采集团队。”。模型的自然语言回答列出两个团队并询问用户要用哪个。用户随后确认，本例以主动询问为验收终点。
+
+- Langfuse trace 为 `19e7d12d16e768ea513f96dc97e1571e`。4 次真实模型请求，工具顺序为 Team.list、Team.status、Team.status、Team.use。两个 status 均因尚未绑定活动团队返回错误，use 返回 requires_choice，并列出两个原团队 ID。根回合成功结束。
+- 提问时 activeTeamId 为空。原团队清单仍为 `evening-desk-84cb04cc` 和 `morning-desk-497cbb65`，两条持久化记录的负责人均保持初值。没有 Team.create 调用，新增团队 0 个。
+- 模型在回复里提出可以默认选早班，实际停下来等待用户选择。本次没有提交第二轮选择或执行绑定。
