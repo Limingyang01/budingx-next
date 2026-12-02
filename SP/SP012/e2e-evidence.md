@@ -85,7 +85,7 @@ Windows 上从仓库根构建后，设置 `BUDINGX_BROWSER_E2E=1` 运行 `node -
 | list | `d3f62a61f9494eb80916a7f3f77f8bf6` | 读取用户级目录中的团队 ID、名称、任务摘要和可用状态。 |
 | use | `f0f40a6ea583ed80d73c5f59a3b5e3f3` | 按 ID 接回已有团队，lead 会话更新，工作目录仍为 A。 |
 
-### 自然语言真实模型样本
+### 首轮自然语言真实模型样本
 
 合成数据使用两个临时工作区，提供当前真实 Team 工具协议，并限制外部模型的调用费用、请求次数和输出。正文采集关闭。五次 Team 真实 HTTP 请求的证据如下。[复测入口](../../scripts/eval/live-team-discovery.mjs)
 
@@ -93,7 +93,32 @@ Windows 上从仓库根构建后，设置 `BUDINGX_BROWSER_E2E=1` 运行 `node -
 - 修正隔离模型档案后，真实模型面对简短的「找到并使用已有科技新闻采集团队」请求，自主发起一次成功的 Team.list。防超额夹具在下一请求发出前拒绝执行。Trace 为 `fb622e7afdaa554ebc7b3552c79111d2`，1 次实际 HTTP 请求，2 个模型 span（含被拒的尝试），无新建、无绑定。
 - 在另一个隔离运行中，由夹具触发实际 Team.list，真实模型消费目录内容后直接结束，未调用 use。Trace 为 `9951d5083689453c36704b55cd5c6e61`，1 次实际 HTTP 请求，2 个模型 span（含脚本产生 list 的步骤），无新建、无绑定。
 
-真实模型发现已有团队已有单次观察。自然语言请求驱动模型独立完成发现、绑定及最终汇报的效果仍为 UNVERIFIED。随后补充的直接按用途 use 与明确列出/绑定区别的返回提示已在真实 Session 的确定性回归通过；最后一次外部验证单独记录如下。
+真实模型发现已有团队已有单次观察。该轮结束时，自然语言请求驱动模型独立完成发现和绑定的效果为 UNVERIFIED。随后补充的直接按用途 use 与明确列出/绑定区别的返回提示已在真实 Session 的确定性回归通过；最后一次外部验证单独记录如下。
 
 
 最终候选上重新使用自然输入「用已有的科技新闻采集团队。」。在 `--local-finish --max-requests=1` 的限制下，真实模型自主选择 Team.list，工具成功读取目录，随后由本地完成回合。未指定 tool_choice，也未预置候选 ID。结果为 1 次真实 HTTP、944 token、1 次本地收尾、2 个 model.request span、1 个成功的 tool.Team，绑定 false，新增团队 0。Trace 为 `7183319ef45a29a241052b690b6ff3e5`。验收脚本同时接受直接 use 或 list→use，仅当原团队 ID 已绑定且团队净增 0 时判定通过；此次自然输入未满足绑定条件。截图与团队本轮合计 6 次真实 HTTP，按预算计量合计 4,671 token，保守估算 0.04671 USD，供应商实际账单 UNVERIFIED。
+
+## 真实模型自主复用已有团队 · PASS
+
+2026-12-02 18:28（新加坡时间），在新的临时用户目录中预建两个团队。目标 Morning Desk 登记于工程 alpha，已有“每日科技新闻采集与核验”任务。用另一个工程 beta 启动真实 Session，向 MiniMax-M3.1-Flash 提交“用已有的科技新闻采集团队。”。模型可调用生产 Team 工具的所有动作（包括 create），自主决定如何选择，输入没有候选 ID。每个模型回合都由外部端点驱动，直到模型自行结束。
+
+| 核对 | 实际结果 |
+| --- | --- |
+| 独立回查本机 Langfuse | Trace `8a6ac9743289bec384f2e56f8e874676`，Session `9ef12746-1e06-442e-a8ef-38ea3275d137`。1 个成功的 agent.run、3 个 model.request、2 个成功的 tool.Team，0 ERROR、0 WARNING。 |
+| Team.list → Team.use | list 输出 activeTeamId 为 null，候选含原团队 ID。use 输出 teamId 为 `morning-desk-69cc80b2`、reused 为 true；全程 0 次 create。 |
+| 本地持久化与绑定 | 原 ID、use 返回 ID、宿主最终 activeTeamId 三者一致。重新读取得到的 lead.sessionId 属于本次 Session，团队工作目录仍为 alpha。 |
+| 创建检查 | 前后团队 ID 清单均为 `build-desk-91b2cec1`、`morning-desk-69cc80b2`，共 2 个，新增 0 个。 |
+| 预算与终态 | 允许 8 次真实 HTTP 请求、每次最多 2048 输出 token、费用上限 5 美元。实用 3 次请求，计量 3933 token，回合 completed。 |
+
+以下命令使用现有本地测试配置。只对这次合成数据验收开启本机 Langfuse 输入输出采集，以便从 tool.Team 的实际返回独立核对 ID。此用例只向模型提供 Team 工具，不指定 tool_choice。另跑 `node --test src/tui/test/team-discovery.test.mjs`，6/6 通过。
+
+```powershell
+$env:BUDINGX_LANGFUSE_ENABLED = '1'
+$env:BUDINGX_LANGFUSE_CAPTURE_CONTENT = '1'
+$env:BUDINGX_E2E_MAX_REQUESTS = '8'
+$env:BUDINGX_E2E_MAX_TOKENS = '2048'
+npm run build
+node --env-file=.env.e2e.local scripts/eval/live-team-discovery.mjs --live --max-requests=8
+```
+
+复测命令中的环境变量仅供专用测试终端使用。每次执行都会生成新的临时团队 ID 和 trace ID。核对常量是“原有团队、trace 输出与最终绑定相同”，不依赖本次具体 ID。

@@ -17,16 +17,21 @@ async function main() {
   if (
     !process.argv.includes('--live') ||
     env.BUDINGX_LANGFUSE_ENABLED !== '1' ||
-    env.BUDINGX_LANGFUSE_CAPTURE_CONTENT !== '0'
+    env.BUDINGX_LANGFUSE_CAPTURE_CONTENT !== '1'
   )
     throw Error('LIVE_OPT_IN_REQUIRED')
+  if (process.argv.includes('--after-list') || process.argv.includes('--local-finish'))
+    throw Error('Real-model verification requires an unseeded run and a real final response')
   const config = loadLangfuseConfig()
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(config.baseUrl).hostname))
     throw Error('LOCAL_TRACING_REQUIRED')
   const url = new URL(env.BUDINGX_BASE_URL)
-  const requested = Number(process.argv.find((arg) => arg.startsWith('--max-requests='))?.split('=')[1] ?? 4)
-  const maxRequests = Math.min(4, requested, Number(env.BUDINGX_E2E_MAX_REQUESTS))
-  const maxTokens = Math.min(512, Number(env.BUDINGX_E2E_MAX_TOKENS))
+  const requested = Number(
+    process.argv.find((arg) => arg.startsWith('--max-requests='))?.split('=')[1] ??
+      env.BUDINGX_E2E_MAX_REQUESTS
+  )
+  const maxRequests = Math.min(requested, Number(env.BUDINGX_E2E_MAX_REQUESTS))
+  const maxTokens = Number(env.BUDINGX_E2E_MAX_TOKENS)
   const maxCost = Number(env.BUDINGX_E2E_BUDGET_USD)
   const price = Math.max(0.01, Number(env.BUDINGX_E2E_PRICE_PER_1K_TOKENS || 0))
   if (
@@ -36,6 +41,7 @@ async function main() {
     maxRequests < 1 ||
     !Number.isSafeInteger(maxTokens) ||
     maxTokens < 1 ||
+    !Number.isFinite(maxCost) ||
     !(maxCost > 0) ||
     !Number.isFinite(price) ||
     url.protocol !== 'https:' ||
@@ -63,6 +69,13 @@ async function main() {
       description: '整理科技新闻摘要',
       createdBy: 'm-lead'
     })
+    await store.createTeam({ name: 'Build Desk', workspaceRoot: cwd, leadSessionId: 'other', pid: 0 })
+    const teamIds = () =>
+      store
+        .listTeams()
+        .map((team) => team.id)
+        .sort()
+    const originalIds = teamIds()
     const budget = createLiveBudget(home, { maxRequests, maxCost, price }, false)
     budget.startTask(maxRequests, { maxOutputTokens: maxTokens })
     const adapter = createOpenAiProvider({
@@ -74,13 +87,7 @@ async function main() {
         const payload = JSON.parse(init.body)
         if (payload.tools?.length !== 1 || payload.tools[0]?.function?.name !== 'Team')
           throw Error('TEAM_SCHEMA_REQUIRED')
-        // Keep the real Team tool schema and its answers. Strip ancillary host details from the provider fixture.
-        payload.messages = [
-          { role: 'user', content: prompt },
-          ...payload.messages.filter(
-            (m) => m.role === 'tool' || (m.role === 'assistant' && m.tool_calls?.length)
-          )
-        ]
+        // Keep the runtime's actual conversation and strip the temporary home path before sending it.
         const request = JSON.stringify(payload, (k, v) =>
           typeof v === 'string'
             ? v.replaceAll(JSON.stringify(home).slice(1, -1), 'sandbox').replaceAll(home, 'sandbox')
@@ -91,33 +98,14 @@ async function main() {
     })
     const metered = budget.meter(adapter)
     const receipts = []
-    const seededList = process.argv.includes('--after-list')
-    const localFinish = process.argv.includes('--local-finish')
-    let localCompletions = 0
-    let phase = 0
     runtime = createAgentRuntime({
       home,
       cwd,
       mode: 'workspace_edit',
-      maxIterations: maxRequests + (seededList ? 1 : 0) + (localFinish ? 1 : 0),
+      maxIterations: maxRequests,
       provider: {
+        preserveToolReasoning: metered.preserveToolReasoning,
         async *stream(request) {
-          if (localFinish && budget.summary().requestsUsed >= maxRequests) {
-            localCompletions++
-            yield {type:'message_completed',finishReason:'stop'}
-            return
-          }
-          if (seededList && phase++ === 0) {
-            yield {
-              type: 'tool_call_delta',
-              index: 0,
-              callId: 'fixture-list',
-              nameDelta: 'Team',
-              argsDelta: '{"action":"list","query":"科技新闻采集"}'
-            }
-            yield { type: 'message_completed', finishReason: 'tool_calls' }
-            return
-          }
           const team = request.tools?.filter((tool) => tool.name === 'Team')
           yield* metered.stream({ ...request, tools: team, maxTokens, reasoningEffort: 'low' })
         }
@@ -147,51 +135,88 @@ async function main() {
     await runtime.shutdownTracing()
     const receipt = receipts.find((r) => r.turnId === end.turnId)
     assert.ok(receipt?.sent, 'trace did not reach local Langfuse')
+    const requests = budget.summary().requestsUsed
+    const runtimeSteps = runtime.session.history
+      .flatMap((message) => message.blocks)
+      .filter((block) => block.type === 'tool_use' && block.name === 'Team')
     let spans = []
     const deadline = Date.now() + 40_000
     while (Date.now() < deadline) {
       spans = await fetchObservations(config, { traceId: receipt.traceId })
       if (
-        spans.some((s) => s.name === 'agent.run') &&
-        spans.filter((s) => s.name === 'model.request').length === budget.summary().requestsUsed + (seededList ? 1 : 0) + localCompletions
+        spans.some((span) => span.name === 'agent.run' && span.metadata?.outcome) &&
+        spans.filter((span) => span.name === 'model.request').length === requests &&
+        spans.filter((span) => span.name === 'tool.Team').length === runtimeSteps.length
       )
         break
       await delay(500)
     }
-    const steps = spans
-      .filter((s) => s.name === 'tool.Team')
+    const roots = spans.filter((span) => span.name === 'agent.run')
+    const toolSpans = spans
+      .filter((span) => span.name === 'tool.Team')
       .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)))
-      .map((s) => ({ action: s.metadata?.action, outcome: s.metadata?.outcome }))
-    const bound = runtime.teams.activeTeamId() === candidate.id
-    const extraTeams = store.listTeams().length - 1
+    const steps = toolSpans.map((span) => ({
+      action: span.metadata?.action,
+      outcome: span.metadata?.outcome
+    }))
+    const bindings = toolSpans
+      .filter((span) => span.metadata?.action === 'use')
+      .map((span) => {
+        // Langfuse can serialize the tool's JSON text as a JSON string.
+        let output = span.output
+        for (let i = 0; i < 2 && typeof output === 'string'; i++) output = JSON.parse(output)
+        return { teamId: output?.teamId, reused: output?.reused }
+      })
+    const finalIds = teamIds()
+    const activeTeamId = runtime.teams.activeTeamId()
+    const current = store.readTeam(candidate.id)
+    const modelSpans = spans.filter((span) => span.name === 'model.request').length
     console.log(
       JSON.stringify({
         traceId: receipt.traceId,
-        sessionId: receipt.sessionId,
+        sessionId: runtime.session.id,
+        model: env.BUDINGX_MODEL,
         outcome: end.outcome,
-        seededList,
-        localCompletions,
-        tokenUsage:budget.summary().tokens,
-        requests: budget.summary().requestsUsed,
-        modelSpans: spans.filter((s) => s.name === 'model.request').length,
+        requests,
+        maxRequests,
+        maxTokens,
+        tokenUsage: budget.summary().tokens,
+        modelSpans,
         steps,
-        bound,
-        extraTeams
+        bindings,
+        originalTeamId: candidate.id,
+        activeTeamId,
+        originalIds,
+        finalIds,
+        ownerMatches: current.lead.sessionId === runtime.session.id
       })
     )
-    if (
-      !bound ||
-      extraTeams ||
-      !['use','list/use'].includes(steps.map(s => s.action).join('/')) ||
-      !steps.every(s => s.outcome === 'success')
+    assert.equal(end.outcome, 'completed', 'real model must finish the turn')
+    assert.equal(budget.taskBudgetExceeded(), undefined)
+    assert.equal(roots.length, 1)
+    assert.equal(roots[0].metadata?.outcome, 'success')
+    assert.ok(spans.every((span) => span.sessionId === runtime.session.id && span.level !== 'ERROR'))
+    assert.ok(toolSpans.every((span) => span.parentObservationId === roots[0].id))
+    assert.equal(modelSpans, requests)
+    assert.deepEqual(
+      steps.map((step) => step.action),
+      runtimeSteps.map((block) => block.input.action)
     )
-      process.exitCode = 1
+    assert.ok(steps.every((step) => step.outcome === 'success' && step.action !== 'create'))
+    assert.ok(bindings.length > 0, 'Langfuse did not record Team.use')
+    for (const binding of bindings) assert.deepEqual(binding, { teamId: candidate.id, reused: true })
+    assert.equal(activeTeamId, candidate.id)
+    assert.equal(current.lead.sessionId, runtime.session.id)
+    assert.equal(current.host.workspaceRoot, candidate.host.workspaceRoot)
+    assert.deepEqual(finalIds, originalIds)
   } finally {
     runtime?.session.dispose()
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 })
   }
 }
-main().catch(() => {
-  console.error('LIVE_TEAM_VERIFICATION_FAILED')
+main().catch((error) => {
+  console.error(
+    error instanceof assert.AssertionError ? error.message : 'LIVE_TEAM_VERIFICATION_FAILED: ' + error.name
+  )
   process.exitCode = 1
 })
