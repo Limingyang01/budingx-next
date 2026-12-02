@@ -243,7 +243,7 @@ test('a fresh CLI process can select a grouped model and authenticates with the 
 
 async function resumeFixture(t, onTrace) {
   const home = mkdtempSync(join(tmpdir(), 'budingx-cli-resume-'))
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  const children = []
   const server = createServer(async (req, res) => {
     for await (const _ of req) {}
     if (onTrace && req.url === '/api/public/otel/v1/traces') {
@@ -255,9 +255,17 @@ async function resumeFixture(t, onTrace) {
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.end('data: {"choices":[{"delta":{"content":"RESUME_FIXTURE_ANSWER"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
   })
+  t.after(async () => {
+    server.close()
+    server.closeAllConnections()
+    for (const { child } of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill()
+    }
+    await Promise.allSettled(children.map(({ closed }) => closed))
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  t.after(() => { server.closeAllConnections(); server.close() })
   const preload = 'process.stdin.isTTY=true;process.stdin.setRawMode=()=>{};process.stdout.isTTY=true;process.stdout.columns=100;process.stdout.rows=40;'
   const baseUrl = 'http://127.0.0.1:' + server.address().port
   function open(args = [], env = {}) {
@@ -272,13 +280,14 @@ async function resumeFixture(t, onTrace) {
         ...env
       }
     })
-    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill() })
+    const closed = once(child, 'close')
+    children.push({ child, closed })
     let out = ''
     let error = ''
     child.stdout.on('data', (chunk) => { out += chunk })
     child.stderr.on('data', (chunk) => { error += chunk })
     return {
-      closed: once(child, 'close'), out: () => out, error: () => error,
+      closed, out: () => out, error: () => error,
       async wait(pattern, timeout = 5000) {
         const deadline = Date.now() + timeout
         while (!pattern.test(out) && child.exitCode === null && Date.now() < deadline) {
