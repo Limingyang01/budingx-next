@@ -2,7 +2,7 @@
 // 真实 git 仓库与真实数据根；主工作区脏改动必须保持。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { test } from 'node:test'
@@ -131,6 +131,30 @@ test('T7-3 来源分支不匹配或缺失时拒绝创建', async () => {
       assertTeamError('WORKTREE_UNAVAILABLE')
     )
   } finally {
+    env.cleanup()
+  }
+})
+
+test('创建成员工作树只查询检出分支和目标分支，再检出对应提交', async () => {
+  const env = makeRepo()
+  const savedTrace = process.env.GIT_TRACE2_EVENT
+  try {
+    const { team } = await createTeamFor(env)
+    writeFileSync(join(env.repo, 'untracked.txt'), 'keep me\n')
+    const traceFile = join(env.base, 'git-trace.jsonl')
+    process.env.GIT_TRACE2_EVENT = traceFile
+    const member = await createMemberWorktree({ team, memberName: 'worker', home: env.home })
+    const commands = readFileSync(traceFile, 'utf8').trim().split('\n')
+      .map((line) => JSON.parse(line))
+      .filter(({ event, argv }) => event === 'start' && argv[1] === '--no-optional-locks')
+      .map(({ argv }) => argv[2])
+    assert.deepEqual(commands, ['rev-parse', 'branch', 'worktree'])
+    assert.equal(git(member.path, ['rev-parse', 'HEAD']), git(env.repo, ['rev-parse', 'HEAD']))
+    assert.equal(readFileSync(join(env.repo, 'untracked.txt'), 'utf8'), 'keep me\n')
+    assert.ok(!existsSync(join(member.path, 'untracked.txt')))
+  } finally {
+    if (savedTrace === undefined) delete process.env.GIT_TRACE2_EVENT
+    else process.env.GIT_TRACE2_EVENT = savedTrace
     env.cleanup()
   }
 })

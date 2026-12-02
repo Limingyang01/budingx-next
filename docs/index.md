@@ -1,8 +1,8 @@
 # 文档导航
 
-npm `latest` 为 [0.11.0（SP011 多代理团队）](../release-notes/v0.11.0.md)。前版见 [0.10.1 发布回执](../release-notes/v0.10.1.md)。
+源码版本 [0.11.1（SP011 团队管理与任务协调补丁）](../release-notes/v0.11.1.md) 已准备待发布。npm `latest` 为 [0.11.0（SP011 多代理团队）](../release-notes/v0.11.0.md)。
 
-本仓是 budingx-next 的独立开发起点，当前有文档、技能、维护工具及简易聊天 TUI，完整 Agent 尚未实现。
+budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式及当前限制见 [产品说明书](../PRODUCT.md)。
 
 0. [产品说明书](../PRODUCT.md)：面向使用者的产品事实入口——版本号、按迭代归类的功能表、使用说明、已知限制与版本历史；产品变更须同步更新它。
 1. [当前状态](current-status.md)：已有资产、未实现内容及真实验证范围。

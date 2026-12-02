@@ -1063,6 +1063,7 @@ export function App({
               agentType: started.agentType,
               description: started.description,
               ...(started.color ? { color: started.color } : {}),
+              ...(started.teamMember ? { teamMember: true } : {}),
               state: 'running',
               background: started.background,
               toolUses: 0,
@@ -1077,7 +1078,7 @@ export function App({
           const progress = event
           setAgentCards((previous) => {
             const existing = previous.get(progress.agentId)
-            if (!existing) return previous
+            if (!existing || existing.teamMember) return previous
             const next = new Map(previous)
             next.set(progress.agentId, {
               ...existing,
@@ -2078,6 +2079,8 @@ export function App({
       lines: commandCardLines(frame.command, width, { expanded: true, zh })
     })
   }
+  const ordinaryAgentCards = [...agentCards.values()].filter((record) => !record.teamMember)
+  const teamAgentCount = agentCards.size - ordinaryAgentCards.length
   const menuRows = 9
   const menuTotal = completion?.candidates.length ?? 0
   const menuStart = completion
@@ -2179,12 +2182,22 @@ export function App({
           )}
         </Box>
       )}
-      {agentCards.size > 0 && (
+      {teamAgentCount > 0 && (
+        <Box flexShrink={0}>
+          <Text color={ACCENT} wrap="truncate-end">
+            {pick(
+              `${teamAgentCount} 位团队成员运行中 · /team`,
+              `${teamAgentCount} team agent${teamAgentCount === 1 ? '' : 's'} running - /team`
+            )}
+          </Text>
+        </Box>
+      )}
+      {ordinaryAgentCards.length > 0 && (
         <Box flexDirection="column" flexShrink={0}>
-          {agentTreeLines([...agentCards.values()]).map((line, index) => (
+          {agentTreeLines(ordinaryAgentCards).map((line, index) => (
             <Text key={'agent-tree-' + index} color={ACCENT} wrap="truncate-end">{line}</Text>
           ))}
-          {[...agentCards.values()].map((record) => {
+          {ordinaryAgentCards.map((record) => {
             const card = agentCardLines(record)
             return (
               <Box key={record.agentId} flexDirection="column">

@@ -116,6 +116,7 @@ export type InboxResult = {
   messages: TeamMessage[]
   cursor: number
   hasMore: boolean
+  latestSeq?: number
 }
 
 export interface TeamStore {
@@ -154,6 +155,7 @@ export interface TeamStore {
     verification: VerificationInput
   ): Promise<{ task: TeamTask; duplicate: boolean }>
   cancelTask(teamId: string, taskId: string, actor: string, reason: string): Promise<TeamTask>
+  cancelTaskWithOwner(teamId: string, taskId: string, actor: string, reason: string): Promise<{ task: TeamTask; ownerId?: string }>
   reopenTask(teamId: string, taskId: string, actor: string): Promise<TeamTask>
   recoverExpiredLeases(teamId: string): Promise<TeamTask[]>
   sendMessage(teamId: string, input: SendMessageInput): Promise<{ messages: TeamMessage[]; broadcastId?: string }>
@@ -175,7 +177,7 @@ export function teamSlug(name: string): string {
   return `team-${digest}`
 }
 
-function normalizeLimits(input: Partial<TeamLimits> = {}): TeamLimits {
+export function normalizeTeamLimits(input: Partial<TeamLimits> = {}): TeamLimits {
   const maxMembers = input.maxMembers ?? DEFAULT_MAX_MEMBERS
   const maxRunning = input.maxRunning ?? Math.min(DEFAULT_MAX_RUNNING, maxMembers)
   const leaseTtlMs = input.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS
@@ -258,10 +260,31 @@ function readTaskFile(file: string, teamId: string, taskId: string): TeamTask {
   if (task.id !== taskId || task.teamId !== teamId || typeof task.revision !== 'number') {
     throw new TeamError('TEAM_CORRUPT', `任务 ID/团队不符：${file}`)
   }
-  if (!Array.isArray(task.dependsOn) || !Array.isArray(task.blocks) || !Array.isArray(task.progress?.notes)) {
+  if (typeof task.subject !== 'string' || !Array.isArray(task.dependsOn) ||
+    !Array.isArray(task.blocks) || !Array.isArray(task.progress?.notes)) {
     throw new TeamError('TEAM_CORRUPT', `任务文件缺少必需字段：${file}`)
   }
   return task as TeamTask
+}
+
+function normalizedTaskSubject(subject: string): string {
+  return subject.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase()
+}
+
+function assertUniqueActiveTaskSubject(subject: string, tasks: TeamTask[], excludedTaskId?: string): void {
+  const normalized = normalizedTaskSubject(subject)
+  const existing = tasks.find((task) =>
+    task.id !== excludedTaskId &&
+    (task.status === 'pending' || task.status === 'in_progress' || task.status === 'review') &&
+    normalizedTaskSubject(task.subject) === normalized
+  )
+  if (existing) {
+    throw new TeamError(
+      'TEAM_DUPLICATE_TASK',
+      `团队已有同标题的活动任务 ${existing.id}。请查看该任务并协调范围，或给不同范围使用具体标题。`,
+      { taskId: existing.id, status: existing.status }
+    )
+  }
 }
 
 export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
@@ -397,7 +420,7 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
       throw new TeamError('TEAM_INVALID_ARGUMENT', 'workspaceRoot 不能为空')
     }
     const slug = teamSlug(name)
-    const limits = normalizeLimits(input.limits)
+    const limits = normalizeTeamLimits(input.limits)
     ensurePrivateDirectory(root)
     const rootLock = await acquireTeamLock(root, lockOptions)
     try {
@@ -541,6 +564,7 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
       }
       if (input.assignee !== undefined) memberOf(team, input.assignee)
       if (input.verifier !== undefined) memberOf(team, input.verifier)
+      assertUniqueActiveTaskSubject(subject, tasks)
       const taskId = `t-${team.counters.nextTask}`
       if (dependsOn.includes(taskId)) {
         throw new TeamError('TEAM_INVALID_ARGUMENT', '任务不能依赖自己')
@@ -625,6 +649,7 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     try {
       const team = readTeam(teamId)
       memberOf(team, memberId)
+      if (team.status !== 'active') throw new TeamError('TEAM_FORBIDDEN', `团队当前不能认领任务：${team.status}`)
       const task = readTask(teamId, taskId)
       if (recoverExpiredLease(task, now())) {
         appendEventLine(directory, teamId, 'lease_expired', { taskId })
@@ -738,23 +763,24 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     }
   }
 
-  async function cancelTask(
+  async function cancelTaskWithOwner(
     teamId: string,
     taskId: string,
     actor: string,
     reason: string
-  ): Promise<TeamTask> {
+  ): Promise<{ task: TeamTask; ownerId?: string }> {
     const directory = teamPath(teamId)
     const handle = await acquireTeamLock(directory, lockOptions)
     try {
       const team = readTeam(teamId)
       const member = memberOf(team, actor)
       const task = readTask(teamId, taskId)
+      const ownerId = task.lease?.memberId
       cancelTaskDomain(task, actor, member.role as TeamRole, reason, now())
       task.revision += 1
       writeJsonAtomic(taskPath(teamId, taskId), task)
       appendEventLine(directory, teamId, 'task_cancelled', { memberId: actor, taskId })
-      return task
+      return { task, ownerId }
     } finally {
       handle.release()
     }
@@ -768,6 +794,7 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
       const member = memberOf(team, actor)
       const task = readTask(teamId, taskId)
       reopenTaskDomain(task, actor, member.role as TeamRole, now())
+      assertUniqueActiveTaskSubject(task.subject, listTasks(teamId), taskId)
       task.revision += 1
       writeJsonAtomic(taskPath(teamId, taskId), task)
       appendEventLine(directory, teamId, 'task_updated', { memberId: actor, taskId, detail: 'reopened' })
@@ -847,7 +874,8 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     return {
       messages: pending.slice(0, limit),
       cursor,
-      hasMore: pending.length > limit
+      hasMore: pending.length > limit,
+      latestSeq: pending.at(-1)?.seq
     }
   }
 
@@ -909,7 +937,8 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     updateTaskProgress,
     submitTask,
     verifyTask,
-    cancelTask,
+    cancelTask: async (...args) => (await cancelTaskWithOwner(...args)).task,
+    cancelTaskWithOwner,
     reopenTask,
     recoverExpiredLeases,
     sendMessage,

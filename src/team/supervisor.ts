@@ -65,7 +65,7 @@ export type TeamSupervisor = {
   dispose(): void
   spawnMember(teamId: string, request: SpawnMemberRequest): Promise<MemberRecord>
   stopMember(teamId: string, memberIdOrName: string): Promise<MemberRecord>
-  resume(teamId: string): Promise<MemberRecord[]>
+  resume(teamId: string, leadSessionId?: string): Promise<MemberRecord[]>
   tick(): Promise<void>
   isRunning(teamId: string): boolean
 }
@@ -73,7 +73,7 @@ export type TeamSupervisor = {
 type TeamRuntime = {
   timer?: NodeJS.Timeout
   lastHeartbeat: number
-  lastWake: Map<string, number>
+  lastWake: Map<string, { at: number; messageSeq: number; tasks: Map<string, number> }>
 }
 
 const NAME_PATTERN = /^[a-z][a-z0-9_-]{0,23}$/
@@ -82,11 +82,12 @@ function memberIdOf(name: string): string {
   return `m-${name}`
 }
 
-function wakePrompt(team: TeamRecord, member: MemberRecord): string {
+function wakePrompt(team: TeamRecord, member: MemberRecord, task?: TeamTask): string {
   return [
     `团队 ${team.name}（${team.id}）有新工作：成员 ${member.name}。`,
-    '先用 TeamMessage inbox 读取未读消息并处理，再用 TeamTask list 找到 assignee 为你或可认领的任务，并 TeamTask get 读取任务描述；',
-    '认领后开始工作，结束时用 TeamTask submit 提交结果，不要凭空声称完成。'
+    '用 TeamMessage inbox 读取未读消息并用 ack 确认。',
+    task ? `当前指派 ${task.id}：用 TeamTask get 核对范围并 claim，认领成功后才能开展任务。用 TeamTask submit 提交结果。`
+      : '按消息中的任务编号核对范围。改动前须成功认领，勿替其他成员重复实施。'
   ].join('')
 }
 
@@ -100,6 +101,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   const runtimes = new Map<string, TeamRuntime>()
   let disposed = false
   let unsubscribe: (() => void) | undefined
+  let inFlightTick: Promise<void> | undefined
 
   function runtimeOf(teamId: string): TeamRuntime {
     let runtime = runtimes.get(teamId)
@@ -115,8 +117,8 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   }
 
   function readMember(team: TeamRecord, memberIdOrName: string): MemberRecord {
-    const member = team.members.find((candidate) =>
-      candidate.id === memberIdOrName || candidate.name === memberIdOrName)
+    const member = team.members.find((candidate) => candidate.id === memberIdOrName) ??
+      team.members.find((candidate) => candidate.name === memberIdOrName)
     if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${memberIdOrName}`)
     return member
   }
@@ -132,6 +134,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     for (const task of tasks) {
       if (task.lease?.memberId !== member.id) continue
       await store.updateTask(teamId, task.id, (current) => {
+        if (current.lease?.id !== task.lease?.id) return
         current.status = 'pending'
         delete current.lease
         current.progress.notes.push({ at: now(), by: 'system', text: note })
@@ -203,8 +206,8 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     if (!request.prompt.trim()) throw new TeamError('TEAM_INVALID_ARGUMENT', '成员 prompt 不能为空')
     const memberId = memberIdOf(name)
     const reservedTeam = await store.updateTeam(teamId, (team) => {
-      if (team.status !== 'active' && team.status !== 'paused') {
-        throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${team.id}`)
+      if (team.status !== 'active') {
+        throw new TeamError('TEAM_FORBIDDEN', `团队当前不能派发：${team.status}`)
       }
       if (team.members.some((member) => member.id === memberId)) {
         throw new TeamError('TEAM_MEMBER_EXISTS', `成员已存在：${name}`)
@@ -270,21 +273,16 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     const team = store.readTeam(teamId)
     const member = readMember(team, memberIdOrName)
     if (member.role === 'lead') throw new TeamError('TEAM_FORBIDDEN', '不能停止 lead')
-    const stopping = member.status === 'starting'
-      ? await updateMember(teamId, member.id, (current) => {
-          if (current.status === 'starting') current.status = 'stopped'
-        })
-      : member
+    const stopping = await updateMember(teamId, member.id, (current) => {
+      current.status = 'stopped'
+      current.lastSeenAt = now()
+    })
     if (stopping.agentId) {
       try { host.stop(stopping.agentId) } catch (error) { report(error) }
     }
     await releaseMemberLeases(teamId, stopping, `成员 ${member.name} 已停止`)
     await store.appendEvent(teamId, { type: 'member_status', memberId: member.id, detail: 'stopped' })
-    return updateMember(teamId, member.id, (current) => {
-      current.status = 'stopped'
-      delete current.agentId
-      current.lastSeenAt = now()
-    })
+    return stopping
   }
 
   async function settle(settlement: MemberSettlement): Promise<void> {
@@ -297,35 +295,32 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       const leased = store.listTasks(teamId).some((task) => task.lease?.memberId === member.id)
       if (leased && state !== 'idle') await releaseMemberLeases(teamId, member, `成员 ${member.name} 异常结束`)
       if (leased && state === 'idle') await releaseMemberLeases(teamId, member, `成员 ${member.name} 结束回合但未提交`)
-      await updateMember(teamId, member.id, (current) => {
-        current.status = state
+      let settled = false
+      await updateMember(teamId, member.id, (current, record) => {
+        if (current.agentId !== settlement.agentId || (current.status !== 'running' && current.status !== 'stopped')) return
+        settled = true
+        if (current.status !== 'stopped') current.status = state
+        if (current.status !== 'idle') delete current.agentId
         current.usage.tokens += settlement.tokens
         current.usage.toolUses += settlement.toolUses
         current.lastSeenAt = now()
-        if (state === 'failed') current.error = settlement.text?.slice(0, 500) ?? 'member failed'
-      })
-      await store.updateTeam(teamId, (record) => {
+        if (current.status === 'failed') current.error = settlement.text?.slice(0, 500) ?? 'member failed'
         record.usage.tokens += settlement.tokens
       })
-      host.notify(`<team-notification type="member_${state}" team="${team.name}" member="${member.name}" status="${settlement.status}">`)
+      if (settled && team.status === 'active' && member.status === 'running') {
+        host.notify(`<team-notification type="member_${state}" team="${team.name}" member="${member.name}" status="${settlement.status}">`)
+      }
       return
     }
   }
 
-  function unreadCount(teamId: string, memberId: string): number {
-    try {
-      return store.readInbox(teamId, memberId).messages.length
-    } catch {
-      return 0
-    }
-  }
-
-  function assignedReadyTask(teamId: string, member: MemberRecord): TeamTask | undefined {
+  function assignedReadyTask(teamId: string, member: MemberRecord, dispatched?: Map<string, number>): TeamTask | undefined {
     const tasks = store.listTasks(teamId)
     const graph = buildTaskGraph(tasks)
     return tasks.find((task) =>
       task.status === 'pending' &&
-      (!task.assignee || task.assignee === member.id) &&
+      task.assignee === member.id &&
+      dispatched?.get(task.id) !== task.updatedAt &&
       taskReadiness(task, graph).state === 'ready'
     )
   }
@@ -374,20 +369,36 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   }
 
   async function wakeIdle(teamId: string, team: TeamRecord, runtime: TeamRuntime): Promise<void> {
+    let running = runningCount(team)
     for (const member of team.members) {
+      if (running >= team.limits.maxRunning) break
       if (member.status !== 'idle' || !member.agentId) continue
-      const last = runtime.lastWake.get(member.id) ?? 0
-      if (now() - last < minWakeIntervalMs) continue
-      const unread = unreadCount(teamId, member.id)
-      const assigned = assignedReadyTask(teamId, member)
-      if (unread === 0 && !assigned) continue
-      const submitted = host.submit(member.agentId, wakePrompt(team, member))
-      if (!submitted) continue
-      runtime.lastWake.set(member.id, now())
-      await updateMember(teamId, member.id, (current) => {
+      const last = runtime.lastWake.get(member.id)
+      if (last && now() - last.at < minWakeIntervalMs) continue
+      const messageSeq = store.readInbox(teamId, member.id).latestSeq ?? 0
+      const assigned = assignedReadyTask(teamId, member, last?.tasks)
+      if (messageSeq <= (last?.messageSeq ?? 0) && !assigned) continue
+      let reserved = false
+      await updateMember(teamId, member.id, (current, record) => {
+        if (disposed || record.status !== 'active' || current.status !== 'idle' || current.agentId !== member.agentId ||
+            runningCount(record) >= record.limits.maxRunning) return
+        reserved = true
         current.status = 'running'
         current.lastSeenAt = now()
       })
+      if (!reserved) continue
+      const current = readMember(store.readTeam(teamId), member.id)
+      if (current.status !== 'running' || current.agentId !== member.agentId) continue
+      if (!host.submit(member.agentId, wakePrompt(team, member, assigned))) {
+        await updateMember(teamId, member.id, (latest) => {
+          if (latest.status === 'running' && latest.agentId === member.agentId) latest.status = 'idle'
+        })
+        continue
+      }
+      running += 1
+      const tasks = last?.tasks ?? new Map<string, number>()
+      if (assigned) tasks.set(assigned.id, assigned.updatedAt)
+      runtime.lastWake.set(member.id, { at: now(), messageSeq: Math.max(messageSeq, last?.messageSeq ?? 0), tasks })
     }
   }
 
@@ -401,7 +412,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     await wakeIdle(teamId, store.readTeam(teamId), runtime)
   }
 
-  async function tick(): Promise<void> {
+  async function tickAll(): Promise<void> {
     if (disposed) return
     for (const teamId of [...runtimes.keys()]) {
       try {
@@ -410,6 +421,11 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
         report(error)
       }
     }
+  }
+
+  function tick(): Promise<void> {
+    inFlightTick ??= tickAll().finally(() => { inFlightTick = undefined })
+    return inFlightTick
   }
 
   function start(teamId: string): void {
@@ -436,18 +452,30 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     runtimes.delete(teamId)
   }
 
-  async function resume(teamId: string): Promise<MemberRecord[]> {
+  async function resume(teamId: string, leadSessionId?: string): Promise<MemberRecord[]> {
     let lost: MemberRecord[] = []
+    let alreadyOwned = false
     await store.updateTeam(teamId, (record) => {
       if (record.status === 'closed') throw new TeamError('TEAM_FORBIDDEN', `团队已关闭：${record.id}`)
-      if (record.members.some((member) => member.workspacePending) && isProcessAlive(record.host.pid)) {
-        throw new TeamError('TEAM_BUSY', '团队正在准备成员工作树')
+      if (record.status === 'paused' && record.limits.tokenBudget !== undefined && record.usage.tokens >= record.limits.tokenBudget) {
+        throw new TeamError('TEAM_FORBIDDEN', '团队预算已耗尽，请先提高或清除预算上限')
+      }
+      if (record.host.pid > 0 && isProcessAlive(record.host.pid)) {
+        if (record.host.pid !== process.pid || (leadSessionId && record.lead.sessionId !== leadSessionId)) {
+          throw new TeamError('TEAM_BUSY', '团队仍由运行中的会话管理，不能接管')
+        }
+        if (runtimes.has(teamId)) {
+          alreadyOwned = true
+          record.status = 'active'
+          return
+        }
       }
       lost = record.members.filter((member) =>
         member.role !== 'lead' && (member.status === 'running' || member.status === 'starting' || member.status === 'idle'))
         .map((member) => ({ ...member }))
       record.host.pid = process.pid
       record.host.hostId = hostId
+      if (leadSessionId) record.lead.sessionId = leadSessionId
       record.status = record.status === 'paused' ? 'active' : record.status
       for (const member of record.members) {
         if (member.role === 'lead') continue
@@ -458,6 +486,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
         }
       }
     })
+    if (alreadyOwned) return []
     for (const member of lost) {
       await releaseMemberLeases(teamId, member, `团队接管，成员 ${member.name} 状态作废`)
     }

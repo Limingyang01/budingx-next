@@ -143,6 +143,8 @@ export interface TaskOutputResult {
 
 export interface AgentRegistry {
   spawn(options: SpawnAgentOptions): Promise<AgentSpawnResult>
+  /** Start another turn in an idle team member's existing child session. */
+  resumeTeamMember(agentId: string, prompt: string): boolean
   /** Convert a running sync agent to background (ctrl+b); resolves its wait. */
   background(callId: string): boolean
   stop(agentId: string): { ok: boolean; state?: AgentState }
@@ -157,12 +159,19 @@ interface AgentInternal {
   finished: boolean
   deferred: { promise: Promise<AgentSpawnResult>; resolve: (result: AgentSpawnResult) => void }
   terminal: { promise: Promise<void>; resolve: () => void }
+  resume?: (prompt: string) => boolean
   detachParentSignal: () => void
   outputFile?: string
 }
 
 function isTerminal(record: AgentRecord): boolean {
   return record.state === 'completed' || record.state === 'failed' || record.state === 'cancelled'
+}
+
+function terminalWait(): AgentInternal['terminal'] {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => { resolve = done })
+  return { promise, resolve }
 }
 
 function minMode(a: PermissionMode, b: PermissionMode): PermissionMode {
@@ -344,13 +353,11 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
 
     let resolveDeferred!: (result: AgentSpawnResult) => void
     const deferredPromise = new Promise<AgentSpawnResult>((resolve) => { resolveDeferred = resolve })
-    let resolveTerminal!: () => void
-    const terminalPromise = new Promise<void>((resolve) => { resolveTerminal = resolve })
     const internal: AgentInternal = {
       budgetExceeded: false,
       finished: false,
       deferred: { promise: deferredPromise, resolve: resolveDeferred },
-      terminal: { promise: terminalPromise, resolve: resolveTerminal },
+      terminal: terminalWait(),
       detachParentSignal: () => {},
       ...(transcript?.outputFile ? { outputFile: transcript.outputFile } : {})
     }
@@ -469,9 +476,10 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
         toolUses: record.toolUses,
         tokens: record.tokens,
         durationMs,
-        background: record.background
+        background: record.background,
+        ...(spawnOptions.traceScope === 'team_member' ? { teamMember: true } : {})
       })
-      if (record.background && !record.stopped && !record.notified) {
+      if (record.background && !spawnOptions.traceScope && !record.stopped && !record.notified) {
         record.notified = true
         const xml =
           `<task-notification>\n<task-id>${agentId}</task-id>\n<status>${result.status}</status>\n` +
@@ -538,16 +546,42 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
       internal.detachParentSignal = () => signal.removeEventListener('abort', onAbort)
     }
 
-    options.parentSession.publishAgentEvent({
-      type: 'agent_started',
-      turnId,
-      callId,
-      agentId,
-      agentType: definition.name,
-      description,
-      ...(definition.color ? { color: definition.color } : {}),
-      background
-    })
+    function publishStarted(): void {
+      options.parentSession.publishAgentEvent({
+        type: 'agent_started',
+        turnId,
+        callId,
+        agentId,
+        agentType: definition.name,
+        description,
+        ...(definition.color ? { color: definition.color } : {}),
+        background,
+        ...(spawnOptions.traceScope === 'team_member' ? { teamMember: true } : {})
+      })
+    }
+
+    if (spawnOptions.traceScope === 'team_member') {
+      internal.resume = (nextPrompt) => {
+        if (disposed || running >= maxConcurrent || record.state !== 'completed' || child.isBusy) return false
+        running++
+        internal.finished = false
+        internal.budgetExceeded = false
+        internal.terminal = terminalWait()
+        record.state = 'running'
+        record.startedAt = Date.now()
+        record.toolUses = 0
+        record.tokens = 0
+        record.lastTools = []
+        delete record.finishedAt
+        delete record.result
+        delete record.error
+        publishStarted()
+        child.submit(nextPrompt)
+        return true
+      }
+    }
+
+    publishStarted()
 
     const firstPrompt = definition.initialPrompt ? `${definition.initialPrompt}\n\n${prompt}` : prompt
     child.submit(firstPrompt)
@@ -634,6 +668,7 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
 
   return {
     spawn,
+    resumeTeamMember: (agentId, prompt) => Boolean(get(agentId) && internals.get(agentId)?.resume?.(prompt)),
     background,
     stop,
     taskOutput,

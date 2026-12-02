@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, appendFileSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { readGitStatus } from '../../tui/dist/git/status.js'
 import { enterWorktree, exitWorktree } from '../../tui/dist/git/worktree.js'
 
@@ -100,13 +100,30 @@ test('T8-3 名称冲突：明确失败且不留半成品（GW-07）', async () =
 
 test('T8-4 非 Git 目录：明确失败（GW-07/GW-08）', async () => {
   const base = mkdtempSync(join(tmpdir(), 'budingx-worktree-plain-'))
+  const savedCeiling = process.env.GIT_CEILING_DIRECTORIES
   try {
+    // The system temp directory may itself be inside a Git checkout.
+    process.env.GIT_CEILING_DIRECTORIES = dirname(base)
     await assert.rejects(
       () => enterWorktree({ cwd: base, name: 'demo', root: join(base, 'wt') }),
       /非 Git 仓库/
     )
   } finally {
+    if (savedCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES
+    else process.env.GIT_CEILING_DIRECTORIES = savedCeiling
     rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('Git 元数据目录和分离的 HEAD 均不创建工作树', async () => {
+  const { repo, root, cleanup } = makeRepo()
+  try {
+    await assert.rejects(enterWorktree({ cwd: join(repo, '.git'), name: 'demo', root }), /非 Git 仓库/)
+    git(repo, ['switch', '--detach'])
+    await assert.rejects(enterWorktree({ cwd: repo, name: 'demo', root }), /分离 HEAD/)
+    assert.equal(existsSync(root), false)
+  } finally {
+    cleanup()
   }
 })
 

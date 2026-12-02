@@ -1853,6 +1853,12 @@ export class Session {
         if (this.perfSamples.length > 500) this.perfSamples.shift()
       }
 
+      if (!providerFailure && turn.controller.signal.aborted) {
+        if (modelUsage) this.traceUsage(modelTrace, modelUsage)
+        this.traceEnd(modelTrace, 'cancelled')
+        outcome = 'cancelled'
+        break
+      }
       if (providerFailure) {
         if (modelUsage) this.traceUsage(modelTrace, modelUsage)
         this.traceEnd(

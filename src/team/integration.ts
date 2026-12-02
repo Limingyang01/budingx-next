@@ -1,5 +1,6 @@
 // SP011 团队整合（design §8.4–8.6）：合并预览/执行与工作树受控回收。
 // 复用 SP009 的合并与删除原语；任何删除都必须携带显式授权并在执行前复核身份。
+import { isDeepStrictEqual } from 'node:util'
 import {
   describeMergePreview,
   exitWorktree,
@@ -8,6 +9,9 @@ import {
   prepareWorktreeMerge,
   prepareWorktreeRemoval,
   removeReviewWorktree,
+  type ReviewWorktreeRemovalSnapshot,
+  type WorktreeMergePlan,
+  type WorktreeRemovalSnapshot,
   type WorktreeSession
 } from '../git/worktree.js'
 import { TeamError, type MemberRecord, type TeamRecord, type TeamTask } from './types.js'
@@ -22,6 +26,7 @@ export type TeamMergePreview = {
   verification: { by: string; evidence: string }
   stat: string
   files: Array<{ status: string; path: string }>
+  snapshot: WorktreeMergePlan
 }
 
 export type TeamRemovalPreview = {
@@ -32,6 +37,7 @@ export type TeamRemovalPreview = {
   head: string
   pendingFiles: number
   unmergedCommits: number
+  snapshot: WorktreeRemovalSnapshot
 }
 
 export type TeamReviewRemovalPreview = {
@@ -40,6 +46,7 @@ export type TeamReviewRemovalPreview = {
   path: string
   commit: string
   pendingFiles: number
+  snapshot: ReviewWorktreeRemovalSnapshot
 }
 
 function wrap(error: unknown): TeamError {
@@ -101,14 +108,18 @@ export async function prepareTeamMerge(
   teamId: string,
   taskId: string
 ): Promise<TeamMergePreview> {
-  const { plan, task, preview } = await resolveMerge(store, teamId, taskId)
+  return teamMergePreview(await resolveMerge(store, teamId, taskId))
+}
+
+function teamMergePreview({ plan, task, preview }: Awaited<ReturnType<typeof resolveMerge>>): TeamMergePreview {
   return {
-    taskId,
+    taskId: task.id,
     source: { branch: plan.source.branch, head: plan.source.head, path: plan.source.path },
     target: { branch: plan.target.branch, head: plan.target.head, path: plan.target.path },
     verification: { by: task.verification!.by, evidence: task.verification!.evidence },
     stat: preview.stat,
-    files: preview.files
+    files: preview.files,
+    snapshot: plan
   }
 }
 
@@ -116,22 +127,17 @@ export async function prepareTeamMerge(
 export async function executeTeamMerge(
   store: TeamStore,
   teamId: string,
-  taskId: string
+  taskId: string,
+  expected?: TeamMergePreview
 ): Promise<TeamMergePreview> {
-  const { session, plan, preview } = await resolveMerge(store, teamId, taskId)
-  const result: TeamMergePreview = {
-    taskId,
-    source: { branch: plan.source.branch, head: plan.source.head, path: plan.source.path },
-    target: { branch: plan.target.branch, head: plan.target.head, path: plan.target.path },
-    verification: (() => {
-      const task = store.readTask(teamId, taskId)
-      return { by: task.verification!.by, evidence: task.verification!.evidence }
-    })(),
-    stat: preview.stat,
-    files: preview.files
+  const operation = await resolveMerge(store, teamId, taskId)
+  const { session, plan } = operation
+  const result = teamMergePreview(operation)
+  if (expected && !isDeepStrictEqual(result, expected)) {
+    throw new TeamError('WORKTREE_CONFLICT', '合并源、目标或核验证据与已确认的预览不一致，请重新确认')
   }
   try {
-    await mergeWorktree(session, plan)
+    await mergeWorktree(session, expected?.snapshot ?? plan)
   } catch (error) {
     throw wrap(error)
   }
@@ -144,7 +150,8 @@ export async function executeTeamMerge(
 }
 
 function findMember(team: TeamRecord, ref: string): MemberRecord {
-  const member = team.members.find((candidate) => candidate.id === ref || candidate.name === ref)
+  const member = team.members.find((candidate) => candidate.id === ref)
+    ?? team.members.find((candidate) => candidate.name === ref)
   if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `团队成员不存在：${ref}`)
   return member
 }
@@ -177,7 +184,7 @@ export async function prepareTeamMemberRemoval(
     originalCwd: team.host.workspaceRoot
   }
   try {
-    const snapshot = await prepareWorktreeRemoval(session)
+    const snapshot = await prepareWorktreeRemoval(session, true)
     return {
       memberId: member.id,
       name: member.name,
@@ -185,7 +192,8 @@ export async function prepareTeamMemberRemoval(
       branch: session.branch,
       head: snapshot.source.head,
       pendingFiles: snapshot.discardedFiles,
-      unmergedCommits: snapshot.discardedCommits
+      unmergedCommits: snapshot.discardedCommits,
+      snapshot
     }
   } catch (error) {
     throw wrap(error)
@@ -195,7 +203,7 @@ export async function prepareTeamMemberRemoval(
 export type ExecuteMemberRemovalOptions = {
   authorizationId: string
   discardChanges: boolean
-  expected?: { path?: string; head?: string }
+  expected?: Partial<Pick<TeamRemovalPreview, 'memberId' | 'path' | 'head' | 'snapshot'>>
 }
 
 /** 执行成员工作树删除：复核路径/HEAD，残留需要显式 discard 与单次授权。 */
@@ -218,7 +226,14 @@ export async function executeTeamMemberRemoval(
     originalCwd: team.host.workspaceRoot
   }
   try {
-    const snapshot = await prepareWorktreeRemoval(session)
+    const approved = options.expected?.snapshot
+    const snapshot = await prepareWorktreeRemoval(session, approved?.changeFingerprint !== undefined)
+    if (options.expected?.memberId && options.expected.memberId !== member.id) {
+      throw new TeamError('WORKTREE_CONFLICT', '成员与预览不一致，请重新确认')
+    }
+    if (approved && !isDeepStrictEqual(snapshot, approved)) {
+      throw new TeamError('WORKTREE_CONFLICT', '工作树的身份或未提交文件与预览不一致，请重新确认')
+    }
     if (options.expected?.path && options.expected.path !== session.path) {
       throw new TeamError('WORKTREE_CONFLICT', '工作树路径与预览不一致，请重新确认')
     }
@@ -239,7 +254,7 @@ export async function executeTeamMemberRemoval(
         worktree: session.path,
         branch: session.branch,
         discardChanges: options.discardChanges,
-        snapshot
+        snapshot: approved ?? snapshot
       }
     })
     await store.updateTeam(teamId, (record) => {
@@ -277,14 +292,16 @@ export async function prepareTeamReviewRemoval(
   try {
     const snapshot = await prepareReviewWorktreeRemoval({
       cwd: team.host.workspaceRoot,
-      path: member.review.path
+      path: member.review.path,
+      fingerprintChanges: true
     })
     return {
       memberId: member.id,
       taskId: findReviewTask(team, member) ?? member.review.taskId,
       path: snapshot.path,
       commit: snapshot.commit,
-      pendingFiles: snapshot.pendingFiles
+      pendingFiles: snapshot.pendingFiles,
+      snapshot
     }
   } catch (error) {
     throw wrap(error)
@@ -295,6 +312,7 @@ export type ExecuteReviewRemovalOptions = {
   authorizationId: string
   discardChanges: boolean
   expectedCommit?: string
+  expected?: TeamReviewRemovalPreview
 }
 
 /** 执行审查工作树删除：提交未变化且残留改动需显式 discard。 */
@@ -308,10 +326,16 @@ export async function executeTeamReviewRemoval(
   const member = findMember(team, memberRef)
   if (!member.review) throw new TeamError('WORKTREE_UNAVAILABLE', `成员没有审查工作树：${member.name}`)
   try {
+    const approved = options.expected
     const snapshot = await prepareReviewWorktreeRemoval({
       cwd: team.host.workspaceRoot,
-      path: member.review.path
+      path: member.review.path,
+      fingerprintChanges: approved?.snapshot.changeFingerprint !== undefined
     })
+    if (approved && (approved.memberId !== member.id || approved.taskId !== member.review.taskId ||
+        !isDeepStrictEqual(snapshot, approved.snapshot))) {
+      throw new TeamError('WORKTREE_CONFLICT', '审查工作树的身份或未提交文件与预览不一致，请重新确认')
+    }
     if (options.expectedCommit && options.expectedCommit !== snapshot.commit) {
       throw new TeamError('WORKTREE_CONFLICT', '审查工作树提交与预览不一致，请重新确认')
     }
@@ -323,6 +347,7 @@ export async function executeTeamReviewRemoval(
       cwd: team.host.workspaceRoot,
       path: snapshot.path,
       expectedCommit: snapshot.commit,
+      expectedSnapshot: approved?.snapshot ?? snapshot,
       discardChanges: options.discardChanges
     })
     await store.updateTeam(teamId, (record) => {

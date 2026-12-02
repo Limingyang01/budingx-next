@@ -7,6 +7,7 @@ import type { PermissionMode } from '../core/permissions.js'
 import {
   TeamError,
   type TaskReadiness,
+  type TeamLimits,
   type TeamMessageKind,
   type TeamRecord,
   type TeamRole,
@@ -36,6 +37,8 @@ export type TeamToolOptions = {
   workspaceRoot?: string
   resolveOriginBranch?: () => Promise<string | undefined>
   leadMode?: PermissionMode
+  createTeam?: (request: { name: string; originBranch?: string } & Partial<TeamLimits>) => Promise<TeamRecord>
+  closeTeam?: (teamId: string) => Promise<TeamRecord>
   resolveWorkspace?: () => TeamTask['workspace'] | undefined
   spawnMember?: (request: TeamSpawnRequest) => Promise<{ memberId: string; agentId?: string }>
   stopMember?: (memberName: string) => Promise<{ stopping: boolean }>
@@ -125,6 +128,8 @@ function summarizeTask(task: TeamTask, tasks: TeamTask[]) {
     status: task.status,
     readiness: task.status === 'pending' ? readinessOf(task, tasks) : undefined,
     owner: task.lease?.memberId ?? task.submission?.by,
+    assignee: task.assignee,
+    verifier: task.verifier,
     dependsOn: task.dependsOn,
     blocks: task.blocks,
     leaseExpiresAt: task.lease?.expiresAt,
@@ -162,7 +167,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     name: 'Team',
     traceActions: TEAM_ACTIONS,
     coordinatorOnly: true,
-    summary: 'Create or inspect a team, or stop its members. Team state lives under the budingx data root.',
+    summary: 'Create or inspect a team and manage its members. Use TeamTask list to coordinate distinct scopes. Give each delegated implementation task one owner and only implement work you have claimed.',
     parameters: {
       type: 'object',
       properties: {
@@ -174,7 +179,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         lease_ttl_ms: { type: 'integer', minimum: 1000 },
         member_name: { type: 'string', description: 'Member name for spawn/stop.' },
         role: { type: 'string', enum: ['worker', 'reviewer'] },
-        prompt: { type: 'string' },
+        prompt: { type: 'string', description: 'For implementation, give the existing TeamTask ID and its distinct scope, or ask the member to wait for an assignment.' },
         isolation: { type: 'string', enum: ['worktree', 'shared'] },
         review_task: { type: 'string' }
       },
@@ -194,27 +199,29 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         const leaseTtl = readInteger(input, 'lease_ttl_ms')
         if (!options.workspaceRoot) invalid('宿主未提供工作区根目录，无法创建团队')
         if (!options.leadSessionId) invalid('宿主未提供 lead 会话身份，无法创建团队')
-        const originBranch = await options.resolveOriginBranch?.()
-        const team = await store.createTeam({
-          name,
-          leadSessionId: options.leadSessionId,
-          workspaceRoot: options.workspaceRoot,
-          ...(originBranch ? { originBranch } : {}),
-          ...(options.leadMode ? { leadMode: options.leadMode } : {}),
-          limits: {
-            ...(maxMembers !== undefined ? { maxMembers } : {}),
-            ...(maxRunning !== undefined ? { maxRunning } : {}),
-            ...(tokenBudget !== undefined ? { tokenBudget } : {}),
-            ...(leaseTtl !== undefined ? { leaseTtlMs: leaseTtl } : {})
-          }
-        })
-        options.bindTeam(team.id)
+        const limits = {
+          ...(maxMembers !== undefined ? { maxMembers } : {}),
+          ...(maxRunning !== undefined ? { maxRunning } : {}),
+          ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+          ...(leaseTtl !== undefined ? { leaseTtlMs: leaseTtl } : {})
+        }
+        const team = options.createTeam
+          ? await options.createTeam({ name, ...limits })
+          : await store.createTeam({
+            name,
+            leadSessionId: options.leadSessionId,
+            workspaceRoot: options.workspaceRoot,
+            originBranch: await options.resolveOriginBranch?.(),
+            leadMode: options.leadMode,
+            limits
+          })
+        if (!options.createTeam) options.bindTeam(team.id)
         identity.teamId = team.id
         return text({
           teamId: team.id,
           name: team.name,
           limits: team.limits,
-          next: 'Use Team spawn to add members, then TeamTask create to plan work.'
+          next: 'Use TeamTask list to check existing work and create tasks with distinct scopes. Use Team spawn to delegate by task ID.'
         })
       }
       const teamId = teamIdOf(options)
@@ -226,6 +233,10 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         if (identity.role !== 'lead') throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以关闭团队')
         const tasks = store.listTasks(teamId)
         const active = tasks.filter((task) => task.lease !== undefined)
+        if (options.closeTeam) {
+          const team = await options.closeTeam(teamId)
+          return text({ teamId, status: team.status, cancelledTasks: active.length })
+        }
         for (const task of active) {
           await store.cancelTask(teamId, task.id, identity.memberId, '团队关闭')
         }
@@ -264,17 +275,17 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     name: 'TeamTask',
     traceActions: TASK_ACTIONS,
     coordinatorOnly: true,
-    summary: 'Create, list, claim, update, submit and verify shared team tasks. Claim before working.',
+    summary: 'Coordinate shared team tasks. List existing work before creating a task. Reuse matching tasks, give distinct scopes specific titles, and claim an eligible task before editing. Submit using its lease.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: [...TASK_ACTIONS] },
         task_id: { type: 'string' },
-        subject: { type: 'string' },
-        description: { type: 'string' },
+        subject: { type: 'string', description: 'A short title identifying one distinct scope. If an active task has this title, use its existing ID.' },
+        description: { type: 'string', description: 'State what to change, the boundaries with other tasks, and the expected outcome.' },
         depends_on: { type: 'array', items: { type: 'string' } },
-        assignee: { type: 'string' },
-        verifier: { type: 'string' },
+        assignee: { type: 'string', description: 'Optional member ID. Only that member may claim this task.' },
+        verifier: { type: 'string', description: 'Optional independent reviewer member ID.' },
         lease_id: { type: 'string' },
         note: { type: 'string' },
         submission_id: { type: 'string' },
@@ -309,12 +320,12 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
       const action = readAction(input, TASK_ACTIONS)
       const teamId = teamIdOf(options)
       if (action === 'create') {
-        const tests = readStringArray(input, 'depends_on')
+        const dependencies = readStringArray(input, 'depends_on')
         const task = await store.createTask(teamId, {
           subject: requireString(input, 'subject'),
           ...(readString(input, 'description') ? { description: readString(input, 'description')! } : {}),
           createdBy: identity.memberId,
-          ...(tests ? { dependsOn: tests } : {}),
+          ...(dependencies ? { dependsOn: dependencies } : {}),
           ...(readString(input, 'assignee') ? { assignee: readString(input, 'assignee')! } : {}),
           ...(readString(input, 'verifier') ? { verifier: readString(input, 'verifier')! } : {})
         })
@@ -391,9 +402,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
       }
       if (action === 'cancel') {
         const taskId = requireString(input, 'task_id')
-        const before = store.readTask(teamId, taskId)
-        const ownerId = before.lease?.memberId
-        const task = await store.cancelTask(teamId, taskId, identity.memberId, readString(input, 'reason') ?? '')
+        const { task, ownerId } = await store.cancelTaskWithOwner(teamId, taskId, identity.memberId, readString(input, 'reason') ?? '')
         if (ownerId && options.stopRun) {
           try {
             await options.stopRun(ownerId)

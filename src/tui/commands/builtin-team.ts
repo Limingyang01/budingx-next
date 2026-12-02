@@ -13,7 +13,7 @@ function text(value: string, outcome?: CommandResult['outcome']): CommandResult 
 const teamCommand: CommandDefinition = {
   name: 'team',
   kind: 'local',
-  summary: '团队状态、恢复、合并与受控回收（/team status <name>）',
+  summary: '打开团队管理面板，创建、编辑、切换和管理团队',
   async run(args, context) {
     if (!args.trim() && context.interactive && context.team) {
       context.team.traceOperation?.('open-panel')('success')

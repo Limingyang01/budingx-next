@@ -5,6 +5,7 @@ import type { TuiTeamSurface } from './team-host.js'
 
 export type TeamCommandOptions = {
   team?: TuiTeamSurface
+  teamId?: string
   confirm?: (request: { summary: string; preview: string[] }) => Promise<boolean>
 }
 
@@ -14,7 +15,8 @@ function fail(text: string): { ok: false; text: string } {
 
 function findTeam(team: TuiTeamSurface, ref: string | undefined): ReturnType<TuiTeamSurface['read']> | undefined {
   const teams = team.list()
-  if (ref) return teams.find((candidate) => candidate.id === ref || candidate.name === ref || candidate.slug === ref)
+  if (ref) return teams.find((candidate) => candidate.id === ref)
+    ?? teams.find((candidate) => candidate.name === ref || candidate.slug === ref)
   const active = team.activeTeamId()
   if (active) return teams.find((candidate) => candidate.id === active)
   return teams.length === 1 ? teams[0] : undefined
@@ -67,6 +69,10 @@ export async function runTeamCommand(
   const [command = 'list', argument = ''] = args.trim().match(/^(\S+)(?:\s+([\s\S]+))?$/)?.slice(1) ?? []
   const commandNames = ['list', 'status', 'resume', 'close', 'delete', 'merge', 'remove', 'remove-review']
   const endTrace = team.traceOperation?.(commandNames.includes(command) ? command : 'invalid-command')
+  const selectedTeam = (ref?: string) => options.teamId
+    ? team.list().find((candidate) => candidate.id === options.teamId)
+    : findTeam(team, ref)
+  const operationTeam = () => selectedTeam() ?? (options.teamId ? undefined : team.list()[0])
   const requestConfirmation = options.confirm
   let declined = false
   const confirm: TeamCommandOptions['confirm'] = requestConfirmation && (async (request) => {
@@ -84,12 +90,12 @@ export async function runTeamCommand(
       return { ok: true, text: (language === 'en' ? 'Teams:' : '团队：') + '\n' + lines.join('\n') }
     }
     if (command === 'status') {
-      const target = findTeam(team, argument || undefined)
+      const target = selectedTeam(argument || undefined)
       if (!target) return fail(language === 'en' ? 'Team not found; specify a name.' : '找不到团队，请指定团队名。')
       return { ok: true, text: teamDetail(team, target.id, language) }
     }
     if (command === 'resume') {
-      const target = findTeam(team, argument || undefined)
+      const target = selectedTeam(argument || undefined)
       if (!target) return fail('找不到团队')
       if (!confirm) return fail('恢复团队需要宿主确认')
       const approved = await confirm({
@@ -101,7 +107,7 @@ export async function runTeamCommand(
       return { ok: true, text: `已接管团队 ${target.name}，重建成员 ${resumed.length} 个。` }
     }
     if (command === 'close') {
-      const target = findTeam(team, argument || undefined)
+      const target = selectedTeam(argument || undefined)
       if (!target) return fail('找不到团队')
       if (!confirm) return fail('关闭团队需要宿主确认')
       const approved = await confirm({
@@ -113,7 +119,7 @@ export async function runTeamCommand(
       return { ok: true, text: `已关闭团队 ${target.name}。` }
     }
     if (command === 'delete') {
-      const target = findTeam(team, argument || undefined)
+      const target = selectedTeam(argument || undefined)
       if (!target) return fail('找不到团队')
       if (!confirm) return fail('删除团队需要宿主确认')
       const approved = await confirm({
@@ -127,7 +133,7 @@ export async function runTeamCommand(
     if (command === 'merge') {
       const taskId = argument.trim()
       if (!taskId) return fail('用法：/team merge <taskId>')
-      const target = findTeam(team, undefined) ?? team.list()[0]
+      const target = operationTeam()
       if (!target) return fail('找不到团队')
       if (!confirm) return fail('合并需要宿主确认')
       const preview = await team.prepareMerge(target.id, taskId)
@@ -142,14 +148,17 @@ export async function runTeamCommand(
         ]
       })
       if (!approved) return fail('已取消合并。')
-      const merged = await team.merge(target.id, taskId)
+      const merged = await team.merge(target.id, taskId, preview)
       return { ok: true, text: `已合并 ${merged.source.branch} → ${merged.target.branch}（${merged.source.head.slice(0, 8)}）。` }
     }
     if (command === 'remove' || command === 'remove-review') {
       const discard = /--discard\b/.test(argument)
+      const discardWarning = discard ? [language === 'en'
+        ? 'Confirming discards the remaining changes shown here.'
+        : '确认后会丢弃此处预览的残留改动。'] : []
       const memberRef = argument.replace(/--discard\b/g, '').trim()
       if (!memberRef) return fail(`用法：/team ${command} <成员名> [--discard]`)
-      const target = findTeam(team, undefined) ?? team.list()[0]
+      const target = operationTeam()
       if (!target) return fail('找不到团队')
       if (!confirm) return fail('回收需要宿主确认')
       if (command === 'remove') {
@@ -157,16 +166,17 @@ export async function runTeamCommand(
         const approved = await confirm({
           summary: `回收成员 ${preview.name} 的工作树？`,
           preview: [
+            ...discardWarning,
             `路径：${preview.path}`,
             `分支：${preview.branch} @ ${preview.head}`,
             `残留：未提交文件 ${preview.pendingFiles} 个、未合并提交 ${preview.unmergedCommits} 个`
           ]
         })
         if (!approved) return fail('已取消。')
-        const removed = await team.removeMember(target.id, memberRef, {
+        const removed = await team.removeMember(target.id, preview.memberId, {
           authorizationId: `team-remove-${Date.now()}`,
           discardChanges: discard,
-          expected: { path: preview.path, head: preview.head }
+          expected: preview
         })
         return { ok: true, text: `已回收 ${removed.path}（丢弃文件 ${removed.discardedFiles} 个、提交 ${removed.discardedCommits} 个）。` }
       }
@@ -174,16 +184,18 @@ export async function runTeamCommand(
       const approved = await confirm({
         summary: `回收成员 ${memberRef} 的审查工作树？`,
         preview: [
+          ...discardWarning,
           `路径：${preview.path}`,
           `提交：${preview.commit}`,
           `残留：未提交文件 ${preview.pendingFiles} 个`
         ]
       })
       if (!approved) return fail('已取消。')
-      const removed = await team.removeReview(target.id, memberRef, {
+      const removed = await team.removeReview(target.id, preview.memberId, {
         authorizationId: `team-review-remove-${Date.now()}`,
         discardChanges: discard,
-        expectedCommit: preview.commit
+        expectedCommit: preview.commit,
+        expected: preview
       })
       return { ok: true, text: `已回收审查工作树 ${removed.path}（丢弃文件 ${removed.discardedFiles} 个）。` }
     }

@@ -45,11 +45,11 @@ function fixture(t, providerOverride) {
     runtime.session.dispose()
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
-  return { runtime, home }
+  return { runtime, home, cwd }
 }
 
 test('T9-8 运行时暴露团队端口且与外部 store 共享数据根', async (t) => {
-  const { runtime, home } = fixture(t)
+  const { runtime, home, cwd } = fixture(t)
   assert.ok(runtime.teams)
   assert.deepEqual(runtime.teams.list(), [])
   const list = await runTeamCommand('list', { team: runtime.teams })
@@ -57,7 +57,7 @@ test('T9-8 运行时暴露团队端口且与外部 store 共享数据根', async
   assert.match(list.text, /暂无团队|No teams/)
 
   const store = createTeamStore({ home })
-  const team = await store.createTeam({ name: 'smoke', leadSessionId: 'sp011-runtime', workspaceRoot: process.cwd() })
+  const team = await store.createTeam({ name: 'smoke', leadSessionId: 'sp011-runtime', workspaceRoot: cwd })
   const teams = runtime.teams.list()
   assert.equal(teams.length, 1)
   assert.equal(teams[0].id, team.id)
@@ -85,6 +85,138 @@ test('T9-9 lead 团队工具已注册，成员派发在无活动团队时失败�
   assert.ok(names.includes('TeamTask'))
   assert.ok(names.includes('TeamMessage'))
   assert.ok(runtime.toolNames.length > 0)
+})
+
+test('已完成的成员可在同一会话唤醒、再次结算并停止后续回合', async (t) => {
+  const prompts = []
+  let cancelled = false
+  const provider = {
+    async *stream(request) {
+      const prompt = request.messages.findLast(({ role }) => role === 'user')?.content
+      if (!String(prompt).includes('团队') && prompt !== 'Initial member task') {
+        yield { type: 'message_completed', finishReason: 'stop' }
+        return
+      }
+      prompts.push(prompt)
+      if (prompts.length === 3) {
+        await new Promise((resolve) => request.signal.addEventListener('abort', resolve, { once: true }))
+        cancelled = true
+        return
+      }
+      // The first turn finishes after the supervisor has persisted the agent ID.
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      yield { type: 'text_delta', text: 'done' }
+      yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 2, outputTokens: 3 } }
+    }
+  }
+  const { runtime, home } = fixture(t, provider)
+  const { session, teams, agents } = runtime
+  const team = await teams.createTeam({ name: 'repeat' })
+  const worker = await teams.spawnMember({ name: 'worker', role: 'worker', isolation: 'shared', prompt: 'Initial member task' })
+  const store = createTeamStore({ home })
+  const member = () => teams.read(team.id).members.find(({ id }) => id === worker.memberId)
+  const waitFor = async (condition, message) => {
+    const deadline = Date.now() + 5000
+    while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.ok(condition(), message)
+  }
+  await waitFor(() => member().status === 'idle', '首次运行应进入空闲')
+  assert.equal(member().usage.tokens, 5)
+  const send = (text) => store.sendMessage(team.id, { from: 'm-lead', to: worker.memberId, text })
+  await send('Second run')
+  await waitFor(() => prompts.length === 2, '新消息应唤醒原成员')
+  assert.equal((await agents.taskOutput(worker.agentId, { block: false })).status, 'running')
+  await waitFor(() => member().status === 'idle', '第二次运行也应进入空闲')
+  assert.equal(member().usage.tokens, 10)
+  assert.equal(teams.read(team.id).usage.tokens, 10)
+  assert.equal(member().agentId, worker.agentId)
+  const inbox = store.readInbox(team.id, worker.memberId)
+  await store.ackMessages(team.id, worker.memberId, inbox.messages.at(-1).seq)
+  await send('Third run')
+  await waitFor(() => prompts.length === 3, '第三次运行应启动')
+  const finished = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { unsubscribe(); reject(new Error('未收到取消终态')) }, 5000)
+    const unsubscribe = session.on((event) => {
+      if (event.type !== 'agent_finished' || event.agentId !== worker.agentId) return
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(event)
+    })
+  })
+  await teams.stopMember(team.id, worker.memberId)
+  assert.equal((await finished).outcome, 'cancelled')
+  assert.equal(cancelled, true)
+  assert.equal(member().status, 'stopped')
+})
+
+test('快速结束的成员在派发后仍然结算', async (t) => {
+  const { runtime } = fixture(t)
+  const team = await runtime.teams.createTeam({ name: 'quick-member' })
+  const worker = await runtime.teams.spawnMember({ name: 'worker', role: 'worker', isolation: 'shared', prompt: 'Respond quickly' })
+  assert.equal((await runtime.agents.taskOutput(worker.agentId, { block: true })).status, 'completed')
+  const member = () => runtime.teams.read(team.id).members.find(({ id }) => id === worker.memberId)
+  const deadline = Date.now() + 2500
+  while (member().status === 'running' && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(member().status, 'idle')
+  assert.equal(member().usage.tokens, 2)
+})
+
+test('团队面板只列出当前工作区，并拒绝控制同一工作区中其他活跃会话的团队', async (t) => {
+  const { runtime, home, cwd } = fixture(t)
+  const store = createTeamStore({ home })
+  const foreign = await store.createTeam({ name: 'foreign', leadSessionId: 'foreign', workspaceRoot: join(home, 'other-repo') })
+  const other = await store.createTeam({ name: 'other', leadSessionId: 'other-session', workspaceRoot: cwd })
+  await store.updateTeam(other.id, (record) => {
+    record.members.push({
+      id: 'm-worker', name: 'worker', role: 'worker', status: 'running', mode: 'read_only',
+      agentId: 'other-agent', incarnation: 1, joinedAt: 1, lastSeenAt: 1, usage: { tokens: 0, toolUses: 0 }
+    })
+  })
+  const task = await store.createTask(other.id, { subject: 'in flight', createdBy: 'm-lead' })
+  await store.claimTask(other.id, task.id, 'm-worker')
+  assert.deepEqual(runtime.teams.list().map(({ id }) => id), [other.id])
+  assert.throws(() => runtime.teams.read(foreign.id), /另一个工作区/)
+  await assert.rejects(runtime.teams.cancelTask(other.id, task.id, 'unsafe'), /不属于当前会话/)
+  await assert.rejects(runtime.teams.stopMember(other.id, 'm-worker'), /不属于当前会话/)
+  await assert.rejects(runtime.teams.prepareMerge(other.id, task.id), /不属于当前会话/)
+  assert.equal(store.readTeam(other.id).members[1].status, 'running')
+  assert.equal(store.readTask(other.id, task.id).lease.memberId, 'm-worker')
+})
+
+test('模型调用 Team close 会中断正在运行的团队成员', async (t) => {
+  let memberSignal
+  let closed = false
+  const provider = {
+    async *stream(request) {
+      if (!request.tools?.some(({ name }) => name === 'Team')) {
+        memberSignal = request.signal
+        if (!memberSignal.aborted) await new Promise((resolve) => memberSignal.addEventListener('abort', resolve, { once: true }))
+      } else if (!closed) {
+        closed = true
+        yield { type: 'tool_call_delta', index: 0, callId: 'close-team', nameDelta: 'Team', argsDelta: '{"action":"close"}' }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+      } else {
+        yield { type: 'message_completed', finishReason: 'stop' }
+      }
+    }
+  }
+  const { runtime } = fixture(t, provider)
+  const { session, teams } = runtime
+  const team = await teams.createTeam({ name: 'close-probe' })
+  await teams.spawnMember({ name: 'worker', role: 'worker', isolation: 'shared', prompt: 'Wait for cancellation' })
+  assert.ok(memberSignal)
+  const finished = new Promise((resolve) => {
+    const unsubscribe = session.on((event) => {
+      if (event.type !== 'turn_finalized') return
+      unsubscribe()
+      resolve(event)
+    })
+  })
+  session.submit('Close the team')
+  assert.equal((await finished).outcome, 'completed')
+  assert.equal(teams.read(team.id).status, 'closed')
+  assert.equal(memberSignal.aborted, true)
+  assert.equal(teams.read(team.id).members.find(({ name }) => name === 'worker').status, 'stopped')
 })
 
 test('Langfuse sees lead, team member, tool actions and /team results with content capture off', async (t) => {
