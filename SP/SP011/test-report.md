@@ -335,3 +335,9 @@ MiniMax-M3.1-Flash 真实 Provider 验收覆盖团队面板、模型工具、隔
 从用户输入到保存简报 21.661 秒，相邻模型请求启动或简报落盘的最大间隔为 5.836 秒。完成轮 14 次真实请求均返回 HTTP 200，输入 37,614、输出 2,069 token。按验收保守口径预留约 1.55 美元，实际账单未查询。
 
 前两轮分别被验收工具的提交附加字段校验和派发参数校验中止，未计为通过。第一轮实际发出 13 次请求，第二轮发出 3 次。随后明确派发参数的可选值，校验实际只读工具与取材路径；脚本失败时会停止后续请求。三轮共 30 次请求。最终回执见本机忽略目录 `artifacts/quality-runs/SP011/live-news/news-review-six-03/`。
+
+### 平台监测与发布预演回执
+
+- 在本机 Langfuse 4.78.0 对最终候选另跑一次真实运行时与确定性模型夹具。平台查询取得 37 条元数据观测（lead 17、alpha 10、beta 10），均无输入输出正文。两次有效派发只启动两名成员，重复派发返回 `TEAM_MEMBER_EXISTS`。两名成员争领同一任务，另一方返回 `TEAM_CLAIMED`，存储只有一条 `task_claimed`。
+- alpha 向 beta 发送消息，beta 读取并 ack，之后收件箱为空。尝试读取其他成员的收件箱被拒。同一成员使用原租约与提交 ID 重试，平台记录两次工具调用，第二次返回 `duplicate=true`；存储只有一条 `task_submitted`，lead 收到一次交接通知，取回原摘要。该并发场景使用 0 次付费请求。原始回执位于本机 `artifacts/quality-runs/SP011/npm-0.11.2-review-release/langfuse/`。
+- Windows 与 Ubuntu 对 `cf34dd1` 的 0.11.2 完整 dry-run 均通过，隔离安装成功，两端 tarball SHA-512 相同。两端分别执行 `npm run merge:gate`，各 7 项全绿。合并 `bb6c1b2` 后再次构建并运行聚焦回归，59/59 通过。证据目录 `artifacts/quality-runs/SP011/npm-0.11.2-review-release/final/`。npm 台账状态为 prepared。
