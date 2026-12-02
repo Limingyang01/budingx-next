@@ -1,8 +1,7 @@
 # browser-session 状态
 
-2026-12-02 · v0.2 · ACTIVE
+2026-12-02 · SP012 · 目标版本 0.12.0
 
-- [需求与验收](requirements.md) · [设计](../design/design.zh.md) · [实施计划](../design/plan.zh.md)。
-- 验收组 BS-01～08。需求、设计、自审和计划已修订，实施开始。功能验收 UNVERIFIED。
-- 用户依据：按审核结果修订后直接实施。浏览器只在全自动模式可用；实际产品行为以通过的用例登记。
-- 输入基线 master `01ea04e`，现有功能分支 `feature/SP012/browser-operations`。集成与发布未执行。
+- 范围与验收编号：BS-01～09，见[需求](requirements.md)。
+- 需求、[设计](../design/design.zh.md)、[实施计划](../design/plan.zh.md)、实现和定向验收已完成。实际用例及证据层次见[验收报告](../test-report.md)和[端到端证据](../e2e-evidence.md)。
+- 功能分支 `feature/SP012/browser-operations` 基于 master `01ea04e`，设计修订提交 `35335df`。用户要求本轮仅向远端推送功能分支，随后由维护者集成和正式发布。

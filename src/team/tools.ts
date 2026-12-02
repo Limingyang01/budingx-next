@@ -13,6 +13,7 @@ import {
   type TeamRole,
   type TeamTask
 } from './types.js'
+import { discoverTeams, uniquePurposeMatch } from './discovery.js'
 import type { TeamStore } from './store.js'
 
 export type TeamToolIdentity = {
@@ -34,6 +35,9 @@ export type TeamToolOptions = {
   identity: TeamToolIdentity
   bindTeam?: (teamId: string) => void
   leadSessionId?: string
+  currentLeadSession?: () => string
+  useTeam?: (teamId: string) => Promise<TeamRecord>
+  isReleased?: (team: TeamRecord) => boolean
   workspaceRoot?: string
   resolveOriginBranch?: () => Promise<string | undefined>
   leadMode?: PermissionMode
@@ -48,7 +52,7 @@ export type TeamToolOptions = {
   now?: () => number
 }
 
-const TEAM_ACTIONS = ['create', 'status', 'close', 'spawn', 'stop'] as const
+const TEAM_ACTIONS = ['list', 'use', 'create', 'status', 'close', 'spawn', 'stop'] as const
 const TASK_ACTIONS = [
   'create', 'list', 'get', 'claim', 'update', 'submit', 'verify', 'cancel', 'reopen', 'note'
 ] as const
@@ -100,7 +104,7 @@ function readAction<T extends readonly string[]>(input: Record<string, unknown>,
 function teamIdOf(options: TeamToolOptions): string {
   const teamId = options.identity.teamId
   if (!teamId) {
-    throw new TeamError('TEAM_NOT_FOUND', '当前会话没有活动团队；先使用 Team create')
+    throw new TeamError('TEAM_NOT_FOUND', '当前会话没有活动团队；先用 Team list 发现已有团队，再用 Team use 绑定')
   }
   return teamId
 }
@@ -186,16 +190,21 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
   const { store, identity } = options
   const now = options.now ?? Date.now
 
+  let reviewedCatalog = ''
   const teamTool: ToolHandler = {
     name: 'Team',
     traceActions: TEAM_ACTIONS,
     coordinatorOnly: true,
-    summary: 'Create or inspect a team and manage its members. Plan distinct tasks before spawning, and give each member its task ID. Submissions notify the lead automatically. While waiting, finish your turn instead of polling with shell sleeps or file searches. Read each reported result with TeamTask get.',
+    summary: 'When asked to use an existing team, call use with its name, ID or purpose. It discovers and binds a clear match across all workspaces in one call. Use list to compare names, roles and recent tasks before creating a separate team. Ask the user when the fit is uncertain. If asked for an existing team, never create one on a miss. Only create for distinct work. Plan distinct tasks before spawning, and give each member its task ID. Submissions notify the lead automatically. While waiting, finish your turn instead of polling with shell sleeps or file searches. Read each reported result with TeamTask get.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: [...TEAM_ACTIONS] },
-        name: { type: 'string', description: 'Team name for create.' },
+        name: { type: 'string', description: 'Display name or slug for use, proposed team name for create.' },
+        team_id: { type: 'string', description: 'Exact candidate ID for use.' },
+        query: { type: 'string', description: 'Search names, members and recent task topics in list/use.' },
+        purpose: { type: 'string', description: 'Work the user wants the team to do.' },
+        explicit_new: { type: 'boolean', description: 'Set only after the user explicitly requests a separate new team despite related candidates.' },
         max_members: { type: 'integer', minimum: 1, maximum: 50 },
         max_running: { type: 'integer', minimum: 1, maximum: 50 },
         token_budget: { type: 'integer', minimum: 1 },
@@ -212,6 +221,56 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     describe: (input) => `Team(${String((input as Record<string, unknown>).action ?? '?')})`,
     async execute(input: Record<string, unknown>): Promise<string> {
       const action = readAction(input, TEAM_ACTIONS)
+      if (action === 'list' || action === 'use' || action === 'create') {
+        if (identity.role !== 'lead' || !options.bindTeam) throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以发现或绑定团队')
+        const query = readString(input, 'team_id') ?? readString(input,'name') ?? readString(input,'query') ?? ''
+        if (action === 'create') requireString(input,'name')
+        const purpose = readString(input, 'purpose') ?? ''
+        const owner = options.currentLeadSession?.() ?? options.leadSessionId ?? ''
+        const rows = discoverTeams(store, owner, query, purpose, options.isReleased ?? (()=>false))
+        const catalog = JSON.stringify([owner,...rows.map(r=>r.id + ":" + r.availability).sort()])
+        const exactId = rows.find(r=>r.id === query)
+        let exact = exactId ? [exactId] : rows.filter(r=>r.exact)
+        const related = rows.filter(r=>r.score > 0 && !r.exact)
+        const available = rows.filter(r=>r.availability === 'available' || r.availability === 'current')
+        const choices = (status:string, candidates:typeof rows) => text({
+          status, activeTeamId:identity.teamId ?? null, candidates:candidates.slice(0,20).map(({score,exact,strongPurpose,...summary})=>summary),
+          total:candidates.length,
+          next:status === 'listed' ? 'Listing does not bind. When asked to use a team, call use and verify teamId before reporting success.' :
+            status === 'requires_choice' ? 'Use a clearly matching team by ID. If uncertain ask the user to choose before creating.' : undefined
+        })
+        if (action === 'list') {
+          reviewedCatalog = catalog
+          return choices('listed',rows)
+        }
+        if (action === 'use' && !exact.length && !readString(input,'team_id')) {
+          const match = uniquePurposeMatch(available)
+          if (match) exact = [match]
+        }
+        if (exact.length === 1) {
+          const selected = exact[0]
+          if (selected.availability !== 'available' && selected.availability !== 'current') return choices('unavailable',exact)
+          if (action === 'create' && identity.teamId && identity.teamId !== selected.id) return choices('requires_choice',exact)
+          if (!options.useTeam && selected.availability !== 'current') return choices('unavailable',exact)
+          const team = identity.teamId === selected.id ? store.readTeam(selected.id)
+            : options.useTeam ? await options.useTeam(selected.id) : store.readTeam(selected.id)
+          if (!options.useTeam && identity.teamId !== team.id) options.bindTeam(team.id)
+          identity.teamId = team.id
+          return text({teamId:team.id,name:team.name,limits:team.limits,reused:true,workspaceRoot:team.host.workspaceRoot,
+            next:'Inspect TeamTask list for existing work.'})
+        }
+        if (exact.length > 1) return choices('requires_choice',exact)
+        if (action === 'use') {
+          const candidates = query || purpose ? related : available
+          return choices(candidates.length ? 'requires_choice' : 'not_found',candidates)
+        }
+        if (!identity.teamId && available.length) {
+          const similar = related.filter(r=>available.includes(r))
+          if (catalog !== reviewedCatalog || (similar.length && input.explicit_new !== true)) {
+            return choices('requires_choice',similar.length ? similar : available)
+          }
+        }
+      }
       if (action === 'create') {
         if (!options.bindTeam) throw new TeamError('TEAM_FORBIDDEN', '只有 lead 会话可以创建团队')
         if (identity.teamId) throw new TeamError('TEAM_LIMIT', '当前会话已有活动团队；先关闭再创建')

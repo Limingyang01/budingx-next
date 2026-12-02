@@ -16,6 +16,8 @@
   },
   "include": [
     "../core/**/*.ts",
+    "../browser/**/*.ts",
+    "../imaging/**/*.ts",
     "../provider/**/*.ts",
     "../storage/**/*.ts",
     "../workspace/**/*.ts",

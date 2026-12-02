@@ -1,0 +1,172 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { launchBrowser } from '../../../tui/dist/browser/launcher.js'
+import { loadBrowserConfig } from '../../../tui/dist/browser/config.js'
+import { createPage } from '../../../tui/dist/browser/page.js'
+
+const fixture = `<!doctype html><title>Browser fixture</title>
+<style>#menu {display:none} #target:hover #menu {display:block}</style>
+<span id="clock"></span><button id=b>Increment</button><output id=count>0</output>
+<input id=query aria-label="Query"><input id=password type=password>
+<select id=choice><option value=a>Apple</option><option value=b>Banana</option></select>
+<div id=target role=button>Products <span id=menu>Banana menu</span></div>
+<button id=ask>Confirm</button><button id=prompt>Prompt</button><p id=out></p>
+<a id=open target=_blank href="/child">Window</a><form action="/submit"><button id=submit>Submit</button></form>
+<div style="height:150vh"></div><button id=bottom>Bottom</button>
+<script>
+setInterval(()=>clock.textContent=Date.now(),10)
+b.onclick=e=>{ if(e.isTrusted) count.textContent=+count.textContent+1 }
+ask.onclick=()=>{ out.textContent=confirm('continue?')?'accepted':'dismissed' }
+document.getElementById('prompt').onclick=()=>{ out.textContent=prompt('answer?')||'dismissed' }
+query.onkeydown=e=>{ if(e.key==='ArrowDown') out.textContent='highlighted'; if(e.key==='Escape') out.textContent='closed' }
+</script>`
+
+test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_E2E !== '1' }, async (t) => {
+  let submits = 0
+  const server = createServer((req, res) => {
+    if (req.url.startsWith('/submit')) {
+      submits++
+      res.end('<title>Saved</title>Saved')
+      return
+    }
+    if (req.url.startsWith('/failed')) {
+      res.writeHead(503)
+      res.end('failed')
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.end(fixture)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise((resolve) => server.close(resolve))
+  })
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const home = await mkdtemp(join(tmpdir(), 'budingx-sp012-page-'))
+  let browser
+  t.after(async () => {
+    await browser?.close()
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+  const signal = new AbortController().signal
+  browser = await launchBrowser(home, loadBrowserConfig(home), signal)
+  t.diagnostic(browser.version)
+
+  const cdp = browser.cdp
+  const { targetInfos } = await cdp.send('Target.getTargets')
+  async function attach(id) {
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: id, flatten: true })
+    const ctx = await createPage(cdp, sessionId, id)
+    t.after(() => ctx.dispose())
+    return ctx
+  }
+  const page = await attach(targetInfos.find((i) => i.type === 'page').targetId)
+  const run = (action, input = {}) => page.run(action, input, signal)
+  const observe = async (expression) =>
+    (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, page.sessionId)).result.value
+  await run('navigate', { url: origin, wait: 'domcontentloaded' })
+  await t.test('AC-PA-01/02/03 unrelated mutation preserves ref, replacement blocks input', async () => {
+    const snap = await run('snapshot')
+    const ref = snap.refs.find((el) => el.name === 'Increment').ref
+    await run('click', { ref })
+    assert.equal(await observe('count.textContent'), '1')
+    await observe('b.replaceWith(b.cloneNode(true))')
+    await assert.rejects(run('click', { ref }), { code: 'BROWSER_STALE_REF' })
+    await assert.rejects(run('click', { selector: 'button' }), { code: 'BROWSER_ELEMENT_AMBIGUOUS' })
+    await assert.rejects(run('click', { selector: '#missing' }), { code: 'BROWSER_ELEMENT_NOT_FOUND' })
+    await run('type', { selector: '#query', text: 'hello' })
+    await run('type', { selector: '#query', text: 'world', clear: true })
+    assert.equal(await observe('query.value'), 'world')
+    await run('select', { selector: '#choice', label: 'Banana' })
+    assert.equal(await observe('choice.value'), 'b')
+    await run('scroll', { selector: '#bottom' })
+    assert.ok((await observe('window.scrollY')) > 100)
+    await assert.rejects(run('type', { selector: '#password', text: 'sensitive' }), {
+      code: 'BROWSER_PASSWORD_FIELD'
+    })
+    assert.equal(await observe('password.value'), '')
+    await observe('query.onfocus=()=>password.focus(); query.blur()')
+    await assert.rejects(run('type', { selector: '#query', text: 'private' }))
+    assert.equal(await observe('password.value'), '')
+    await observe('query.onfocus=null')
+  })
+  await t.test('AC-PA-05 one shot prompt/confirm, child stays separate', async () => {
+    await run('click', { selector: '#ask', onDialog: { type: 'confirm', accept: true } })
+    assert.equal(await observe('out.textContent'), 'accepted')
+    await run('click', { selector: '#ask' })
+    assert.equal(await observe('out.textContent'), 'dismissed')
+    await run('click', {
+      selector: '#prompt',
+      onDialog: { type: 'prompt', accept: true, promptText: 'orange' }
+    })
+    assert.equal(await observe('out.textContent'), 'orange')
+    await run('click', { selector: '#open' })
+    const { targetInfos } = await cdp.send('Target.getTargets')
+    const child = await attach(targetInfos.find((i) => i.openerId === page.pageId).targetId)
+    await child.run('wait', { for: 'url', value: origin + '/child' }, signal)
+    await child.run('wait', { for: 'selector', value: '#query' }, signal)
+    await child.run('type', { selector: '#query', text: 'child' }, signal)
+    assert.equal(await observe('query.value'), 'world')
+    assert.equal(
+      (await cdp.send('Runtime.evaluate', { expression: 'query.value' }, child.sessionId)).result.value,
+      'child'
+    )
+  })
+  await t.test('AC-PA-10 hover CSS menu and send keyboard controls', async () => {
+    await run('hover', { selector: '#target' })
+    assert.equal(await observe('getComputedStyle(menu).display'), 'block')
+    await run('pressKey', { selector: '#query', key: 'ArrowDown' })
+    assert.equal(await observe('out.textContent'), 'highlighted')
+    await run('pressKey', { selector: '#query', key: 'Escape' })
+    assert.equal(await observe('out.textContent'), 'closed')
+    await assert.rejects(run('pressKey', { selector: '#query', key: 'arbitrary' }), {
+      code: 'BROWSER_UNSUPPORTED'
+    })
+  })
+  await t.test('AC-PA-11 real page exception and failing HTTP response', async () => {
+    await observe("setTimeout(()=>{throw Error('secret-value')},0); fetch('/failed?token=secret-value')")
+    await run('wait', { for: 'network_idle', timeout: 5000 })
+    const { entries } = await run('diagnostics')
+    assert.ok(entries.some((e) => e.kind === 'js_error'))
+    assert.ok(entries.some((e) => e.kind === 'http_error' && e.status === 503))
+    assert.doesNotMatch(JSON.stringify(entries), /secret-value/)
+  })
+  await t.test('AC-PA-04 replaced on mousedown reports unknown, replacement receives no click', async () => {
+    await observe(
+      `window.newClicks=0;const old=document.createElement('button');old.id='replace-on-down'; old.textContent='Replace';document.body.prepend(old);old.onmousedown=()=>{const next=old.cloneNode(true);next.onclick=()=>newClicks++;old.replaceWith(next)}`
+    )
+    const result = await run('click', { selector: '#replace-on-down' })
+    assert.equal(result.state, 'outcome_unknown')
+    assert.equal(await observe('newClicks'), 0)
+  })
+  await t.test('AC-PA-01 bounded snapshot, open shadow root and same-origin frame', async () => {
+    await observe(
+      `const host=document.createElement('div');host.id='sh';document.body.prepend(host);const shadow=host.attachShadow({mode:'open'});shadow.innerHTML='<button id="inside-shadow">Shadow action</button>';shadow.firstChild.onclick=e=>{if(e.isTrusted)host.dataset.clicked='yes'};const frame=document.createElement('iframe');frame.id='inner';frame.srcdoc='<button id="inside-frame" onclick="document.body.dataset.clicked=event.isTrusted">Frame action</button>';document.body.prepend(frame)`
+    )
+    await run('wait', { for: 'selector', value: '#inside-frame' })
+    await run('click', { selector: '#inside-shadow' })
+    await run('click', { selector: '#inside-frame' })
+    assert.equal(await observe("document.getElementById('sh').dataset.clicked"), 'yes')
+    assert.equal(
+      await observe("document.getElementById('inner').contentDocument.body.dataset.clicked"),
+      'true'
+    )
+    await observe(
+      "for(let i=0;i<350;i++){const b=document.createElement('button');b.title='z'.repeat(150);document.body.append(b)}"
+    )
+    const snap = await run('snapshot')
+    assert.ok(snap.truncated)
+    assert.ok(JSON.stringify(snap).length < 32768)
+  })
+  await t.test('AC-PA-04 normal navigation submits once', async () => {
+    const result = await run('click', { selector: '#submit' })
+    assert.equal(result.state, 'navigated')
+    await run('wait', { for: 'url', value: origin + '/submit?' })
+    assert.equal(submits, 1)
+  })
+})

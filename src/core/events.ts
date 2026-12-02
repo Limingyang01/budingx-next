@@ -96,7 +96,8 @@ export type MessageBlock =
   | { type: 'text'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; callId: string; content: string; isError: boolean }
+  | { type: 'tool_result'; callId: string; content: string; isError: boolean; imageCount?: number }
+  | { type: 'tool_image'; callId: string; id: number; sha256: string; mediaType: 'image/png' | 'image/jpeg'; data: string; width: number; height: number; caption?: string }
   | { type: 'interrupt_mark'; reason: 'user' }
   /**
    * File reference brought in with @ (SP003 AC FC-04). Stored with the

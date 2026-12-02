@@ -111,6 +111,7 @@ export interface SpawnAgentOptions {
 }
 
 export interface AgentRegistryOptions {
+  onChildDispose?(sessionId: string): void
   parentSession: Session
   tracer?: Tracer
   /** Parent tool table (live reference); children receive trimmed copies. */
@@ -399,7 +400,7 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
       ...(options.contextBudget ? { contextBudget: options.contextBudget } : {}),
       resolveSystemContext: () => [systemContext, options.resolveProjectContext?.()].filter(Boolean).join('\n\n'),
       resolveLocalInstructions: options.resolveLocalInstructions,
-      disposers: [() => { internal.detachParentSignal(); unsubscribe() }]
+      disposers: [() => { internal.detachParentSignal(); unsubscribe(); options.onChildDispose?.(agentId) }]
     })
     record.session = child
     records.set(agentId, record)

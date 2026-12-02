@@ -1,14 +1,14 @@
 # budingx 产品说明书
 
 > **npm 已发布版本**：0.11.2（`latest`）。详见 [0.11.2 发行说明与发布回执](release-notes/v0.11.2.md)。
-> **本版**：0.11.2（SP011 团队与终端补丁，已发布）。`/team` 加入交互补全与 `/help`，已保存会话退出后及时显示恢复命令。 [0.11.2 发行说明](release-notes/v0.11.2.md)。
-> **上一版本**：0.11.1（SP011 团队管理与任务协调补丁）。补齐团队管理界面，修复重复任务、成员唤醒和停止传播。0.11.0 首次交付多代理团队。 [0.11.1 发行说明](release-notes/v0.11.1.md) · [0.11.0 发行说明](release-notes/v0.11.0.md)。
+> **源码版本**：0.12.0（SP012 浏览器操作与团队管理，已准备，待发布）。 [0.12.0 发行说明](release-notes/v0.12.0.md)。
+> **上一版本**：0.11.2（SP011 团队与终端补丁），npm 已发布。此前的 0.11.1 修复团队管理、成员唤醒和停止传播。 [0.11.2 发行说明](release-notes/v0.11.2.md) · [0.11.1 发行说明](release-notes/v0.11.1.md)。
 > **更早版本**：0.10.1（SP010 补丁）更新了子代理完成信息、token 显示、手动压缩反馈与 Markdown 表格。0.10.0 交付 SP010 中期编码效果检查。 [0.10.1 发行说明](release-notes/v0.10.1.md) · [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.49（2026-12-02 同步 0.11.2 正式发布回执）
+> **说明书版本**：v1.50（2026-12-02 同步 SP012 浏览器操作与 0.12.0 版本准备）
 > **更新日期**：2026-12-02
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -59,7 +59,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP009 | TUI 独立交付与 npm 发布工程 | tui-distribution、upgrade-compatibility、npm-publish-pipeline                                              | **0.9.0 与 0.9.1 已发布**（合并提交 `10704ab`/`2a918b3`，运行 #45100998785，源码 `aecd8b7`）：干净安装/覆盖升级/旧数据兼容/卸载/回退的真实 npm 门禁（`npm run test:install`、`npm run test:upgrade`）、版本一致性检查（`npm run version:check`）、发布失败分类与上传不确定判定（`npm run release:resolve`）、技能提示词不进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截。**0.9.2 已正式发布**，12 项优化已合入 master。WebFetch 和子代理通过真实 Provider 验证，见[状态](SP/SP009/tui-gap-optimizations/STATUS.md)。 |
 | SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、0.11.2 已发布**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
-| SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 规划中 |
+| SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 0.12.0 已准备，待发布 |
 | SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
 | SP014 | 定时任务                | schedule-management、durable-scheduler、scheduled-agent-run                                                | 规划中 |
 | SP015 | 当前范围全能力集成与交付 | tui-capability-integration、advanced-distribution、full-upgrade                                            | 规划中；2026-11-24 补排已细化 tui-capability-integration（直接 Shell 输入、统一设置面板与组合验收，PLANNED，见[需求](SP/SP015/tui-capability-integration/requirements.md)） |
@@ -484,7 +484,7 @@ budingx serve --transport ws --session my-session --port 0
 #### 0.11.1 团队管理与任务协调
 
 - 通过目录联接或符号链接进入已有工作区时，新建团队记录该工作区的真实路径。通过同一目录的其他入口打开 `/team` 也能看到它。
-- `/team` 先显示团队列表与当前团队。按 `N` 新建，按 `E` 编辑名称、成员数上限、并发数上限与可选 token 预算，预算留空表示团队级预算不限。`Enter` 打开详情，`U` 使用选中的团队，`R` 接管，`C` 关闭，`D` 删除已关闭团队。一个会话同时管理一个活动团队，接管受工作区和会话归属校验。
+- `/team` 先显示团队列表与当前团队。按 `N` 新建，按 `E` 编辑名称、成员数上限、并发数上限与可选 token 预算，预算留空表示团队级预算不限。`Enter` 打开详情，`U` 使用选中的团队，`R` 接管，`C` 关闭，`D` 删除已关闭团队。一个会话同时管理一个活动团队，接管受所属宿主和会话归属校验。
 - 在详情中选择成员后按 `S` 停止，按 `W` 回收成员工作树，按 `V` 回收审查工作树。选择任务后按 `X` 取消，按 `M` 预览合并。预览支持滚动，按 `Y` 确认，按 `N` 或 `Esc` 返回。有未提交改动或未合并提交需要丢弃时，要在对应回收命令中显式提供 `--discard` 并确认预览。关闭团队保留工作树和历史。
 - 分工前用 `TeamTask list` 查看现有任务。列表显示指派成员、核验人和实际持有人。为互不重叠的范围创建各自任务，开始编辑前认领现有任务，再用租约提交。活动任务标题按 Unicode、大小写与空白规范化后逐字比较，重复创建或重开会返回 `TEAM_DUPLICATE_TASK` 和现有任务 ID。历史任务保留，结束后的标题可复用。
 - 空闲成员因新消息或指派给自己的就绪任务继续原会话，唤醒受运行并发限制。未指派任务仍可自行认领。停止成员、取消任务和关闭团队会传播到关联运行，终端按当前运行状态展示成员。
@@ -500,6 +500,31 @@ budingx serve --transport ws --session my-session --port 0
 
 - 在交互输入框键入 `/t`，用方向键选择 `/team`，按 `Enter` 直接打开团队面板。`/help` 列出 `/team` 入口，并标明 `/bashes` 是 `/tasks` 的兼容别名，`/quit` 是 `/exit` 的别名。
 - 补全适用于命令名。团队子命令和目标参数按本节命令说明输入。
+
+### SP012 · 浏览器操作（0.12.0）
+
+浏览器操作使用本机 Chrome、Edge 或 Chromium，每次启动使用独立配置目录。需要选择「全自动」（`full_access`）。在「仅可查看」或「允许编辑」下输入 `/browser` 会提示“该命令只有全自动模式才能使用”。退出全自动会关闭会话并撤销站点授权。全屏输入框上下边线均使用主题紫色。Shift+Tab 切换成功后只在底部状态栏更新模式，保存失败仍会显示原因。
+
+| 操作 | 用法 |
+| --- | --- |
+| 查看浏览器会话 | `/browser` |
+| 打开本地开发站点 | `/browser open http://localhost:3000` |
+| 查看当前页面可操作元素 | `/browser snapshot` |
+| 执行一次用户指定的动作 | `/browser click {"ref":"快照返回的引用"}`，其他标签页增加 `pageId` |
+| 让 Agent 连续操作当前站点 | `/browser allow`，然后直接描述任务；`/browser revoke` 撤销 |
+| 查询错误、截图、关闭 | `/browser diagnostics`、`/browser screenshot`、`/browser close` |
+
+亲自输入的浏览器命令立即执行。Agent 在尚未获得授权的站点首次交互时会请求确认。授权按宿主会话、浏览器会话与站点 origin 隔离，默认 30 分钟有效。弹窗响应需随触发动作指定，新标签页在状态清单中提供独立 pageId。页面变化后若结果为 `outcome_unknown`，查看页面及业务状态再决定是否继续。
+
+浏览器设置存于 `~/.budingx/browser.json`，可用 `BUDINGX_BROWSER_EXECUTABLE` 指向已安装浏览器。截图、下载和 manifest 在 `~/.budingx/browser/` 下按会话保存，默认保留七天并在后续会话维护时清理。截图会作为图像提供给支持视觉的模型。上传限工作区文件，默认 25 MiB；显式下载限同源 HTTP(S) 资源，默认 64 MiB，不携带用户浏览器 Cookie。当前支持文本、CSV、JSON、PNG、JPEG 和 PDF，依据扩展及内容核验。浏览器使用独立 profile，密码字段禁止输入。
+
+浏览器 URL 策略针对 HTTP(S) 页面及其可拦截请求。默认允许本机回环地址，并拒绝带凭据的 URL 和其他私网地址字面量。可通过 `allowedOrigins` 限定站点。DNS 实际连接地址、独立 worker 和 WebSocket 流量没有完整的网络隔离保证。浏览器仅用于已信任或能在隔离环境中打开的站点。
+
+#### 用户级团队发现、复用与删除
+
+团队目录为 `~/.budingx/teams/<teamId>`，在不同工程启动也能列出同一用户的团队。可以直接说“用已有的新闻采集团队”。Agent 可用 `Team list` 查看团队、成员和近期任务，也可用 `Team use` 按名称或用途直接查找并绑定唯一强匹配。弱匹配或多个合适候选时返回选项供你确认。团队成员的项目工作仍关联团队登记的工作目录。
+
+在 `/team` 面板选中已关闭的团队后按 D，或运行 `/team delete <团队>`。确认页列出将一并移除的成员及审查工作树和未提交改动。取消保留现状。确认后，列出的目录和其中未提交内容会被移除，普通成员分支及其已提交的历史保留。若确认期间工作树发生变化，重新查看预览后再决定。
 
 ## 6. 数据与隐私
 - 产品数据统一落在 `~/.budingx`；不读取、不回退、不写入 `~/.claude`。
@@ -532,7 +557,7 @@ budingx serve --transport ws --session my-session --port 0
 | 技能级别与压缩手段（0.9.1） | 技能支持用户级/项目级/内置级；managed/plugin/MCP 级别未实现（本仓尚无对应体系），技能的模型自动触发与 per-skill `allowed-tools` 强制未实现；自动/手动压缩会额外发起一次模型摘要请求（失败回退确定性裁剪） | 后续轮次扩展级别与自动调用 |
 | 多代理团队（0.11.0） | 三成员真实 Provider 与进程级崩溃恢复验收通过；团队规模按单机 ≤5 成员/≤3 并发设计，未做更大规模压测；消息箱上限约 1000 条；`workspace_edit` 下成员命令需经审批桥，无人值守建议 `full_access`；跨机器团队与跨进程权限协商不在本版范围 | 后续轮次按需扩展 |
 | 团队任务分工（0.11.1） | 只拦截同一团队内规范化后标题相同的活动任务。标题不同但范围重叠的任务仍由发起者协调。 | 用 `TeamTask list` 核对已有任务和负责范围 |
-| 中期评测与媒体缺口（0.10.0） | 三项真实模型定向验收通过。正式 30 题 × 3 次共 90 个题次，实际请求预算待核定。工具返回图片的像素内容尚未进入模型上下文 | 媒体缺口归 SP012/SP013。正式评测的恢复条件见 [SP010 报告 §4.18](SP/SP010/test-report.md#418-远端-081cc69-的真实模型定向验收) |
+| 中期评测与媒体缺口（0.10.0） | 三项真实模型定向验收通过。正式 30 题 × 3 次共 90 个题次，实际请求预算待核定。在 0.10.0 基线中，工具返回图片的像素内容尚未进入模型上下文（SP012 已验证工具图片投递） | 媒体缺口归 SP012/SP013。正式评测的恢复条件见 [SP010 报告 §4.18](SP/SP010/test-report.md#418-远端-081cc69-的真实模型定向验收) |
 
 ---
 
@@ -540,6 +565,7 @@ budingx serve --transport ws --session my-session --port 0
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
+| 0.12.0 | 2026-12-02 | SP012 隔离浏览器、工具图片、用户级团队复用、团队及工作树确认删除、终端输入框主题。 [发行说明](release-notes/v0.12.0.md) | 已准备，待发布 |
 | 0.11.2 | 2026-12-02 | SP011 终端命令补丁。`/team` 加入交互补全与 `/help`，已保存会话退出时先显示恢复命令。 [发行说明](release-notes/v0.11.2.md) | 已发布，官方包隔离安装与团队验收通过 |
 | 0.11.1 | 2026-12-02 | SP011 补丁。新增团队管理界面，修复同标题活动任务重复创建、成员回合唤醒与停止传播。 [发行说明](release-notes/v0.11.1.md) | 已发布，官方包团队面板和独立工作树实测通过 |
 | 0.11.0 | 2026-12-01 | SP011 多代理团队：团队生命周期、共享任务与租约、成员消息、成员工作树与审查合并、`/team` 命令与面板。见 [发行说明](release-notes/v0.11.0.md) | 已由 [GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 发布，官方包隔离安装与 TUI 建队派发实测通过 |

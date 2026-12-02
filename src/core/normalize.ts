@@ -13,14 +13,31 @@ function textOf(blocks: MessageBlock[]): string {
 
 export function normalizeForApi(
   messages: Message[],
-  preserveToolReasoning?: (message: Message) => boolean
+  preserveToolReasoning?: (message: Message) => boolean,
+  vision = true
 ): ApiMessage[] {
-  const usedCallIds = new Set<string>()
-  const seenCallIds = new Set<string>()
   const result: ApiMessage[] = []
-  const awaitingResult = new Set<string>()
+  type ImageBlock = Extract<MessageBlock, { type: 'tool_image' }>
+  const batch = new Map<string, { answered: boolean; images: ImageBlock[] }>()
+  function flushToolBatch(): void {
+    const parts: ApiContentPart[] = []
+    for (const [callId, entry] of batch) {
+      if (!entry.answered) result.push({ role: 'tool', tool_call_id: callId, content: SYNTHETIC_TOOL_RESULT })
+      for (const image of entry.images) {
+        const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+          .replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        const caption = image.caption ? ' caption="' + escape(image.caption) + '"' : ''
+        parts.push({ type: 'text', text: '<tool_image call_id="' + escape(callId) + '"' + caption + '/>' })
+        if (vision) parts.push({ type: 'image_url', image_url: { url: 'data:' + image.mediaType + ';base64,' + image.data } })
+        else parts.push({ type: 'text', text: '[当前请求仅发送文字，工具图片已省略]' })
+      }
+    }
+    if (parts.length) result.push({ role: 'user', content: parts })
+    batch.clear()
+  }
 
   for (const message of messages) {
+    if (message.role !== 'tool') flushToolBatch()
     if (message.role === 'user') {
       // Context references (SP003 AC FC-04) are wrapped separately so file
       // content never blurs into the user's own words.
@@ -63,9 +80,11 @@ export function normalizeForApi(
       for (const block of message.blocks) {
         if (block.type !== 'tool_result') continue
         // Orphan tool results (no matching tool call) never reach the model.
-        if (!usedCallIds.has(block.callId)) continue
+        const entry = batch.get(block.callId)
+        if (!entry || entry.answered) continue
+        entry.answered = true
+        entry.images = message.blocks.filter((image): image is ImageBlock => image.type === 'tool_image' && image.callId === block.callId)
         result.push({ role: 'tool', tool_call_id: block.callId, content: block.content })
-        awaitingResult.delete(block.callId)
       }
       continue
     }
@@ -73,10 +92,8 @@ export function normalizeForApi(
     const toolCalls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] = []
     for (const block of message.blocks) {
       if (block.type !== 'tool_use') continue
-      if (seenCallIds.has(block.id)) continue
-      seenCallIds.add(block.id)
-      usedCallIds.add(block.id)
-      awaitingResult.add(block.id)
+      if (batch.has(block.id)) continue
+      batch.set(block.id, { answered: false, images: [] })
       toolCalls.push({
         id: block.id,
         type: 'function',
@@ -107,8 +124,6 @@ export function normalizeForApi(
 
   // Tool calls without a result get a synthetic error result so the model
   // never sees a dangling tool_use.
-  for (const callId of awaitingResult) {
-    result.push({ role: 'tool', tool_call_id: callId, content: SYNTHETIC_TOOL_RESULT })
-  }
+  flushToolBatch()
   return result
 }

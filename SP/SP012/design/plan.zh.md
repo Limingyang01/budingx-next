@@ -424,19 +424,9 @@
 
 ---
 
-### Task 17: 交付收口、门禁、合入与推送
+### Task 17: 功能分支收口与推送
 
-**AC:** 交叉
-**依赖:** T16
-**Files:**
-- Modify: `SP/SP012/{requirements-summary.md,test-report.md}`、四份 `STATUS.md`、`docs/current-status.md`、`docs/iteration-plan.md`
-
-- [ ] **Step 1:** 逐条核对 AC 证据：单元/协议/真实浏览器/真实 Provider 分开记录；未执行写 UNVERIFIED 与恢复条件；零测试不写 PASS。
-- [ ] **Step 2:** 运行 `npm test` 与 `npm run merge:gate`（GREEN 才继续），记录真实计数与时间；RED 则修复后重跑。
-- [ ] **Step 3:** 按 [buding-merge](../../../skills/buding-merge/SKILL.md) 固定源/目标与 outgoing 范围，合入 master（非 fast-forward 合并提交，提交说明中文），记录合并 SHA。
-- [ ] **Step 4:** 推送 master 并核对远端 SHA；在 STATUS 与迭代汇总记录合并/推送真实回执。
-- [ ] **Step 5:** 发布前准备：版本与文档版本号已同步、dry-run（`npm run publish -- --dry-run --expected-version 0.12.0 --tag latest`）、台账 state=prepared；**不触发 npm 发布**，把 GitHub Actions 参数交给用户。
-- [ ] **Step 6:** 交付说明：改动、执行/通过数量、未验证项、风险、下一轮（SP013/SP015）输入。
+用户最新委托为提交并推送 `feature/SP012/browser-operations`，master 由用户集成。以 `npm test`、真实浏览器与团队端到端测试、Langfuse 回查、发布 dry-run 记录候选结果。提交前核对 diff 与制品范围，推送后用 `git ls-remote` 比对远端 SHA。需要合入 master 时另按 buding-merge 的交叉验证门禁操作。正式 npm 发布由维护者触发。
 
 ---
 
@@ -477,3 +467,10 @@
 - 当前版 v0.2 已完成需求修订，按用户要求直接实施。
 - 从 T1 开始。逐项记录 RED、GREEN 和真实证据。
 - 新增 AC-BS-08 → T11/T14（三档 × 双入口），AC-PA-10/11 → T10/T15（键盘、悬停、按页诊断），AC-TI-06/07 → T6/T11/T14（授权来源、脱敏）。
+
+- AC-BS-09 → T14：切换权限成功时只更新状态栏。通过 Ink 注入 Shift+Tab，核对全自动徽标、切换提示和审批错误提示路径。
+
+
+### 追加验收：团队发现与删除
+
+AC-TM-01/02 用两个临时工程和一个临时用户目录验证 list/use/create 与宿主接线；检查实际团队数、成员执行目录和会话归属。AC-TM-03/04 在真实临时 Git 仓库和伪 TTY 中依次取消、确认并检查磁盘与 Git worktree 登记；模拟预览后替换、部分失败和其他团队占用。回查本机 Langfuse 的 tool.Team 及 team.operation，只记录本轮 trace ID、状态和次数。

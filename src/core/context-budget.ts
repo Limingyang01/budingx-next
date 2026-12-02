@@ -98,7 +98,9 @@ export function estimateTokens(messages: readonly Message[]): number {
   let total = 0
   for (const message of messages) {
     for (const block of message.blocks) {
-      total += estimateText(blockText(block))
+      // Approximate visual cost by 512px tiles; never tokenize the base64 payload.
+      if (block.type === 'tool_image') total += 85 + Math.ceil(block.width / 512) * Math.ceil(block.height / 512) * 170
+      else total += estimateText(blockText(block))
     }
   }
   return total

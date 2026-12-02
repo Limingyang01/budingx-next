@@ -2,14 +2,22 @@
 
 import type { ChangeRecordSummary, SessionEvent } from './events.js'
 import type { CommandResult } from './exec.js'
-import type { ToolCapability } from './permissions.js'
+import type { PermissionMode, ToolCapability } from './permissions.js'
 
 export function sliceToolOutput(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text
   return text.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, '')
 }
 
+export type ToolImage = { mediaType: 'image/png' | 'image/jpeg'; data: string; width: number; height: number; caption?: string }
+export type ToolResult = string | { text: string; images?: readonly ToolImage[] }
+type ToolOwner = { sessionId: string; permissionMode?: PermissionMode }
+
 export type ToolContext = {
+  sessionId?: string
+  permissionMode?: PermissionMode
+  /** Set only for an explicit approval of this call via the user gateway. */
+  userApproved?: boolean
   signal: AbortSignal
   onUpdate?(text: string): void
   /**
@@ -29,7 +37,7 @@ export type ToolContext = {
    */
   onCommandResult?(command: string, result: CommandResult): void
   /**
-   * 宿主单次授权标记：本次调用经审批通道允许后为 true（SP004 T25）。
+   * 工具允许执行（权限档位或审批放行）；明确用户确认见 userApproved。
    * 用于「删除等不可逆操作必须由宿主授权、模型参数无授权效力」的场景。
    */
   approved?: boolean
@@ -39,7 +47,7 @@ export type ToolContext = {
 
 export type PreparedTool = {
   preview: readonly string[]
-  execute(context: ToolContext): Promise<string>
+  execute(context: ToolContext): Promise<ToolResult>
 }
 
 export type ToolHandler = {
@@ -55,12 +63,16 @@ export type ToolHandler = {
   /** Fixed action names that may be traced without recording tool input. */
   traceActions?: readonly string[]
   describe(input: unknown): string
+  /** A public projection for history, hooks, previews and traces. */
+  redactInput?(input: unknown): unknown
+  /** Reject an unavailable operation before hooks, policy or approval. */
+  preflight?(input: unknown, owner: ToolOwner): string | undefined
   requiresApproval?(input: unknown): boolean
   /**
    * 不可逆操作（如删除 worktree）的硬性审批钩子：即使当前档位是「完全权限」、
    * 或已有会话记忆允许，也必须经过宿主审批通道（SP004 T25，设计 §7.3）。
    */
-  mandatoryApproval?(input: unknown): boolean
+  mandatoryApproval?(input: unknown, owner: ToolOwner): boolean
   /**
    * Classification used by the permission policy: read tools never write,
    * write tools mutate the workspace. Defaults to 'read' when absent so
@@ -75,8 +87,8 @@ export type ToolHandler = {
    * else keeps the sequential order.
    */
   concurrencySafe?: boolean
-  prepareApproval?(input: unknown): PreparedTool
-  execute(input: unknown, context: ToolContext): Promise<string>
+  prepareApproval?(input: unknown, owner?: ToolOwner): PreparedTool
+  execute(input: unknown, context: ToolContext): Promise<ToolResult>
 }
 
 export type ApprovalRequest = {

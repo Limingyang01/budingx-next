@@ -24,6 +24,13 @@ export type { CommandRegistry, ParsedCommandInput, ResolvedCommand } from './reg
 
 /** 注册本轮全部内置命令（22 条既有 + 后续新增）。 */
 export function registerBuiltinCommands(registry: CommandRegistry): CommandRegistry {
+  registry.register({
+    name: 'browser', kind: 'local', summary: '全自动模式下查看或操作隔离浏览器',
+    async run(args, context) {
+      const value = context.browser ? await context.browser(args) : '该命令只有全自动模式才能使用'
+      return { kind: 'text', value }
+    }
+  })
   registerSessionCommands(registry)
   registerConfigCommands(registry)
   registerPermissionCommands(registry)

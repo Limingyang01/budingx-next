@@ -1,5 +1,7 @@
 # 文档导航
 
+源码候选 0.12.0 已准备，覆盖 SP012 浏览器操作。[发行说明](../release-notes/v0.12.0.md) · [SP012 需求与进度](../SP/SP012/requirements-summary.md)
+
 0.11.2 已发布到 npm `latest`。 [发行说明与正式回执](../release-notes/v0.11.2.md)
 
 budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式及当前限制见 [产品说明书](../PRODUCT.md)。

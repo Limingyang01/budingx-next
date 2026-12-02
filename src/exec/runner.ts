@@ -2,6 +2,7 @@
 // core 只持有契约；真实进程由本模块注入。拒绝路径（缺隔离/交互式/阻塞/硬上限/预取消）零 spawn。
 import { spawn as nodeSpawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
+import { terminateProcessTree } from './process-tree.js'
 import { randomUUID } from 'node:crypto'
 import {
   EXEC_BLOCKING_BUDGET_MS,
@@ -44,35 +45,6 @@ export interface CommandRunnerOptions {
   onCommandFinished?: (event: CommandFinishedEvent) => void
 }
 
-/** 终止整棵进程树：Windows taskkill /T /F，POSIX 进程组 SIGKILL；均带 child.kill 兜底。 */
-function killTree(child: ChildProcess, spawnFn: typeof nodeSpawn, platform: NodeJS.Platform): void {
-  if (child.pid === undefined) return
-  const fallback = () => {
-    try {
-      child.kill('SIGKILL')
-    } catch {
-      // 已退出
-    }
-  }
-  if (platform === 'win32') {
-    // 必须先让 taskkill 完成进程树枚举与终止，再兜底杀直接子进程；
-    // 若先 child.kill 杀死父进程，taskkill 将无法定位孤儿子进程。
-    try {
-      const killer = spawnFn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
-      killer.on('error', fallback)
-      killer.on('close', fallback)
-    } catch {
-      fallback()
-    }
-    return
-  }
-  try {
-    process.kill(-child.pid, 'SIGKILL')
-  } catch {
-    fallback()
-  }
-}
-
 export function createCommandRunner(options: CommandRunnerOptions): CommandRunner {
   const spawnFn = options.spawn ?? nodeSpawn
   const sandboxPolicy = options.sandboxPolicy ?? createSandboxPolicy()
@@ -80,7 +52,7 @@ export function createCommandRunner(options: CommandRunnerOptions): CommandRunne
   const timeouts = resolveTimeoutConfig(process.env)
   const persistThreshold = options.persistThreshold ?? EXEC_PERSIST_THRESHOLD
   const background = createBackgroundTable({
-    kill: (child) => killTree(child, spawnFn, platform),
+    kill: (child) => terminateProcessTree(child, spawnFn, platform),
     persist: options.sessionId !== undefined ? { sessionId: options.sessionId, home: options.home } : undefined,
     onFinished: options.onCommandFinished
   })
@@ -186,11 +158,11 @@ export function createCommandRunner(options: CommandRunnerOptions): CommandRunne
       let forced: { outcome: 'timeout' | 'cancelled'; reason: string } | undefined
       const timer = setTimeout(() => {
         forced = { outcome: 'timeout', reason: `命令执行超过 ${timeoutMs}ms 超时限制，已终止进程树` }
-        killTree(child, spawnFn, platform)
+        terminateProcessTree(child, spawnFn, platform)
       }, timeoutMs)
       const onAbort = () => {
         forced = { outcome: 'cancelled', reason: '命令已取消' }
-        killTree(child, spawnFn, platform)
+        terminateProcessTree(child, spawnFn, platform)
       }
       if (context.signal.aborted) onAbort()
       else context.signal.addEventListener('abort', onAbort, { once: true })

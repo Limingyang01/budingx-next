@@ -106,3 +106,13 @@ test('思考块与中断标记不进入模型上下文', () => {
   ])
   assert.deepEqual(api, [{ role: 'assistant', content: 'answer' }])
 })
+
+
+test('a provider can reuse a tool call id in a later assistant batch', () => {
+  const call = { type: 'tool_use', id: 'same', name: 'Read', input: {} }
+  const api = normalizeForApi([
+    assistant('a', [call]), tool('t1', 'same', 'first'),
+    user('u','again'), assistant('b', [call]), tool('t2', 'same', 'second')
+  ])
+  assert.deepEqual(api.filter(message => message.role === 'tool').map(message => message.content), ['first','second'])
+})

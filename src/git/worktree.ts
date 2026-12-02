@@ -50,6 +50,8 @@ export type WorktreeExitResult = {
 
 export type ExitWorktreeInput = WorktreeSession & {
   /** 默认 keep；remove 会删除 worktree 与专用分支。 */
+  /** Team cascade only recycles the checkout, retaining its branch and commits. */
+  keepBranch?: boolean
   action?: WorktreeExitAction
   /** 模型表达的丢弃意图；必须与宿主授权同时成立（GW-06）。 */
   discard_changes?: boolean
@@ -714,8 +716,8 @@ export async function exitWorktree(current: ExitWorktreeInput): Promise<Worktree
   if (!removed.ok) {
     throw new Error(`删除 worktree 失败：${removed.stderr.trim() || removed.stdout.trim()}；可确认残留：路径 ${current.path}`)
   }
-  const deleted = await runGit(['branch', '-D', current.branch], repoCwd)
-  if (!deleted.ok) {
+  const deleted = current.keepBranch ? undefined : await runGit(['branch', '-D', current.branch], repoCwd)
+  if (deleted && !deleted.ok) {
     throw new Error(`删除专用分支失败：${deleted.stderr.trim() || deleted.stdout.trim()}；可确认残留：分支 ${current.branch}`)
   }
   return {

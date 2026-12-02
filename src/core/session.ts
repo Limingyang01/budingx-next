@@ -21,6 +21,7 @@ import type {
   Usage
 } from './events.js'
 import { normalizeForApi } from './normalize.js'
+import { restoreImageBlocks, toolResultContent, type ToolImageBlock } from './tool-images.js'
 import { runSideQuestion, type ConfirmSideSearch, type SideQuestionResult } from './side-question.js'
 import { isImageUnsupportedError } from './image-errors.js'
 import {
@@ -188,6 +189,7 @@ type ActiveTurn = {
 
 /** SP007 SA-05：并行派发组内缓冲的工具结果，按调用原序回灌。 */
 type DispatchResult = {
+  images?: ToolImageBlock[]
   content: string
   isError: boolean
   code?: string
@@ -395,8 +397,9 @@ export class Session {
    * 渲染进可见转录。此前历史只进模型上下文，用户看到的是一片空白。
    */
   restoreHistory(messages: readonly Message[]): void {
-    this.messages.splice(0, this.messages.length, ...messages)
-    this.emit({ type: 'conversation_restored', messages: [...messages] })
+    this.messages.splice(0, this.messages.length, ...messages.map(message => message.role === 'tool'
+      ? { ...message, blocks: restoreImageBlocks(message.blocks) } : message))
+    this.emit({ type: 'conversation_restored', messages: this.publicHistory })
   }
 
   /** 会话标识（可被 /resume 切换，见 adoptIdentity）。 */
@@ -613,6 +616,13 @@ export class Session {
 
   get history(): readonly Message[] {
     return this.messages
+  }
+
+  /** Host history frames carry tool result summaries, without the private image payload. */
+  get publicHistory(): Message[] {
+    return this.messages.map(message => message.role === 'tool'
+      ? { ...message, blocks: message.blocks.filter(block => block.type !== 'tool_image') }
+      : message)
   }
 
   get queuedInputs(): readonly QueuedInput[] {
@@ -1334,7 +1344,7 @@ export class Session {
     try {
       const answer = await runSideQuestion({
         provider, model: snapshot.model, question: trimmed, signal, trace,
-        history: normalizeForApi(this.messages),
+        history: normalizeForApi(this.messages, undefined, false),
         ...(snapshot.capabilities.tools && policy && sideTools.length
           ? { network: { tools: sideTools, policy, confirm: confirmSearch } }
           : {})
@@ -1631,7 +1641,7 @@ export class Session {
               source.model === snapshot.model &&
               source.baseUrlHost === snapshot.baseUrlHost
           }
-        : undefined),
+        : undefined, snapshot.capabilities.vision),
       signal: turn.controller.signal
     }
     // SP007 MM-09：单请求媒体上限 100，超出丢最旧并可见提示（不静默丢弃）。
@@ -1923,11 +1933,13 @@ export class Session {
       }
       if (calls.length > 0) {
         for (const call of calls) {
+          const parsed = parseToolArguments(call)
+          const handler = this.tools.find(tool => tool.name === call.name)
           assistant.blocks.push({
             type: 'tool_use',
             id: call.id,
             name: call.name,
-            input: parseToolArguments(call)
+            input: handler?.redactInput ? handler.redactInput(parsed) : parsed
           })
         }
       }
@@ -2060,7 +2072,7 @@ export class Session {
           )
           for (let position = 0; position < group.length; position += 1) {
             for (const result of sinks[position]) {
-              this.pushToolResult(turn, group[position].id, result.content, result.isError, result.code, result.trace)
+              this.pushToolResult(turn, group[position].id, result.content, result.isError, result.code, result.trace, result.images)
             }
           }
           for (const outcome of outcomes) {
@@ -2089,9 +2101,9 @@ export class Session {
     call: { index: number; id: string; name: string; arguments: string },
     sink?: (result: DispatchResult) => void
   ): Promise<{ cancelled?: boolean; error?: ErrorInfo }> {
-    const pushResult = (content: string, isError: boolean, code?: string, trace?: TraceHandle): void => {
-      if (sink) sink({ content, isError, code, trace })
-      else this.pushToolResult(turn, call.id, content, isError, code, trace)
+    const pushResult = (content: string, isError: boolean, code?: string, trace?: TraceHandle, images?: ToolImageBlock[]): void => {
+      if (sink) sink({ content, isError, code, trace, images })
+      else this.pushToolResult(turn, call.id, content, isError, code, trace, images)
     }
     if (turn.controller.signal.aborted) return { cancelled: true }
     if (turn.allowedSkillTools && !turn.allowedSkillTools.has(call.name)) {
@@ -2121,13 +2133,14 @@ export class Session {
       },
       turn.traceRoot
     )
-    this.tracePayload(toolTrace, 'input', input)
+    let visibleInput = handler?.redactInput ? handler.redactInput(input) : input
+    this.tracePayload(toolTrace, 'input', visibleInput)
     this.emit({
       type: 'tool_call_completed',
       turnId: turn.id,
       callId: call.id,
       name: call.name,
-      input
+      input: visibleInput
     })
     if (!handler) {
       this.traceEnd(toolTrace, 'error')
@@ -2149,10 +2162,17 @@ export class Session {
       )
       return {}
     }
+    const owner = { sessionId: this.id, permissionMode: this.options.permissionPolicy?.getMode() }
+    const blocked = handler.preflight?.(input, owner)
+    if (blocked) {
+      this.traceEnd(toolTrace, 'blocked')
+      pushResult(blocked, true, ERROR_CODES.permissionDenied)
+      return {}
+    }
     // SP006 §9：PreToolUse 在权限判定之前运行，可阻断、改写入参或给出审批意见。
     const preTool = await this.runHook('PreToolUse', {
       tool_name: call.name,
-      tool_input: input,
+      tool_input: visibleInput,
       tool_use_id: call.id
     })
     if (preTool?.blocked || preTool?.permissionDecision === 'deny') {
@@ -2171,6 +2191,13 @@ export class Session {
     }
     if (preTool?.updatedInput !== undefined) {
       input = preTool.updatedInput as Record<string, unknown>
+      visibleInput = handler.redactInput ? handler.redactInput(input) : input
+      const blocked = handler.preflight?.(input, owner)
+      if (blocked) {
+        this.traceEnd(toolTrace, 'blocked')
+        pushResult(blocked, true, ERROR_CODES.permissionDenied)
+        return {}
+      }
     }
     const action = input && typeof input === 'object' && 'action' in input && typeof input.action === 'string'
       ? input.action.trim()
@@ -2282,16 +2309,16 @@ export class Session {
     if (preTool?.permissionDecision === 'allow') needsApproval = false
     else if (preTool?.permissionDecision === 'ask') needsApproval = true
     // 不可逆操作的硬性审批：即使档位允许也必须由宿主确认（T25）。
-    if (!needsApproval && (handler.mandatoryApproval?.(input) ?? false)) {
+    if (!needsApproval && (handler.mandatoryApproval?.(input, owner) ?? false)) {
       needsApproval = true
     }
     let prepared: PreparedTool | undefined
     let remember = false
     // 本次调用是否经审批通道允许；删除类工具据此确认宿主授权（T25）。
-    let approved = false
+    let userApproved = false
     if (needsApproval) {
       try {
-        prepared = handler.prepareApproval?.(input)
+        prepared = handler.prepareApproval?.(input, owner)
       } catch (error) {
         this.traceEnd(toolTrace, 'error', error)
         pushResult(error instanceof Error ? error.message : 'Could not preview tool operation',
@@ -2309,7 +2336,7 @@ export class Session {
         turnId: turn.id,
         callId: call.id,
         name: call.name,
-        summary: handler.describe(input),
+        summary: handler.describe(visibleInput),
         ...(prepared ? { preview: prepared.preview } : {})
       }
       if (permissionRequest) this.approvalForMemory = { id: requestId, target: permissionRequest }
@@ -2367,14 +2394,14 @@ export class Session {
         }
         return {}
       }
-      approved = true
+      userApproved = decision.via === 'user'
     }
     // 能走到执行即代表本次调用已获授权：审批通道放行，或权限档位自动放行。
     // 出网/删除类工具以 `approved` 确认宿主授权（0.5.4：此前仅审批通道置真，
     // 导致完全权限档位下自动放行的出网调用被工具自设闸门误拒）。
-    approved = true
     this.setState('tool_running')
     let content = ''
+    let images: ToolImageBlock[] = []
     let isError = false
     let errorCode: string | undefined
     let startedAt: number | undefined
@@ -2388,7 +2415,10 @@ export class Session {
         turnId: turn.id,
         callId: call.id,
         emit: (event) => this.emit(event),
-        approved,
+        approved: true,
+        userApproved,
+        sessionId: owner.sessionId,
+        permissionMode: this.options.permissionPolicy?.getMode(),
         allowedToolNames: turn.allowedSkillTools ? [...turn.allowedSkillTools] : undefined,
         activateSkill: ({ name, body, allowedTools }) => {
           this.limitSkillTools(turn, allowedTools)
@@ -2408,7 +2438,10 @@ export class Session {
         return {}
       }
       startedAt = performance.now()
-      content = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
+      const result = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
+      const normalized = toolResultContent(result, call.id, turn.snapshot?.capabilities.vision)
+      content = normalized.text
+      images = normalized.images
       if (remember && permissionRequest) policy?.remember(permissionRequest)
     } catch (error) {
       content = error instanceof Error ? error.message : 'Tool execution failed'
@@ -2423,7 +2456,7 @@ export class Session {
     // SP006 §9：PostToolUse 只旁听执行结果，失败走 PostToolUseFailure。
     await this.runHook(isError ? 'PostToolUseFailure' : 'PostToolUse', {
       tool_name: call.name,
-      tool_input: input,
+      tool_input: visibleInput,
       tool_use_id: call.id,
       tool_response: { content, is_error: isError }
     })
@@ -2477,7 +2510,7 @@ export class Session {
       this.toolFailureStreaks.delete(call.name)
     }
     try {
-      pushResult(content, isError, errorCode, toolTrace)
+      pushResult(content, isError, errorCode, toolTrace, images)
     } finally {
       this.lastToolElapsed = undefined
     }
@@ -2503,7 +2536,8 @@ export class Session {
     content: string,
     isError: boolean,
     code?: string,
-    toolTrace?: TraceHandle
+    toolTrace?: TraceHandle,
+    images: ToolImageBlock[] = []
   ): void {
     if (toolTrace) {
       this.tracePayload(toolTrace, 'output', content)
@@ -2512,7 +2546,7 @@ export class Session {
     const message: Message = {
       id: randomUUID(),
       role: 'tool',
-      blocks: [{ type: 'tool_result', callId, content, isError }]
+      blocks: [{ type: 'tool_result', callId, content, isError, ...(images.length ? { imageCount: images.length } : {}) }, ...images]
     }
     turn.messageIds.push(message.id)
     this.messages.push(message)
@@ -2595,9 +2629,9 @@ export class Session {
   private stripLatestUserImages(): boolean {
     for (let i = this.messages.length - 1; i >= 0; i--) {
       const message = this.messages[i]
-      if (message.role !== 'user') continue
+      if (message.role !== 'user' && message.role !== 'tool') continue
       const before = message.blocks.length
-      message.blocks = message.blocks.filter((block) => block.type !== 'image')
+      message.blocks = message.blocks.filter((block) => block.type !== 'image' && block.type !== 'tool_image')
       if (message.blocks.length !== before) return true
     }
     return false

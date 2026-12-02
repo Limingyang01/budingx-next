@@ -272,6 +272,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
         cwd: process.cwd(),
         home: homedir(),
         ...(runtime.tasks ? { tasks: runtime.tasks } : {}),
+        browser: runtime.browser,
         ...(runtime.taskPanel ? { taskPanel: runtime.taskPanel } : {}),
         ...(runtime.skillCatalog ? { skillCatalog: runtime.skillCatalog } : {}),
         ...(runtime.worktree ? { worktree: runtime.worktree } : {}),

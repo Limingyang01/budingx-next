@@ -164,7 +164,7 @@ test('快速结束的成员在派发后仍然结算', async (t) => {
   assert.equal(member().usage.tokens, 2)
 })
 
-test('团队面板只列出当前工作区，并拒绝控制同一工作区中其他活跃会话的团队', async (t) => {
+test('团队目录覆盖所有工作区，并拒绝控制其他活跃会话的团队', async (t) => {
   const { runtime, home, cwd } = fixture(t)
   const store = createTeamStore({ home })
   const foreign = await store.createTeam({ name: 'foreign', leadSessionId: 'foreign', workspaceRoot: join(home, 'other-repo') })
@@ -177,8 +177,8 @@ test('团队面板只列出当前工作区，并拒绝控制同一工作区中�
   })
   const task = await store.createTask(other.id, { subject: 'in flight', createdBy: 'm-lead' })
   await store.claimTask(other.id, task.id, 'm-worker')
-  assert.deepEqual(runtime.teams.list().map(({ id }) => id), [other.id])
-  assert.throws(() => runtime.teams.read(foreign.id), /另一个工作区/)
+  assert.deepEqual(new Set(runtime.teams.list().map(({ id }) => id)), new Set([other.id, foreign.id]))
+  assert.equal(runtime.teams.read(foreign.id).id, foreign.id)
   await assert.rejects(runtime.teams.cancelTask(other.id, task.id, 'unsafe'), /不属于当前会话/)
   await assert.rejects(runtime.teams.stopMember(other.id, 'm-worker'), /不属于当前会话/)
   await assert.rejects(runtime.teams.prepareMerge(other.id, task.id), /不属于当前会话/)

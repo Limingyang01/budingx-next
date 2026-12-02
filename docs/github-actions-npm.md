@@ -4,6 +4,8 @@
 
 ## 当前发布状态（2026-12-02）
 
+SP012 已准备 0.12.0。合入并推送后，维护者使用 `master / 0.12.0 / latest`，先选择 `dry_run=true` 预演，正式发布选择 `dry_run=false`。本次候选已登记，无需再次运行 minor 准备命令。[0.12.0 发行说明](../release-notes/v0.12.0.md)
+
 **0.9.1（SP009 补丁）曾发布。** [运行 #32](https://github.com/Limingyang01/budingx-next/actions/runs/45149813230) 的 Windows 和 Ubuntu 验证通过，npm 接受了 OIDC 上传。CI 等待公开可见性超时，官方源随后公开了版本，独立安装与来源核验通过。详见 [0.9.1 发布回执](../release-notes/v0.9.1.md)。
 
 **npm `latest` 当前指向 0.11.2。** [GitHub Actions #43](https://github.com/Limingyang01/budingx-next/actions/runs/46829684477) 从 `a8d89f9` 通过 Windows 与 Ubuntu 验证，公开 npm 来源证明绑定本次 OIDC 发布。发布作业返回失败，详细回执见发行说明。 [0.11.2 发布回执](../release-notes/v0.11.2.md)

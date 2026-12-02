@@ -67,16 +67,16 @@ src/exec/process-tree.ts  从 runner.ts 抽出的进程树终止助手
 
 | 方案 | 优点 | 代价 | 结论 |
 | --- | --- | --- | --- |
-| A. 自写 CDP + 本机 Chromium | 沿用当前依赖白名单，独立会话和协议拦截可控 | 自行维护元素动作性、弹窗、多页、下载与版本兼容性 | 作为首个实现候选，按下述同一组实测验收 |
-| B. playwright-core + 已安装 Chrome/Edge | 可用 channel 或可执行文件复用本机浏览器，已有 Locator 自动等待、弹窗事件与多页 API | 增加 npm 运行时依赖、制品大小和更新维护；用户安装的浏览器仍需验证版本兼容性 | 保留候选；额外下载浏览器仅是另一部署选项 |
+| A. 自写 CDP + 本机 Chromium | 沿用当前依赖白名单，独立会话和协议拦截可控 | 自行维护元素动作性、弹窗、多页、下载与版本兼容性 | 采用。完成本轮动态定位、原生弹窗、多页和下载上限实测 |
+| B. playwright-core + 已安装 Chrome/Edge | 可用 channel 或可执行文件复用本机浏览器，已有 Locator 自动等待、弹窗事件与多页 API | 增加 npm 运行时依赖、制品大小和更新维护；用户安装的浏览器仍需验证版本兼容性 | 已完成对照。三个页面场景通过，下载落盘硬上限需要额外宿主实现 |
 | C. 仅 WebFetch/网页抓取 | 实现最省 | 验收明令「不以网页抓取代替浏览器操作」，无法满足 | 否决 |
 
-选型依据是本仓现有零新增运行时依赖目标。T15 对两个候选使用相同页面规格：背景刷新下的定位及单次提交、预设弹窗、新标签页表单、未知长度下载与中断清理。登记浏览器版本、通过用例、失败原因及 npm 制品差异。A 不能满足门槛时重新评估 B；未经实测的候选标 UNVERIFIED。参考 [本机 Chrome/Edge](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge)、[动作就绪](https://playwright.dev/docs/actionability)、[Playwright MCP](https://github.com/microsoft/playwright-mcp#tools) 和 [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md)。
+选用 A。两种驱动在同一台机器的 Chrome 158 上都完成了动态页面点击、一次性确认和子页填表。SP012 受控传输在 65,536 字节限额处阻断，临时目录清空；Playwright 默认浏览器下载在应用读取流前已落满 524,288 字节，满足本仓硬上限仍需额外传输层。A 保留零新增 npm 运行时依赖，继续承担 CDP 兼容维护。原始条件、可复测步骤和各项结果见[引擎对比实测](../engine-comparison.md)。官方行为基准见 [Playwright 本机 Chrome/Edge](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge)、[动作就绪](https://playwright.dev/docs/actionability)、[Playwright MCP](https://github.com/microsoft/playwright-mcp#tools) 和 [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md)。
 
 ### 3.2 会话与进程模型
 
 - 每次 `open` 启动独立浏览器进程：`--headless=new`（可配置）、`--remote-debugging-port=0`、`--user-data-dir=<profile>`、`--no-first-run --no-default-browser-check --disable-background-networking --disable-sync --disable-extensions`；不改用户默认 profile，不传用户 Cookie/密码/扩展。
-- profile 路径：`~/.budingx/browser/<ownerSessionId>/<browserSessionName>/profile`，0o700 目录、0o600 文件（Windows 下走现有 ACL 收敛助手）。DevTools 端口从 profile 内 `DevToolsActivePort` 读取，只接受回环地址；超时 `BROWSER_START_TIMEOUT`。`executablePath` 只接受能完成 CDP 握手的 Chromium 系浏览器；非 Chromium 或握手失败返回 `BROWSER_CDP_FAILED`/`BROWSER_UNSUPPORTED`，不静默换浏览器。
+- profile 路径：`~/.budingx/browser/<ownerSessionId>/<runId>/profile`，0o700 目录、0o600 文件（Windows 下走现有 ACL 收敛助手）。DevTools 端口从 profile 内 `DevToolsActivePort` 读取，只接受回环地址；超时 `BROWSER_START_TIMEOUT`。`executablePath` 只接受能完成 CDP 握手的 Chromium 系浏览器；非 Chromium 或握手失败返回 `BROWSER_CDP_FAILED`/`BROWSER_UNSUPPORTED`，不静默换浏览器。
 - 会话状态机：`starting → ready → closing → closed`，异常终态 `crashed`；`closed/crashed` 后动作一律失败并提示 `open`，不静默重启、不重放动作。
 - 上限：每 owner `maxSessions`（默认 2），全局 `maxGlobalSessions`（默认 4）；超出返回 `BROWSER_SESSION_LIMIT`。
 - 空闲：最后一次工具动作后 `idleTimeoutMs`（默认 600000）触发关闭：删 profile、保留 artifacts、状态记 `closed(idle)`。
@@ -106,7 +106,7 @@ src/exec/process-tree.ts  从 runner.ts 抽出的进程树终止助手
 - 命令和工具共用宿主实时权限模式。仅 full_access 可用。read_only、workspace_edit 下任何动作在启动、审批、网络、落盘之前返回「该命令只有全自动模式才能使用」。命令不会自行切档。队列取出及异步审批返回时再查模式；退出全自动撤销站点授权并回收浏览器。
 - 直接输入的 TUI `/browser` 展示状态，`/browser <action> [JSON参数]` 表达用户对单次动作的指令。宿主执行回调传递可信来源，模型工具参数、粘贴的网页内容和页面脚本均不能伪造来源。直接指令免二次审批。输入值不进入命令历史。
 - `/browser allow` 明确授予当前页面 origin 的会话级交互权限，`/browser revoke` 立即撤销；省略目标取当前页。直接执行其他命令不自动建立持续授权。
-- Agent 的首次未授权交互通过 mandatoryApproval(input,{sessionId}) 请求用户确认，只有 userApproved（审批结果 via=user）才能新建授权。普通 approved 也可能来自策略放行，不能用于此判断。
+- Agent 的首次未授权交互通过 mandatoryApproval(input,{sessionId}) 请求用户确认，只有 userApproved（审批结果 via=user）才能新建授权。未授权的模型动作若通过 selector 指定元素，先要求 snapshot 的稳定 ref，避免审批等候时同名节点被替换。普通 approved 也可能来自策略放行，不能用于此判断。
 - 按 owner、浏览器会话和 origin 隔离，30 分钟过期，跨站、关闭、切档或崩溃后失效。拒绝后目标事件数为零。既有宿主拒绝规则仍适用。
 - 无头或后台没有可响应的人工审批时，有审批需求的调用返回拒绝，不能挂起。
 - 每页维护固定容量的诊断记录（JS 异常类别、失败请求、HTTP 状态）。只保留脱敏来源路径和摘要，排除 query、片段、请求体、Cookie 和工具输入。diagnostics 仅返回指定页面记录。
@@ -191,7 +191,7 @@ Agent 使用一个 Browser 工具。TUI /browser 与它共享动作分派与受�
 ```text
 ~/.budingx/browser/
   <ownerSessionId>/
-    <sessionName>/
+    <runId>/             # 每次 open 独立 UUID，逻辑会话名可重用
       profile/            # 关闭/空闲/崩溃后删除
       artifacts/<seq>-<pageId>.png
       downloads/<sanitized-name>
@@ -325,3 +325,11 @@ D1 先实现原生 CDP，并保留与 playwright-core + 本机浏览器的实测
 - 用户可见变化：`Browser` 工具与动作面、`~/.budingx/browser` 数据路径、`browser.json` 配置与 `BUDINGX_BROWSER_EXECUTABLE`、截图图片进入模型、私有产物清理；交付时必须同步 PRODUCT.md（版本与功能、使用说明、已知限制、版本历史）、`docs/architecture.md`（新模块与依赖方向）、`docs/current-status.md`、`docs/iteration-plan.md` SP012 行注释、`docs/development.md`（e2e 命令与环境变量）、根 README 与 `src/tui/README.md`。
 - 版本：本轮交付为重能力 minor → 0.12.0（按 buding-version-prepare 执行，未发布前写「已准备/待发布」，不写成 latest）。
 - 产品说明书与文档同步在交付阶段完成；设计阶段不改说明书，理由是无已交付行为。
+
+
+## 9. 0.12.0 追加的团队和终端行为
+
+- 团队目录沿用 `teamsDir(home)`，参考仓 `src/utils/envUtils.ts` 的 `getTeamsDir` 也从用户配置根定位 teams。工具的 list/use 根据用户目录列出身份、状态、角色和近期任务，允许从其他 cwd 发现团队。执行位置与会话归属仍从团队记录取得。
+- 已有候选先复用。不能判断用途时让模型向用户显示候选并询问；匹配、创建并发与旧会话见[需求与用例](../team-management/requirements.md)。
+- 面板和命令共用删除预览。用户确认后在锁内重新检查团队、Git 登记、目录身份和未提交内容；逐项记录回收结果后删除团队元数据。取消不写入状态，失败后可重新预览剩余目标。
+- 全屏输入框的上下边线共用 ACCENT。成功切档时保留状态栏徽标及快捷键，保存失败仍提示。

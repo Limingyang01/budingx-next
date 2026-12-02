@@ -46,6 +46,7 @@ function makeSurface(overrides = {}) {
     stopMember: async (id, ref) => { calls.push(['stop', id, ref]); return { id: ref, status: 'stopped' } },
     cancelTask: async (id, taskId) => { calls.push(['cancel', id, taskId]); return { id: taskId } },
     close: async (id) => { calls.push(['close', id]); return { ...team, status: 'closed' } },
+    prepareDelete: async () => ({teamId:team.id,teamName:team.name,token:'fixture',worktrees:[]}),
     delete: async (id) => { calls.push(['delete', id]) },
     prepareMerge: async (id, taskId) => { calls.push(['prepareMerge', id, taskId]); return mergePreview },
     merge: async (id, taskId) => { calls.push(['merge', id, taskId]); return mergePreview },
@@ -197,4 +198,38 @@ test('T9 通过面板确认时使用精确团队 ID 和已展示的操作快照'
     team: env.surface, teamId: env.team.id, confirm: env.confirm(true)
   })
   assert.equal(result.ok, true, result.text)
+})
+
+test('SP012 /team delete previews each checkout once and passes the exact accepted snapshot', async () => {
+  const env = makeSurface()
+  const snapshot = {
+    teamId: env.team.id, teamName: env.team.name, token: 'test-only-preview',
+    worktrees: [
+      { memberId: 'm1', name:'worker', kind:'member', path:'/wt/worker', pendingFiles:2, unmergedCommits:1 },
+      { memberId: 'm2', name:'reviewer', kind:'review', path:'/wt/review', pendingFiles:0, unmergedCommits:0 }
+    ]
+  }
+  let deletions = 0
+  env.surface.prepareDelete = async id => {
+    assert.equal(id, env.team.id)
+    return snapshot
+  }
+  env.surface.delete = async (id, expected) => {
+    assert.equal(id, env.team.id)
+    assert.strictEqual(expected, snapshot)
+    deletions++
+  }
+  for (const accept of [false,true]) {
+    const result = await runTeamCommand('delete alpha', {team:env.surface, confirm:env.confirm(accept)})
+    const request = env.confirms.at(-1)
+    assert.match(request.summary,/alpha/)
+    for (const value of ['/wt/worker','/wt/review','审查','2','未提交']) assert.ok(request.preview.join('\n').includes(value))
+    assert.equal(result.ok,accept)
+    assert.equal(deletions, Number(accept))
+  }
+  assert.equal(env.confirms.length,2)
+  const cmd = registerBuiltinCommands(createCommandRegistry()).get('team')
+  await cmd.run('delete alpha',{interactive:false,team:env.surface,confirm:env.confirm(true)})
+  assert.equal(env.confirms.length,2)
+  assert.equal(deletions,1)
 })

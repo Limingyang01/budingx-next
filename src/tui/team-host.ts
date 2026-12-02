@@ -5,7 +5,9 @@ import type { PermissionMode, PermissionPolicy } from '../core/permissions.js'
 import type { Session } from '../core/session.js'
 import type { SessionEvent } from '../core/events.js'
 import type { TraceOutcome } from '../core/observability.js'
-import { relative } from 'node:path'
+import { join } from 'node:path'
+import { hostname } from 'node:os'
+import type { TeamDeletePreview } from '../team/delete.js'
 import { getWorktreeBranch } from '../git/worktree.js'
 import type { AgentRegistry } from '../core/agent-runtime.js'
 import type { ApprovalDecision, ApprovalGateway, ApprovalRequest, ToolHandler } from '../core/tools.js'
@@ -83,7 +85,8 @@ export type TuiTeamSurface = {
   stopMember(teamId: string, ref: string): Promise<MemberRecord>
   cancelTask(teamId: string, taskId: string, reason: string): Promise<TeamTask>
   close(teamId: string): Promise<TeamRecord>
-  delete(teamId: string): Promise<void>
+  prepareDelete(teamId: string): Promise<TeamDeletePreview>
+  delete(teamId: string, expected?: TeamDeletePreview): Promise<void>
   prepareMerge(teamId: string, taskId: string): Promise<TeamMergePreview>
   merge(teamId: string, taskId: string, expected?: TeamMergePreview): Promise<TeamMergePreview>
   prepareMemberRemoval(teamId: string, ref: string): Promise<TeamRemovalPreview>
@@ -101,8 +104,6 @@ export type TuiTeamHost = {
   updateTeamSettings: TuiTeamSurface['updateTeamSettings']
   resumeTeam: TuiTeamSurface['resume']
   closeTeam: TuiTeamSurface['close']
-  belongsToWorkspace: (team: TeamRecord) => boolean
-  assertWorkspace: (team: TeamRecord) => void
   assertOwnedTeam: (team: TeamRecord) => void
   unbindSession: () => void
   bindTeam: (teamId: string) => void
@@ -115,6 +116,10 @@ export type TuiTeamHost = {
   }) => Promise<{ memberId: string; agentId?: string }>
   dispose: () => void
 }
+
+// A live process can host several consecutive sessions. Only the supervisor that
+// actually relinquished a binding can mark its prior local owner as released.
+const relinquishedLeads = new Map<string, string>()
 
 const DEFAULT_APPROVAL_TIMEOUT_MS = 300_000
 
@@ -136,6 +141,7 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   const approvalTimeoutMs = options.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS
   let approvalChain: Promise<unknown> = Promise.resolve()
   let creating = false
+  const supervisedOwners = new Map<string,string>()
 
   function memberApproval(team: TeamRecord, member: MemberRecord): ApprovalGateway {
     return {
@@ -255,6 +261,12 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     identity,
     bindTeam,
     createTeam,
+    useTeam: async teamId => {
+      await resumeTeam(teamId)
+      return store.readTeam(teamId)
+    },
+    isReleased,
+    currentLeadSession: () => options.session.id,
     closeTeam,
     leadSessionId: options.session.id,
     workspaceRoot: options.workspaceRoot,
@@ -297,16 +309,8 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     }
   }
 
-  function belongsToWorkspace(team: TeamRecord): boolean {
-    return relative(options.workspaceRoot, team.host.workspaceRoot) === ''
-  }
-
-  function assertWorkspace(team: TeamRecord): void {
-    if (!belongsToWorkspace(team)) throw new TeamError('TEAM_FORBIDDEN', '团队属于另一个工作区')
-  }
-
   function assertOwnedTeam(team: TeamRecord): void {
-    assertWorkspace(team)
+    if (team.host.hostId !== hostname()) throw new TeamError('TEAM_FOREIGN_HOST','团队属于另一台主机')
     if (team.lead.sessionId !== options.session.id || team.host.pid !== process.pid) {
       throw new TeamError('TEAM_FORBIDDEN', '团队不属于当前会话，请先在面板中接管')
     }
@@ -315,12 +319,18 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   function bindTeam(teamId: string): void {
     assertOwnedTeam(store.readTeam(teamId))
     supervisor.start(teamId)
+    supervisedOwners.set(teamId, options.session.id)
     identity.teamId = teamId
   }
 
   async function resumeTeam(teamId: string): Promise<MemberRecord[]> {
-    assertWorkspace(store.readTeam(teamId))
-    return supervisor.resume(teamId, options.session.id, () => { identity.teamId = teamId })
+    const target = store.readTeam(teamId)
+    if (target.host.hostId !== hostname()) throw new TeamError('TEAM_FOREIGN_HOST', '团队属于另一台主机')
+    return supervisor.resume(teamId, options.session.id, () => {
+      supervisedOwners.set(teamId, options.session.id)
+      relinquishedLeads.delete(join(store.root, teamId))
+      identity.teamId = teamId
+    }, isReleased)
   }
 
   async function updateTeamSettings(teamId: string, settings: TeamSettings): Promise<TeamRecord> {
@@ -364,14 +374,25 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     return store.readTeam(teamId)
   }
 
+  function isReleased(team: TeamRecord): boolean {
+    return team.host.pid === process.pid && relinquishedLeads.get(join(store.root,team.id)) === team.lead.sessionId
+  }
+
   function unbindSession(): void {
-    for (const team of store.listTeams()) {
-      if (team.lead.sessionId === options.session.id && team.host.pid === process.pid) supervisor.stop(team.id)
+    for (const [teamId, owner] of supervisedOwners) {
+      if (supervisor.isRunning(teamId)) {
+        supervisor.stop(teamId)
+        relinquishedLeads.set(join(store.root,teamId),owner)
+      }
     }
+    supervisedOwners.clear()
     delete identity.teamId
   }
 
-  const dispose = (): void => supervisor.dispose()
+  const dispose = (): void => {
+    unbindSession()
+    supervisor.dispose()
+  }
   return {
     store,
     supervisor,
@@ -381,8 +402,6 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     updateTeamSettings,
     resumeTeam,
     closeTeam,
-    belongsToWorkspace,
-    assertWorkspace,
     assertOwnedTeam,
     unbindSession,
     bindTeam,

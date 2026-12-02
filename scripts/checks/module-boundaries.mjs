@@ -69,6 +69,8 @@ function report(file, reason) {
 }
 
 const RULES = {
+  browser: { ui: UI_BANNED, io: [], dirs: ['tui', 'host', 'workspace', 'observability', 'git', 'plan', 'team'] },
+  imaging: { ui: UI_BANNED, io: CORE_IO_BANNED, dirs: ['tui', 'core', 'storage', 'browser', 'workspace', 'exec', 'provider', 'host'] },
   // SP004 §3：core 只保留纯契约/状态机，新增的 exec/git/plan 也不得被 core 反向依赖。
   core: {
     ui: UI_BANNED,
@@ -99,6 +101,7 @@ const RULES = {
 }
 
 for (const [moduleName, rule] of Object.entries(RULES)) {
+  if (moduleName !== 'browser' && moduleName !== 'imaging') rule.dirs.push('browser', 'imaging')
   for (const file of walk(join(root, 'src', moduleName))) {
     for (const spec of importsOf(file)) {
       const pkg = packageName(spec)

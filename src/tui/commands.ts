@@ -75,6 +75,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /btw <问题>           旁路提问，不进入主会话上下文
   /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
   /tasks                列出后台或未完成任务（别名 /bashes）
+  /browser [动作]       全自动模式下操作隔离浏览器
   /team                 管理团队、成员和共享任务
   /agents               子代理管理面板（列表/新建向导/查看）
   /agent <类型> <任务>   直接派发一个子代理
@@ -115,6 +116,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /btw <question>       side question without polluting the main context
   /worktree [list|create <name>|remove <path>]  manage isolated worktrees
   /tasks                list background or unfinished tasks (alias /bashes)
+  /browser [action]     operate the isolated browser in full auto mode
   /team                 manage teams, members and shared tasks
   /agents               subagent manager (list / create wizard / inspect)
   /agent <type> <task>  dispatch one subagent directly

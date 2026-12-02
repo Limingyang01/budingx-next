@@ -62,6 +62,7 @@ export type CommandOutcome = {
 }
 
 export type CommandContext = {
+  browser?: (args: string) => Promise<string>
   session: Session
   configStore: ConfigStore
   credentialStore: CredentialStore

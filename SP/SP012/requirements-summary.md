@@ -18,16 +18,17 @@
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| browser-session | 高级能力计划 SP012；路线图 SP012 行 | 隔离浏览器会话、导航与就绪、断连诊断、空闲回收、宿主边界（AC-BS-01～08） | 新增 `src/browser/`（cdp、launcher、manager、url-policy、config、命令入口） | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](browser-session/requirements.md) · [状态](browser-session/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 按 v0.2 实施 |
-| page-actions | 高级能力计划 SP012；CAP-L2-15 | 定位/点击/输入/选择/滚动/弹窗/新页；过期定位不误点；页面内容不授权（AC-PA-01～11） | `src/browser/`（page、snapshot、actions、grants、intercept） | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](page-actions/requirements.md) · [状态](page-actions/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
-| browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
-| tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～07） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
+| browser-session | 高级能力计划 SP012；路线图 SP012 行 | 隔离浏览器会话、导航与就绪、断连诊断、空闲回收、宿主边界（AC-BS-01～09） | 新增 `src/browser/`（cdp、launcher、manager、url-policy、config、命令入口） | 实施及定向验收完成 | [需求](browser-session/requirements.md) · [状态](browser-session/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 发布由维护者操作 |
+| page-actions | 高级能力计划 SP012；CAP-L2-15 | 定位/点击/输入/选择/滚动/弹窗/新页；过期定位不误点；页面内容不授权（AC-PA-01～11） | `src/browser/`（page、snapshot、actions、grants、intercept） | 实施及定向验收完成 | [需求](page-actions/requirements.md) · [状态](page-actions/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
+| browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | 实施及定向验收完成 | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
+| tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～07） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | 实施及定向验收完成 | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
+| team-management | 2026-12-02 用户追加 | 用户级团队发现、复用、歧义选择；确认后清理团队工作树 | Team 工具、团队存储、Git 维护、TUI | 实施及定向验收完成 | [需求](team-management/requirements.md) · [状态](team-management/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
 
 设计正本：[design.zh.md](design/design.zh.md)。计划正本：[plan.zh.md](design/plan.zh.md)。
 
 ## v0.2 审核处置
 
-本次修订涉及全自动模式门槛、斜杠命令与站点授权来源、调用入参脱敏、稳定元素定位、已派发动作的结果、弹窗与多页、文件传输限额、同帧截图证据及真实编码任务验收。新增键盘、悬停、按页诊断；引擎比较覆盖原生 CDP 与复用已安装浏览器的 playwright-core。用户要求改完直接实施，完整验收仍待执行。
+本次修订涉及全自动模式门槛、斜杠命令与站点授权来源、调用入参脱敏、稳定元素定位、已派发动作的结果、弹窗与多页、文件传输限额、同帧截图证据及真实编码任务验收。新增键盘、悬停、按页诊断；引擎比较覆盖原生 CDP 与复用已安装浏览器的 playwright-core。用户要求改完直接实施，实际检查、真实端点和隔离环境的区别见[验收报告](test-report.md)。
 
 ## 验收与交接
 
@@ -36,8 +37,8 @@
 - 无新增运行时依赖：继续使用 Node 内建能力与已安装浏览器；模块边界、依赖白名单与制品白名单保持不变（`src/browser`、`src/imaging` 仅增加源码模块）。
 - 下一轮输入：SP015 以本条真实会话/动作/证据链与截图图片通道做组合验收与全能力制品打包；SP013 复用本轮的权限、审批与不可信内容边界。
 - 风险/回退：本机缺少浏览器或 CDP 版本漂移时对应能力记 UNVERIFIED，不用 WebFetch 冒充；回退方式是不装配 `Browser` 工具，其余产品行为不变。
-- Git/产品发布：本轮文档提交 `9b71a2d`（`feature/SP012/browser-operations`，基于 master `01ea04e`）；后续按 buding-merge 规程推进，实际合入、推送、版本准备与发布回执在交付阶段记录，未执行前写「未执行」。
-- 产品说明书：本轮用户可见行为变化（新增 `Browser` 工具、`~/.budingx/browser` 数据路径、`browser.json` 配置、截图图片进入模型）在交付时同步 PRODUCT.md 对应章节；设计阶段不改说明书，理由是无已交付行为。
+- Git/产品发布：本轮文档提交 `9b71a2d`（`feature/SP012/browser-operations`，基于 master `01ea04e`）；审核修订提交 `35335df`。用户要求完成端到端检查、回查 Langfuse、只提交并推送功能分支；master 与 npm 正式发布由用户处理。
+- 产品说明书：本轮用户可见行为变化（新增 `Browser` 工具、`~/.budingx/browser` 数据路径、`browser.json` 配置、截图图片进入模型）已同步 PRODUCT.md，同时补录团队管理和终端样式。
 
 ## 变更记录
 

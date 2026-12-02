@@ -2,6 +2,12 @@
 
 当前状态：SP002 的「模型与会话闭环」已按 [SP002 设计](../SP/SP002/design/design.zh.md) 落地（设计 v0.3 approved，2026-11-16），下列边界已成为**已实现事实**；其后各层仍是草案。
 
+## SP012 浏览器执行与图片（0.12.0）
+
+TUI runtime 装配 `src/browser`。BrowserHost 校验当前权限模式和调用来源，BrowserSession 为每个 owner 维护独立进程、浏览器 profile、页面、操作队列和站点授权。CDP 客户端只连接本机会话创建的调试端点。浏览器模块通过宿主回调校验上传文件的工作区范围，受控下载逐块限额，截图和操作证据写入会话私有目录。
+
+`src/imaging` 从原始 PNG 派生模型图片。Core 使用工具结果块与调用 ID 关联图片，适配器负责模型请求映射，TUI 保留脱敏的文本摘要。会话持久化和恢复校核媒体完整性。具体边界与失败语义见[SP012 设计](../SP/SP012/design/design.zh.md)。
+
 ## 稳定的逻辑边界
 
 ```text
@@ -57,3 +63,6 @@ Provider 只做协议适配：把厂商流翻译成 Core 的 `ProviderEvent`，�
 统一根为 `~/.budingx`，通过 Node `os.homedir()` 解析当前用户 home，不硬编码用户、电脑名称、盘符或 cwd。配置在 `~/.budingx/config.json`，凭据单独存放在 `~/.budingx/credentials.json`，二者分离以便导出普通配置时不含 key。禁止回退、写入或自动导入 `~/.claude` 数据。bootstrap 只使用显式参数/BUDINGX_* 环境变量；SP002 起模型档案可持久化在该根下。
 
 协议/存储 schema 版本独立演进并提供迁移，不能用 npm 版本代替数据版本。
+
+
+SP012 的团队目录由 storage 从用户主目录解析。发现与绑定区分团队 ID、会话 owner 和登记的 Git 工作位置。删除由团队宿主生成带身份与内容快照的预览，TUI 确认后才允许 Git 回收对应工作树。普通成员分支保留。

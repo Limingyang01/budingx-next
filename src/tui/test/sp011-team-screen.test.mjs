@@ -203,3 +203,59 @@ test('/team creates, edits, and switches teams from its keyboard manager', { tim
   await ui.waitFor((frame) => frame.includes('D Delete'))
   assert.equal(runtime.teams.read(backup.id).status, 'closed')
 })
+
+test('SP012 Team D previews dirty worktree, Escape preserves files and Y deletes the confirmed team', {timeout:20000}, async t => {
+  const {ui,runtime} = await mountTeamScreen(t,{prepareWorkspace(cwd) {
+    const git=(...args)=>execFileSync('git',['-C',cwd,...args],{stdio:'pipe'})
+    git('init','-q','-b','team-delete-base')
+    git('add','seed.txt')
+    git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-qm','baseline')
+  }})
+  const team=await runtime.teams.createTeam({name:'delete-fixture'})
+  await runtime.teams.spawnMember({name:'fixture-worker',role:'worker',prompt:'Fixture task.'})
+  await ui.waitFor(()=>runtime.teams.read(team.id).members.find(m=>m.name==='fixture-worker')?.status==='idle')
+  const worker=runtime.teams.read(team.id).members.find(m=>m.name==='fixture-worker')
+  const dirty=join(worker.worktree.path,'uncommitted.txt')
+  writeFileSync(dirty,'fixture only\n')
+  await runtime.teams.close(team.id)
+  await ui.send('/team\r')
+  await ui.waitFor(frame=>frame.includes('D Delete'))
+  await ui.send('d')
+  await ui.waitFor(frame=>frame.includes('Y Confirm') && frame.includes('fixture-worker') && frame.includes('uncommitted'))
+  await ui.send('\x1b')
+  await ui.waitFor(frame=>frame.includes('D Delete'))
+  assert.ok(existsSync(dirty))
+  assert.equal(runtime.teams.read(team.id).status,'closed')
+  await ui.send('d')
+  await ui.waitFor(frame=>frame.includes('Y Confirm') && frame.includes('uncommitted'))
+  await ui.send('y')
+  await ui.waitFor(frame=>frame.includes('No teams') && frame.includes('Deleted team'))
+  assert.equal(existsSync(worker.worktree.path),false)
+  assert.equal(runtime.teams.list().length,0)
+  if (runtime.shutdownTracing) {
+    await runtime.shutdownTracing()
+    t.diagnostic("team delete trace session: " + runtime.session.id)
+  }
+})
+
+test('SP012 slash delete confirmation scrolls to the end of long checkout paths', async t => {
+  const record = { id:'closed-list', name:'closed-list', status:'closed' }
+  const preview = {
+    teamId:record.id, teamName:record.name, token:'fixture', worktrees:Array.from({length:8},(_,i)=>({
+      memberId:'w'+i, name:'worker'+i, kind:'member', pendingFiles:i, unmergedCommits:0,
+      path:'/long-path-'+'nested/'.repeat(12)+'end-'+i
+    }))
+  }
+  let deleted=0
+  const team = { list:()=>[record], activeTeamId:()=>record.id, prepareDelete:async()=>preview, delete:async()=>{deleted++} }
+  const ui=await mountTty(t,{columns:50,rows:18,fullScreen:true,strategy:'ascii',commandOverrides:{team}})
+  t.after(()=>rmSync(ui.root,{recursive:true,force:true}))
+  await ui.send('/team delete closed-list\r')
+  await ui.waitFor(frame=>frame.includes('Permanently delete') && frame.includes('PgDn'))
+  const hasLastPath = frame => frame.split('\n')
+    .map(line => line.match(/^│(.*)│$/)?.[1].trimEnd() ?? '').join('').includes(preview.worktrees[7].path)
+  for (let page = 0; page < 10 && !hasLastPath(ui.last()); page++) await ui.send('\x1b[6~')
+  await ui.waitFor(frame => hasLastPath(frame) && frame.includes('confirm'))
+  await ui.send('n')
+  assert.equal(deleted,0)
+})

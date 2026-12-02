@@ -140,6 +140,7 @@ export const COMMAND_NAMES = [
   'worktree',
   'tasks',
   'team',
+  'browser',
   'mcp',
   'skills',
   'reload-skills',
@@ -360,8 +361,15 @@ export function App({
   useEffect(() => setApprovalScroll(0), [frame.approval?.requestId])
   // SP006 §6.3：命令确认（/worktree remove 等）与 local-jsx 只读列表、/btw 回答回显。
   const [commandConfirm, setCommandConfirm] = useState<
-    { summary: string; preview: string[]; resolve: (approved: boolean) => void } | undefined
+    { summary: string; preview: string[]; offset?: number; resolve: (approved: boolean) => void } | undefined
   >()
+  const confirmLines = useMemo(() => renderTextLines(
+    stripVTControlCharacters(commandConfirm?.preview.join('\n') ?? '').replace(/\r\n?/g, '\n'),
+    Math.max(1, width - 2)
+  ), [commandConfirm?.preview, width])
+  const confirmPage = Math.max(1, Math.min(12, rows - 12))
+  const confirmEnd = Math.max(0, confirmLines.length - confirmPage)
+  const confirmStart = Math.min(commandConfirm?.offset ?? 0, confirmEnd)
   const [commandOverlay, setCommandOverlay] = useState<{ title: string; lines: string[] } | undefined>()
   const [sideEntries, setSideEntries] = useState<{ question: string; answer?: string; error?: string }[]>([])
   const [sideIndex, setSideIndex] = useState<number>()
@@ -1506,7 +1514,7 @@ export function App({
       setScrollTop(undefined)
       return
     }
-    if (fullScreen && (key.pageUp || key.pageDown)) {
+    if (fullScreen && !commandConfirm && (key.pageUp || key.pageDown)) {
       const page = Math.max(1, viewport.clientHeight - 1)
       scrollHistory(key.pageUp ? -page : page)
       return
@@ -1551,6 +1559,11 @@ export function App({
       }
     }
     if (commandConfirm) {
+      if (key.pageUp || key.pageDown || key.upArrow || key.downArrow) {
+        const step = key.pageUp ? -confirmPage : key.pageDown ? confirmPage : key.upArrow ? -1 : 1
+        setCommandConfirm({ ...commandConfirm, offset: Math.max(0, Math.min(confirmEnd, confirmStart + step)) })
+        return
+      }
       if (key.escape || (text && text.toLowerCase() === 'n')) {
         commandConfirm.resolve(false)
         setCommandConfirm(undefined)
@@ -1701,9 +1714,7 @@ export function App({
         ))
         return
       }
-      setHint(
-        pick(`权限模式：${interactiveModeLabel(next, 'zh')}`, `Permission mode: ${interactiveModeLabel(next, 'en')}`)
-      )
+      setHint('')
       return
     }
     if (suggestion && !session.isBusy && editor.isEmpty && key.tab && !key.shift && !approval) {
@@ -1779,7 +1790,7 @@ export function App({
       confirmedDraft.current = undefined
       setLongPasteOpen(false)
       setScrollTop(undefined)
-      editor.commit(submitted)
+      if (literal || !/^\/browser(?:\s|$)/i.test(submitted)) editor.commit(submitted)
       editor.clear()
       setInput('')
       setHint('')
@@ -2269,9 +2280,10 @@ export function App({
       {commandConfirm && (
         <Box flexDirection="column" borderStyle="round" borderColor="yellow">
           <Text color="yellow">{commandConfirm.summary}</Text>
-          {commandConfirm.preview.map((line, index) => (
+          {confirmLines.slice(confirmStart, confirmStart + confirmPage).map((line, index) => (
             <Text key={index} wrap="truncate-end">{line}</Text>
           ))}
+          {confirmEnd > 0 && <Text dimColor>{pick('↑↓ / PgUp/PgDn 滚动', 'Up/Down / PgUp/PgDn scroll')}</Text>}
           <Text>{pick('y 确认 · n 或 Esc 取消', 'y confirm · n or Esc cancel')}</Text>
         </Box>
       )}
@@ -2381,7 +2393,7 @@ export function App({
           )}
         </Box>
         {fullScreen && (
-          <Box height={1} borderStyle="single" borderColor="gray"
+          <Box height={1} borderStyle="single" borderColor={ACCENT}
             borderLeft={false} borderRight={false} borderBottom={false}
           />
         )}
