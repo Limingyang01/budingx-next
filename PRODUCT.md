@@ -1,14 +1,14 @@
 # budingx 产品说明书
 
-> **npm 已发布版本**：0.11.1（`latest`）。详见 [0.11.1 发行说明与发布回执](release-notes/v0.11.1.md)。
-> **本版**：0.11.2（SP011 终端命令补丁，已准备待发布）。`/team` 加入交互补全与 `/help`，已保存会话退出后及时显示恢复命令。 [0.11.2 发行说明](release-notes/v0.11.2.md)。
+> **npm 已发布版本**：0.11.2（`latest`）。详见 [0.11.2 发行说明与发布回执](release-notes/v0.11.2.md)。
+> **本版**：0.11.2（SP011 团队与终端补丁，已发布）。`/team` 加入交互补全与 `/help`，已保存会话退出后及时显示恢复命令。 [0.11.2 发行说明](release-notes/v0.11.2.md)。
 > **上一版本**：0.11.1（SP011 团队管理与任务协调补丁）。补齐团队管理界面，修复重复任务、成员唤醒和停止传播。0.11.0 首次交付多代理团队。 [0.11.1 发行说明](release-notes/v0.11.1.md) · [0.11.0 发行说明](release-notes/v0.11.0.md)。
 > **更早版本**：0.10.1（SP010 补丁）更新了子代理完成信息、token 显示、手动压缩反馈与 Markdown 表格。0.10.0 交付 SP010 中期编码效果检查。 [0.10.1 发行说明](release-notes/v0.10.1.md) · [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.48（2026-12-02 同步 SP011 终端命令补丁）
+> **说明书版本**：v1.49（2026-12-02 同步 0.11.2 正式发布回执）
 > **更新日期**：2026-12-02
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -58,7 +58,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP008 | 多端架构入口与共享边界  | shared-models-and-history、session-ownership、transport-boundaries                                         | **已实现并合入 master**（`feature/SP008/host-contract`）；宿主扩展（MCP/hooks）端到端矩阵已验证；`budingx serve` 提供进程内/stdio/WS 三种宿主入口；**0.8.0 已发布** |
 | SP009 | TUI 独立交付与 npm 发布工程 | tui-distribution、upgrade-compatibility、npm-publish-pipeline                                              | **0.9.0 与 0.9.1 已发布**（合并提交 `10704ab`/`2a918b3`，运行 #45100998785，源码 `aecd8b7`）：干净安装/覆盖升级/旧数据兼容/卸载/回退的真实 npm 门禁（`npm run test:install`、`npm run test:upgrade`）、版本一致性检查（`npm run version:check`）、发布失败分类与上传不确定判定（`npm run release:resolve`）、技能提示词不进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截。**0.9.2 已正式发布**，12 项优化已合入 master。WebFetch 和子代理通过真实 Provider 验证，见[状态](SP/SP009/tui-gap-optimizations/STATUS.md)。 |
 | SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
-| SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、0.11.1 已发布**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
+| SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、0.11.2 已发布**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | 规划中 |
 | SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
 | SP014 | 定时任务                | schedule-management、durable-scheduler、scheduled-agent-run                                                | 规划中 |
@@ -540,7 +540,7 @@ budingx serve --transport ws --session my-session --port 0
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
-| 0.11.2 | 2026-12-02 | SP011 终端命令补丁。`/team` 加入交互补全与 `/help`，已保存会话退出时先显示恢复命令。 [发行说明](release-notes/v0.11.2.md) | 已准备待发布 |
+| 0.11.2 | 2026-12-02 | SP011 终端命令补丁。`/team` 加入交互补全与 `/help`，已保存会话退出时先显示恢复命令。 [发行说明](release-notes/v0.11.2.md) | 已发布，官方包隔离安装与团队验收通过 |
 | 0.11.1 | 2026-12-02 | SP011 补丁。新增团队管理界面，修复同标题活动任务重复创建、成员回合唤醒与停止传播。 [发行说明](release-notes/v0.11.1.md) | 已发布，官方包团队面板和独立工作树实测通过 |
 | 0.11.0 | 2026-12-01 | SP011 多代理团队：团队生命周期、共享任务与租约、成员消息、成员工作树与审查合并、`/team` 命令与面板。见 [发行说明](release-notes/v0.11.0.md) | 已由 [GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 发布，官方包隔离安装与 TUI 建队派发实测通过 |
 | 0.10.1 | 2026-11-30 | SP010 补丁：子代理完成摘要随工具结果滚动，统一 token 用量的 K/M 显示，补齐手动压缩进度、上下文占用刷新及 Markdown 表格布局。见 [发行说明](release-notes/v0.10.1.md)。 | 已发布，独立安装通过 |

@@ -1,6 +1,6 @@
 # SP011 · 多代理团队
 
-状态：ACCEPTED（10/10 AC PASS；已合入 master `23d87be` 并推送；0.11.1 已公开发布）｜更新：2026-12-02｜输入基线：master `0d567af`（0.10.1；SP010 已完成并合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
+状态：ACCEPTED（10/10 AC PASS；已合入 master `23d87be` 并推送；0.11.2 已公开发布）｜更新：2026-12-02｜输入基线：master `0d567af`（0.10.1；SP010 已完成并合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
 
 ## 本轮目标与边界
 
@@ -60,3 +60,4 @@
 | 2026-12-02 | 追加 0.11.2 团队与历史修复 | 修复成员提交交接、WebFetch 取消和超时、Windows 工具路径与导出标题显示。 | 见[验证报告 §21](test-report.md)。 |
 | 2026-12-02 | 0.11.2 发布前复审修复 | 修复跨团队通知、受损历史发现、提交版本和证据截断，加固简报归属与验收锁。 | 见[验收报告 §23](test-report.md)。 |
 | 2026-12-02 | 六项复审修复合入 master | Windows 与 Ubuntu 发布预演及两端合并门禁通过；真实模型双成员简报通过，Langfuse 另行验证通信、竞争认领、重复派发与重复提交。 | 合并 bb6c1b2。见[验收报告 §23](test-report.md)。 |
+| 2026-12-02 | 0.11.2 正式发布 | [GitHub Actions #43](https://github.com/Limingyang01/budingx-next/actions/runs/46829684477) 从 `a8d89f9` 发布，官方 npm latest 和来源核对通过。 | 官方包隔离安装后通过命令补全、真实模型双成员简报与退出恢复验收。见[验证报告 §24](test-report.md#24-0112-正式发布回执与官方包验收)。 |

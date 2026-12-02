@@ -17,7 +17,7 @@
 
 规范依据：[npm SemVer 说明](https://docs.npmjs.com/about-semantic-versioning/)。
 
-准备工具入口为 `npm run version:prepare -- kind --iteration SPnnn`，按已确定的类型与迭代替换参数。新 SP 首次交付使用 minor，同轮修复使用 patch。SP011 终端命令补丁 [0.11.2](../release-notes/v0.11.2.md) 已准备，npm `latest` 为已发布的 [0.11.1](../release-notes/v0.11.1.md)。准备下一版本前处理任何仍为 prepared 的候选，并确认上一版本的发布回执。命令保留台账未知字段，根维护包版本沿用现有值。
+准备工具入口为 `npm run version:prepare -- kind --iteration SPnnn`，按已确定的类型与迭代替换参数。新 SP 首次交付使用 minor，同轮修复使用 patch。SP011 终端命令补丁 [0.11.2](../release-notes/v0.11.2.md) 已登记正式回执，npm `latest` 为 0.11.2。准备下一版本前处理任何仍为 prepared 的候选，并确认上一版本的发布回执。命令保留台账未知字段，根维护包版本沿用现有值。
 
 ## Actions 发布回执
 

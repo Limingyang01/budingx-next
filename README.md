@@ -1,6 +1,6 @@
 # budingx-next
 
-源码为 [0.11.2（SP011 终端命令补丁）](release-notes/v0.11.2.md)，已准备待发布。本版将 `/team` 加入交互补全与 `/help`，退出时更早显示会话恢复命令。npm `latest` 仍为 [0.11.1](release-notes/v0.11.1.md)。
+npm `latest` 为 0.11.2。本版支持从 `/t` 选择 `/team`、团队成果交接和退出时提示恢复命令。 [0.11.2 发行说明与回执](release-notes/v0.11.2.md)
 
 独立开发 Coding Agent 的仓库。0.9.1（SP009 补丁：主循环去固定回合上限、上下文窗口动态化与模型摘要压缩、子代理默认无预算与通知系统化、技能多级别与 `/skillify` `/reload-skills`）。0.9.0 交付 SP009 TUI 独立交付和 npm 发布工程：触发技能不再把提示词打进会话、`/export` 可选择导出哪个会话、全自动档位不再被工作区边界拦截，并交付干净安装/升级/卸载/回退门禁与发布判定工具链。SP008 能力包括 `budingx serve` 宿主入口（进程内/stdio/WebSocket）、版本化 NDJSON 宿主契约、活动会话归属与崩溃接管、共享配置/历史并发安全，owner 进程与交互 TUI 共用同一份 MCP/hooks 配置。SP007 能力包括：子代理执行（Agent/TaskOutput/TaskStop、`/agents` 面板与代理卡片）、多模态上下文（图片粘贴、`/image` 附件入口、PNG 缩放）、Anthropic 协议适配、ToolSearch 延迟加载、运行时诊断（`/status` `/stats` `/doctor`）与评估回归 runner；并延续 SP006 的四区终端骨架与帧级刷新、上下文键位、状态栏外部命令、项目指令、技能发现、MCP 客户端、受控 hooks、WebFetch、无头 stream-json 与命令注册表三型。**0.9.0 已由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 发布**（此前 0.8.0 由 [运行 #45010118350](https://github.com/Limingyang01/budingx-next/actions/runs/45010118350) 发布，0.7.0 由 [运行 #27](https://github.com/Limingyang01/budingx-next/actions/runs/44921288352) 发布）。 产品全貌见 [产品说明书](PRODUCT.md)，使用说明见 [TUI README](src/tui/README.md)。
 
@@ -26,4 +26,4 @@
 
 推荐 TUI 发布方式现为 [GitHub Actions + npm Trusted Publishing](docs/github-actions-npm.md)：在 Actions 手动 Run workflow，无需 NPM_TOKEN secret。首次建包及账号授信仍需维护者在个人可信设备上验证，未配置前不宣称可发布。
 
-使用 `npm install -g budingx@latest` 安装或升级。当前公开版本为 [budingx@0.11.1](https://www.npmjs.com/package/budingx/v/0.11.1)。发布历史见 [0.11.0 发布回执](release-notes/v0.11.0.md)、[0.10.1 发布回执](release-notes/v0.10.1.md)和[发布台账](release-ledger.json)。
+使用 `npm install -g budingx@latest` 安装或升级。当前公开版本为 [budingx@0.11.2](https://www.npmjs.com/package/budingx/v/0.11.2)。发布历史见 [0.11.0 发布回执](release-notes/v0.11.0.md)、[0.10.1 发布回执](release-notes/v0.10.1.md)和[发布台账](release-ledger.json)。

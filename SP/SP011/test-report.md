@@ -341,3 +341,17 @@ MiniMax-M3.1-Flash 真实 Provider 验收覆盖团队面板、模型工具、隔
 - 在本机 Langfuse 4.78.0 对最终候选另跑一次真实运行时与确定性模型夹具。平台查询取得 37 条元数据观测（lead 17、alpha 10、beta 10），均无输入输出正文。两次有效派发只启动两名成员，重复派发返回 `TEAM_MEMBER_EXISTS`。两名成员争领同一任务，另一方返回 `TEAM_CLAIMED`，存储只有一条 `task_claimed`。
 - alpha 向 beta 发送消息，beta 读取并 ack，之后收件箱为空。尝试读取其他成员的收件箱被拒。同一成员使用原租约与提交 ID 重试，平台记录两次工具调用，第二次返回 `duplicate=true`；存储只有一条 `task_submitted`，lead 收到一次交接通知，取回原摘要。该并发场景使用 0 次付费请求。原始回执位于本机 `artifacts/quality-runs/SP011/npm-0.11.2-review-release/langfuse/`。
 - Windows 与 Ubuntu 对 `cf34dd1` 的 0.11.2 完整 dry-run 均通过，隔离安装成功，两端 tarball SHA-512 相同。两端分别执行 `npm run merge:gate`，各 7 项全绿。合并 `bb6c1b2` 后再次构建并运行聚焦回归，59/59 通过。证据目录 `artifacts/quality-runs/SP011/npm-0.11.2-review-release/final/`。npm 台账状态为 prepared。
+
+## 24. 0.11.2 正式发布回执与官方包验收
+
+[GitHub Actions #43](https://github.com/Limingyang01/budingx-next/actions/runs/46829684477) 从 `master` 提交 `a8d89f958deb4882c79088dcc01c682d5779941b` 发布。Windows 与 Ubuntu 验证均成功；OIDC 发布作业的上传与安装校验组合步骤返回失败，工作流结论为 failure。随后独立核实 npm 已公开该版本。npm 在 2026-12-02 15:18:18（UTC+8）发布 `budingx@0.11.2`，公开 `latest` 指向该版本。
+
+| 核验 | 官方包实测结果 |
+| --- | --- |
+| 来源和摘要 | 发布身份为 GitHub Actions Trusted Publisher。发布证明及 SLSA provenance 的 subject 均匹配下载的 tarball；构建绑定本仓 `refs/heads/master`、上述 SHA、`.github/workflows/publish-tui.yml` 和运行 #43 的第 1 次尝试。SHA-1 为 `7da5c1e0bd5428ff9bb3ac9f25bc08f8091d6662`，integrity 为 `sha512-PxjPrKLLXGNMh0AuBgyUcbASAIxuC9kOgdosp5VmRtqETNC1V1XjE4DAjlWLQStovXaqFiHAon1eGjmtFTyC0w==`。 |
+| 隔离安装 | 从官方 registry 按版本安装。锁文件 URL 与 integrity 均匹配，npm shim 返回 0.11.2，本地 HTTP 流式验证通过。逐一比较 203 个安装文件，全部与官方下载的 tarball 一致。与最后一次本地 dry-run 的 tarball 摘要一致。npm 验签通过 53 个包的 registry 签名及 7 个包的 attestation。 |
+| 命令补全 | 已安装的 Ink 界面输入 `/t` 显示 `/tasks`、`/team`；按 ↓、Enter 打开团队管理面板。 |
+| 退出与恢复 | 已安装 CLI 子进程的全屏会话使用本地 HTTP 模型 fixture 保存一轮问答。连续两次 Ctrl+C 恢复主屏，在追踪请求仍待清理时显示一次中文恢复提示；按提示运行 `--resume` 后恢复原问题及回答。与命令补全和普通退出用例合计 3/3 通过。 |
+| 双成员新闻汇总 | 使用安装包运行 MiniMax-M3.1-Flash 和两个隔离的虚构资料源。一条用户提示词产生两个不同任务和两名成员，各认领、提交一次，lead 两次按 ID 读取成果。最终简报按分节核对来源、日期及数字通过。16 次模型请求，从输入到保存用时 32.596 秒，最长请求启动或成稿间隔 4.737 秒。 |
+
+GitHub 发布回执附件下载返回 HTTP 401。台账依据公开工作流、已验签的 npm 来源证明和本机独立安装登记。 官方包的最终简报见[简报原文](official-0.11.2-news-brief.md)。原始核验输出保存在本机忽略目录 `artifacts/quality-runs/SP011/npm-0.11.2-46829684477/`。
