@@ -10,7 +10,7 @@
 - 不包含：Computer Use（SP013）；定时任务（SP014）；全能力制品打包与组合验收（SP015）；Desktop/VS Code/远程/IM（范围外）；参考仓无实现的浏览器行为不宣称对齐。
 - 输入基线：master `01ea04e`，TUI 0.11.2；本机已安装 Chromium 系浏览器（本仓验收机存在 Edge 与 Chrome），没有安装时按错误码明确失败，不用网页抓取冒充。
 - 依赖与启动条件：SP010 中期基线；Node.js ≥ 22.18 内建 `WebSocket`/`fetch`；不新增运行时 npm 依赖；浏览器二进制由用户环境提供，不随 npm 包分发。
-- 计划/批准身份：功能范围 USER_CONFIRMED；技术方案、AC、任务拆分 MODEL_PROPOSED；设计文档为 Agent 自审对象，用户本轮要求先审阅设计/计划。
+- 计划/批准身份：功能范围 USER_CONFIRMED；技术方案、AC、任务拆分 MODEL_PROPOSED；设计文档为 Agent 自审对象，用户要求按审核结果修订并直接实施。
 
 ## 需求索引（迭代进度入口）
 
@@ -18,18 +18,16 @@
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| browser-session | 高级能力计划 SP012；路线图 SP012 行 | 隔离浏览器会话、导航与就绪、断连诊断、空闲回收、宿主边界（AC-BS-01～07） | 新增 `src/browser/`（cdp、launcher、manager、url-policy、config） | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](browser-session/requirements.md) · [状态](browser-session/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 设计审阅通过后进计划/实施 |
-| page-actions | 高级能力计划 SP012；CAP-L2-15 | 定位/点击/输入/选择/滚动/弹窗/新页；过期定位不误点；页面内容不授权（AC-PA-01～09） | `src/browser/`（page、snapshot、actions、grants、intercept） | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](page-actions/requirements.md) · [状态](page-actions/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
-| browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
-| tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～05） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | ✅需求 → ✅设计/计划草稿（待审阅） | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
+| browser-session | 高级能力计划 SP012；路线图 SP012 行 | 隔离浏览器会话、导航与就绪、断连诊断、空闲回收、宿主边界（AC-BS-01～08） | 新增 `src/browser/`（cdp、launcher、manager、url-policy、config、命令入口） | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](browser-session/requirements.md) · [状态](browser-session/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 按 v0.2 实施 |
+| page-actions | 高级能力计划 SP012；CAP-L2-15 | 定位/点击/输入/选择/滚动/弹窗/新页；过期定位不误点；页面内容不授权（AC-PA-01～11） | `src/browser/`（page、snapshot、actions、grants、intercept） | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](page-actions/requirements.md) · [状态](page-actions/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
+| browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
+| tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～07） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | ✅需求 → ✅设计/计划 v0.2 → 实施 | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | UNVERIFIED | `9b71a2d`（文档） | 同上 |
 
 设计正本：[design.zh.md](design/design.zh.md)。计划正本：[plan.zh.md](design/plan.zh.md)。
 
-## 设计自审（Agent，2026-12-02）
+## v0.2 审核处置
 
-- 对象：`design.zh.md` v0.1（SHA-256 `e0efb638487449a7b6ad2d9d45721c2b5fe874ccf9734c973be8afde813ffa8e`）、`plan.zh.md` v0.1（SHA-256 `aff9b28022145ede4afadf45e0d9741c4f7b7cd5e1a5e933519c24af97ac9d0d`）。
-- 核对项：设计大纲 1–7 项（文档头、背景与目标、当前状态、方案、变更集、AC、风险与开放项）齐全；责任层、契约、状态归属、消费者、失败/取消/恢复、兼容性逐项有结论；参考对照见设计 §7（参考副本为 stub，不宣称对齐）；依赖与许可无新增第三方；27 条 AC 均有需求正本、设计验证层与计划任务映射（计划末尾「AC → 任务 → 测试文件映射」）；相对链接检查与 `npm run spec:check` 通过。
-- 结论：MODEL_PROPOSED 草稿自审通过，**等待用户审阅**；审阅前不写产品代码、不装配 Browser 工具、不改产品说明书。
+本次修订涉及全自动模式门槛、斜杠命令与站点授权来源、调用入参脱敏、稳定元素定位、已派发动作的结果、弹窗与多页、文件传输限额、同帧截图证据及真实编码任务验收。新增键盘、悬停、按页诊断；引擎比较覆盖原生 CDP 与复用已安装浏览器的 playwright-core。用户要求改完直接实施，完整验收仍待执行。
 
 ## 验收与交接
 

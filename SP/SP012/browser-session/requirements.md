@@ -1,6 +1,6 @@
 # browser-session · 隔离浏览器会话与导航
 
-状态：DRAFT（设计待审阅）｜版本：v0.1｜迭代：SP012｜来源身份：功能范围 USER_CONFIRMED；AC 与技术方案 MODEL_PROPOSED
+状态：进入实施｜版本 v0.2｜迭代 SP012
 
 ## 来源与目标
 
@@ -22,8 +22,9 @@
 | AC-BS-03 | 一个本地 fixture 页面含延迟渲染与网络请求 | `navigate` 使用 `load`/`domcontentloaded`/`networkidle`；`wait` 使用 `selector`/`text`/`url`/`network_idle` | 条件满足才返回；超时返回 `BROWSER_TIMEOUT` 并保留当前 URL/标题/最后错误；不使用固定 `sleep` 作为就绪手段 | 真实浏览器 e2e；记录实际耗时与条件命中 |
 | AC-BS-04 | 浏览器进程在导航或等待中被强制终止 | 进行中的动作与后续 `status` | 进行中动作以 `BROWSER_DISCONNECTED` 失败且不重放；会话状态为 `crashed`；`open` 重建全新会话并明确旧页面状态丢失；宿主 dispose 关闭全部进程与定时器 | 真实进程 kill + 状态断言；零残留进程检查 |
 | AC-BS-05 | 会话空闲超过 `idleTimeoutMs` | 等待回收后 `status`；再次操作 | 会话被自动关闭并删除 profile，状态显示 `closed(idle)`；再次操作返回 `BROWSER_SESSION_CLOSED` 并提示 `open` | 可注入时钟的单元测试 + 真实浏览器短超时 e2e |
-| AC-BS-06 | headless（只读、审批恒拒绝）、TUI 只读与 TUI 交互三种入口 | 分别调用 `open`/`navigate`/`click` | TUI 交互入口可用；TUI 只读与 headless 下需审批的导航被拒绝、只读下交互动作直接拒绝（`BROWSER_INTERACT_DENIED`）、回合自行结束且不挂起；三档权限语义不变 | 三档模式矩阵单测 + 无头事件流回归 + TUI 定向用例 |
+| AC-BS-06 | TUI、无头与 serve owner，分别设置三档权限 | 调用 Browser 的 open/status/click | 只有 full_access 可用。其他档统一提示“该命令只有全自动模式才能使用”，不发起审批，不创建进程或产物；后台首次交互缺少确认时返回拒绝 | 真实 Session 与宿主定向用例 |
 | AC-BS-07 | 浏览器缺失、DevTools 端口未就绪、CDP 握手失败、启动即退出 | 调用 `open` | 分别返回稳定错误码与可读原因（路径、超时、退出码/stderr 摘要，脱敏截断）；不无限重试、不静默降级 | 单元注入失败路径 + 真实缺失/超时用例 |
+| AC-BS-08 | TUI 用户与 Agent 工具；有无现成会话、切档或跨站 | /browser、单次动作、allow/revoke 或模型调用 | 全自动档下用户指令直接执行；只有显式 allow 或真实人工同意才能给模型建立站点授权。两种非全自动档均提示“该命令只有全自动模式才能使用”；退出全自动撤销授权、取消排队动作并回收资源 | 三档 × 两入口，检查提示、审批次数、页面事件、进程和文件 |
 
 补充场景：配置 `browser.json` 非法时返回 `BROWSER_CONFIG_INVALID` 并指出字段与文件路径；未知字段保留不报错（前向兼容）；`status` 不泄露 Cookie/令牌；会话关闭幂等。
 
@@ -36,4 +37,4 @@
 
 ## 批准与变更
 
-未批准实施。功能范围 USER_CONFIRMED（路线图 r8 / 高级能力计划）；AC 与技术选择随[设计文档](../design/design.zh.md)由 Agent 自审并交用户审阅。被替代内容保留原因与新记录链接。
+审阅后用户要求修订并直接实施；仅全自动模式允许使用浏览器。引擎决策与比较门槛见[设计 §3.1](../design/design.zh.md)。

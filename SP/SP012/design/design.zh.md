@@ -1,10 +1,10 @@
 # SP012 · 浏览器操作设计
 
-版本 v0.1（草稿，待用户审阅）｜2026-12-02｜输入基线 master `01ea04e`（npm 0.11.2 已发布）｜功能分支 `feature/SP012/browser-operations`
+版本 v0.2（实施依据）｜2026-12-02｜基线 master `01ea04e`｜分支 `feature/SP012/browser-operations`
 
 需求正本：[browser-session](../browser-session/requirements.md) · [page-actions](../page-actions/requirements.md) · [browser-artifacts](../browser-artifacts/requirements.md) · [tool-image-results](../tool-image-results/requirements.md)｜实施计划：[plan.zh.md](plan.zh.md)
 
-身份：功能范围与验收门槛 USER_CONFIRMED（[路线图 r8](../../../docs/iteration-plan.md#迭代总表)、[高级能力计划](../../../docs/advanced-capabilities-plan.md#sp012--浏览器操作)）；技术方案、AC 与任务拆分 MODEL_PROPOSED；本文件为 Agent 自审对象，本轮按用户要求先交审阅。
+范围来自路线图 r8。用户在审核后要求修订并直接实施，追加全自动模式限制与斜杠命令免重复审批偏好。下列接口与阈值属于本轮工程决定。
 
 ## 1. 范围与依据
 
@@ -29,7 +29,7 @@ SP012 交付浏览器操作三项能力，并关闭 SP010 交接的 R-05 图片�
 - 工具装配在 `src/tui/runtime.ts:374` 的 `tools: ToolHandler[]`；子代理复用同一工具表（`src/core/agent-runtime.ts` 的 `trimTools`），子会话 `id = agentId`，但 `ToolContext` 目前没有会话身份字段。
 - `ToolHandler.execute` 返回 `Promise<string>`（`src/core/tools.ts:72`）；唯一两处调用为 `src/core/session.ts:2411` 与 `src/core/side-question.ts:97`。
 - `MessageBlock` 只有用户消息的 `image` 块（`src/core/events.ts:112`）；`normalizeForApi` 仅把 user 图片映射为 `image_url`（`src/core/normalize.ts:52`），tool 消息只映射文本；OpenAI 与 Anthropic 适配器均未处理工具图片。
-- 权限策略以 `capability: read|write|execute|network` 判定（`src/core/permissions.ts:15`）；`network` 在完全权限档位自动允许、其余档位每次确认且可「本会话记住」（`src/workspace/policy.ts`）；`requiresApproval` 与 `mandatoryApproval` 可强制进入审批通道（`src/core/session.ts:2164`、`:2265`）。
+- 权限策略以 `capability: read|write|execute|network` 判定（`src/core/permissions.ts:15`）；`network` 在完全权限档位自动允许、其余档位每次确认且可「本会话记住」（`src/workspace/policy.ts`）；有策略时 requiresApproval 服从策略判定，mandatoryApproval 可强制进入审批通道。
 - 模块边界脚本严格限制 `src/*` 依赖方向并把产品运行时依赖白名单钉死为 ink/lowlight/marked/react/string-width（`scripts/checks/module-boundaries.mjs`）。新增 npm 运行时依赖必须同步改白名单，属于本设计刻意避免的变更。
 - 纯 JS PNG 编解码已存在于 `src/tui/image-resize.ts`（SP007，`node:zlib`、无原生依赖），但位于 UI 模块，浏览器模块不能反向依赖它。
 - 进程树终止逻辑已存在于 `src/exec/runner.ts` 的私有 `killTree`，浏览器启动器需要同样的纪律。
@@ -67,11 +67,11 @@ src/exec/process-tree.ts  从 runner.ts 抽出的进程树终止助手
 
 | 方案 | 优点 | 代价 | 结论 |
 | --- | --- | --- | --- |
-| A. 自写 CDP 客户端 + 本机 Chromium 系浏览器 | 零新增运行时依赖；不随包分发浏览器；隔离 profile 与请求拦截完全可控；公开协议 | 需自实现连接、等待、动作、快照、下载事件；站点兼容性由真实浏览器承担 | **采用** |
-| B. Playwright（playwright-core + 浏览器下载） | 定位/等待成熟，开发快 | 违反依赖白名单；npm 制品变大或需额外安装步骤；新增许可与版本面 | 否决 |
+| A. 自写 CDP + 本机 Chromium | 沿用当前依赖白名单，独立会话和协议拦截可控 | 自行维护元素动作性、弹窗、多页、下载与版本兼容性 | 作为首个实现候选，按下述同一组实测验收 |
+| B. playwright-core + 已安装 Chrome/Edge | 可用 channel 或可执行文件复用本机浏览器，已有 Locator 自动等待、弹窗事件与多页 API | 增加 npm 运行时依赖、制品大小和更新维护；用户安装的浏览器仍需验证版本兼容性 | 保留候选；额外下载浏览器仅是另一部署选项 |
 | C. 仅 WebFetch/网页抓取 | 实现最省 | 验收明令「不以网页抓取代替浏览器操作」，无法满足 | 否决 |
 
-D1 为 MODEL_PROPOSED，需用户确认。A 案的失败模式是显式的：没有浏览器 → `BROWSER_BROWSER_NOT_FOUND`，不伪造成功。
+选型依据是本仓现有零新增运行时依赖目标。T15 对两个候选使用相同页面规格：背景刷新下的定位及单次提交、预设弹窗、新标签页表单、未知长度下载与中断清理。登记浏览器版本、通过用例、失败原因及 npm 制品差异。A 不能满足门槛时重新评估 B；未经实测的候选标 UNVERIFIED。参考 [本机 Chrome/Edge](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge)、[动作就绪](https://playwright.dev/docs/actionability)、[Playwright MCP](https://github.com/microsoft/playwright-mcp#tools) 和 [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md)。
 
 ### 3.2 会话与进程模型
 
@@ -87,42 +87,42 @@ D1 为 MODEL_PROPOSED，需用户确认。A 案的失败模式是显式的：没
 - 每个 browser 会话维护 `pages: Map<pageId, PageContext>` 与 `activePageId`；CDP `Target.setDiscoverTargets`/`attachToTarget(flatten)` 管理页面；`window.open`/target=_blank 生成新 page（`openerId` 记录来源），**新页不自动切换**，结果里返回 pageId 与 URL。
 - 导航：`Page.navigate` + `Page.loadEventFired`/`Page.domContentEventFired`/`Page.lifecycleEvent`（`networkIdle`）；等待条件 `load|domcontentloaded|networkidle`，默认 `load`；导航超时 `BROWSER_NAVIGATION_TIMEOUT`（默认 30000ms）。
 - 显式等待：`selector|text|url|network_idle`，条件由注入脚本或事件驱动，不用固定 sleep；每步有 `timeout`（默认 15000ms）与取消；超时 `BROWSER_TIMEOUT` 并返回当前 URL/标题。
-- 代次：页面注入脚本在每次文档创建时建立 `generation`（每次顶层文档更新 +1），并用 `MutationObserver` 递增 `mutationSeq`；快照记录 `(generation, mutationSeq)`。动作前重查 ref 与代次，任一不匹配返回 `BROWSER_STALE_REF`。
-- 弹窗：`Page.javascriptDialogOpening` 默认自动 `Page.handleJavaScriptDialog(accept:false)` 并在结果标注；显式 `dialog` 动作可 accept/dismiss/填 prompt 文本。动作进行中出现弹窗先记录再按默认策略处理。
+- ref 绑定 pageId、frame、文档身份和实际元素。无关 DOM 刷新不使它失效；目标被替换、脱离或文档变化则立即失效。
+- 触发动作可携带一次性的 onDialog={type,accept,promptText?}。派发前绑定当前页，匹配时处理一次，未匹配默认 dismiss，完成、取消、超时均清除。返回对话类型与处理结果。
 - 请求策略（`intercept.ts`）：启用 Fetch 域逐请求判定；仅允许 http/https，回环与 localhost 默认允许，其他私网/非 http(s) 拒绝并 `failRequest`；重定向链每一跳重新判定；阻断与放行写入会话诊断环（脱敏、限长）。
 
 ### 3.4 定位与动作
 
-- `snapshot` 注入脚本遍历可见交互元素（a/button/input/select/textarea/[role]/[contenteditable]/[onclick]），返回 `ref`（`e1`…）、角色、可访问名（aria-label/label/text/placeholder/title）、状态（disabled/checked/value 摘要）；密码字段不读取值，普通文本字段只返回长度或截断摘要；上限 200 个元素、文本 8000 字符、整体不超过 `TOOL_OUTPUT_CAP`，超限标注 `[truncated]`。
-- ref 存于页面注入脚本的映射表，绑定 `(generation, mutationSeq)`；`click`/`type`/`select`/`scroll` 接受 `ref` 或 `selector`。选择器解析必须唯一，0 个 → `BROWSER_ELEMENT_NOT_FOUND`，多个 → `BROWSER_ELEMENT_AMBIGUOUS`，不默认第一个。
-- 点击：`scrollIntoViewIfNeeded` → `DOM.getBoxModel` → 元素中心 `Input.dispatchMouseEvent`（mousePressed/mouseReleased，左键默认）；派发前后各查一次代次，变化则失败并报告（AC-PA-04）。不可见/被遮挡元素明确失败，不做坐标猜测。
+- `snapshot` 注入脚本遍历可见交互元素（a/button/input/select/textarea/[role]/[contenteditable]/[onclick]），返回 `ref`（`e1`…）、角色、可访问名（aria-label/label/text/placeholder/title）、状态（disabled/checked/value 摘要）；密码字段不读取值，普通文本字段只返回长度；上限 200 个元素、文本 8000 字符、整体不超过 `TOOL_OUTPUT_CAP`，超限标注 `[truncated]`。
+- ref 存于页面注入脚本的映射表，绑定页面、文档与节点身份；`click`/`type`/`select`/`scroll` 接受 `ref` 或 `selector`。选择器解析必须唯一，0 个 → `BROWSER_ELEMENT_NOT_FOUND`，多个 → `BROWSER_ELEMENT_AMBIGUOUS`，不默认第一个。
+- 点击前等待唯一目标可见、启用、位置稳定、命中测试可接收事件。事件尚未派发时可重新等待；一旦派发，只返回 completed、navigated 或 outcome_unknown。已提交后跳转应保留成功信息，结果未知时禁止自动重放。
 - 输入：聚焦元素 → `clear`（Ctrl+A/Backspace 或 DOM 赋值）→ `Input.insertText`；`submit` 发送 Enter；`input[type=password]` 直接拒绝 `BROWSER_PASSWORD_FIELD`，值不进入日志/转录。
 - 选择：`select` 动作按 `value` 或 `label` 设置并派发 `change`；滚动支持元素 `scrollIntoView` 与窗口方向滚动（`Input.dispatchMouseEvent` wheel 或 `window.scrollBy`），页数/像素有上限。
-- 动作串行：同一 browser 会话一个动作队列；取消信号中止等待并 `Page.stopLoading`，返回 `BROWSER_CANCELLED` 与当前 URL。等待审批期间页面可能已变化：审批返回后先重查 origin/代次/ref，任何变化则返回 `BROWSER_STALE_REF` 或要求重新导航，不沿用审批时的旧元素与旧 origin。
+- 同一会话动作串行。每次实际派发前重新检查模式、页面、origin、文档与元素；取消或断连需区分已派发与未派发。pressKey 支持导航键与 Escape，hover 按目标节点执行。
 - 覆盖边界：本轮支持主文档与同源 iframe 一层；Shadow DOM 只支持 open shadow root。跨域 iframe、closed shadow root 与画布内坐标不做猜测，返回 `BROWSER_UNSUPPORTED` 并说明原因。
 
 ### 3.5 权限、审批与不可信内容
 
-- `Browser` 工具 `capability` 恒为 `network`（出网）：完全权限档位按现有策略自动允许；其他档位每次确认且可「本会话记住」——沿用现有策略，不新增 capability 枚举。
-- **交互授权**（决策 D3）：使用点击/输入/选择/滚动/上传/下载等副作用动作前，需要 `(owner, browserSession, origin)` 的会话级 interact 授权：
-  - 无授权时 `requiresApproval` 返回 true，进入宿主审批；预览显示动作、URL、元素描述与输入摘要（截断）。
-  - 审批通过（`context.approved`）后记录授权，同 origin 后续动作不再逐次打断；跨 origin 导航、会话关闭、30 分钟 TTL、进程崩溃即失效。
-  - 授权只能由审批通道建立；页面文本与页面脚本无法建立、扩大或复用授权（页面内容只是工具输出的不可信数据）。
-  - headless/后台子代理的审批网关恒拒绝 → 交互动作被拒绝、回合自行结束，不挂起。
-  - **只读模式**（`read_only`）下交互动作直接拒绝（`BROWSER_INTERACT_DENIED`），只能 open/navigate/snapshot/screenshot；避免「仅可查看」档位通过审批产生远端副作用。截图/产物写入 `~/.budingx` 私有目录，不修改工作区，因此只读模式允许。`createBrowserTools` 因此注入 `getMode(): PermissionMode`。
-  - 完全权限档位仍需首次交互授权：这是对「完全权限＝自动执行」的**有意收紧**，理由是远端页面副作用不可撤销且页面内容不可信；用户可为该 origin 一次性确认后连续操作。
+- 命令和工具共用宿主实时权限模式。仅 full_access 可用。read_only、workspace_edit 下任何动作在启动、审批、网络、落盘之前返回「该命令只有全自动模式才能使用」。命令不会自行切档。队列取出及异步审批返回时再查模式；退出全自动撤销站点授权并回收浏览器。
+- 直接输入的 TUI `/browser` 展示状态，`/browser <action> [JSON参数]` 表达用户对单次动作的指令。宿主执行回调传递可信来源，模型工具参数、粘贴的网页内容和页面脚本均不能伪造来源。直接指令免二次审批。输入值不进入命令历史。
+- `/browser allow` 明确授予当前页面 origin 的会话级交互权限，`/browser revoke` 立即撤销；省略目标取当前页。直接执行其他命令不自动建立持续授权。
+- Agent 的首次未授权交互通过 mandatoryApproval(input,{sessionId}) 请求用户确认，只有 userApproved（审批结果 via=user）才能新建授权。普通 approved 也可能来自策略放行，不能用于此判断。
+- 按 owner、浏览器会话和 origin 隔离，30 分钟过期，跨站、关闭、切档或崩溃后失效。拒绝后目标事件数为零。既有宿主拒绝规则仍适用。
+- 无头或后台没有可响应的人工审批时，有审批需求的调用返回拒绝，不能挂起。
+- 每页维护固定容量的诊断记录（JS 异常类别、失败请求、HTTP 状态）。只保留脱敏来源路径和摘要，排除 query、片段、请求体、Cookie 和工具输入。diagnostics 仅返回指定页面记录。
+- Browser.type.text 和 onDialog.promptText 在进入工具调用历史、转录、追踪、事件、hooks 与预览前投影为字段长度。原值仅供当次实际执行使用。
 - URL 策略：仅 http/https；`localhost`/回环默认允许（`allowLocalhost=true`，本地开发验收需要）；其他私网、`file:`/`data:`/`devtools:`/`chrome:`、含凭据 URL 默认拒绝；`allowedOrigins`（非空时白名单）与 `allowPrivateHosts` 可显式放宽；重定向到被拒目标中止加载并报 `BROWSER_URL_BLOCKED`。
 - 上传/下载：上传的路径校验由宿主注入 `validateUpload(path)`（TUI runtime 用 `workspace.resolve` 与凭据名地板规则实现，browser 不 import workspace），拒绝目录/越界/凭据类/超限；下载只允许 http(s)，落会话 downloads 目录，文件名净化、大小上限、结束状态明确，绝不自动打开。
-- 审批预览与日志对输入值做截断（默认 80 字符），不打印 base64、Cookie、令牌。
+- 预览显示动作、脱敏 URL、元素及输入长度；页面文字与诊断作为不可信工具结果。
 
 ### 3.6 截图、产物与证据
 
 - 截图：`Page.captureScreenshot`（PNG；`full_page` 用 `Page.getLayoutMetrics` + clip，限制最大高度 20000px 与最大字节 8MB，超限返回 `BROWSER_SCREENSHOT_TOO_LARGE`）。写入 `artifacts/<seq>-<pageId>.png`，临时文件 + 原子重命名，私有权限；返回 `{artifactId, path, bytes, sha256, width, height, url, at}`。
-- 模型图片：截图成功后按 `screenshot.modelMaxEdge=1568`、`modelMaxBytes=1572864` 生成模型图片（优先复用原 PNG；超限用 CDP 以 JPEG 质量 80 重截同视口），经工具图片通道附入下一请求；`vision=false` 时只回文本说明。
-- 下载：`Browser.setDownloadBehavior({behavior:'allow', downloadPath})` + `Browser.downloadWillBegin/downloadProgress`；等待完成或取消/超时；`suggestedFilename` 净化（去掉路径分隔符与控制字符），冲突加序号；结束后校验位于 downloads 根内、大小上限 64MB、SHA-256。
-- 上传：`DOM.setFileInputFiles` 前校验 ref 是 `input[type=file]`、文件在工作区内且非凭据类、≤25MB；结果返回文件大小与 SHA-256；服务端收到的哈希用于 e2e 断言。
+- 模型图片由刚写入的同一份 PNG 派生；用现有自研 PNG 缩放，长边 ≤1568、base64 长度 ≤1572864 字节。记录证据图和派生图的尺寸及各自哈希，超限显式退回文字。
+- 下载默认禁用浏览器自行保存。显式 download 独占传输，从受控 HTTP(S) 响应流逐块校验类型和累计字节，越限块写入前取消。仅在完整成功后将私有临时文件发布，失败/取消/超时均清理临时文件；见 AC-BA-04。
+- 上传解析工作区内的真实文件，检查类型、大小与凭据边界，在受控快照上计算哈希并交给同一页 file input。内容或路径变化需重新校验。允许与拒绝类型以产物需求中的矩阵为准。
 - 证据链：每会话 `manifest.jsonl` 追加 `{seq, callId, action, pageId, url, at, artifact?}`；工具结果返回 `artifactId/sha256`，验收用 manifest + 磁盘 + 页面/服务端状态交叉核对（AC-BA-05）。manifest 不含凭据值。
-- 清理：关闭会话删 profile；artifacts 默认保留 7 天，启动/空闲回收时按 `retentionDays` 清理并记录删除数量；manual 清理入口留到 SP015（本轮不做 `/browser` 命令）。
+- 清理：关闭会话删 profile；artifacts 默认保留 7 天，启动/空闲回收时按 `retentionDays` 清理并记录删除数量。
 
 ### 3.7 工具结果图片通道（关闭 R-05）
 
@@ -131,31 +131,31 @@ D1 为 MODEL_PROPOSED，需用户确认。A 案的失败模式是显式的：没
   - `ToolResult = string | { text: string; images?: readonly ToolImage[] }`；`ToolHandler.execute` 与 `PreparedTool.execute` 返回 `Promise<ToolResult>`。
   - `ToolContext` 增加 `sessionId?: string`（Session 总会注入；可选是为了不破坏既有第三方/测试 handler），供 Browser 管理器按 owner 会话隔离。
 - `MessageBlock` 增加 `{ type: 'tool_image'; callId: string; id: number; mediaType: string; data: string; width?: number; height?: number; caption?: string }`；工具结果消息同时保存 `tool_result` 与 `tool_image` 块，转录按现有 JSONL 持久化（图片体积受 1.5MB 上限约束）。
-- `normalizeForApi`：tool 消息先输出 `role: 'tool'` 文本；按序收集其 `tool_image` 块，紧随其后输出一条 `role:'user'` 的消息（text 标签 `<tool_image call_id="…" caption="…"/>` + 图像 parts；caption 做 XML 属性转义并截断）。OpenAI 兼容与 Anthropic 均使用现有 `image_url` → 适配器路径；Anthropic 适配器新增相邻 user 消息合并，保证合法请求形状。
+- normalizeForApi 先完整输出同一批所有工具结果，包括缺失结果占位，再按调用顺序发送带 callId 标签的图片。OpenAI 与 Anthropic 分别以真实请求形状验序，恢复时不能执行工具。
 - 校验与降级：Session 校验 mediaType、base64 字节数与张数（每次 ≤2 张、单张 ≤1.5MB base64；单边 ≤1568 由产生方保证并由浏览器侧测试覆盖，Core 不解码图片）；非法图片拒绝并附文本说明；`vision=false`、单请求媒体上限已满、压缩淘汰 → 只保留文本说明，绝不静默丢图；图片数量计入单请求媒体上限（现有 100 张）与上下文统计。
 - 恢复：转录恢复后同一 `tool_image` 块重建图片；数据损坏/缺失明确降级为文本占位。上下文压缩沿用现有按回合淘汰策略：工具图片随所属回合一起淘汰，不额外做跨回合图片保留；每回合图片数量预算沿用现有逻辑。
 - TUI：工具卡沿用现有通用渲染，不打印 base64；附加图片的数量以工具结果文本尾注（`[N image(s) attached]`）呈现，终端不渲染图片。
 
 ### 3.8 工具面（决策 D2）
 
-单一 `Browser` 工具（action 分派），减少工具表膨胀并让审批/结果形状统一：
+Agent 使用一个 Browser 工具。TUI /browser 与它共享动作分派与受控会话；allow/revoke 只供真实 TUI 命令。所有页面动作均可显式传 pageId；省略时取活动页，新页不自动成为活动页。
 
 | action | 参数 | 副作用 | 审批 |
 | --- | --- | --- | --- |
 | `open` | `session?`, `url?` | 启动进程 | 出网策略 |
 | `list` / `status` | `session?` | 无 | 否 |
 | `navigate` | `session?`, `url`, `wait?` | 导航 | 出网策略；跨 origin 记录 |
-| `snapshot` | `session?`, `page?`, `include_text?` | 无 | 否 |
-| `click` | `session?`, `page?`, `ref?`/`selector`, `button?` | 页面副作用 | 该 origin 交互授权 |
+| `snapshot` | `session?`, `pageId?`, `include_text?` | 无 | 否 |
+| `click` | `session?`, `pageId?`, `ref?`/`selector`, `button?` | 页面副作用 | 该 origin 交互授权 |
 | `type` | `session?`, `ref?`/`selector`, `text`, `clear?`, `submit?` | 页面副作用 | 同上；密码字段拒绝 |
 | `select` | `session?`, `ref?`/`selector`, `value?`/`label` | 页面副作用 | 同上 |
 | `scroll` | `session?`, `ref?`/`selector?`, `direction`, `amount?` | 页面副作用 | 同上 |
-| `wait` | `session?`, `page?`, `for`(selector\|text\|url\|network_idle), `value?`, `timeout?` | 无 | 否 |
+| `wait` | `session?`, `pageId?`, `for`(selector\|text\|url\|network_idle), `value?`, `timeout?` | 无 | 否 |
 | `back` / `forward` / `reload` | `session?` | 导航 | 出网策略 |
-| `screenshot` | `session?`, `page?`, `full_page?` | 读 + 写产物 | 出网策略 + 产物写入 |
+| `screenshot` | `session?`, `pageId?`, `full_pageId?` | 读 + 写产物 | 出网策略 + 产物写入 |
 | `upload` | `session?`, `ref?`/`selector`, `path` | 副作用 | 交互授权 + 工作区文件校验 |
 | `download` | `session?`, `ref?`/`selector?`, `url?` | 副作用 + 写产物 | 交互授权 + 大小/目录约束 |
-| `dialog` | `session?`, `page?`, `accept`, `prompt_text?` | 页面副作用 | 交互授权 |
+| `hover` / `pressKey` / `diagnostics` | `pageId?`、目标或键；诊断可限量 | 悬停/按键为交互，诊断只读 | 同 §3.5；触发动作可带一次性 onDialog |
 | `close` | `session?` | 回收 | 否 |
 
 结果统一为 JSON 文本（首行 `{"ok":true|false,...}` 可解析块 + 人读摘要），字段固定：`action, sessionId, pageId, url, title, state, refs?, text?, artifacts?, pages?, dialogs?, note?, hint?`；错误统一 `{ok:false, code, message}`，错误码前缀 `BROWSER_`（见 §4.4）。结果总长受 `TOOL_OUTPUT_CAP` 约束。
@@ -303,12 +303,12 @@ AC 正本见四份需求文档；本设计的验证分配如下（每条 AC 至�
 | CDP 域/事件在 Edge/Chrome 版本间漂移 | 动作或等待失败 | 只用稳定子集；握手校验 version；失败诊断附版本 |
 | 交互授权粒度过粗/过细 | 多步流程打断或安全边界模糊 | origin 级 + 30 分钟 TTL + 显式审批预览；后续按用户反馈调整 |
 | 请求拦截遗漏 WebSocket/Worker 出网 | 页面脚本可外联 | 拦截 HTTP(S) 请求；诊断记录；已知限制写入 PRODUCT；SP015 再评估 |
-| 工具图片膨胀转录/上下文 | 会话变大 | 1.5MB/2 张/单边 1568 上限；压缩保留最近 2 张；统计可见 |
+| 工具图片膨胀转录/上下文 | 会话变大 | 每次 ≤2 张，按回合淘汰，统一单请求媒体上限 |
 | 下载恶意文件 | 用户风险 | 私有目录、不自动打开、大小上限、需交互授权、SHA-256 记录 |
 | 抽取 imaging/process-tree 造成回归 | 现有图片/命令行为受扰 | 先搬移再改调用方，保留 re-export 与既有测试全绿 |
 
-**待用户拍板（MODEL_PROPOSED 默认值，可在审阅时直接改）**：
-D1 引擎＝自写 CDP + 本机 Chromium（否决 Playwright）；D2 工具面＝单一 `Browser` action 工具；D3 交互授权＝origin 级会话授权，30 分钟 TTL，不持久化；D4 本轮关闭 R-05，工具图片上限 1.5MB/2 张/1568px；D5 密码字段一律拒绝输入；D6 profile 关闭即删、artifacts 保留 7 天；D7 本轮不新增 `/browser` 命令（管理经 `Browser list/status/close`，命令面留给 SP015）。
+**v0.2 决策**
+D1 先实现原生 CDP，并保留与 playwright-core + 本机浏览器的实测比较。D2/D7 采用 Browser 工具与 /browser 命令。D3 使用全自动模式门槛和 §3.5 的直接指令与站点授权。D4/D5/D6 沿用受限工具图片、密码字段拒绝和七天产物保留。
 
 ## 7. 参考实现（budingWorkerSpace）对照
 
@@ -316,7 +316,7 @@ D1 引擎＝自写 CDP + 本机 Chromium（否决 Playwright）；D2 工具面�
 | --- | --- | --- |
 | 浏览器工具本体 | `WebBrowserTool` 为生成 stub，无导航/点击/截图实现（[排查 §4](../../../docs/reference-tui-replication-audit.md#sp012-浏览器操作)） | 无本地实现可参考；行为以高级能力计划、公开 CDP 协议与用户实际使用为准，全自写；不宣称对齐 |
 | 工具注册与卡片 | 工具以 `ToolHandler` 名称/描述/参数注册，TUI 通用卡片渲染 | 沿用本仓 `ToolHandler` 与工具卡；新增 `Browser` 名称不与参考冲突，不复制参考工具 schema |
-| 会话与权限 | 三档权限 + 审批网关；本仓已有 `network` 能力语义 | 复用现有权限/审批，不新增能力枚举；交互授权作为工具内部授权层，不改变权限语义 |
+| 会话与权限 | 本仓已有三档权限、审批来源与工具输出版面 | 共用实时 full_access 门槛，直接命令与 Agent 调用按 §3.5 区分来源 |
 | 宿主 | TUI/headless/serve 共用 runtime | 复用现有装配与 dispose 纪律 |
 | 偏离 | 参考无实现 | 允许优化与自研；偏离不涉及核心逻辑背离，因无核心逻辑可对照；`CAP-L2-15` 行为锚点保持不变 |
 

@@ -4,11 +4,11 @@
 
 **Goal:** 在 TUI 宿主中提供隔离、可控、可诊断的真实浏览器操作（会话/导航、定位与交互、截图/上传/下载与证据），并打通工具结果图片进入模型上下文的通道，关闭 SP010 R-05。
 
-**Architecture:** 新增 `src/browser` 能力层（自写 CDP over WebSocket + 本机 Chromium 系浏览器，零新增运行时依赖），经单一 `Browser` 工具接入现有 `ToolHandler`/权限审批/工具卡；`src/core` 扩展 `ToolResult`/`tool_image` 块与 `ToolContext.sessionId`，`src/imaging` 承接 TUI 自研 PNG 编解码；模块边界脚本登记新模块与禁止反向依赖。
+**架构**：本机 Chromium、独立 profile 与 CDP 客户端。TUI /browser 和 Agent Browser 复用同一动作分派、会话隔离与实时模式检查。Core 提供工具结果图片、调用来源与脱敏投影。
 
 **Tech Stack:** Node.js ≥ 22.18（内建 `WebSocket`/`fetch`/`zlib`/`crypto`/`child_process`）、TypeScript 5.9.3、Node test runner、Ink 8（仅既有 TUI 层）、本机 Edge/Chrome/Chromium。不引入 Playwright/Puppeteer/Bun。
 
-**Spec:** [design.zh.md](design.zh.md)（v0.1 待审阅）｜需求：[browser-session](../browser-session/requirements.md)、[page-actions](../page-actions/requirements.md)、[browser-artifacts](../browser-artifacts/requirements.md)、[tool-image-results](../tool-image-results/requirements.md)
+**Spec:** [design.zh.md](design.zh.md)（v0.2 实施依据）｜需求：[browser-session](../browser-session/requirements.md)、[page-actions](../page-actions/requirements.md)、[browser-artifacts](../browser-artifacts/requirements.md)、[tool-image-results](../tool-image-results/requirements.md)
 
 ## Global Constraints
 
@@ -43,15 +43,15 @@
 | T3 | 配置与 URL/主机策略 | BS-07、PA-07 | T0 |
 | T4 | CDP 客户端与协议 fixture | BS-01/04/07 | T3 |
 | T5 | 浏览器启动器与真实启动 smoke | BS-01、BS-07 | T2、T4 |
-| T6 | Core 工具结果图片契约与映射 | TI-01～05 | T1 |
+| T6 | Core 工具结果图片契约与映射 | TI-01～07 | T1 |
 | T7 | 浏览器会话管理器（owner/上限/空闲/dispose） | BS-02、BS-05、BS-06 | T5 |
 | T8 | 页面上下文、快照与 ref | PA-01、PA-03 | T5、T7 |
 | T9 | 导航、等待、弹窗/新页、请求拦截 | BS-03、PA-04/05/07 | T7、T8 |
-| T10 | 点击/输入/选择/滚动与过期定位 | PA-02、PA-03、PA-08 | T8 |
-| T11 | 交互授权与审批矩阵 | PA-06、BS-06 | T7、T10 |
+| T10 | 点击/输入/选择/滚动与过期定位 | PA-02、PA-03、PA-08/10/11 | T8 |
+| T11 | 交互授权与审批矩阵 | PA-06、BS-06/08 | T7、T10 |
 | T12 | 截图与模型图片 | BA-01、BA-02 | T6、T9、T11 |
 | T13 | 上传与下载 | BA-03、BA-04 | T11、T12 |
-| T14 | `Browser` 工具装配与宿主接线 | BS-06、PA-09 支撑 | T7–T13 |
+| T14 | `Browser` 工具装配与宿主接线 | BS-06/08、PA-09 支撑 | T7–T13 |
 | T15 | 真实浏览器 e2e 与证据 | PA-09、BA-05、BS-01/03/04 | T14 |
 | T16 | 文档、产品说明书与 0.12.0 版本准备 | 交叉 | T15 |
 | T17 | 交付收口、门禁、合入与推送 | 交叉 | T16 |
@@ -74,7 +74,7 @@
 - [ ] **Step 2:** 写四份需求、迭代汇总、STATUS 与设计/计划；逐项标注 USER_CONFIRMED/MODEL_PROPOSED/OPEN。
 - [ ] **Step 3:** 设计自审：对照[设计大纲](../../../skills/buding-sdd/references/design-and-plan.md)，检查责任层、契约、状态归属、失败/取消/恢复、验证分层与 AC 覆盖。
 - [ ] **Step 4:** 本地提交：`git add SP/SP012 && git commit -m "docs(SP012): 建立浏览器操作需求、设计与实施计划草稿"`。
-- [ ] **Step 5:** 交用户审阅设计与计划，按审阅意见更新版本后再进入 T1；未获审阅前不写产品代码。
+- [x] 根据用户审核意见修订需求、设计、计划；用户要求“改完后直接开始做”。
 
 **验证:** `git log -1 --oneline`、文档相对链接检查（`npm run spec:check` 可在文档阶段运行）。**证据:** 提交 SHA 与审阅记录。
 
@@ -192,7 +192,7 @@
 
 ### Task 6: Core 工具结果图片契约与模型映射（关闭 R-05）
 
-**AC:** AC-TI-01、AC-TI-02、AC-TI-03、AC-TI-04、AC-TI-05
+**AC:** AC-TI-01、AC-TI-02、AC-TI-03、AC-TI-04、AC-TI-05、AC-TI-06、AC-TI-07
 **依赖:** T1
 **Files:**
 - Modify: `src/core/tools.ts`、`src/core/events.ts`、`src/core/session.ts`、`src/core/normalize.ts`、`src/core/side-question.ts`
@@ -204,12 +204,12 @@
 **Produces:**
 - `ToolImage`、`ToolResult`、`TOOL_IMAGE_MAX_PER_RESULT = 2`、`TOOL_IMAGE_MAX_BASE64_BYTES = 1_500_000`；`ToolHandler.execute`/`PreparedTool.execute` 返回 `Promise<ToolResult>`；`ToolContext.sessionId?: string`（Session 总注入）。
 - `MessageBlock` 新增 `tool_image`（字段见设计 §3.7）；Session 把工具结果对象拆为 `tool_result` 文本 + `tool_image` 块；校验 mediaType/base64 字节数/张数并截断/降级附说明（不解码图片，尺寸由产生方保证）。
-- `normalizeForApi`：tool 文本后紧接一条 user 消息（`<tool_image call_id="…" caption="…"/>` + image parts），每张图只出现一次。
+- 同批工具结果全数输出后再按 callId 发图片，补位缺失结果，校验两种 Provider 请求顺序。引入 preflight、userApproved 和 redactInput，确保原值不进入持久化或公开事件。
 - Anthropic `toAnthropicBody`：相邻 user 消息合并为一条（保持 tool_result 在前、图片在后）；OpenAI 不动。
 
 - [ ] **Step 1:** 写 RED：
   - `ToolResult` 图片合法进入 history（`tool_result` + 2 个 `tool_image`）；3 张时只保留 2 张并附 `[truncated]`；非法 mediaType/空 data 拒绝且文本仍在；
-  - `normalizeForApi` 输出顺序：assistant tool_calls → tool 文本 → user(`<tool_image…>`+image_url)；纯文本路径字节不变；
+  - 断言包含两次调用的完整请求与缺失结果补位；纯文字快照保持原行为。
   - `vision=false` 时 Session 不产生 `tool_image` 块且结果说明「image withheld」；
   - 转录 roundtrip 后恢复同一图片；损坏数据降级为文本占位；
   - Anthropic：`toAnthropicBody` 相邻 user 合并，tool_result 与图片同属一条 user 消息。
@@ -248,11 +248,11 @@
 - Create: `src/browser/page.ts`、`src/browser/snapshot.ts`、`src/browser/test/page-snapshot.test.mjs`
 **Consumes:** `CdpConnection`、`BrowserError`。
 **Produces:**
-- `PageContext`：`attach(cdp, targetId)`、`pageId`、`url`、`title`、`generation`、`mutationSeq`、`snapshot(options)`、`resolveRef(ref)`、`resolveSelector(selector)`、`invalidateRefs()`。
-- 注入脚本（`Runtime.addBinding` 或 evaluate 常驻闭包）维护 ref 表与代次；快照返回 `{url,title,elements:[{ref,role,name,valueHint?,checked?,disabled?,visible}],truncated}`（密码字段不读值，文本字段只给长度/截断摘要）；元素上限 200、文本 8000、总长 ≤ `TOOL_OUTPUT_CAP`。覆盖边界：主文档 + 同源 iframe 一层 + open shadow root；跨域 iframe/closed shadow root 返回 `BROWSER_UNSUPPORTED`。
+- PageContext 绑定 pageId、frame、文档及真实元素；live ref 解析只因目标身份变化而失败。
+- 注入脚本（`Runtime.addBinding` 或 evaluate 常驻闭包）维护 ref 表与代次；快照返回 `{url,title,elements:[{ref,role,name,valueHint?,checked?,disabled?,visible}],truncated}`（密码字段不读值，文本字段只给长度）；元素上限 200、文本 8000、总长 ≤ `TOOL_OUTPUT_CAP`。覆盖边界：主文档 + 同源 iframe 一层 + open shadow root；跨域 iframe/closed shadow root 返回 `BROWSER_UNSUPPORTED`。
 - `renderSnapshot`：`<untrusted_page>…</untrusted_page>` 包裹可见文本；ref/角色/名称行在包裹外（结构化元数据）。
 
-- [ ] **Step 1:** RED（fake CDP 返回预置 evaluate 结果）：快照上限与截断标记；隐藏/禁用区分；ref 在 `generation`/`mutationSeq` 变化后解析失败 `BROWSER_STALE_REF`；选择器 0/1/多匹配分别 `NOT_FOUND`/成功/`AMBIGUOUS`；不可信文本被包裹。
+- [ ] 先验证无关计时器刷新时原按钮仍能点击；替换相同外观节点后旧 ref 不派发事件。覆盖选择器歧义、快照上限与 iframe。
 - [ ] **Step 2:** 实现 page/snapshot（动作派发留给 T10）。
 - [ ] **Step 3:** 验证：`npm run build`；`node --test src/browser/test/page-snapshot.test.mjs`。
 - [ ] **Step 4:** 提交：`git commit -m "feat(SP012): 实现页面快照、ref 与过期定位检测"`。
@@ -268,7 +268,7 @@
 - Create: `src/browser/intercept.ts`、`src/browser/test/browser-navigation.test.mjs`
 **Consumes:** launcher、page、url-policy、manager（注入）。
 **Produces:**
-- `BrowserSession`：`navigate(url, wait)`、`waitFor(condition)`、`status()`、`pages()`、`handleDialog(accept, promptText?)`、`close()`、`onEvent`、动作队列与取消。
+- 页面导航、等待、按页绑定的 onDialog、页面清单与取消；全部页面动作支持 pageId。
 - 目标发现：`Target.setDiscoverTargets`、`Target.attachToTarget(flatten)`；新页不入 active，返回 pageId。
 - 等待：`load|domcontentloaded|networkidle`；`selector|text|url|network_idle`；全部有超时与取消。
 - `createRequestInterceptor({ config, decide })`：Fetch 域逐请求放行/`failRequest`，记录最近 50 条诊断（脱敏）。
@@ -282,19 +282,19 @@
 
 ### Task 10: 点击、输入、选择、滚动
 
-**AC:** AC-PA-02、AC-PA-03、AC-PA-08
+**AC:** AC-PA-02、AC-PA-03、AC-PA-08、AC-PA-10、AC-PA-11
 **依赖:** T8（+T9 的 session 队列）
 **Files:**
 - Modify: `src/browser/page.ts`（动作派发）
 - Create: `src/browser/test/page-actions.test.mjs`
 **Consumes:** `PageContext.resolveRef/resolveSelector`。
 **Produces:**
-- `click(refOrSelector, { button })`：`scrollIntoViewIfNeeded` → `DOM.getBoxModel` → 中心 `Input.dispatchMouseEvent`；派发前重查代次/ref。
+- 等待唯一、可见、启用、稳定且可命中的目标；派发后单独报告完成、已导航或结果未知。
 - `type(refOrSelector, { text, clear, submit })`：密码字段拒绝；`Input.insertText`；可选 Enter。
 - `select(refOrSelector, { value | label })`；`scroll({ ref?, direction, amount })`。
-- 每个动作返回 `{ changedUrl?, openedPages?, dialogs?, stale? }` 供工具结果格式化。
+- 增加 pressKey、hover、按页 diagnostics；输出异常类别和失败请求状态，去掉身份与请求负载。
 
-- [ ] **Step 1:** RED（fake CDP 断言调用序列与参数）：点击坐标=元素中心、按压/释放成对；ref 陈旧时不派发点击；密码字段不调用 `insertText` 且错误码正确；clear/submit/select/scroll 参数正确；不可见元素 `BROWSER_ELEMENT_NOT_VISIBLE`。
+- [ ] RED：提交并跳转时服务端计数恰好一，实际已派发后断连标为结果未知；覆盖方向键、Escape、悬停菜单、两个标签页互不污染的诊断。
 - [ ] **Step 2:** 实现动作派发（真实效果留给 e2e）。
 - [ ] **Step 3:** 验证：`npm run build`；`node --test src/browser/test/page-actions.test.mjs`。
 - [ ] **Step 4:** 提交：`git commit -m "feat(SP012): 实现页面点击、输入、选择与滚动动作"`。
@@ -303,16 +303,16 @@
 
 ### Task 11: 交互授权与审批矩阵
 
-**AC:** AC-PA-06、AC-BS-06
+**AC:** AC-PA-06、AC-BS-06/08、AC-TI-06/07
 **依赖:** T7、T10
 **Files:**
-- Create: `src/browser/grants.ts`、`src/browser/test/browser-grants.test.mjs`、`src/browser/test/browser-tools-approval.test.mjs`（工具层在 T14 前先以最小 handler 测试 `requiresApproval`）
-**Consumes:** `BrowserSession.origin`、`now()` 注入、`ToolHandler.requiresApproval/mandatoryApproval`。
+- 在真实 Session 与 policy 上测 Browser，另测 TUI 命令回调。
+**输入：** getMode、目标 pageId/origin、owner、userApproved、可信用户命令回调。
 **Produces:**
 - `createGrantStore({ now, ttlMs })`：`has(owner, session, origin, 'interact')`、`grant(...)`、`dropOrigin(...)`、`dropSession(...)`、`prune()`。
 - origin 变化/导航/会话关闭/崩溃/超时即失效；不持久化。
 
-- [ ] **Step 1:** RED：无授权 → `requiresApproval` true；执行后授权存在 → 同 origin 免审；跨 origin 需重新审批；TTL 过期；会话关闭清空；页面文本/参数不能构造授权；headless 审批拒绝时动作失败且不挂起；只读模式下交互动作在审批之前即被拒绝（三档模式矩阵）。
+- [ ] RED：read_only/workspace_edit 在任何 Browser 动作前直接返回固定提示，零审批、进程、请求与产物。full_access 下直接命令只执行一次，/browser allow 明示授权后模型同站免再次审批；无授权的模型交互首次强制申请，策略自动放行不能建立授权；切站、切档、过期与崩溃后失效。
 - [ ] **Step 2:** 实现 grants 与工具层审批判定。
 - [ ] **Step 3:** 验证：`npm run build`；`node --test src/browser/test/browser-grants.test.mjs src/browser/test/browser-tools-approval.test.mjs`。
 - [ ] **Step 4:** 提交：`git commit -m "feat(SP012): 增加按 origin 的浏览器交互授权"`。
@@ -328,8 +328,8 @@
 **Consumes:** `src/imaging`（PNG 尺寸/解码、JPEG 尺寸）、`crypto`、`storage/private-file`。
 **Produces:**
 - `createArtifactStore({ owner, session, home, config, now })`：`writeScreenshot(pageId, pngBuffer)`、`manifest()`、`cleanupExpired()`；原子写 + `sha256` + 尺寸 + 私有权限。
-- `toModelImage(buffer, config, captureJpeg)`：优先原 PNG（≤modelMaxBytes 且单边 ≤modelMaxEdge）；否则请求同视口 JPEG（质量 80、scale 缩放）；返回 `ToolImage | { withheld: string }`。
-
+- toModelImage 只读取已持久化的源 PNG 字节，缩放、校验上限并计算派生图摘要。
+- 模型图片由同一 PNG 缩放派生，原图/派生图有独立哈希，base64 长度受限。
 - [ ] **Step 1:** RED：PNG 写入路径/权限/哈希/尺寸；超 8MB 或超高度 → `BROWSER_SCREENSHOT_TOO_LARGE`；manifest 行字段与 seq 递增；7 天清理（注入时钟）；模型图片在超限时降级并写说明（vision 判定在 Session，T6 覆盖）。
 - [ ] **Step 2:** 实现 artifacts/image（下载部分留 T13）。
 - [ ] **Step 3:** 验证：`npm run build`；`node --test src/browser/test/browser-artifacts.test.mjs`。
@@ -344,10 +344,10 @@
 **Files:**
 - Modify: `src/browser/artifacts.ts`、`src/browser/page.ts`（upload 动作）、`src/browser/session.ts`（下载事件）
 - Create: `src/browser/test/browser-transfers.test.mjs`
-**Consumes:** 注入的 `validateUpload(path)`（宿主用 workspace 规则实现）、`Browser.setDownloadBehavior`、`DOM.setFileInputFiles`、`crypto`。
-**Produces:** `upload(refOrSelector, path, { validateUpload })`、`download({ refOrSelector? | url? })`；下载事件表与完成/取消/超时判定；文件名净化与冲突命名。
+**输入：** 宿主工作区路径解析器、受控下载流和 DOM file input，文件类型策略见 AC-BA-03/04。
+**产出：** 同源和文件范围验证、类型识别、逐块限额、私有临时文件、原子完成与失败清理。
 
-- [ ] **Step 1:** RED（`validateUpload` 注入 fake）：工作区外/目录/凭据类/超 25MB 上传分别被拒绝且不调用 CDP；合法上传返回大小/SHA-256；下载 `suggestedFilename` 含 `../`/控制字符被净化；超 64MB/取消/超时分别错误码；落盘位于 downloads 根内且哈希一致。
+- [ ] RED：未知长度下载跨限前取消；断流、超时、取消、写盘失败都清除半成品；同名冲突；禁止文件类型、伪装扩展、越界和凭据文件上传的服务端收件数均为零。
 - [ ] **Step 2:** 实现。
 - [ ] **Step 3:** 验证：`npm run build`；`node --test src/browser/test/browser-transfers.test.mjs`。
 - [ ] **Step 4:** 提交：`git commit -m "feat(SP012): 实现浏览器上传下载与范围约束"`。
@@ -365,11 +365,11 @@
 
 **Consumes:** 全部 browser 模块、`ToolHandler`、`ToolContext.sessionId`（T6 提供）、权限策略 `getMode()`。
 **Produces:**
-- `createBrowserTools(manager: BrowserManager, options: { getMode: () => PermissionMode; validateUpload: (path: string) => { ok: true; realPath: string } | { ok: false; code: string; reason: string } }): ToolHandler[]`（仅 `Browser`），`summary`/`parameters` 见设计 §3.8；`capability: () => 'network'`；`describe`/`prepareApproval` 输出动作、URL、元素与输入摘要（截断）；`requiresApproval` 使用 grants；只读模式下交互动作返回 `BROWSER_INTERACT_DENIED`；`mandatoryApproval` 用于 `download`；结果 JSON 文本 + 人读摘要。
-- runtime：`const browserManager = createBrowserManager({...})`；`validateUpload` 用 `workspace.resolve` + 凭据名规则实现；tools 数组追加；`disposers.push(() => browserManager.dispose())`；子代理沿用（owner=`context.sessionId`=子会话 id）。
+- Browser handler 只信任宿主 sessionId/getMode；preflight 在自动/人工审批前执行。对未获站点授权的 Agent 交互启用 mandatoryApproval；已批准回调再核对模式与页面。redactInput 遮蔽 text/onDialog.promptText。
+- TUI runtime 接入管理器，工具表注册 Browser，命令注册 /browser（状态、单次操作、allow/revoke）。从用户命令分派器直接传可信来源，模型不能设置；检查本地历史与斜杠参数不泄漏输入。
 - 模块边界：`browser` 可依赖 core/storage/imaging/exec/process-tree/provider；禁止 tui/host/workspace/observability/git/plan；`imaging` 允许 `node:zlib`，禁止其余能力层；各既有规则目录追加 `browser`/`imaging` 反向禁止。
 
-- [ ] **Step 1:** RED：工具表包含 `Browser`；`open`/`list`/`status`/`close` 经 manager；未知 session → `BROWSER_UNKNOWN_SESSION`；跨 owner → `BROWSER_NOT_OWNER`；动作 JSON 结果字段齐全；`download` 触发 mandatory approval；headless 只读下 `open` 被拒且无进程启动。
+- [ ] RED：三档 × 两入口，验证准确中文提示、审批次数与页面事件数。降档取消排队动作；宿主退出/子会话关闭回收进程。
 - [ ] **Step 2:** 实现 tools 与 runtime/模块边界接线。
 - [ ] **Step 3:** 验证：`npm run build`；`node --test src/browser/test/*.test.mjs`；`npm run test:checks`；`npm run test:unit`（全量）；`npm test`（首次全量，作为回归基线）。
 - [ ] **Step 4:** 提交：`git commit -m "feat(SP012): 接入 Browser 工具与浏览器会话生命周期"`。
@@ -390,12 +390,12 @@
 1. session：open → 版本 → status → 双会话隔离 → 关闭后 profile 删除 → 进程退出；
 2. navigation/wait：延迟卡片 800ms、`wait selector/text/url`、`networkidle`、超时；
 3. actions：点击计数 → DOM + `/api/state` 同步；输入表单 → 服务端状态；select；scroll；旧 ref → `BROWSER_STALE_REF`；密码字段拒绝；
-4. dialog/popup：alert 自动关闭、显式 dialog、`window.open` 新页；
+4. 弹窗与新页：父页触发子页，显式 pageId 填表，预设一次性确认并断言父页未变；验证未匹配默认关闭。
 5. URL 策略：`file:`/私网/重定向被拒且诊断可读；
 6. artifacts：截图 PNG 尺寸/哈希/manifest、模型图片（若 vision 不可用则记录 withheld）、上传服务端哈希一致、下载落盘哈希一致；
 7. 崩溃：kill 浏览器 → `BROWSER_DISCONNECTED`、无重放、`open` 重建；空闲回收短超时；
 8. 取消：等待中 abort → `BROWSER_CANCELLED`。
-
+9. AC-PA-09：隔离临时工程，先证实旧行为；经正常 Agent 工具入口编辑源码、启动服务、网页操作，核对源码差异、DOM 和服务端结果，并记录同 URL 的 WebFetch 对照。用同组动态定位、弹窗、多页、下载用例记录两种引擎的可用性与选择理由。
 - [ ] **Step 1:** 写 fixture server（仅 `node:http`；提供 `/api/state`、上传接收并计算 SHA-256、下载 `Content-Disposition`、延迟渲染与 SPA 路由）与 e2e 用例；未设 `BUDINGX_BROWSER_E2E=1` 时整文件 skip。
 - [ ] **Step 2:** 在验收机（本机 Edge/Chrome）实际运行，记录用例数、通过数、跳过原因、浏览器版本、耗时与证据摘要到 `SP/SP012/e2e-evidence.md`（脱敏）。
 - [ ] **Step 3:** 验证：`npm run build`；`BUDINGX_BROWSER_E2E=1 node --test src/browser/test/e2e/browser-e2e.test.mjs`（预期全部通过；失败即修，不用 sleep 掩盖）。
@@ -472,8 +472,8 @@
 | AC-TI-04 | T6 | `sp012-tool-image-results.test.mjs` | 转录恢复回归 |
 | AC-TI-05 | T1、T6、T14 | `png.test.mjs`、`sp012-tool-image-results.test.mjs` | `npm test` 全量 |
 
-## 执行与审阅交接
+## 执行与验收记录
 
-- 本轮按用户要求**先交设计与计划审阅**；审阅意见若改变范围、AC 或架构（如引擎换成 Playwright、增加 `/browser` 命令、改变授权粒度），先更新设计版本与 STATUS，再调整计划。
-- 审阅通过后按本计划 T1→T17 顺序推进；每个任务完成即本地提交，测试与证据随任务记录，不预填 PASS。
-- 计划自审：AC 覆盖检查通过（BS-01～07、PA-01～09、BA-01～06、TI-01～05 均至少映射一个任务与一种测试层）；未覆盖的输入类见 Review Focus，已分别落在 T8/T9/T10/T11/T12/T13/T15。
+- 当前版 v0.2 已完成需求修订，按用户要求直接实施。
+- 从 T1 开始。逐项记录 RED、GREEN 和真实证据。
+- 新增 AC-BS-08 → T11/T14（三档 × 双入口），AC-PA-10/11 → T10/T15（键盘、悬停、按页诊断），AC-TI-06/07 → T6/T11/T14（授权来源、脱敏）。
