@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { writeJsonAtomic } from '../storage/atomic.js'
 import { appendPrivateLine, ensurePrivateDirectory } from '../storage/private-file.js'
 import { teamDir, teamsDir } from '../storage/paths.js'
+import { realPathOf } from '../workspace/paths.js'
 import { acquireTeamLock, type TeamLockOptions } from './lock.js'
 import {
   assertAcyclic,
@@ -460,7 +461,7 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
         host: {
           pid: input.pid ?? process.pid,
           hostId: input.hostId ?? hostId,
-          workspaceRoot: input.workspaceRoot,
+          workspaceRoot: realPathOf(input.workspaceRoot) ?? input.workspaceRoot,
           ...(input.originBranch ? { originBranch: input.originBranch } : {})
         },
         lead: { memberId: lead.id, sessionId: input.leadSessionId },
