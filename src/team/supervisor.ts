@@ -29,7 +29,7 @@ export type TeamSupervisorHost = {
   submit(agentId: string, prompt: string): boolean
   stop(agentId: string): boolean
   onSettled(listener: (settlement: MemberSettlement) => void): () => void
-  notify(text: string): void
+  notify(text: string, display?: string): void
 }
 
 type MemberWorkspace = Pick<MemberRecord, 'worktree' | 'review'>
@@ -62,6 +62,7 @@ export type TeamSupervisorOptions = {
 export type TeamSupervisor = {
   start(teamId: string): void
   stop(teamId: string): void
+  notifyTaskSubmitted(teamId: string, task: TeamTask): void
   dispose(): void
   spawnMember(teamId: string, request: SpawnMemberRequest): Promise<MemberRecord>
   stopMember(teamId: string, memberIdOrName: string): Promise<MemberRecord>
@@ -73,6 +74,7 @@ export type TeamSupervisor = {
 type TeamRuntime = {
   timer?: NodeJS.Timeout
   lastHeartbeat: number
+  submittedThisTurn: Set<string>
   lastWake: Map<string, { at: number; messageSeq: number; tasks: Map<string, number> }>
 }
 
@@ -106,7 +108,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   function runtimeOf(teamId: string): TeamRuntime {
     let runtime = runtimes.get(teamId)
     if (!runtime) {
-      runtime = { lastHeartbeat: 0, lastWake: new Map() }
+      runtime = { lastHeartbeat: 0, lastWake: new Map(), submittedThisTurn: new Set() }
       runtimes.set(teamId, runtime)
     }
     return runtime
@@ -285,8 +287,24 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     return stopping
   }
 
+  function notifyTaskSubmitted(teamId: string, task: TeamTask): void {
+    const runtime = runtimes.get(teamId)
+    if (disposed || !runtime || !task.submission || task.status !== 'review') return
+    try {
+      host.notify(
+        '<team-notification type="task_submitted" team_id="' + teamId + '" task_id="' + task.id + '">' +
+        'Team task ' + task.id + ' is ready for review. In the submitting team, use TeamTask get with this task ID to read the saved result and submission ID.' +
+        '</team-notification>',
+        '团队任务 ' + task.id + ' 已提交，待核验'
+      )
+      runtime.submittedThisTurn.add(task.submission.by)
+    } catch (error) {
+      report(error)
+    }
+  }
+
   async function settle(settlement: MemberSettlement): Promise<void> {
-    for (const [teamId] of runtimes) {
+    for (const [teamId, runtime] of runtimes) {
       const team = store.readTeam(teamId)
       const member = team.members.find((candidate) => candidate.agentId === settlement.agentId)
       if (!member) continue
@@ -307,7 +325,8 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
         if (current.status === 'failed') current.error = settlement.text?.slice(0, 500) ?? 'member failed'
         record.usage.tokens += settlement.tokens
       })
-      if (settled && team.status === 'active' && member.status === 'running') {
+      const submitted = settled && runtime.submittedThisTurn.delete(member.id)
+      if (settled && team.status === 'active' && member.status === 'running' && !(state === 'idle' && submitted)) {
         host.notify(`<team-notification type="member_${state}" team="${team.name}" member="${member.name}" status="${settlement.status}">`)
       }
       return
@@ -512,6 +531,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
   return {
     start,
     stop,
+    notifyTaskSubmitted,
     dispose: () => {
       disposed = true
       unsubscribe?.()

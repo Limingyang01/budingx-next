@@ -46,7 +46,7 @@ export type TeamHostOptions = {
   definitions: readonly AgentDefinition[]
   leadMode: () => PermissionMode
   createMemberEnvironment: (member: MemberRecord, team: TeamRecord) => Promise<MemberEnvironment>
-  notify: (text: string) => void
+  notify: (text: string, display?: string) => void
   home?: string
   approvalTimeoutMs?: number
   onEvent?: TeamStoreOptions['onEvent']
@@ -209,7 +209,7 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
         })
         return unsubscribe
       },
-      notify: (text) => options.notify(text)
+      notify: (text, display) => options.notify(text, display)
     }
   })
 

@@ -2,10 +2,11 @@
 // PC-01…11 端到端接线由 wire-e2e 与 policy 用例分_layer_覆盖).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWorkspace } from '../../tui/dist/workspace/paths.js'
+import { createPermissionPolicy } from '../../tui/dist/workspace/policy.js'
 import { createWorkspaceTools } from '../../tui/dist/workspace/tools.js'
 
 function makeEnv(files = {}) {
@@ -52,6 +53,52 @@ test('Read, Write and Edit accept file_path through target and execution', async
     replace_all: 'false'
   }, ctx)
   assert.equal(readFileSync(file_path, 'utf8'), 'say “hi” now\r\n')
+})
+
+const gitBashPath = (native) => '/' + native[0].toLowerCase() + native.slice(2).replaceAll('\\', '/')
+
+test('Windows file tools resolve Git Bash drive paths to the same real workspace files', { skip: process.platform !== 'win32' }, async (t) => {
+  const env = makeEnv({ 'docs/two words.txt': 'Git Bash fixture\n' })
+  t.after(() => rmSync(env.base, { recursive: true, force: true }))
+  const { ctx } = env.context()
+  const file_path = gitBashPath(join(env.root, 'docs', 'two words.txt'))
+  assert.match(await env.byName.Read.execute({ file_path }, ctx), /Git Bash fixture/)
+  await env.byName.Edit.execute({ file_path: 'docs/two words.txt', old_string: 'fixture', new_string: 'roundtrip' }, ctx)
+  assert.equal(readFileSync(join(env.root, 'docs', 'two words.txt'), 'utf8'), 'Git Bash roundtrip\n')
+
+  const directory = gitBashPath(join(env.root, 'docs'))
+  await env.byName.Write.execute({ file_path: directory + '/added.txt', content: 'Git Bash addition\n' }, ctx)
+  assert.match(await env.byName.Glob.execute({ path: directory, pattern: '*.txt' }, ctx), /added\.txt/)
+  const matches = await env.byName.Grep.execute({ path: directory, pattern: 'Git Bash' }, ctx)
+  assert.match(matches, /added\.txt/)
+  assert.match(matches, /two words\.txt/)
+})
+
+test('Git Bash drive aliases preserve workspace, junction, and read-deny boundaries', { skip: process.platform !== 'win32' }, async (t) => {
+  const env = makeEnv({ 'private/note.txt': 'blocked fixture\n', '.env': 'fixture only\n' })
+  t.after(() => rmSync(env.base, { recursive: true, force: true }))
+  const userRoot = join(env.base, 'private-data')
+  mkdirSync(userRoot)
+  writeFileSync(join(userRoot, 'config.json'), '{}\n')
+  symlinkSync(userRoot, join(env.root, 'external-link'), 'junction')
+  symlinkSync(join(env.root, 'private'), join(env.root, 'inside-link'), 'junction')
+  const policy = createPermissionPolicy({
+    workspace: env.workspace, dataRootOverride: userRoot,
+    rules: [{ id: 'private-notes', action: 'deny', tool: 'Read', path: 'private/**' }]
+  })
+  const decide = (file_path) => policy.decide({
+    tool: 'Read', capability: 'read', path: env.byName.Read.target({ file_path }).path
+  })
+  assert.equal(decide(gitBashPath(join(env.root, 'private', 'note.txt'))).ruleId, 'private-notes')
+  assert.equal(decide(gitBashPath(join(env.root, 'inside-link', 'note.txt'))).ruleId, 'private-notes')
+  assert.equal(decide(gitBashPath(join(env.root, '.env'))).ruleId, 'floor:credential')
+  const linked = gitBashPath(join(env.root, 'external-link', 'config.json'))
+  assert.equal(decide(linked).ruleId, 'floor:outside')
+  await assert.rejects(env.byName.Read.execute({ file_path: linked }, env.context().ctx), /outside the workspace/i)
+
+  policy.setMode('full_access')
+  assert.equal(decide(gitBashPath(join(userRoot, 'config.json'))).ruleId, 'floor:data')
+  assert.equal(decide(linked).ruleId, 'floor:data')
 })
 
 test('Read reports empty files and reads Jupyter notebook cells with textual output', async (t) => {

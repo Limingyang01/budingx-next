@@ -13,7 +13,7 @@ import type {
 import { dataRoot } from '../storage/paths.js'
 import { ERROR_CODES } from '../core/constants.js'
 import { matchGlob } from './ignore.js'
-import { isInsideRoot, resolvePhysicalPath, WorkspaceError, type Workspace } from './paths.js'
+import { isInsideRoot, normalizeGitBashPath, resolvePhysicalPath, WorkspaceError, type Workspace } from './paths.js'
 
 export type PermissionRule = {
   id: string
@@ -103,12 +103,13 @@ function normalizeSlashes(path: string): string {
   return path.split('\\').join('/')
 }
 
-function ruleMatches(rule: PermissionRule, request: PermissionRequest): boolean {
+function ruleMatches(rule: PermissionRule, request: PermissionRequest, alternatePaths: string[] = []): boolean {
   if (rule.tool !== '*' && rule.tool.toLowerCase() !== request.tool.toLowerCase())
     return false
   if (rule.path === undefined || rule.path === '') return true
   if (request.path === undefined) return false
-  return matchGlob(normalizeSlashes(rule.path), normalizeSlashes(request.path))
+  const pattern = normalizeSlashes(rule.path)
+  return [request.path, ...alternatePaths].some((path) => matchGlob(pattern, normalizeSlashes(path)))
 }
 
 /** Coarse, decidable glob coverage used for the shadow report only. */
@@ -136,8 +137,11 @@ export function createPermissionPolicy(
   const listeners: ((mode: PermissionMode) => void)[] = []
   const memory = new Set<string>()
 
-  function resolveTarget(request: PermissionRequest): { real?: string; denied?: PermissionVerdict } {
+  function resolveTarget(request: PermissionRequest): { real?: string; denied?: PermissionVerdict; gitBashAbsolute?: string } {
     if (!request.path) return {}
+    const raw = request.path.trim()
+    const native = normalizeGitBashPath(raw)
+    const gitBashAbsolute = native === raw ? undefined : resolve(native)
     let real: string
     try {
       real = workspace.resolve(request.path).real
@@ -146,6 +150,7 @@ export function createPermissionPolicy(
       if (error instanceof WorkspaceError && error.code === ERROR_CODES.workspacePathOutside) {
         // 全自动档位（完全权限）允许工作区外目标；用户数据根与凭据地板仍然生效。
         if (mode === 'full_access') {
+          if (gitBashAbsolute) return { real: resolvePhysicalPath(gitBashAbsolute), gitBashAbsolute }
           const absolute = isAbsolute(request.path)
             ? resolve(request.path)
             : resolve(workspace.root, request.path)
@@ -163,7 +168,7 @@ export function createPermissionPolicy(
       }
       return {}
     }
-    return { real }
+    return { real, gitBashAbsolute }
   }
 
   function floorVerdict(request: PermissionRequest, real: string): PermissionVerdict | undefined {
@@ -209,13 +214,19 @@ export function createPermissionPolicy(
   return {
     decide(request: PermissionRequest): PermissionVerdict {
       // 1. Floor rules: never overridable, in every mode (AC PC-08).
-      const { real, denied } = request.managedPlanDraft ? {} : resolveTarget(request)
+      const { real, denied, gitBashAbsolute } = request.managedPlanDraft ? {} : resolveTarget(request)
       if (denied) return denied
       const floor = real && floorVerdict(request, real)
       if (floor) return floor
+      const ruleRequest = gitBashAbsolute ? { ...request, path: gitBashAbsolute } : request
+      // A drive alias must also honor deny rules for the lexical and resolved
+      // workspace names, including a junction leading to a denied directory.
+      const aliasDenyPaths = gitBashAbsolute && real && request.path
+        ? [request.path, relative(workspace.root, gitBashAbsolute), real, relative(workspace.root, real)]
+        : []
       // 2. Deny rules.
       for (const rule of rules) {
-        if (rule.action === 'deny' && ruleMatches(rule, request)) {
+        if (rule.action === 'deny' && ruleMatches(rule, ruleRequest, aliasDenyPaths)) {
           return {
             action: 'deny',
             reason: rule.note ?? `Denied by rule ${rule.id}`,
@@ -231,7 +242,7 @@ export function createPermissionPolicy(
       if (reason) return { action: 'ask', reason }
       // 3. Allow rules: they relax the mode default but not the floor.
       for (const rule of rules) {
-        if (rule.action === 'allow' && ruleMatches(rule, request)) {
+        if (rule.action === 'allow' && ruleMatches(rule, ruleRequest)) {
           return { action: 'allow', reason: rule.note ?? `Allowed by rule ${rule.id}`, ruleId: rule.id }
         }
       }

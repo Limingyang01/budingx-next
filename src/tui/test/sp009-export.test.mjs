@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { exportSelectedSession } from '../dist/tui/commands/builtin-extended.js'
 import { Session } from '../dist/core/session.js'
+import { createAgentRuntime } from '../dist/tui/runtime.js'
 import { SessionStore, startSession } from '../dist/storage/session-store.js'
 import { createWorkspace } from '../dist/workspace/paths.js'
 import { createWorkspaceTools } from '../dist/workspace/tools.js'
@@ -174,4 +175,60 @@ test('AC-EXPORT-01/02 Markdown 经 Ink 和无头导出真实写入证据，保�
   assert.match(tui, /```ts\nconst ready = true\n```/)
   assert.match(tui, /created\\\.ts/)
   assert.doesNotMatch(tui, /unrelated|HIDDEN-SKILL-TEXT|fixturetoken1234/)
+})
+
+test('真实运行时 /export 与 /resume 显示历史标题并跳过启动空壳', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'budingx-export-list-'))
+  const cwd = path.join(home, 'workspace')
+  mkdirSync(cwd)
+  const commandOverrides = { home }
+  const now = () => '2026-11-20T00:00:00.000Z'
+  const { transcript: savedTranscript } = startSession({
+    home, workspaceRoot: cwd, sessionId: 'saved-list', title: 'Untitled session', now
+  })
+  savedTranscript.append({ ...history[0], type: 'message', ts: now(), blocks: [{ type: 'text', text: '旧历史真实标题' }] })
+  savedTranscript.append({ ...history[1], type: 'message', ts: now(), blocks: [{ type: 'text', text: '旧历史真实回答' }] })
+  savedTranscript.append({ type: 'turn', ts: now(), turnId: 'turn', outcome: 'completed' })
+  const { transcript: empty } = startSession({ home, workspaceRoot: cwd, sessionId: 'unopened', now })
+  empty.append({ type: 'permission_mode', ts: now(), mode: 'read_only' })
+  const ui = await mountTty(t, {
+    strategy: 'ascii', columns: 100, rows: 30, config: { model: 'fixture' }, commandOverrides,
+    sessionFactory({ gateway, configStore, getConfig }) {
+      const runtime = createAgentRuntime({
+        cwd, home, sessionId: 'current-list', persistence: true, configStore, getConfig, provider: idle,
+        approval: gateway
+      })
+      commandOverrides.sessions = runtime.sessions
+      runtime.session.restoreHistory(Array.from({ length: 73 }, (_, index) => ({
+        id: 'live-' + index, role: 'user', blocks: [{ type: 'text', text: '当前会话样本 ' + index }]
+      })))
+      return runtime.session
+    }
+  })
+  t.after(() => {
+    rmSync(ui.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
+
+  await ui.send('/export --path saved-list.jsonl\r')
+  const picker = await ui.waitFor((frame) => frame.includes('Export session'), 5000)
+  assert.match(picker, /Current session\s+73 messages/)
+  assert.match(picker, /旧历史真实标题.+2 messages/)
+  assert.doesNotMatch(picker, /Untitled session/)
+
+  await ui.send('\x1b[B\r')
+  await ui.waitFor((frame) => frame.includes('已导出'), 5000)
+  const exported = readFileSync(path.join(home, '.budingx', 'saved-list.jsonl'), 'utf8').trim().split('\n')
+  assert.equal(exported.length, 2)
+  assert.match(exported[0], /旧历史真实标题/)
+  assert.equal(ui.session.id, 'current-list', '导出不切换当前会话')
+
+  await ui.send('/resume\r')
+  const resume = await ui.waitFor((frame) => frame.includes('Resume session (this workspace)'), 5000)
+  assert.match(resume, /旧历史真实标题/)
+  assert.doesNotMatch(resume, /Untitled session/)
+  await ui.send('\r')
+  await ui.waitFor((frame) => frame.includes('旧历史真实回答'), 5000)
+  assert.equal(ui.session.id, 'saved-list')
+  assert.equal(ui.session.history.length, 2)
 })

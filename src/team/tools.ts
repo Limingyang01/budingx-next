@@ -2,7 +2,7 @@
 // 身份由闭包绑定（teamId + memberId + role），不接受模型传入；协调元数据
 // 写入沿用 Agent 派发先例，声明 capability='read'，不绕过工作区权限。
 import { randomUUID } from 'node:crypto'
-import type { ToolHandler } from '../core/tools.js'
+import { sliceToolOutput, type ToolHandler } from '../core/tools.js'
 import type { PermissionMode } from '../core/permissions.js'
 import {
   TeamError,
@@ -40,6 +40,7 @@ export type TeamToolOptions = {
   createTeam?: (request: { name: string; originBranch?: string } & Partial<TeamLimits>) => Promise<TeamRecord>
   closeTeam?: (teamId: string) => Promise<TeamRecord>
   resolveWorkspace?: () => TeamTask['workspace'] | undefined
+  onTaskSubmitted?: (task: TeamTask) => void
   spawnMember?: (request: TeamSpawnRequest) => Promise<{ memberId: string; agentId?: string }>
   stopMember?: (memberName: string) => Promise<{ stopping: boolean }>
   /** 取消任务时停止对应成员运行（按成员 id，不要求调用者是 lead）。 */
@@ -138,6 +139,19 @@ function summarizeTask(task: TeamTask, tasks: TeamTask[]) {
   }
 }
 
+function submissionDetail(submission: TeamTask['submission']) {
+  if (!submission?.tests) return submission
+  const maxTestTextLength = 500
+  const tests = submission.tests.slice(0, 10).map((test) => {
+    const command = sliceToolOutput(test.command, maxTestTextLength)
+    const note = test.note === undefined ? undefined : sliceToolOutput(test.note, maxTestTextLength)
+    const truncated = command !== test.command || note !== test.note
+    return { command, exitCode: test.exitCode, note, ...(truncated ? { truncated } : {}) }
+  })
+  const omittedTests = submission.tests.length - tests.length
+  return { ...submission, tests, ...(omittedTests ? { omittedTests } : {}) }
+}
+
 function summarizeTeam(team: TeamRecord, tasks: TeamTask[]) {
   return {
     id: team.id,
@@ -167,7 +181,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     name: 'Team',
     traceActions: TEAM_ACTIONS,
     coordinatorOnly: true,
-    summary: 'Create or inspect a team and manage its members. Use TeamTask list to coordinate distinct scopes. Give each delegated implementation task one owner and only implement work you have claimed.',
+    summary: 'Create or inspect a team and manage its members. Plan distinct tasks before spawning, and give each member its task ID. Submissions notify the lead automatically. While waiting, finish your turn instead of polling with shell sleeps or file searches. Read each reported result with TeamTask get.',
     parameters: {
       type: 'object',
       properties: {
@@ -275,7 +289,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     name: 'TeamTask',
     traceActions: TASK_ACTIONS,
     coordinatorOnly: true,
-    summary: 'Coordinate shared team tasks. List existing work before creating a task. Reuse matching tasks, give distinct scopes specific titles, and claim an eligible task before editing. Submit using its lease.',
+    summary: 'Coordinate shared team tasks. List existing work before creating a task. Reuse matching tasks, give distinct scopes specific titles, and claim an eligible task before editing. Submit using its lease. Use get by task ID to read saved findings, submission ID, and relevant verification evidence.',
     parameters: {
       type: 'object',
       properties: {
@@ -289,7 +303,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         lease_id: { type: 'string' },
         note: { type: 'string' },
         submission_id: { type: 'string' },
-        summary: { type: 'string' },
+        summary: { type: 'string', description: 'For submit: the result, supporting evidence, and source references the lead needs to use or verify the work.' },
         commit: { type: 'string' },
         branch: { type: 'string' },
         tests: {
@@ -338,7 +352,11 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
       if (action === 'get') {
         const taskId = requireString(input, 'task_id')
         const tasks = store.listTasks(teamId)
-        return text({ task: summarizeTask(store.readTask(teamId, taskId), tasks) })
+        const task = store.readTask(teamId, taskId)
+        const verification = task.verification?.submissionId === task.submission?.id && task.status !== 'review'
+          ? task.verification
+          : undefined
+        return text({ task: { ...summarizeTask(task, tasks), submission: submissionDetail(task.submission), verification } })
       }
       if (action === 'claim') {
         const taskId = requireString(input, 'task_id')
@@ -378,6 +396,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
           ...(readString(input, 'branch') ? { branch: readString(input, 'branch')! } : {}),
           ...(tests ? { tests } : {})
         })
+        if (!result.duplicate) options.onTaskSubmitted?.(result.task)
         return text({
           duplicate: result.duplicate,
           submissionId,

@@ -155,7 +155,7 @@ export type AgentRuntime = {
   imageCache?: ImageCache
   /** SP005：会话列表与恢复能力；未开启持久化时为 undefined。 */
   sessions?: {
-    list: () => { sessionId: string; title: string; updatedAt: string; turns: number }[]
+    list: () => { sessionId: string; title: string; updatedAt: string; turns: number; messageCount?: number }[]
     resume: (sessionId: string) => {
       ok: boolean
       message?: string
@@ -656,7 +656,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
     } : {}),
     ...(options.home ? { home: options.home } : {}),
-    notify: (text: string) => session.enqueueNotification(text),
+    notify: (text, display) => session.enqueueNotification(text, display),
     createMemberEnvironment: async (member: MemberRecord, team: TeamRecord) => {
       const root = member.review?.path ?? member.worktree?.path ?? originWorkspace.root
       const memberMode = member.mode
@@ -684,6 +684,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         ...createTeamTools({
           store: teamHost.store,
           identity: { teamId: team.id, memberId: member.id, role: member.role },
+          onTaskSubmitted: (task) => {
+            if (teamHost.activeTeamId() === team.id) teamHost.supervisor.notifyTaskSubmitted(team.id, task)
+          },
           ...(member.worktree
             ? {
                 resolveWorkspace: () => ({
@@ -831,7 +834,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             sessionId: entry.sessionId,
             title: entry.title,
             updatedAt: entry.updatedAt,
-            turns: entry.turns
+            turns: entry.turns,
+            messageCount: entry.messageCount
           })),
         resume: resumeSession,
         searchIndex: () => sessionStore!.searchIndex(),

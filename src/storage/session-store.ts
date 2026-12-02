@@ -47,6 +47,7 @@ export const SESSION_META_FILE = 'meta.json'
 export const WRITER_LOCK_FILE = 'writer.lock'
 const SESSION_SEARCH_LIMIT = 200
 const SESSION_SEARCH_TEXT_BYTES = 256 * 1024
+const UNTITLED_SESSION = 'Untitled session'
 
 export type SessionSummary = {
   sessionId: string
@@ -54,6 +55,7 @@ export type SessionSummary = {
   createdAt: string
   updatedAt: string
   turns: number
+  messageCount: number
   permissionMode?: PermissionMode
 }
 
@@ -135,8 +137,23 @@ function sessionsRoot(home?: string): string {
 
 function sanitizeTitle(text: string): string {
   const trimmed = text.replace(/\s+/g, ' ').trim()
-  if (!trimmed) return 'Untitled session'
+  if (!trimmed) return UNTITLED_SESSION
   return trimmed.length > 80 ? trimmed.slice(0, 79) + '…' : trimmed
+}
+
+function savedTitle(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() && value.trim() !== UNTITLED_SESSION ? value : undefined
+}
+
+function firstPromptTitle(records: TranscriptRecord[]): string | undefined {
+  for (const record of records) {
+    if (record.type !== 'message' || record.role !== 'user' || record.notificationDisplay || !Array.isArray(record.blocks)) continue
+    const text = record.blocks
+      .flatMap((block) => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
+      .join(' ').trim()
+    if (text) return sanitizeTitle(text)
+  }
+  return undefined
 }
 
 function isPermissionMode(value: unknown): value is PermissionMode {
@@ -325,7 +342,7 @@ export class SessionStore {
     }
     const summaries: SessionSummary[] = []
     for (const sessionId of entries) {
-      const summary = this.summary(sessionId)
+      const summary = this.readSummary(sessionId, true)
       if (summary) summaries.push(summary)
     }
     return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -333,9 +350,13 @@ export class SessionStore {
 
   /** Summary of one session, or undefined when there is none. */
   summary(sessionId: string): SessionSummary | undefined {
+    return this.readSummary(sessionId)
+  }
+
+  private readSummary(sessionId: string, excludeEmpty = false): SessionSummary | undefined {
     if (!validSessionId(sessionId)) return undefined
-    const transcript = createSessionTranscript({ sessionId, home: this.options.home })
-    return this.summarize(sessionId, transcript.read().records)
+    const read = createSessionTranscript({ sessionId, home: this.options.home }).read()
+    return this.summarize(sessionId, read.records, { excludeEmpty: excludeEmpty && read.corruptLines === 0 })
   }
 
   searchIndex(): SessionSearchEntry[] {
@@ -370,17 +391,23 @@ export class SessionStore {
     return this.sourceWorkspaceIds.includes(started?.workspaceId ?? '')
   }
 
-  private summarize(sessionId: string, records: TranscriptRecord[]): SessionSummary | undefined {
+  private summarize(
+    sessionId: string,
+    records: TranscriptRecord[],
+    options: { excludeEmpty?: boolean; messages?: readonly CoreMessage[] } = {}
+  ): SessionSummary | undefined {
     if (!this.ownsTranscript(records)) return undefined
     const meta = this.readMeta(sessionId)
     if (!meta && records.length === 0) return undefined
     const started = records.find((record) => record.type === 'session_started')
-    const turns = records.filter((record) => record.type === 'turn').length
-    const firstUser = records.find(
-      (record): record is Extract<TranscriptRecord, { type: 'message' }> => record.type === 'message' && record.role === 'user'
-    )
-    const derivedTitle = meta?.title ?? started?.title ??
-      (firstUser ? sanitizeTitle(firstUser.blocks.map((block) => (block as { text?: string }).text ?? '').join(' ')) : 'Untitled session')
+    const userTitle = typeof meta?.userTitle === 'string' && meta.userTitle.trim() ? meta.userTitle : undefined
+    const title = userTitle ?? savedTitle(meta?.title) ?? savedTitle(started?.title) ?? firstPromptTitle(records)
+    const turns = Math.max(meta?.turns ?? 0, records.filter((record) => record.type === 'turn').length)
+    // A TUI launch reserves the writer immediately. Its startup/permission records
+    // alone do not make a discoverable history; direct read and restore still work.
+    if (options.excludeEmpty && !title && turns === 0 &&
+        !records.some((record) => record.type !== 'session_started' && record.type !== 'permission_mode')) return undefined
+    const messageCount = (options.messages ?? messagesFromRecords(records)).length
     const createdAt = meta?.createdAt ?? started?.ts ?? this.now()
     const permission = records.findLast((record) => record.type === 'permission_mode' && isPermissionMode(record.mode))
     const permissionMode = permission?.type === 'permission_mode' ? permission.mode : meta?.permissionMode
@@ -390,10 +417,11 @@ export class SessionStore {
     )
     return {
       sessionId,
-      title: typeof meta?.userTitle === 'string' && meta.userTitle ? meta.userTitle : derivedTitle,
+      title: title ?? UNTITLED_SESSION,
       createdAt,
       updatedAt,
-      turns: Math.max(meta?.turns ?? 0, turns),
+      turns,
+      messageCount,
       ...(permissionMode ? { permissionMode } : {})
     }
   }
@@ -440,8 +468,9 @@ export class SessionStore {
       const summary = this.summary(sessionId)
       if (!summary) return { ok: false, message: 'Session has no readable metadata or transcript' }
       const existing = this.readMeta(sessionId)
+      const { messageCount: _messageCount, ...summaryMeta } = summary
       this.writeMeta({
-        ...summary,
+        ...summaryMeta,
         ...existing,
         schemaVersion: TRANSCRIPT_VERSION,
         sessionId,
@@ -560,7 +589,8 @@ export class SessionStore {
         message: 'Session belongs to another workspace or has no saved workspace identity'
       }
     }
-    const summary = this.summarize(sessionId, records)
+    const messages = messagesFromRecords(records)
+    const summary = this.summarize(sessionId, records, { messages })
     if (!summary) {
       return {
         status: 'not_found',
@@ -587,7 +617,7 @@ export class SessionStore {
     return {
       status: 'restored',
       summary,
-      messages: messagesFromRecords(records) as unknown as Message[],
+      messages,
       transcript,
       changes: records.flatMap((record) => record.type === 'change_set' && Array.isArray(record.changes) ? record.changes : []),
       ...(worktree?.type === 'worktree_binding'

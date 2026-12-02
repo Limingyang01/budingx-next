@@ -87,7 +87,7 @@ export type CommandContext = {
   }
   /** SP005: present once the session persistence runtime is wired. */
   sessions?: {
-    list: () => { sessionId: string; title: string; updatedAt: string; turns: number }[]
+    list: () => { sessionId: string; title: string; updatedAt: string; turns: number; messageCount?: number }[]
     resume: (sessionId: string) => {
       ok: boolean
       message?: string
