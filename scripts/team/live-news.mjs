@@ -72,6 +72,7 @@ for (const {file, text} of Object.values(stories)) writeFileSync(join(cwd, file)
 const markers = Object.values(stories).map(({ marker }) => marker)
 const prompt = `Prepare one local news report from two independent desks in this workspace: ${stories.transit.file} and ${stories.market.file}.
 You are the lead. Use Team create (name field-desk, maximum 3 members, 2 workers running); then create two distinct TeamTask rows, one intended for transit and one for market, each scoped to the matching file. Spawn a worker named transit and one named market with isolation="shared". Give each worker its actual task ID and its own filename, tell it to claim that exact task, Read only its assigned file, and submit its findings with its returned lease. The worker summary should preserve exact bulletin identifier, dates, named location, times and quantities in the source, and cite the filename. It should finish after successful submit. There is no implementation, commit, verification checklist or external research in this reading-only job.
+For each spawn use the Team tool fields action="spawn", member_name="transit" or "market", role="worker", isolation="shared", and prompt containing the task ID and assigned filename. Member IDs beginning with m- are for the task board; the spawn name itself is transit or market.
 Do not read the files yourself or take over their tasks. Once the two submissions are available, fetch each task by ID with TeamTask get to read the saved findings, then publish a combined report headed Field Desk Brief with exactly two Markdown level-two headings, "## Transit" and "## Market", and cite each source filename inside its own section, preserving the exact details. If they are still working, end the current turn after saying you will wait. The runtime delivers new task-submitted events without another user message. On each task-submitted event retrieve its task, and if one worker is still pending, end that turn so the next delivery can wake you. Avoid repeated polling.`
 
 const report = { runId, sourceCommit: sha, productVersion, dist, model,
@@ -106,8 +107,9 @@ function validateCalls(role, calls) {
     }
     assert.ok(visible[name].has(args.action), 'tool action outside local synthetic exercise')
     if (name === 'Team' && args.action === 'spawn') {
-      assert.ok(args.isolation === 'shared' && Object.hasOwn(stories, args.member_name) && (args.role ?? 'worker') === 'worker',
-        'spawn outside shared read-only test scope')
+      assert.equal(args.isolation, 'shared', 'expected shared isolation for this fixture')
+      assert.ok(Object.hasOwn(stories, args.member_name), 'expected fixture desk name for member_name')
+      assert.equal(args.role ?? 'worker', 'worker')
     }
     // Submission evidence fields are descriptive. Read-only execution is
     // enforced by the tool allowlist and the runtime permission policy.
@@ -154,7 +156,15 @@ const provider = {
     const requested = new Map()
     try {
       for await (const event of actual.stream({ ...request, maxTokens: maxOutputTokens, reasoningEffort: 'low',
-        tools: request.tools?.filter(({ name }) => Object.hasOwn(visible, name)) })) {
+        tools: request.tools?.filter(({ name }) => Object.hasOwn(visible, name)).map((tool) => {
+          if (tool.name !== 'Team') return tool
+          const properties = tool.parameters.properties
+          return { ...tool, parameters: { ...tool.parameters, properties: { ...properties,
+            action: { ...properties.action, enum: [...visible.Team] },
+            member_name: { ...properties.member_name, enum: Object.keys(stories) },
+            role: { ...properties.role, enum: ['worker'] }, isolation: { ...properties.isolation, enum: ['shared'] }
+          } } }
+        }) })) {
         if (event.type === 'tool_call_delta') {
           const index = event.index ?? 0
           const call = requested.get(index) ?? { name: '', argumentsJson: '' }
