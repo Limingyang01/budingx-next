@@ -34,3 +34,10 @@
 ## 联合端到端回归
 
 在最终功能源码上构建后，启用 `BUDINGX_BROWSER_E2E=1`、本机 Langfuse 及 `BUDINGX_LANGFUSE_CAPTURE_CONTENT=0`，并运行 `node --test --test-concurrency=2 src/browser/test/e2e/*.test.mjs src/team/test/team-delete.test.mjs src/tui/test/team-discovery.test.mjs src/tui/test/sp011-team-command.test.mjs src/tui/test/sp011-team-screen.test.mjs`。共 51/51 通过，0 跳过，用时约 60 秒。该组合包含父测试与子测试，使用脚本化 Provider 检查工具结果；实际外部视觉模型及自然语言团队样本另见分项记录。
+
+
+## 最终制品预演回执
+
+产品源码提交 `590d67f394fc7ad34ecf08e1dd32d4222d286703`。以 `npm run publish -- --dry-run --expected-version 0.12.0 --tag latest` 执行完整测试、打包、隔离安装与模型回环 CLI smoke。最终本地报告为 `artifacts/release/0.12.0-1796205488766/report.json`，状态 `dry-run-complete`，制品含 221 个文件。安装后 CLI 报告版本 0.12.0，回环请求 1 次。压缩包 SHA-512 为 `sha512-opJFJGZjPLpMoWk6gB/A/ZOQILOAOWpVG2L9VxtlYASpR+cvqMeFpTmdxQmebHWkXSxBXW5cNwhPcJIWsQBB/g==`。
+
+全量 npm test 各组依次通过 10、11、1649、82、67、10 项，总计 1829 项通过、0 失败、1 项跳过。跳过项为 Windows 上不适用的 POSIX 临时文件权限用例。版本一致性检查 7/7，规格检查与 Git 差异格式检查均通过。制品预演没有上传 npm。

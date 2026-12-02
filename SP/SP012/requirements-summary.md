@@ -1,6 +1,6 @@
 # SP012 · 浏览器操作
 
-状态：ACTIVE｜更新：2026-12-02｜输入基线：master `01ea04e`（npm 0.11.2 已发布）｜功能分支：`feature/SP012/browser-operations`
+状态：功能分支已验收，0.12.0 prepared｜更新：2026-12-02｜输入基线：master `01ea04e`（npm 0.11.2 已发布）｜功能分支：`feature/SP012/browser-operations`
 
 本轮依据[路线图 r8](../../docs/iteration-plan.md#迭代总表)的 SP012 行与[高级能力计划](../../docs/advanced-capabilities-plan.md#sp012--浏览器操作)：交付 browser-session、page-actions、browser-artifacts，并承接 [SP010 交接](../../SP/SP010/core-reliability/readiness.md)的 R-05（工具返回图片只有元数据进模型），新增 tool-image-results。范围 USER_CONFIRMED（路线图与高级能力计划）；技术方案、AC 与实施拆分为 MODEL_PROPOSED，随设计文档审阅。
 
@@ -45,3 +45,5 @@
 | 日期 | 范围或状态变化 | 原因/来源 | 影响及处理 |
 | --- | --- | --- | --- |
 | 2026-12-02 | 建立本轮汇总、四份需求与 STATUS，设计/计划文档待审阅 | 用户 2026-12-02 指令：生成 SP12 设计文档与计划文档并交审阅；路线图 r8 与高级能力计划 | 需求与设计为 MODEL_PROPOSED，未开始实施；无产品代码与发布动作 |
+
+- 交付源码 `590d67f`，最终制品预演通过，联合 E2E 51/51；外部模型自主绑定的验证边界见[验收报告](test-report.md)。
