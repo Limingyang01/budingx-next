@@ -175,3 +175,18 @@ Actions #39 绑定 master 提交 2de37ec。维护者提供的运行日志显示 
 成员工作树返回规范化后的实际路径，fixture 临时目录保留原输入拼写。在 Windows 使用同一个临时目录的小写路径作为 TEMP 和 TMP，可以在本机复现与 CI 日志相同的断言失败。修订对工作树与预期目录都读取实际路径，再用相对路径严格判断子目录关系。分支、主工作区脏文件、重复创建复用和工作区隔离断言均保留。只修改了测试及验收记录。
 
 同一小写路径 fixture 在修订后运行 node --test src/team/test/team-worktree.test.mjs，7 项全部通过。原始附件仅用于确定错误，脱敏的本地 RED 和 GREEN 日志位于 artifacts/quality-runs/SP011/npm-0.11.0-windows-path/。完整两端发布预演和合并门禁见本轮汇总的集成记录。
+
+## 14. 2026-12-01 0.11.0 公开发布回执与官方包 TUI 实测
+
+[GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 使用源码 `4f4a2f90d3a4cf7adc9b7effd7906fd65df60b2f`。Windows、Ubuntu 和 OIDC 发布三个 job 均成功。官方 [npm dist-tags](https://registry.npmjs.org/-/package/budingx/dist-tags) 的 `latest` 已指向 `0.11.0`。发布时间为 2026-12-01 14:21:26（UTC+8），npm 发布身份为 GitHub Actions Trusted Publisher。
+
+| 核验项 | 结果 |
+| --- | --- |
+| 官方制品完整性 | 从 registry 下载的 tarball 重算 SHA-1 和 SHA-512，与官方元数据完全一致。SHA-1 为 `bc843724bec27620a5fc1b1dd1c8d6d59f960587`，integrity 为 `sha512-s/NkIrfqh6mAA7f/+vyD1c54FGmELmJ/rlTI33sNzyv9VWmSu01vjbKwvn+Q6Q0WXEyU+T7wqLex1gwBS52U9A==`。 |
+| 来源与签名 | 两份官方 attestation 的 subject 和 SHA-512 都匹配实际制品。SLSA provenance 绑定 `refs/heads/master`、源码 `4f4a2f9`、工作流 `.github/workflows/publish-tui.yml` 和运行 #40 的第 1 次尝试。隔离安装后 `npm audit signatures` 核验了 53 个包的 registry 签名和 7 个包的 attestation。 |
+| 独立安装与启动 | 从官方源在仓库外隔离安装 `budingx@0.11.0`。锁文件的 tarball URL 和 integrity 均匹配官方制品。npm shim 返回 `0.11.0`，本地 HTTP 流式 smoke 通过。 |
+| 官方包 TUI 工作树派发 | 从已安装官方包加载实际 Ink App、Session 与团队宿主。命名分支案例通过 `Team create` 记录来源分支，再通过 `Team spawn` 创建独立工作树。实查成员分支、初始提交和来源分支均正确。分离 HEAD 的共享派发对照也通过，合计 2 通过、0 失败。 |
+
+官方包 TUI 实测用 fixture 驱动工具调用，真实 Git 和已安装的 TUI 代码实际执行。真实模型证据见 §10，真终端验证边界见 §9。已安装的团队、TUI 和追踪关键模块与已验证 tarball 的字节一致。
+
+CI 原始 `tui-publication-receipt` 附件的未登录下载返回 HTTP 401。台账依据公开运行结果、registry 签名及来源证明、独立安装和 TUI 实测同步，`ciArtifactDownloaded=false`。独立回执和原始核验输出留在本机忽略目录 `artifacts/quality-runs/SP011/npm-0.11.0-46588467684/`。

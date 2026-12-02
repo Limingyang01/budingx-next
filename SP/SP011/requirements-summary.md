@@ -1,6 +1,6 @@
 # SP011 · 多代理团队
 
-状态：ACCEPTED（10/10 AC PASS；已合入 master `23d87be` 并推送；0.11.0 已准备待发布）｜更新：2026-11-30｜输入基线：master `0d567af`（0.10.1；SP010 已完成并合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
+状态：ACCEPTED（10/10 AC PASS；已合入 master `23d87be` 并推送；0.11.0 已公开发布）｜更新：2026-12-01｜输入基线：master `0d567af`（0.10.1；SP010 已完成并合入）。整轮规划见[路线图](../../docs/iteration-plan.md#迭代总表)及[高级能力计划](../../docs/advanced-capabilities-plan.md#sp011--多代理团队)。
 
 ## 本轮目标与边界
 
@@ -29,7 +29,7 @@
 - 未完成/延期项：全部 T1–T11 实施与验证；T0 已完成，无当前阻塞。
 - 下一轮输入：SP015 以团队任务与成员工作树的实际交付做组合验收。
 - 风险/回退：同进程成员随进程崩溃、空闲唤醒依赖子会话可复用、团队预算只能按请求边界停止；回退方式是保留 SP009 既有行为，团队能力单独回退（新模块不改变既有子代理/Worktree 语义）。
-- Git/产品发布：`feature/SP011/multi-agent-team` 经 `npm run merge:gate` GREEN 后以合并提交 `23d87be` 合入 master 并推送 `origin/master`（`0d567af..23d87be`）。0.11.0 已准备（台账 `prepared`），npm `latest` 仍为 0.10.1；实际发布由维护者在 GitHub 手动触发。
+- Git/产品发布：`feature/SP011/multi-agent-team` 经 `npm run merge:gate` GREEN 后以合并提交 `23d87be` 合入 master 并推送 `origin/master`（`0d567af..23d87be`）。0.11.0 已由 [GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 发布，源码为 `4f4a2f9`。官方包的隔离安装和 TUI 建队派发通过，详见[验收报告](test-report.md)。
 
 ## 变更记录
 

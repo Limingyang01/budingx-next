@@ -382,7 +382,19 @@
     {
       "version": "0.11.0",
       "iteration": "SP011",
-      "status": "prepared"
+      "status": "published",
+      "publishedAt": "2026-12-01T06:21:26.112Z",
+      "verifiedAt": "2026-12-01T06:24:33.603Z",
+      "registry": "https://registry.npmjs.org",
+      "tag": "latest",
+      "integrity": "sha512-s/NkIrfqh6mAA7f/+vyD1c54FGmELmJ/rlTI33sNzyv9VWmSu01vjbKwvn+Q6Q0WXEyU+T7wqLex1gwBS52U9A==",
+      "authMode": "oidc",
+      "sourceCommit": "4f4a2f90d3a4cf7adc9b7effd7906fd65df60b2f",
+      "workflowRun": "https://github.com/Limingyang01/budingx-next/actions/runs/46588467684",
+      "attestations": "https://registry.npmjs.org/-/npm/v1/attestations/budingx@0.11.0",
+      "verificationSource": "public-registry-provenance-and-independent-install",
+      "ciArtifactDownloaded": false,
+      "workflowConclusion": "success"
     }
   ]
 }
