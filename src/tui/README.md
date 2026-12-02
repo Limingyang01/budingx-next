@@ -1,6 +1,6 @@
 # budingx
 
-This README describes budingx **0.11.1**. `/team` manages background team members, shared tasks with leases, worktrees, and reviews. Use `/branch` to fork a session, `/rename` to title it, and `/resume` to search saved conversations. `/export --format markdown` includes attributable file changes. Ctrl+S stashes the current draft. Ctrl+O opens the transcript and Ctrl+E expands it. `/tasks` manages this session's background processes and subagents, `/worktree` manages its linked checkout, and `/mcp` manages stdio and remote connections. Agent completion summaries scroll with their tool results. Token counts use K/M abbreviations. `/compact` shows progress and clears the old context percentage on success. The next model-reported prompt usage refreshes it. Markdown tables align their columns, wrap long cells and stack fields when the terminal is too narrow.
+This README describes budingx **0.11.2**. `/team` manages background team members, shared tasks with leases, worktrees, and reviews. Use `/branch` to fork a session, `/rename` to title it, and `/resume` to search saved conversations. `/export --format markdown` includes attributable file changes. Ctrl+S stashes the current draft. Ctrl+O opens the transcript and Ctrl+E expands it. `/tasks` manages this session's background processes and subagents, `/worktree` manages its linked checkout, and `/mcp` manages stdio and remote connections. Agent completion summaries scroll with their tool results. Token counts use K/M abbreviations. `/compact` shows progress and clears the old context percentage on success. The next model-reported prompt usage refreshes it. Markdown tables align their columns, wrap long cells and stack fields when the terminal is too narrow.
 
 An independent **MIT** terminal agent for OpenAI-compatible APIs. **0.9.1 (SP009 patch)**: the interactive loop no longer stops at a fixed turn count (headless gains an optional `--max-turns`), the context window is resolved per model with a custom field for custom models, auto-compaction is on by default and summarizes with the model, subagents have no default token budget and render their terminal notification as a system message, and skills gain user/project/bundled levels plus `/skillify` and `/reload-skills`. **0.9.0 (SP009)** was published via [GitHub Actions run #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) from source `aecd8b7`. 0.9.0 adds distribution and release engineering: a triggering skill no longer echoes its prompt into the conversation (the body reaches the model as a `<skill>` context block, the session shows only `/<skill>` and a one-line notice), `/export` lets you pick which saved session to export (picker in the interactive TUI, `--session <id>` elsewhere), full auto (full access) is no longer blocked by the workspace boundary while the read-only and allow-edits modes keep it and the data-root/credential floors still hold, and the maintainer tooling gains a testable publishing state machine, channel/failure classification, an upload-result resolver, version consistency checking and real npm install/upgrade/uninstall/rollback gates. It builds on 0.8.0 (SP008), which added a `budingx serve` host entry with in-process / stdio / WebSocket transports, a versioned NDJSON host contract, single-writer session ownership with takeover recovery, concurrent-safe shared config and history, and MCP/hooks shared with the interactive TUI in the same process. It builds on 0.7.0 (SP007, published via [run #27](https://github.com/Limingyang01/budingx-next/actions/runs/44921288352) from source `a8628b5`), which added subagent execution (Agent/TaskOutput/TaskStop, /agents, agent cards), multimodal context (image paste on alt+v/ctrl+v, path attachments, the terminal-independent `/image` command, PNG downscaling, image cache, capability-gated rejection), an Anthropic Messages adapter, tool search with deferred loading, runtime diagnostics (/status, /stats, /doctor) and an evaluation-regression runner under scripts/eval/. It builds on 0.6.0: the four-zone terminal layout with frame-diff rendering, a keybinding system, a configurable status line, project instructions, skill discovery, MCP tools, controlled hooks, web fetch, and a headless CLI (text/json/stream-json), plus a command registry with `/init`, `/btw`, `/worktree`, `/tasks`, `/mcp`, `/skills` and `/export`. It keeps session transcripts and recovery, context compaction, project and session memory, approval previews, and session undo.
 
@@ -49,7 +49,9 @@ In piped input, `/models` lists profiles and `/model NAME` selects one. Interact
 
 ## Teams
 
-Run `/team` to list teams. Press N to create a team and E to edit its name, member limit, concurrency limit, and optional token cap. A blank cap leaves the team budget unlimited. Use Enter to view members and tasks, U to use the selected team for this session, R to resume, C to close, and D to delete a closed team.
+Type `/t` at the interactive prompt and select `/team` with the arrow keys. Press Enter to open the team list. Use `/help` to find the team command. The menu completes command names. Enter subcommands and their arguments directly.
+
+In `/team`, press N to create a team and E to edit its name, member limit, concurrency limit, and optional token cap. A blank cap leaves the team budget unlimited. Use Enter to view members and tasks, U to use the selected team for this session, R to resume, C to close, and D to delete a closed team.
 
 In the team overview, select a member and press S to stop it, W to reclaim its worktree, or V to reclaim its review checkout. Select a task and press X to cancel it or M to merge its verified result. Review the confirmation and press Y to proceed, or N or Esc to return. To explicitly discard pending changes during worktree removal, use `/team remove <member> --discard` or `/team remove-review <member> --discard` and confirm the preview.
 
@@ -57,7 +59,7 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 
 ## Commands
 
-- /help — help
+- /help — list commands, including /team. /bashes is an alias for /tasks and /quit is an alias for /exit.
 - /config — show endpoint, model, key state (masked) and the configuration source
 - /models — open the model manager (list profiles in a pipe)
 - /model NAME — switch the model; the conversation is kept and the switch applies from the next turn
@@ -87,7 +89,7 @@ The active turn indicator sits above the input. Queued prompts appear below it. 
 - Ctrl+O — open or close transcript view with expanded tool results. Press / to search the conversation
 - Ctrl+R — search input history and recall a draft
 - Home / End or Ctrl+A / Ctrl+E — move to the start or end of the current input line
-- Ctrl+C — interrupt while a turn runs; at the prompt, press twice to exit
+- Ctrl+C — interrupt a running turn. At an idle prompt, press twice to exit. If the session has saved messages, the terminal prints `budingx --resume <session ID>` before waiting for background cleanup.
 - ↑ / ↓ — recall earlier input, select completions, or scroll a diff
 - 1 / 2 / 3 — allow once, remember for this session, or deny a pending tool approval
 

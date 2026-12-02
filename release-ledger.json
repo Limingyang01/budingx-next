@@ -403,7 +403,7 @@
       "publishedAt": "2026-12-02T03:36:47.445Z",
       "verifiedAt": "2026-12-02T03:38:45.550Z",
       "registry": "https://registry.npmjs.org",
-      "tag": "0.11.1",
+      "tag": "latest",
       "integrity": "sha512-mZY4nE9a2BunEUbohjI/onjXBcte3IMLKyQbSMoqFeEczFvGnNseqPdxLjtdKbPzzzgcGkOlRJCV7oJPvdp1kg==",
       "authMode": "oidc",
       "sourceCommit": "94e9c8a3aa66b3d6e5f706066b4aca2928669339",
@@ -412,6 +412,11 @@
       "verificationSource": "public-registry-provenance-and-independent-install",
       "ciArtifactDownloaded": false,
       "workflowConclusion": "success"
+    },
+    {
+      "version": "0.11.2",
+      "iteration": "SP011",
+      "status": "prepared"
     }
   ]
 }

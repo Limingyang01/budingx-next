@@ -139,6 +139,7 @@ export const COMMAND_NAMES = [
   'btw',
   'worktree',
   'tasks',
+  'team',
   'mcp',
   'skills',
   'reload-skills',

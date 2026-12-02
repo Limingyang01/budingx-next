@@ -318,12 +318,14 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
   )
   try {
     await instance.waitUntilExit()
+    // Ink has restored the main buffer. Publish the recovery command before
+    // tracing or MCP cleanup can prolong exit.
+    const saved = createSessionTranscript({ sessionId: session.id }).read()
+    if (!saved.unsupported && saved.records.some((record) => record.type === 'message')) {
+      process.stdout.write(`\n使用以下命令恢复此会话：\nbudingx --resume ${session.id}\n`)
+    }
   } finally {
     await shutdown()
-  }
-  const saved = createSessionTranscript({ sessionId: session.id }).read()
-  if (!saved.unsupported && saved.records.some((record) => record.type === 'message')) {
-    process.stdout.write(`\n使用以下命令恢复此会话：\nbudingx --resume ${session.id}\n`)
   }
 }
 

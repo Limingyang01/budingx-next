@@ -3,11 +3,31 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mountTty } from './helpers/mount-tty.mjs'
 import { commandCandidates } from '../dist/tui/render/completion.js'
+import { COMMAND_NAMES } from '../dist/tui/app.js'
+import { commandHelp } from '../dist/tui/commands.js'
+import { getDefaultRegistry } from '../dist/tui/commands/index.js'
 import { createPermissionPolicy } from '../dist/workspace/policy.js'
 import { createWorkspace } from '../dist/workspace/paths.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+test('discovery covers registered commands while preserving the compact menu and legacy spellings', () => {
+  const definitions = getDefaultRegistry().list()
+  const legacy = new Set(['config', 'model', 'permission'])
+  const publicCommands = definitions.filter(({ name }) => !legacy.has(name))
+  // These commands have dedicated syntax in help but share interactive entries.
+  const helpOnly = new Set(['rules', 'undo', 'continue'])
+  const menu = publicCommands.map(({ name }) => name).filter((name) => !helpOnly.has(name))
+  assert.deepEqual([...COMMAND_NAMES].sort(), [...menu, 'fork'].sort())
+  for (const lang of ['en', 'zh']) {
+    const documented = new Set(Array.from(commandHelp(lang).matchAll(/\/([a-z][a-z-]*)/g), (match) => match[1]))
+    for (const { name, aliases = [] } of publicCommands) {
+      for (const spelling of [name, ...aliases]) assert.ok(documented.has(spelling), `${lang}: /${spelling}`)
+    }
+    for (const spelling of legacy) assert.ok(!documented.has(spelling), `${lang}: /${spelling}`)
+  }
+})
 
 test('0.5.4 commandCandidates 不再截断为 5', () => {
   const names = ['help','models','permissions','rules','diff','undo','rewind','clear','new','resume','context','compact','cost','plan','exit']
