@@ -1,6 +1,6 @@
 # 文档导航
 
-源码版本 [0.11.1（SP011 团队管理与任务协调补丁）](../release-notes/v0.11.1.md) 已准备待发布。npm `latest` 为 [0.11.0（SP011 多代理团队）](../release-notes/v0.11.0.md)。
+源码版本 [0.11.1（SP011 团队管理与任务协调补丁）](../release-notes/v0.11.1.md) 已发布到 npm `latest`。
 
 budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式及当前限制见 [产品说明书](../PRODUCT.md)。
 

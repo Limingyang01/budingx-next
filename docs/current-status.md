@@ -1,6 +1,6 @@
-**0.11.1（SP011 团队管理与任务协调补丁）已准备待发布。** `/team` 增加团队列表、创建和编辑表单及管理确认。团队任务阻止同标题活动任务重复创建或重开，成员唤醒复用原会话，关闭团队会停止成员运行。 [0.11.1 发行说明](../release-notes/v0.11.1.md)
+**0.11.1（SP011 团队管理与任务协调补丁）已发布到 npm `latest`。** `/team` 增加团队列表、创建和编辑表单及管理确认。团队任务阻止同标题活动任务重复创建或重开，成员唤醒复用原会话，关闭团队会停止成员运行。 [0.11.1 发行说明](../release-notes/v0.11.1.md)
 
-**0.11.0（SP011 多代理团队）为 npm `latest`。** [GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 从源码 `4f4a2f9` 完成 Windows、Ubuntu 和 OIDC 发布。官方包通过隔离安装、签名与来源核验，以及 TUI 建队和独立工作树派发实测。 [0.11.0 发行说明](../release-notes/v0.11.0.md)
+**0.11.0（SP011 多代理团队）此前已发布。** [GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 从源码 `4f4a2f9` 完成 Windows、Ubuntu 和 OIDC 发布。官方包通过隔离安装、签名与来源核验，以及 TUI 建队和独立工作树派发实测。 [0.11.0 发行说明](../release-notes/v0.11.0.md)
 
 # 当前状态
 

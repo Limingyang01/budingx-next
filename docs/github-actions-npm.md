@@ -6,7 +6,7 @@
 
 **0.9.1（SP009 补丁）曾发布。** [运行 #32](https://github.com/Limingyang01/budingx-next/actions/runs/45149813230) 的 Windows 和 Ubuntu 验证通过，npm 接受了 OIDC 上传。CI 等待公开可见性超时，官方源随后公开了版本，独立安装与来源核验通过。详见 [0.9.1 发布回执](../release-notes/v0.9.1.md)。
 
-**npm `latest` 当前指向 0.11.0。** [GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 从源码 `4f4a2f9` 完成 Windows、Ubuntu 和 OIDC 发布。SP011 补丁 0.11.1 已准备待发布。 [0.11.0 发布回执](../release-notes/v0.11.0.md) · [0.11.1 发行说明](../release-notes/v0.11.1.md)
+**npm `latest` 当前指向 0.11.1。** [GitHub Actions #42](https://github.com/Limingyang01/budingx-next/actions/runs/46802637480) 从源码 `94e9c8a` 完成 Windows、Ubuntu 和 OIDC 发布。 [0.11.1 发布回执](../release-notes/v0.11.1.md)
 
 **0.10.1（SP010 补丁）此前已发布。** 发布源码为 `8302cac`。Windows、Ubuntu 校验、OIDC 发布和独立安装均通过。 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303) · [0.10.1 发布回执](../release-notes/v0.10.1.md)
 
@@ -51,7 +51,7 @@ SP002 的 **0.2.0 已发布**，当时 npm latest=0.2.0，台账为 published。
 
 ## 从构建到发布：每轮操作清单
 
-本节适用于新版本交付。已有账号信任关系可继续使用。Agent 使用 [buding-npm-release](../skills/buding-npm-release/SKILL.md)，版本规则见 [版本规范](versioning.md)。执行目录是本仓根目录。[0.11.0（SP011）](../release-notes/v0.11.0.md) 已登记发布回执。[0.11.1（SP011 补丁）](../release-notes/v0.11.1.md) 已完成版本准备，从第 2 步开始验证该候选。
+本节适用于新版本交付。已有账号信任关系可继续使用。Agent 使用 [buding-npm-release](../skills/buding-npm-release/SKILL.md)，版本规则见 [版本规范](versioning.md)。执行目录是本仓根目录。[0.11.0（SP011）](../release-notes/v0.11.0.md) 已登记发布回执。[0.11.1（SP011 补丁）](../release-notes/v0.11.1.md) 已发布，来源和官方包安装已核验。
 
 ### 1. 准备版本与发行说明
 

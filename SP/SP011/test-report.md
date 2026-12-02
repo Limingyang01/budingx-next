@@ -264,3 +264,16 @@ MiniMax-M3.1-Flash 真实 Provider 验收覆盖团队面板、模型工具、隔
 `0cdef2e` 的 Windows 日志显示产品套件 1,581 项中 1,578 通过、2 失败、1 跳过。T9-8 和团队面板工作区隔离用例均在列出同工作区团队时返回空列表。Ubuntu 验证通过，OIDC 发布作业跳过。 [Actions #41](https://github.com/Limingyang01/budingx-next/actions/runs/46800017497)
 
 将本机 Windows 的 TEMP 和 TMP 指向目录联接，在原代码上复现了两条相同断言。运行时工作区已经解析为真实路径，TeamStore 直接创建的记录保留了传入路径。修订复用工作区的真实路径解析函数，在新建记录时统一已有目录的身份。现有记录无迁移。T9-8 显式通过路径别名建队，再由真实目录的 TUI 读取并关闭；不同工作区和不同活跃会话的拒绝断言继续执行。相同联接环境下两例复测通过。日志没有记录托管 runner 的具体路径别名形式。
+
+## 19. 0.11.1 正式发布回执与官方包实测
+
+[GitHub Actions #42](https://github.com/Limingyang01/budingx-next/actions/runs/46802637480) 从 `master` 提交 `94e9c8a3aa66b3d6e5f706066b4aca2928669339` 发布，Windows、Ubuntu 与 OIDC 发布三个作业均成功。npm 发布时间为 2026-12-02 11:36:47（UTC+8），官方 `latest` 指向 `0.11.1`。
+
+| 核验项 | 结果 |
+| --- | --- |
+| 制品来源 | npm 标记 GitHub Actions Trusted Publisher。发布证明和 SLSA provenance 的 subject 摘要均匹配官方 tarball。provenance 绑定本仓 `refs/heads/master`、上述提交、`.github/workflows/publish-tui.yml` 与运行 #42 第 1 次尝试。 |
+| 完整性 | 重新计算 SHA-1 为 `88b89aaf327634ac0941ae772c5797b349fa8488`，integrity 为 `sha512-mZY4nE9a2BunEUbohjI/onjXBcte3IMLKyQbSMoqFeEczFvGnNseqPdxLjtdKbPzzzgcGkOlRJCV7oJPvdp1kg==`，均与 registry 一致。修复版 dry-run tarball 与官方包字节一致。 |
+| 隔离安装 | 从官方 registry 精确安装 `budingx@0.11.1`。锁文件 URL 和 integrity 匹配，203 个安装文件逐个通过 SHA-512 比较。npm shim 返回 0.11.1，本地 HTTP 流式 smoke 通过。npm 验签通过 53 个包的 registry 签名和 7 个包的 attestation。 |
+| 官方包 TUI | Ink 伪终端 3/3 通过。用 `/team` → `N` 在 `official-base` 建队，`E` 改名、将成员上限从 4 改为 6 并清除预算，团队 ID 保持一致。面板保存共 0 次模型调用。回到聊天后由 Team spawn 派发独立工作树，实查 Git 登记、独立分支、初始 HEAD 和来源仓库状态。另验证成员单行显示及工作树回收确认。 |
+
+本次使用官方安装包、真实 Git 和本地模型 fixture。真实外部模型验收见 §16。GitHub CI 回执附件下载返回 HTTP 403。台账采用公开工作流、已验签的 npm 来源证明和隔离安装证据。 本机原始回执保存在忽略目录 `artifacts/quality-runs/SP011/npm-0.11.1-46802637480/`。
