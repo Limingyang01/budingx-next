@@ -2,7 +2,9 @@
 // 失败必须保持原 cwd 不变且不留半成品；名称与路径都做越界校验。
 // 删除一律需要宿主单次授权，并先列出可确认的残留（未提交文件/未合并提交）。
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { constants, existsSync, mkdirSync, realpathSync, type BigIntStats } from 'node:fs'
+import { lstat, open, readdir, readlink } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { dataRoot } from '../storage/paths.js'
 import { readGitStatus } from './status.js'
@@ -57,6 +59,8 @@ export type ExitWorktreeInput = WorktreeSession & {
 export type EnterWorktreeInput = {
   cwd: string
   name: string
+  /** 已绑定的来源分支；当前检出不匹配时拒绝创建或复用。 */
+  expectedBaseBranch?: string
   /** worktree 根目录；缺省 ~/.budingx/worktrees。 */
   root?: string
   /** 数据根 home（测试注入）。 */
@@ -198,10 +202,25 @@ function findLinkedWorktreeEntry(entries: WorktreeEntry[], targetPath: string): 
   return entries.slice(1).find((entry) => !entry.prunable && comparablePath(entry.path) === wanted)
 }
 
+const HEAD_REF_PREFIX = 'refs/heads/'
+
+function branchFromHead(ref: string): string | undefined {
+  return ref.startsWith(HEAD_REF_PREFIX) ? ref.slice(HEAD_REF_PREFIX.length) : undefined
+}
+
 export async function getWorktreeBranch(cwd: string): Promise<string | undefined> {
   const ref = await runGit(['symbolic-ref', '--quiet', 'HEAD'], cwd)
-  const name = ref.stdout.trim()
-  return ref.ok && name.startsWith('refs/heads/') ? name.slice('refs/heads/'.length) : undefined
+  return ref.ok ? branchFromHead(ref.stdout.trim()) : undefined
+}
+
+async function readWorktreeBranch(cwd: string): Promise<string | undefined> {
+  // Worktree creation only needs the checked-out branch. Avoid a full status scan.
+  const result = await runGit(['rev-parse', '--is-inside-work-tree', '--symbolic-full-name', 'HEAD', '--'], cwd)
+  if (result.stderr === 'git 不可用') throw new Error('git 不可用，无法创建 worktree')
+  const [inside, head] = result.stdout.trimEnd().split(/\r?\n/)
+  if (inside !== 'true') throw new Error(`非 Git 仓库，无法创建 worktree：${cwd}`)
+  // An unborn HEAD has a branch name even though it has no commit to resolve.
+  return result.ok ? branchFromHead(head ?? '') : getWorktreeBranch(cwd)
 }
 
 type Checkout = {
@@ -381,14 +400,14 @@ export async function createDetachedReviewWorktree(input: ReviewWorktreeInput): 
 }
 
 export async function enterWorktree(input: EnterWorktreeInput): Promise<WorktreeEnterResult> {
-  const { cwd, name } = input
+  const { cwd, name, expectedBaseBranch } = input
   if (!isValidWorktreeName(name)) {
     throw new Error(`非法名称：${JSON.stringify(name)}；仅允许小写字母/数字/连字符/下划线，≤41 字符`)
   }
-  const gitStatus = await readGitStatus(cwd)
-  if (!gitStatus.gitAvailable) throw new Error('git 不可用，无法创建 worktree')
-  if (!gitStatus.isRepository) throw new Error(`非 Git 仓库，无法创建 worktree：${cwd}`)
-  const baseBranch = gitStatus.branch
+  const baseBranch = await readWorktreeBranch(cwd)
+  if (expectedBaseBranch !== undefined && baseBranch !== expectedBaseBranch) {
+    throw new Error(`来源工作区当前在 ${baseBranch ?? '分离 HEAD'}，需要切回 ${expectedBaseBranch} 才能创建成员工作树`)
+  }
   if (baseBranch === undefined) throw new Error('当前处于分离 HEAD，无法创建 worktree；请先切到分支')
 
   const root = input.root ?? join(dataRoot(input.home), 'worktrees')
@@ -426,7 +445,7 @@ export async function enterWorktree(input: EnterWorktreeInput): Promise<Worktree
   if (!isInside(rootReal, worktreePath)) {
     throw new Error('目标路径越界：worktree 的真实路径不在 worktree 根目录内')
   }
-  const added = await runGit(['worktree', 'add', worktreePath, '-b', branch], cwd)
+  const added = await runGit(['worktree', 'add', worktreePath, '-b', branch, HEAD_REF_PREFIX + baseBranch], cwd)
   if (!added.ok) {
     // Git owns its cleanup. A concurrent call may have created this path.
     throw new Error(`创建 worktree 失败：${added.stderr.trim() || added.stdout.trim()}`)
@@ -543,15 +562,90 @@ export async function mergeWorktree(session: WorktreeSession, approved: Worktree
   throw new Error(`合并失败：${merged.stderr.trim() || merged.stdout.trim() || 'git merge 失败'}`)
 }
 
-type WorktreeRemovalSnapshot = {
+function removalFileIdentity(info: BigIntStats): string {
+  return [info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].join(':')
+}
+
+/** Binds destructive confirmation to the changed paths, index objects and file contents. */
+async function removalFingerprint(worktreePath: string, status: string): Promise<string> {
+  const canonicalRoot = realPathOf(worktreePath)
+  if (!canonicalRoot || status.includes('\ufffd')) {
+    throw new Error('无法明确识别待回收工作树中的改动，请先检查工作树')
+  }
+  const root: string = canonicalRoot
+  const hash = createHash('sha256').update(status)
+  const paths = new Set<string>()
+  let hasStagedChanges = false
+  const records = status.split('\0').filter(Boolean)
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i]
+    paths.add(record.slice(3))
+    if (record[0] !== ' ' && record[0] !== '?' && record[0] !== '!') hasStagedChanges = true
+    if (/[RC]/.test(record.slice(0, 2))) paths.add(records[++i] ?? '')
+  }
+  if (hasStagedChanges) {
+    const index = await runGit(['diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--no-ext-diff', '--'], root)
+    if (!index.ok) throw new Error('无法复核待回收工作树的暂存区')
+    hash.update(index.stdout)
+  }
+
+  async function hashPath(path: string): Promise<void> {
+    if (path === root || !isInside(root, path)) throw new Error('待回收的改动路径越界')
+    hash.update(JSON.stringify(path))
+    const info = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined
+      throw error
+    })
+    if (!info) {
+      hash.update('missing')
+      return
+    }
+    const parent = realPathOf(dirname(path))
+    if (!parent || !isInside(root, parent)) throw new Error('待回收的改动路径越界')
+    const identity = removalFileIdentity(info)
+    hash.update(identity)
+    if (info.isSymbolicLink()) {
+      hash.update(await readlink(path))
+    } else if (info.isDirectory()) {
+      for (const child of (await readdir(path)).sort()) await hashPath(join(path, child))
+    } else if (info.isFile()) {
+      const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      try {
+        if (removalFileIdentity(await file.stat({ bigint: true })) !== identity) {
+          throw new Error('待回收的文件正在变化，请重新确认')
+        }
+        for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk)
+      } finally {
+        await file.close()
+      }
+    } else {
+      throw new Error('待回收的工作树含无法安全复核的文件，请先检查工作树')
+    }
+    if (removalFileIdentity(await lstat(path, { bigint: true })) !== identity) {
+      throw new Error('待回收的文件正在变化，请重新确认')
+    }
+  }
+
+  for (const path of [...paths].sort()) await hashPath(resolve(root, path))
+  if (await readPendingFiles(root, true) !== status) {
+    throw new Error('待回收的工作树正在变化，请重新确认')
+  }
+  return hash.digest('hex')
+}
+
+export type WorktreeRemovalSnapshot = {
   source: Checkout
   baseHead: string
   status: string
   discardedFiles: number
   discardedCommits: number
+  changeFingerprint?: string
 }
 
-export async function prepareWorktreeRemoval(session: WorktreeSession): Promise<WorktreeRemovalSnapshot> {
+export async function prepareWorktreeRemoval(
+  session: WorktreeSession,
+  fingerprintChanges = false
+): Promise<WorktreeRemovalSnapshot> {
   const repoCwd = session.originalCwd ?? session.path
   const entry = await findWorktreeEntry(repoCwd, session.path)
   if (entry?.branch !== session.branch || session.branch === session.baseBranch) {
@@ -570,7 +664,10 @@ export async function prepareWorktreeRemoval(session: WorktreeSession): Promise<
   if (!count.ok || !Number.isSafeInteger(discardedCommits)) {
     throw new Error(`无法复核未合并提交数量：${count.stderr.trim() || 'git rev-list 失败'}`)
   }
-  return { source, baseHead, status, discardedFiles, discardedCommits }
+  return {
+    source, baseHead, status, discardedFiles, discardedCommits,
+    ...(fingerprintChanges ? { changeFingerprint: await removalFingerprint(source.path, status) } : {})
+  }
 }
 
 /**
@@ -588,7 +685,7 @@ export async function exitWorktree(current: ExitWorktreeInput): Promise<Worktree
     throw new Error('删除 worktree 需要宿主单次授权：缺少 authorization（未经授权不会删除任何文件）')
   }
   const repoCwd = current.originalCwd ?? current.path
-  const snapshot = await prepareWorktreeRemoval(current)
+  const snapshot = await prepareWorktreeRemoval(current, authorization.snapshot?.changeFingerprint !== undefined)
   const authorizedPath = comparablePath(authorization.worktree)
   if (
     authorizedPath === undefined ||
@@ -654,25 +751,26 @@ export type ReviewWorktreeRemovalSnapshot = {
   path: string
   commit: string
   pendingFiles: number
+  changeFingerprint?: string
 }
 
 /** 核对 detached 审查工作树的身份与未提交改动（删除前必须复核）。 */
 export async function prepareReviewWorktreeRemoval(input: {
   cwd: string
   path: string
+  fingerprintChanges?: boolean
 }): Promise<ReviewWorktreeRemovalSnapshot> {
   const entries = await listWorktrees(input.cwd)
   const entry = entries.find((candidate) => comparablePath(candidate.path) === comparablePath(input.path))
   if (!entry || !entry.detached || !entry.head || entry.prunable) {
     throw new Error(`不是可删除的审查工作树：${input.path}`)
   }
-  const status = await runGit(
-    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'],
-    input.path
-  )
-  if (!status.ok) throw new Error(`无法复核审查工作树状态：${input.path}`)
-  const pendingFiles = status.stdout.split('\0').filter((token) => token.length > 0).length
-  return { path: input.path, commit: entry.head, pendingFiles }
+  const status = await readPendingFiles(input.path, Boolean(input.fingerprintChanges))
+  const pendingFiles = status.split('\0').filter(Boolean).length
+  return {
+    path: input.path, commit: entry.head, pendingFiles,
+    ...(input.fingerprintChanges ? { changeFingerprint: await removalFingerprint(input.path, status) } : {})
+  }
 }
 
 /** 删除审查工作树；有未提交改动时必须显式 discard，且提交身份必须未变化。 */
@@ -680,9 +778,16 @@ export async function removeReviewWorktree(input: {
   cwd: string
   path: string
   expectedCommit: string
+  expectedSnapshot?: ReviewWorktreeRemovalSnapshot
   discardChanges: boolean
 }): Promise<ReviewWorktreeRemovalSnapshot> {
-  const snapshot = await prepareReviewWorktreeRemoval({ cwd: input.cwd, path: input.path })
+  const snapshot = await prepareReviewWorktreeRemoval({
+    cwd: input.cwd, path: input.path,
+    fingerprintChanges: input.expectedSnapshot?.changeFingerprint !== undefined
+  })
+  if (input.expectedSnapshot && JSON.stringify(snapshot) !== JSON.stringify(input.expectedSnapshot)) {
+    throw new Error('审查工作树的身份或未提交文件在审批期间发生变化，请重新发起回收')
+  }
   if (snapshot.commit !== input.expectedCommit) {
     throw new Error(`审查工作树提交已变化：${input.path}`)
   }

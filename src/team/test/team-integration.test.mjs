@@ -122,7 +122,7 @@ test('T8-1 合并预览与执行：成员提交进入主分支并记录事件', 
     assert.ok(preview.stat.includes('feature.txt'), preview.stat)
     assert.equal(preview.verification.by, 'm-lead')
 
-    const merged = await executeTeamMerge(fixture.store, fixture.teamId, taskId)
+    const merged = await executeTeamMerge(fixture.store, fixture.teamId, taskId, preview)
     assert.equal(merged.source.head, commit)
     assert.ok(existsSync(join(env.repo, 'feature.txt')))
     assert.ok(git(env.repo, ['log', '--oneline']).includes('member work'))
@@ -218,7 +218,7 @@ test('T8-4 成员工作树回收：残留计数、缺授权拒绝、授权后只
     )
 
     const removed = await executeTeamMemberRemoval(fixture.store, fixture.teamId, 'worker', {
-      authorizationId: 'auth-3', discardChanges: true, expected: { path: preview.path, head: preview.head }
+      authorizationId: 'auth-3', discardChanges: true, expected: preview
     })
     assert.equal(removed.path, preview.path)
     assert.ok(!existsSync(fixture.worktree.path))
@@ -288,12 +288,102 @@ test('T8-6 审查工作树回收：预览、提交复核、残留授权', async 
       assertTeamError('WORKTREE_CONFLICT')
     )
     const removed = await executeTeamReviewRemoval(fixture.store, fixture.teamId, 'worker', {
-      authorizationId: 'r-3', discardChanges: true, expectedCommit: commit
+      authorizationId: 'r-3', discardChanges: true, expected: preview
     })
     assert.equal(removed.path, review.path)
     assert.ok(!existsSync(review.path))
     assert.equal(fixture.store.readTeam(fixture.teamId).members.find((m) => m.id === 'm-worker').review, undefined)
     assert.ok(fixture.store.readEvents(fixture.teamId).some((event) => event.type === 'review_removed'))
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('T8 合并确认后目标 HEAD 变化时保留原 Git 状态', async () => {
+  const env = makeRepo()
+  try {
+    const fixture = await makeFixture(env)
+    const { taskId } = await submitAndVerify(fixture)
+    const preview = await prepareTeamMerge(fixture.store, fixture.teamId, taskId)
+    writeFileSync(join(env.repo, 'unrelated.txt'), 'new target state\n')
+    git(env.repo, ['add', '.'])
+    git(env.repo, ['commit', '-qm', 'advance target during confirmation'])
+    const targetHead = git(env.repo, ['rev-parse', 'HEAD'])
+
+    await assert.rejects(
+      executeTeamMerge(fixture.store, fixture.teamId, taskId, preview),
+      assertTeamError('WORKTREE_CONFLICT')
+    )
+    assert.equal(git(env.repo, ['rev-parse', 'HEAD']), targetHead)
+    assert.ok(!existsSync(join(env.repo, 'feature-' + taskId + '.txt')))
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('T8 丢弃回收确认后同一未提交文件内容变化时保留成员工作树', async () => {
+  const env = makeRepo()
+  try {
+    const fixture = await makeFixture(env)
+    const draft = join(fixture.worktree.path, 'draft.txt')
+    writeFileSync(draft, 'first\n')
+    const preview = await prepareTeamMemberRemoval(fixture.store, fixture.teamId, 'worker')
+    writeFileSync(draft, 'later\n')
+
+    await assert.rejects(
+      executeTeamMemberRemoval(fixture.store, fixture.teamId, 'worker', {
+        authorizationId: 'member-confirm', discardChanges: true, expected: preview
+      }),
+      assertTeamError('WORKTREE_CONFLICT')
+    )
+    assert.ok(existsSync(draft))
+    assert.equal(git(fixture.worktree.path, ['branch', '--show-current']), fixture.worktree.branch)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('T8 丢弃回收确认后同一未提交文件内容变化时保留审查工作树', async () => {
+  const env = makeRepo()
+  try {
+    const fixture = await makeFixture(env)
+    const { taskId, commit } = await submitAndVerify(fixture)
+    const review = await createReviewCheckout({
+      team: fixture.store.readTeam(fixture.teamId), taskId, commit, home: env.home
+    })
+    await fixture.store.updateTeam(fixture.teamId, (team) => {
+      team.members.find((member) => member.id === 'm-worker').review = review
+    })
+    const draft = join(review.path, 'draft.txt')
+    writeFileSync(draft, 'first\n')
+    const preview = await prepareTeamReviewRemoval(fixture.store, fixture.teamId, 'worker')
+    writeFileSync(draft, 'later\n')
+
+    await assert.rejects(
+      executeTeamReviewRemoval(fixture.store, fixture.teamId, 'worker', {
+        authorizationId: 'review-confirm', discardChanges: true, expected: preview
+      }),
+      assertTeamError('WORKTREE_CONFLICT')
+    )
+    assert.ok(existsSync(draft))
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('T8 成员 ID 优先于之前成员的同名别称', async () => {
+  const env = makeRepo()
+  try {
+    const fixture = await makeFixture(env)
+    await fixture.store.updateTeam(fixture.teamId, (team) => {
+      team.members.splice(1, 0, {
+        id: 'm-m-worker', name: 'm-worker', role: 'worker', status: 'idle', mode: 'workspace_edit',
+        incarnation: 1, joinedAt: 1, lastSeenAt: 1, usage: { tokens: 0, toolUses: 0 }
+      })
+    })
+    const preview = await prepareTeamMemberRemoval(fixture.store, fixture.teamId, 'm-worker')
+    assert.equal(preview.memberId, 'm-worker')
+    assert.equal(preview.path, fixture.worktree.path)
   } finally {
     env.cleanup()
   }

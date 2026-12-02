@@ -11,6 +11,7 @@ export type AgentCardInput = {
   agentType: string
   description: string
   color?: string
+  teamMember?: boolean
   state: AgentState
   background: boolean
   toolUses: number

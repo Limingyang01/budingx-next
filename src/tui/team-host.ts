@@ -5,6 +5,7 @@ import type { PermissionMode, PermissionPolicy } from '../core/permissions.js'
 import type { Session } from '../core/session.js'
 import type { SessionEvent } from '../core/events.js'
 import type { TraceOutcome } from '../core/observability.js'
+import { relative } from 'node:path'
 import { getWorktreeBranch } from '../git/worktree.js'
 import type { AgentRegistry } from '../core/agent-runtime.js'
 import type { ApprovalDecision, ApprovalGateway, ApprovalRequest, ToolHandler } from '../core/tools.js'
@@ -15,7 +16,12 @@ import {
   createMemberWorktree,
   createReviewCheckout,
   memberEnvironmentText,
+  normalizeTeamLimits,
+  teamSlug,
+  TeamError,
   type MemberRecord,
+  type ExecuteMemberRemovalOptions,
+  type ExecuteReviewRemovalOptions,
   type TeamMergePreview,
   type TeamRecord,
   type TeamRemovalPreview,
@@ -55,6 +61,8 @@ export type CreateTeamRequest = {
   tokenBudget?: number
 }
 
+export type TeamSettings = Pick<CreateTeamRequest, 'name' | 'maxMembers' | 'maxRunning' | 'tokenBudget'>
+
 export type TuiTeamSurface = {
   traceOperation?(action: string, source?: 'tui' | 'system'): (outcome: TraceOutcome, error?: unknown) => void
   list(): TeamRecord[]
@@ -62,6 +70,7 @@ export type TuiTeamSurface = {
   tasks(teamId: string): TeamTask[]
   activeTeamId(): string | undefined
   createTeam(request: CreateTeamRequest): Promise<TeamRecord>
+  updateTeamSettings(teamId: string, settings: TeamSettings): Promise<TeamRecord>
   bindTeam(teamId: string): void
   spawnMember(request: {
     name: string
@@ -76,19 +85,11 @@ export type TuiTeamSurface = {
   close(teamId: string): Promise<TeamRecord>
   delete(teamId: string): Promise<void>
   prepareMerge(teamId: string, taskId: string): Promise<TeamMergePreview>
-  merge(teamId: string, taskId: string): Promise<TeamMergePreview>
+  merge(teamId: string, taskId: string, expected?: TeamMergePreview): Promise<TeamMergePreview>
   prepareMemberRemoval(teamId: string, ref: string): Promise<TeamRemovalPreview>
-  removeMember(teamId: string, ref: string, removal: {
-    authorizationId: string
-    discardChanges: boolean
-    expected?: { path?: string; head?: string }
-  }): Promise<{ path: string; discardedFiles: number; discardedCommits: number }>
+  removeMember(teamId: string, ref: string, removal: ExecuteMemberRemovalOptions): Promise<{ path: string; discardedFiles: number; discardedCommits: number }>
   prepareReviewRemoval(teamId: string, ref: string): Promise<TeamReviewRemovalPreview>
-  removeReview(teamId: string, ref: string, removal: {
-    authorizationId: string
-    discardChanges: boolean
-    expectedCommit?: string
-  }): Promise<{ path: string; discardedFiles: number }>
+  removeReview(teamId: string, ref: string, removal: ExecuteReviewRemovalOptions): Promise<{ path: string; discardedFiles: number }>
 }
 
 export type TuiTeamHost = {
@@ -97,6 +98,13 @@ export type TuiTeamHost = {
   leadTools: ToolHandler[]
   activeTeamId: () => string | undefined
   createTeam: (request: CreateTeamRequest) => Promise<TeamRecord>
+  updateTeamSettings: TuiTeamSurface['updateTeamSettings']
+  resumeTeam: TuiTeamSurface['resume']
+  closeTeam: TuiTeamSurface['close']
+  belongsToWorkspace: (team: TeamRecord) => boolean
+  assertWorkspace: (team: TeamRecord) => void
+  assertOwnedTeam: (team: TeamRecord) => void
+  unbindSession: () => void
   bindTeam: (teamId: string) => void
   spawnMember: (request: {
     name: string
@@ -127,6 +135,7 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   }
   const approvalTimeoutMs = options.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS
   let approvalChain: Promise<unknown> = Promise.resolve()
+  let creating = false
 
   function memberApproval(team: TeamRecord, member: MemberRecord): ApprovalGateway {
     return {
@@ -186,20 +195,11 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
         }
         return { agentId: result.agentId }
       },
-      submit: (agentId, prompt) => {
-        const record = options.registry.get(agentId)
-        if (!record?.session) return false
-        try {
-          record.session.submit(prompt)
-          return true
-        } catch {
-          return false
-        }
-      },
+      submit: (agentId, prompt) => options.registry.resumeTeamMember(agentId, prompt),
       stop: (agentId) => options.registry.stop(agentId).ok,
       onSettled: (listener) => {
         const unsubscribe = options.session.on((event) => {
-          if (event.type !== 'agent_finished') return
+          if (event.type !== 'agent_finished' || !event.teamMember) return
           listener({
             agentId: event.agentId,
             status: settleStatus(event),
@@ -222,10 +222,12 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   }): Promise<{ memberId: string; agentId?: string }> {
     const teamId = identity.teamId
     if (!teamId) throw new Error('当前会话没有活动团队')
+    assertOwnedTeam(store.readTeam(teamId))
     const member = await supervisor.spawnMember(teamId, {
       name: request.name,
       role: request.role,
       prompt: request.prompt,
+      mode: options.leadMode(),
       prepareWorkspace: async (team, name, workspace) => {
         const reviewTask = request.role === 'reviewer' && request.reviewTask
           ? store.readTask(teamId, request.reviewTask)
@@ -249,10 +251,9 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   const leadTools = createTeamTools({
     store,
     identity,
-    bindTeam: (teamId) => {
-      identity.teamId = teamId
-      supervisor.start(teamId)
-    },
+    bindTeam,
+    createTeam,
+    closeTeam,
     leadSessionId: options.session.id,
     workspaceRoot: options.workspaceRoot,
     resolveOriginBranch,
@@ -270,27 +271,104 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   })
 
   async function createTeam(request: CreateTeamRequest): Promise<TeamRecord> {
-    const originBranch = request.originBranch ?? await resolveOriginBranch()
-    const team = await store.createTeam({
-      name: request.name,
-      leadSessionId: options.session.id,
-      workspaceRoot: options.workspaceRoot,
-      ...(originBranch ? { originBranch } : {}),
-      limits: {
-        ...(request.maxMembers !== undefined ? { maxMembers: request.maxMembers } : {}),
-        ...(request.maxRunning !== undefined ? { maxRunning: request.maxRunning } : {}),
-        ...(request.leaseTtlMs !== undefined ? { leaseTtlMs: request.leaseTtlMs } : {}),
-        ...(request.tokenBudget !== undefined ? { tokenBudget: request.tokenBudget } : {})
-      }
-    })
-    identity.teamId = team.id
-    supervisor.start(team.id)
-    return team
+    if (creating || identity.teamId) throw new TeamError('TEAM_LIMIT', '当前会话已有活动团队；先关闭再创建')
+    creating = true
+    try {
+      const originBranch = request.originBranch ?? await resolveOriginBranch()
+      const team = await store.createTeam({
+        name: request.name,
+        leadSessionId: options.session.id,
+        workspaceRoot: options.workspaceRoot,
+        leadMode: options.leadMode(),
+        ...(originBranch ? { originBranch } : {}),
+        limits: {
+          maxMembers: request.maxMembers,
+          maxRunning: request.maxRunning,
+          leaseTtlMs: request.leaseTtlMs,
+          tokenBudget: request.tokenBudget
+        }
+      })
+      bindTeam(team.id)
+      return team
+    } finally {
+      creating = false
+    }
   }
 
-  const bindTeam = (teamId: string): void => {
-    identity.teamId = teamId
+  function belongsToWorkspace(team: TeamRecord): boolean {
+    return relative(options.workspaceRoot, team.host.workspaceRoot) === ''
+  }
+
+  function assertWorkspace(team: TeamRecord): void {
+    if (!belongsToWorkspace(team)) throw new TeamError('TEAM_FORBIDDEN', '团队属于另一个工作区')
+  }
+
+  function assertOwnedTeam(team: TeamRecord): void {
+    assertWorkspace(team)
+    if (team.lead.sessionId !== options.session.id || team.host.pid !== process.pid) {
+      throw new TeamError('TEAM_FORBIDDEN', '团队不属于当前会话，请先在面板中接管')
+    }
+  }
+
+  function bindTeam(teamId: string): void {
+    assertOwnedTeam(store.readTeam(teamId))
     supervisor.start(teamId)
+    identity.teamId = teamId
+  }
+
+  async function resumeTeam(teamId: string): Promise<MemberRecord[]> {
+    assertWorkspace(store.readTeam(teamId))
+    const resumed = await supervisor.resume(teamId, options.session.id)
+    bindTeam(teamId)
+    return resumed
+  }
+
+  async function updateTeamSettings(teamId: string, settings: TeamSettings): Promise<TeamRecord> {
+    return store.updateTeam(teamId, (team) => {
+      assertOwnedTeam(team)
+      if (team.status === 'closed') throw new TeamError('TEAM_FORBIDDEN', '已关闭的团队不能编辑')
+      const name = settings.name.trim()
+      if (!name || name.length > 80) throw new TeamError('TEAM_NAME_INVALID', '团队名必须包含 1 至 80 个字符')
+      const slug = teamSlug(name)
+      if (slug !== team.slug && store.listTeams().some((other) => other.id !== team.id && other.slug === slug)) {
+        throw new TeamError('TEAM_NAME_TAKEN', `团队名已被使用：${name}`)
+      }
+      team.limits = normalizeTeamLimits({
+        ...team.limits,
+        maxMembers: settings.maxMembers ?? team.limits.maxMembers,
+        maxRunning: settings.maxRunning ?? team.limits.maxRunning,
+        tokenBudget: settings.tokenBudget
+      })
+      if (team.limits.maxMembers < team.members.length) {
+        throw new TeamError('TEAM_INVALID_ARGUMENT', '成员上限不能小于现有成员数')
+      }
+      team.name = name
+      team.slug = slug
+    })
+  }
+
+  async function closeTeam(teamId: string): Promise<TeamRecord> {
+    const closing = await store.updateTeam(teamId, (team) => {
+      assertOwnedTeam(team)
+      team.status = 'closed'
+    })
+    for (const task of store.listTasks(teamId)) {
+      if (task.lease) await store.cancelTask(teamId, task.id, closing.lead.memberId, '团队关闭')
+    }
+    for (const member of closing.members) {
+      if (member.role !== 'lead' && (member.status === 'running' || member.status === 'starting' || member.status === 'idle')) {
+        await supervisor.stopMember(teamId, member.id)
+      }
+    }
+    if (identity.teamId === teamId) delete identity.teamId
+    return store.readTeam(teamId)
+  }
+
+  function unbindSession(): void {
+    for (const team of store.listTeams()) {
+      if (team.lead.sessionId === options.session.id && team.host.pid === process.pid) supervisor.stop(team.id)
+    }
+    delete identity.teamId
   }
 
   const dispose = (): void => supervisor.dispose()
@@ -300,6 +378,13 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     leadTools,
     activeTeamId: () => identity.teamId,
     createTeam,
+    updateTeamSettings,
+    resumeTeam,
+    closeTeam,
+    belongsToWorkspace,
+    assertWorkspace,
+    assertOwnedTeam,
+    unbindSession,
     bindTeam,
     spawnMember,
     dispose

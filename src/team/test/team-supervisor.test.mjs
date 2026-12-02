@@ -191,6 +191,26 @@ test('T6-10 空闲唤醒：未读消息与指派任务触发 submit', async () =
   }
 })
 
+test('未指派任务保持公开认领，指派后只唤醒对应成员并遵循并发上限', async (t) => {
+  const env = makeEnv()
+  t.after(env.cleanup)
+  const { teamId, supervisor, fake } = await setup(env, { maxRunning: 2 })
+  for (const name of ['first', 'second']) await supervisor.spawnMember(teamId, { name, role: 'worker', prompt: 'x' })
+  await env.store.updateTeam(teamId, (team) => {
+    team.limits.maxRunning = 1
+    for (const member of team.members) if (member.role === 'worker') member.status = 'idle'
+  })
+  await env.store.createTask(teamId, { subject: 'unassigned', createdBy: 'm-lead' })
+  await supervisor.tick()
+  assert.deepEqual(fake.calls.submit, [])
+  const first = await env.store.createTask(teamId, { subject: 'first only', assignee: 'm-first', createdBy: 'm-lead' })
+  await env.store.createTask(teamId, { subject: 'second only', assignee: 'm-second', createdBy: 'm-lead' })
+  await Promise.all([supervisor.tick(), supervisor.tick()])
+  assert.deepEqual(fake.calls.submit.map(({ agentId }) => agentId), ['agent-m-first'])
+  assert.match(fake.calls.submit[0].prompt, new RegExp(first.id))
+  supervisor.dispose()
+})
+
 test('T6-11 预算超限：暂停团队并通知', async () => {
   const env = makeEnv()
   try {

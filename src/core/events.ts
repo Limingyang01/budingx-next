@@ -317,6 +317,7 @@ export type SessionEvent =
       description: string
       color?: string
       background: boolean
+      teamMember?: boolean
     }
   | {
       type: 'agent_progress'
@@ -334,4 +335,5 @@ export type SessionEvent =
       tokens: number
       durationMs: number
       background: boolean
+      teamMember?: boolean
     }

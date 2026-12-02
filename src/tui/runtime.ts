@@ -814,6 +814,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const previous = writer
       writer = acquired
       transcript = restored.transcript
+      teamHost.unbindSession()
       session.adoptIdentity({ id: target, transcript })
       previous?.release()
     }
@@ -1062,43 +1063,47 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
 
+  function readWorkspaceTeam(teamId: string): TeamRecord {
+    const team = teamHost.store.readTeam(teamId)
+    teamHost.assertWorkspace(team)
+    return team
+  }
+
+  function assertManageableTeam(teamId: string, allowClosed = false): void {
+    const team = readWorkspaceTeam(teamId)
+    if (allowClosed && team.status === 'closed') return
+    teamHost.assertOwnedTeam(team)
+  }
+
   const teamSurface: TuiTeamSurface = {
     ...(traceTeamOperation ? { traceOperation: traceTeamOperation } : {}),
-    list: (): TeamRecord[] => teamHost.store.listTeams(),
-    read: (teamId: string): TeamRecord => teamHost.store.readTeam(teamId),
-    tasks: (teamId: string): TeamTask[] => teamHost.store.listTasks(teamId),
+    list: (): TeamRecord[] => teamHost.store.listTeams().filter(teamHost.belongsToWorkspace),
+    read: readWorkspaceTeam,
+    tasks: (teamId: string): TeamTask[] => {
+      readWorkspaceTeam(teamId)
+      return teamHost.store.listTasks(teamId)
+    },
     activeTeamId: () => teamHost.activeTeamId(),
     createTeam: (request) => teamHost.createTeam(request),
+    updateTeamSettings: (teamId, settings) => teamHost.updateTeamSettings(teamId, settings),
     bindTeam: (teamId) => teamHost.bindTeam(teamId),
     spawnMember: (request) => teamHost.spawnMember(request),
-    resume: (teamId: string) => teamHost.supervisor.resume(teamId),
-    stopMember: (teamId: string, ref: string) => teamHost.supervisor.stopMember(teamId, ref),
+    resume: (teamId: string) => teamHost.resumeTeam(teamId),
+    stopMember: async (teamId, ref) => {
+      assertManageableTeam(teamId)
+      return teamHost.supervisor.stopMember(teamId, ref)
+    },
     cancelTask: async (teamId: string, taskId: string, reason: string) => {
-      const ownerId = teamHost.store.readTask(teamId, taskId).lease?.memberId
-      const task = await teamHost.store.cancelTask(teamId, taskId, 'm-lead', reason)
+      assertManageableTeam(teamId)
+      const { task, ownerId } = await teamHost.store.cancelTaskWithOwner(teamId, taskId, 'm-lead', reason)
       if (ownerId) {
         try { await teamHost.supervisor.stopMember(teamId, ownerId) } catch { /* 已结束 */ }
       }
       return task
     },
-    close: async (teamId: string): Promise<TeamRecord> => {
-      const closing = await teamHost.store.updateTeam(teamId, (team) => {
-        team.status = 'closed'
-      })
-      for (const member of closing.members) {
-        if (member.role === 'lead') continue
-        if (member.status === 'running' || member.status === 'starting') {
-          try { await teamHost.supervisor.stopMember(teamId, member.id) } catch { /* 已结束 */ }
-        }
-      }
-      const tasks = teamHost.store.listTasks(teamId)
-      for (const task of tasks) {
-        if (task.lease) await teamHost.store.cancelTask(teamId, task.id, 'm-lead', '团队关闭')
-      }
-      return teamHost.store.readTeam(teamId)
-    },
+    close: (teamId: string) => teamHost.closeTeam(teamId),
     delete: async (teamId: string): Promise<void> => {
-      const team = teamHost.store.readTeam(teamId)
+      const team = readWorkspaceTeam(teamId)
       if (team.status !== 'closed') throw new Error('只允许删除已关闭的团队')
       if (team.members.some((member) => member.workspacePending)) {
         throw new TeamError('TEAM_BUSY', '团队仍在准备成员工作树')
@@ -1111,18 +1116,30 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       if (worktrees.length > 0) throw new Error(`团队仍有工作树，先逐个回收：${worktrees.join('、')}`)
       rmSync(teamHost.store.teamPath(teamId), { recursive: true, force: true })
     },
-    prepareMerge: (teamId: string, taskId: string): Promise<TeamMergePreview> =>
-      prepareTeamMerge(teamHost.store, teamId, taskId),
-    merge: (teamId: string, taskId: string): Promise<TeamMergePreview> =>
-      executeTeamMerge(teamHost.store, teamId, taskId),
-    prepareMemberRemoval: (teamId: string, ref: string): Promise<TeamRemovalPreview> =>
-      prepareTeamMemberRemoval(teamHost.store, teamId, ref),
-    removeMember: (teamId: string, ref: string, removal: { authorizationId: string; discardChanges: boolean; expected?: { path?: string; head?: string } }) =>
-      executeTeamMemberRemoval(teamHost.store, teamId, ref, removal),
-    prepareReviewRemoval: (teamId: string, ref: string): Promise<TeamReviewRemovalPreview> =>
-      prepareTeamReviewRemoval(teamHost.store, teamId, ref),
-    removeReview: (teamId: string, ref: string, removal: { authorizationId: string; discardChanges: boolean; expectedCommit?: string }) =>
-      executeTeamReviewRemoval(teamHost.store, teamId, ref, removal)
+    prepareMerge: async (teamId, taskId): Promise<TeamMergePreview> => {
+      assertManageableTeam(teamId)
+      return prepareTeamMerge(teamHost.store, teamId, taskId)
+    },
+    merge: async (teamId, taskId, expected): Promise<TeamMergePreview> => {
+      assertManageableTeam(teamId)
+      return executeTeamMerge(teamHost.store, teamId, taskId, expected)
+    },
+    prepareMemberRemoval: async (teamId, ref): Promise<TeamRemovalPreview> => {
+      assertManageableTeam(teamId, true)
+      return prepareTeamMemberRemoval(teamHost.store, teamId, ref)
+    },
+    removeMember: async (teamId, ref, removal) => {
+      assertManageableTeam(teamId, true)
+      return executeTeamMemberRemoval(teamHost.store, teamId, ref, removal)
+    },
+    prepareReviewRemoval: async (teamId, ref): Promise<TeamReviewRemovalPreview> => {
+      assertManageableTeam(teamId, true)
+      return prepareTeamReviewRemoval(teamHost.store, teamId, ref)
+    },
+    removeReview: async (teamId, ref, removal) => {
+      assertManageableTeam(teamId, true)
+      return executeTeamReviewRemoval(teamHost.store, teamId, ref, removal)
+    }
   }
 
   return {

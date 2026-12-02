@@ -52,3 +52,4 @@
 | 2026-12-01 | TUI 建队来源分支修复合入 master | 功能提交 55bea64 与两条 TUI 回归。门禁 artifacts/merge-gate/feature-SP011-team-create-origin-branch-2026-12-01T03-10-40-617Z.md 七项 GREEN | 合并提交 900a176，文件树与门禁版本一致。独立工作树派发与分离 HEAD 共享派发已复验 |
 | 2026-12-01 | 发布验证 fixture 修复合入 master | 功能提交 bd3235c。Windows Node 22.22.0 与 Ubuntu 24.04 Node 24.22.3 均使用 npm 11.21.2 完成 0.11.0 dry-run。合并门禁七项 GREEN | 合并提交 d6c30f6，文件树与门禁版本一致。两端预演和门禁证据见本机 artifacts/quality-runs/SP011/npm-0.11.0-ci-repair/ |
 | 2026-12-01 | Windows 工作树路径断言修复合入 master | 按 Actions #39 日志定位 T7-2，提交 9bdad01。Windows 和 Ubuntu 24.04 的 0.11.0 dry-run 均通过。合并门禁七项 GREEN | 合并提交 ef94d5c，文件树与门禁版本一致。验证回执见本机 artifacts/quality-runs/SP011/npm-0.11.0-windows-path/ |
+| 2026-12-02 | 0.11.1 团队管理与运行修复 | 用户反馈常驻卡片、建队慢、重复派工，并确认 `/team` 作为面板入口。复现后修订管理、派发、唤醒、任务协调及确认保护。 | 源码和台账为 0.11.1 prepared，发布待维护者触发。自审、真实模型与发布预演见[验证报告](test-report.md#15-2026-12-02--0111-本地复现自审与回归)。 |

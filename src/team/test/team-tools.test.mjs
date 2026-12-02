@@ -132,6 +132,48 @@ test('T4-3 任务全链路：create/list/claim/update/submit/verify', async () =
   }
 })
 
+test('TeamTask 工具通过同一任务板识别重复范围并公开分派和核验对象', async () => {
+  const env = makeEnv()
+  try {
+    const { tools, memberTools } = await setupLead(env)
+    const leadTask = tool(tools, 'TeamTask')
+    const workerTask = tool(memberTools('m-worker2', 'worker'), 'TeamTask')
+    const created = JSON.parse(await leadTask.execute({
+      action: 'create', subject: 'Build login', assignee: 'm-worker', verifier: 'm-reviewer'
+    }, {}))
+    await assert.rejects(
+      workerTask.execute({ action: 'create', subject: 'build   login', assignee: 'm-worker2' }, {}),
+      (error) => {
+        assertTeamError('TEAM_DUPLICATE_TASK')(error)
+        assert.equal(error.details.taskId, created.task.id)
+        assert.match(error.message, new RegExp(created.task.id))
+        return true
+      }
+    )
+    const snapshot = JSON.parse(await workerTask.execute({ action: 'list' }, {}))
+    assert.equal(snapshot.tasks.length, 1)
+    assert.equal(snapshot.tasks[0].id, created.task.id)
+    assert.equal(snapshot.tasks[0].assignee, 'm-worker')
+    assert.equal(snapshot.tasks[0].verifier, 'm-reviewer')
+    assert.equal(snapshot.tasks[0].owner, undefined)
+    await assert.rejects(
+      workerTask.execute({ action: 'claim', task_id: created.task.id }, {}),
+      assertTeamError('TEAM_FORBIDDEN')
+    )
+    const claimed = JSON.parse(await tool(memberTools('m-worker', 'worker'), 'TeamTask').execute({
+      action: 'claim', task_id: created.task.id
+    }, {}))
+    assert.ok(claimed.leaseId)
+    assert.equal(claimed.task.owner, 'm-worker')
+    await assert.rejects(
+      workerTask.execute({ action: 'claim', task_id: created.task.id }, {}),
+      assertTeamError('TEAM_CLAIMED')
+    )
+  } finally {
+    env.cleanup()
+  }
+})
+
 test('T4-4 不能核验自己的提交，非 lead 不能关闭团队', async () => {
   const env = makeEnv()
   try {

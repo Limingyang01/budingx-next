@@ -139,6 +139,7 @@ test('T9-4 回收成员：预览残留、--discard 传递与授权 id', async ()
   assert.ok(options.authorizationId.startsWith('team-remove-'))
   assert.equal(options.expected.path, '/wt/worker')
   assert.ok(env.confirms[0].preview.some((line) => line.includes('未提交文件 2')))
+  assert.ok(env.confirms[0].preview.some((line) => line.includes('确认后会丢弃')))
 })
 
 test('T9-5 审查工作树回收走同一确认与授权路径', async () => {
@@ -151,6 +152,7 @@ test('T9-5 审查工作树回收走同一确认与授权路径', async () => {
   assert.ok(call)
   assert.equal(call[3].expectedCommit, 'd'.repeat(40))
   assert.equal(call[3].discardChanges, false)
+  assert.ok(!env.confirms[0].preview.some((line) => line.includes('确认后会丢弃')))
 })
 
 test('T9-6 resume/close/delete 均需确认，delete 拒绝时不执行', async () => {
@@ -178,4 +180,21 @@ test('T9-10 /team 无参数在交互模式下打开团队面板', async () => {
   assert.equal(result.kind, 'text')
   assert.equal(result.outcome?.handled, true)
   assert.equal(result.outcome?.openTeam, true)
+})
+
+test('T9 通过面板确认时使用精确团队 ID 和已展示的操作快照', async () => {
+  const env = makeSurface()
+  const shadow = { ...env.team, id: 'shadow-1234', name: env.team.id, slug: env.team.id }
+  env.surface.list = () => [shadow, env.team]
+  const preview = await env.surface.prepareMerge(env.team.id, 't-1')
+  env.surface.merge = async (id, taskId, expected) => {
+    assert.equal(id, env.team.id)
+    assert.equal(taskId, preview.taskId)
+    assert.equal(expected, preview)
+    return expected
+  }
+  const result = await runTeamCommand('merge t-1', {
+    team: env.surface, teamId: env.team.id, confirm: env.confirm(true)
+  })
+  assert.equal(result.ok, true, result.text)
 })

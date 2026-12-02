@@ -89,6 +89,80 @@ test('T2-1 创建任务：ID 单调、依赖双向、团队计数与事件', asy
   }
 })
 
+test('同一活动任务标题的并发创建只分配一个 ID 与一个执行权', async () => {
+  const env = makeEnv()
+  try {
+    const teamId = await setupTeam(env, [
+      ['m-worker', 'worker', 'worker'],
+      ['m-worker2', 'worker2', 'worker']
+    ])
+    const prerequisite = await env.store.createTask(teamId, { subject: 'Define contract', createdBy: 'm-lead' })
+    const contract = await env.store.claimTask(teamId, prerequisite.id, 'm-worker')
+    await env.store.submitTask(teamId, contract.id, 'm-worker', contract.lease.id, {
+      id: 'contract', summary: 'Agreed interface'
+    })
+    await env.store.verifyTask(teamId, contract.id, 'm-lead', {
+      submissionId: 'contract', verdict: 'accepted', evidence: 'Contract reviewed'
+    })
+    const otherStore = createTeamStore({ home: env.home, now: () => env.clock.value })
+    const results = await Promise.allSettled([
+      env.store.createTask(teamId, {
+        subject: 'Implement login page',
+        description: 'Implement the full login flow',
+        createdBy: 'm-lead',
+        assignee: 'm-worker',
+        dependsOn: [prerequisite.id]
+      }),
+      otherStore.createTask(teamId, {
+        subject: '  IMPLEMENT   Login page  ',
+        description: 'Implement the entire login UI and flow',
+        createdBy: 'm-worker2',
+        assignee: 'm-worker2'
+      })
+    ])
+
+    const created = results.filter((result) => result.status === 'fulfilled').map((result) => result.value)
+    const claimed = await Promise.all(created.map((task) => env.store.claimTask(teamId, task.id, task.assignee)))
+    assert.deepEqual(claimed.map((task) => task.id), ['t-2'])
+    assert.ok(claimed[0].lease.id)
+    const existing = created[0]
+    const rejected = results.find((result) => result.status === 'rejected')
+    assertTeamError('TEAM_DUPLICATE_TASK')(rejected.reason)
+    assert.equal(rejected.reason.details.taskId, existing.id)
+    assert.deepEqual(env.store.listTasks(teamId).map((task) => task.id), ['t-1', 't-2'])
+    assert.deepEqual(env.store.readTask(teamId, prerequisite.id).blocks, existing.dependsOn.length ? [existing.id] : [])
+    assert.equal(env.store.readTeam(teamId).counters.nextTask, 3)
+    assert.equal(env.store.readTeam(teamId).usage.tasks, 2)
+    assert.equal(env.store.readEvents(teamId).filter((event) => event.type === 'task_created').length, 2)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('不同范围可并行，取消后可重建同标题，已有活动任务时不能重开旧任务', async () => {
+  const env = makeEnv()
+  try {
+    const teamId = await setupTeam(env)
+    const first = await env.store.createTask(teamId, { subject: 'Login page a11y', createdBy: 'm-lead' })
+    const different = await env.store.createTask(teamId, { subject: 'Login page API', createdBy: 'm-lead' })
+    assert.notEqual(first.id, different.id)
+    await env.store.cancelTask(teamId, first.id, 'm-lead', 'replace')
+    const replacement = await env.store.createTask(teamId, { subject: 'login page a11y', createdBy: 'm-lead' })
+    assert.notEqual(first.id, replacement.id)
+    await assert.rejects(
+      env.store.reopenTask(teamId, first.id, 'm-lead'),
+      (error) => {
+        assertTeamError('TEAM_DUPLICATE_TASK')(error)
+        assert.equal(error.details.taskId, replacement.id)
+        return true
+      }
+    )
+    assert.equal(env.store.readTask(teamId, first.id).status, 'cancelled')
+  } finally {
+    env.cleanup()
+  }
+})
+
 test('T2-2 依赖未完成阻止认领，依赖完成后放行', async () => {
   const env = makeEnv()
   try {
