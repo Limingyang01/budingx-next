@@ -93,7 +93,7 @@ export function ExportPicker({ context, current, close, input, options }: {
   const entries = useMemo(() => {
     const saved = (context.sessions?.list() ?? []).filter((entry) => entry.sessionId !== current.id)
     return [
-      { sessionId: current.id, title: pick('当前会话', 'Current session'), updatedAt: '', turns: current.history.length },
+      { sessionId: current.id, title: pick('当前会话', 'Current session'), updatedAt: '', messageCount: current.history.length },
       ...saved
     ]
   }, [context.sessions, current.id, current.history.length])
@@ -114,7 +114,9 @@ export function ExportPicker({ context, current, close, input, options }: {
         <Text key={entry.sessionId} color={i === selected ? '#56b6c2' : undefined}>
           {i === selected ? '❯ ' : '  '}{entry.title}
           {entry.updatedAt ? `  ${entry.updatedAt}` : ''}
-          {entry.turns ? `  ${pick('条', 'msgs')} ${entry.turns}` : ''}
+          {entry.messageCount !== undefined && (
+            '  ' + entry.messageCount + pick(' 条消息', entry.messageCount === 1 ? ' message' : ' messages')
+          )}
         </Text>
       ))}
       <Text dimColor>{pick('↑↓ 选择 · Enter 导出 · Esc 关闭', 'up/down · Enter export · Esc close')}</Text>

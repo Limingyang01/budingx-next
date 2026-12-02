@@ -174,6 +174,59 @@ test('TeamTask 工具通过同一任务板识别重复范围并公开分派和�
   }
 })
 
+test('TeamTask get exposes a rejected result and its evidence until a replacement is submitted', async (t) => {
+  const env = makeEnv()
+  t.after(env.cleanup)
+  const { teamId, tools } = await setupLead(env)
+  const leadTask = tool(tools, 'TeamTask')
+  const task = await env.store.createTask(teamId, { subject: 'Research update', createdBy: 'm-lead' })
+  const get = async () => JSON.parse(await leadTask.execute({ action: 'get', task_id: task.id }, {})).task
+  let claim = await env.store.claimTask(teamId, task.id, 'm-worker')
+  await env.store.submitTask(teamId, task.id, 'm-worker', claim.lease.id, {
+    id: 'draft',
+    summary: 'The board has voted.',
+    tests: [
+      { command: 'source check', exitCode: 0 },
+      { command: 'x'.repeat(20_000), exitCode: 0, note: 'y'.repeat(20_000) },
+      ...Array.from({ length: 12 }, (_, index) => ({ command: 'check ' + index, exitCode: 0 }))
+    ]
+  })
+  await env.store.verifyTask(teamId, task.id, 'm-lead', {
+    submissionId: 'draft', verdict: 'rejected', evidence: 'Confirm the meeting date.'
+  })
+
+  const prior = await get()
+  assert.equal(prior.status, 'pending')
+  assert.equal(prior.submission.summary, 'The board has voted.')
+  assert.equal(prior.submission.tests.length, 10)
+  assert.equal(prior.submission.omittedTests, 4)
+  assert.deepEqual(prior.submission.tests[0], { command: 'source check', exitCode: 0 })
+  assert.deepEqual(prior.submission.tests[1], {
+    command: 'x'.repeat(500), exitCode: 0, note: 'y'.repeat(500), truncated: true
+  })
+  assert.equal(prior.verification.evidence, 'Confirm the meeting date.')
+
+  claim = await env.store.claimTask(teamId, task.id, 'm-worker')
+  const summary = 'Vote confirmed on Tuesday. ' + 'a'.repeat(4000)
+  await env.store.submitTask(teamId, task.id, 'm-worker', claim.lease.id, { id: 'confirmed', summary })
+  const review = await get()
+  assert.equal(review.status, 'review')
+  assert.equal(review.submission.id, 'confirmed')
+  assert.equal(review.submission.summary, summary.slice(0, 4000))
+  assert.equal(review.verification, undefined)
+
+  const evidence = 'Date verified. ' + 'b'.repeat(4000)
+  await env.store.verifyTask(teamId, task.id, 'm-lead', { submissionId: 'confirmed', verdict: 'accepted', evidence })
+  const done = await get()
+  assert.equal(done.verification.verdict, 'accepted')
+  assert.equal(done.verification.evidence, evidence.slice(0, 4000))
+  await env.store.reopenTask(teamId, task.id, 'm-lead')
+  const reopened = await get()
+  assert.equal(reopened.status, 'pending')
+  assert.equal(reopened.submission, undefined)
+  assert.equal(reopened.verification, undefined)
+})
+
 test('T4-4 不能核验自己的提交，非 lead 不能关闭团队', async () => {
   const env = makeEnv()
   try {
@@ -289,6 +342,16 @@ test('T4-7 工具参数校验与未知团队处理', async () => {
     }, {})
     assert.equal(env.store.listTasks(teamId).length, 1)
     assert.equal(env.store.listTasks(other.id).length, 0)
+    const foreignTask = await env.store.createTask(other.id, { subject: 'private result', createdBy: 'm-lead' })
+    const foreignClaim = await env.store.claimTask(other.id, foreignTask.id, 'm-lead')
+    await env.store.submitTask(other.id, foreignTask.id, 'm-lead', foreignClaim.lease.id, {
+      id: 'foreign-submission', summary: 'Findings from a different team.'
+    })
+    const own = JSON.parse(await tool(memberTools('m-worker', 'worker'), 'TeamTask').execute({
+      action: 'get', task_id: foreignTask.id, team_id: other.id
+    }, {})).task
+    assert.equal(own.subject, 'bound')
+    assert.equal(own.submission, undefined)
   } finally {
     env.cleanup()
   }

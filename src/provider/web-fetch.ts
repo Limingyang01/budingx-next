@@ -145,16 +145,23 @@ export function extractReadableText(html: string): string {
 
 async function readCapped(
   response: Response,
-  maxBytes: number
+  maxBytes: number,
+  signal: AbortSignal
 ): Promise<{ bytes: Uint8Array; tooLarge: boolean }> {
   const body = response.body
   if (!body) return { bytes: new Uint8Array(), tooLarge: false }
   const reader = body.getReader()
+  // Cancelling a reader settles its pending read immediately. The underlying
+  // transport's cleanup promise can take longer than the tool deadline.
+  const cancel = () => { void reader.cancel(signal.reason).catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
   const chunks: Uint8Array[] = []
   let total = 0
   try {
     while (true) {
+      signal.throwIfAborted()
       const { done, value } = await reader.read()
+      signal.throwIfAborted()
       if (done) break
       if (!value) continue
       total += value.byteLength
@@ -166,11 +173,9 @@ async function readCapped(
       chunks.push(value)
     }
   } finally {
-    try {
-      await reader.cancel()
-    } catch {
-      /* 已结束的流取消失败不影响结果 */
-    }
+    signal.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
   }
   return { bytes: concat(chunks), tooLarge: false }
 }
@@ -209,6 +214,31 @@ export function normalizeFetchUrl(raw: unknown): URL {
   return url
 }
 
+async function fetchHeaders(url: URL, signal: AbortSignal): Promise<Response> {
+  signal.throwIfAborted()
+  let onAbort!: () => void
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    const headers = fetch(url.href, {
+      redirect: 'manual',
+      headers: { Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5' },
+      signal
+    }).then((response) => {
+      if (signal.aborted) {
+        void response.body?.cancel().catch(() => {})
+        signal.throwIfAborted()
+      }
+      return response
+    })
+    return await Promise.race([headers, aborted])
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
 export async function fetchWebPage(
   rawUrl: string,
   context: ToolContext,
@@ -234,15 +264,10 @@ export async function fetchWebPage(
         `WebFetch 拒绝内网地址：${host}（如需允许请显式开启 allowPrivateHosts）`
       )
     }
-    context.signal.throwIfAborted()
-    const response = await fetch(current.href, {
-      redirect: 'manual',
-      headers: { Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5' },
-      signal
-    }).catch(requestFailed)
+    const response = await fetchHeaders(current, signal).catch(requestFailed)
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location')
-      await response.body?.cancel()
+      void response.body?.cancel().catch(() => {})
       if (!location) {
         throw new WebFetchError('BUDINGX_WEB_HTTP_ERROR', `WebFetch 收到 ${response.status} 但没有 Location`)
       }
@@ -265,13 +290,13 @@ export async function fetchWebPage(
       continue
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined)
+      void response.body?.cancel().catch(() => {})
       throw new WebFetchError(
         'BUDINGX_WEB_HTTP_ERROR',
         `WebFetch 抓取失败（HTTP ${response.status}）：${current.href}`
       )
     }
-    const { bytes, tooLarge } = await readCapped(response, maxBytes).catch(requestFailed)
+    const { bytes, tooLarge } = await readCapped(response, maxBytes, signal).catch(requestFailed)
     const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     const decoder = new TextDecoder('utf-8', { fatal: false })
     const rawText = decoder.decode(bytes)

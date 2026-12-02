@@ -54,6 +54,11 @@ export type Workspace = {
 
 const caseInsensitive = process.platform === 'win32'
 
+/** Interpret Git Bash drive paths such as /c/project on native Windows. */
+export function normalizeGitBashPath(path: string): string {
+  return caseInsensitive ? path.replace(/^\/([a-z])(?=\/)/i, (_, drive: string) => `${drive.toUpperCase()}:`) : path
+}
+
 function comparable(target: string): string {
   const normalized = resolve(target)
   return caseInsensitive ? normalized.toLowerCase() : normalized
@@ -107,7 +112,8 @@ export function createWorkspace(
       if (!raw) {
         throw new WorkspaceError(ERROR_CODES.workspaceNotFound, 'Path is empty')
       }
-      const absolute = isAbsolute(raw) ? resolve(raw) : resolve(rootReal, raw)
+      const native = normalizeGitBashPath(raw)
+      const absolute = isAbsolute(native) ? resolve(native) : resolve(rootReal, native)
       const existed = existsSync(absolute)
       let real: string
       let isDirectory = false

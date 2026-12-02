@@ -150,6 +150,88 @@ test('AC-SUBAGENT-01 WebFetch 区分正文读取超时与网络连接失败', as
   })
 })
 
+test('WebFetch stops a stalled response body even when transport cleanup does not settle', async (t) => {
+  let cancelled = false
+  const cleanup = Promise.withResolvers()
+  t.after(() => cleanup.resolve())
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('<rss>')) },
+    cancel() { cancelled = true; return cleanup.promise }
+  })))
+  // Keep the test bounded even if the fetch implementation ignores the abort signal.
+  let timer
+  t.after(() => clearTimeout(timer))
+  await assert.rejects(Promise.race([
+    fetchWebPage('https://example.test/rss', context(), { timeoutMs: 50 }),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('fetch did not return')), 2000) })
+  ]), (error) => error.code === 'BUDINGX_WEB_TIMEOUT')
+  assert.equal(cancelled, true)
+})
+
+test('WebFetch returns on timeout or caller cancellation even before the transport supplies headers', async (t) => {
+  const pending = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', () => pending.promise)
+  const controller = new AbortController()
+  const reason = new Error('user interrupted')
+  const interrupted = fetchWebPage('https://example.test/rss', { ...context(), signal: controller.signal })
+  const timedOut = fetchWebPage('https://example.test/rss', context(), { timeoutMs: 50 })
+  controller.abort(reason)
+  // Release the simulated late transport to bound this regression on broken implementations.
+  let lateHeadersArrived = false
+  const fallback = setTimeout(() => { lateHeadersArrived = true; pending.resolve(new Response('late')) }, 1500)
+  try {
+    await Promise.all([
+      assert.rejects(interrupted, (error) => error === reason),
+      assert.rejects(timedOut, (error) => error.code === 'BUDINGX_WEB_TIMEOUT')
+    ])
+    assert.ok(!lateHeadersArrived)
+  } finally {
+    clearTimeout(fallback)
+    pending.resolve(new Response('late'))
+  }
+})
+
+test('a stalled RSS request returns a tool error and the lead consumes queued member notifications', { timeout: 8000 }, async (t) => {
+  const entered = Promise.withResolvers()
+  const notifications = ['member_idle alice', 'member_idle bob']
+  const received = []
+  await withServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/rss+xml' })
+    res.write('<rss>')
+    entered.resolve()
+  }, async (base) => {
+    const requests = []
+    const session = new Session({
+      provider: { async *stream(request) {
+        requests.push(request)
+        if (requests.length === 1) {
+          yield { type: 'tool_call_delta', index: 0, callId: 'rss', nameDelta: 'WebFetch', argsDelta: JSON.stringify({ url: base }) }
+          yield { type: 'message_completed', finishReason: 'tool_calls' }
+        } else {
+          yield { type: 'text_delta', text: 'Working from the available submissions.' }
+          yield { type: 'message_completed', finishReason: 'stop' }
+        }
+      } },
+      tools: [createWebFetchTool({ allowPrivateHosts: true, timeoutMs: 400 })],
+      approval: { request: async () => ({ outcome: 'allow', via: 'user' }) },
+      resolveSnapshot: () => ({ modelId: 'fixture', model: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } })
+    })
+    t.after(() => session.dispose())
+    const finished = Promise.withResolvers()
+    session.on((event) => {
+      received.push(event)
+      if (event.type === 'turn_finalized') finished.resolve(event)
+    })
+    session.submit('Summarize the two news briefs')
+    await entered.promise
+    for (const notice of notifications) session.enqueueNotification(notice)
+    assert.equal((await finished.promise).outcome, 'completed')
+    assert.equal(received.find((event) => event.type === 'tool_result')?.errorCode, 'BUDINGX_WEB_TIMEOUT')
+    assert.deepEqual(received.filter((event) => event.type === 'input_injected').map((event) => event.text), notifications)
+    assert.deepEqual(requests[1].messages.filter((m) => notifications.includes(m.content)).map((m) => m.content), notifications)
+  })
+})
+
 test('AC-SUBAGENT-01 六次长页面抓取通过生产工具派发并正常结束回合', async () => {
   await withServer((_req, res) => {
     res.setHeader('content-type', 'text/plain')

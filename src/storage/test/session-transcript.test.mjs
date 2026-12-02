@@ -332,3 +332,52 @@ test('SR-11 写锁释放后可以再次获取', () => {
   assert.equal(lock.acquire().acquired, true)
   lock.release()
 })
+
+test('会话列表跳过启动空壳，恢复旧转录标题和实际消息数', () => {
+  const home = tempHome()
+  const store = new SessionStore({ home, workspaceRoot: home })
+  const ts = '2026-01-01T00:00:00.000Z'
+  const { transcript: empty } = startSession({ sessionId: 'empty', home, workspaceRoot: home, now: () => ts })
+  empty.append({ type: 'permission_mode', ts, mode: 'workspace_edit' })
+  startSession({ sessionId: 'named-empty', home, workspaceRoot: home, now: () => ts })
+  store.writeMeta({
+    schemaVersion: TRANSCRIPT_VERSION, sessionId: 'named-empty', title: 'Untitled session',
+    userTitle: 'Untitled session', createdAt: ts, updatedAt: ts, turns: 0
+  })
+  const { transcript: old } = startSession({
+    sessionId: 'old', home, workspaceRoot: home, title: 'Untitled session', now: () => ts
+  })
+  store.writeMeta({
+    schemaVersion: TRANSCRIPT_VERSION, sessionId: 'old', title: 'Untitled session',
+    createdAt: ts, updatedAt: ts, turns: 9
+  })
+  old.append({
+    type: 'message', ts, id: 'notification', role: 'user', notificationDisplay: '本地通知',
+    blocks: [{ type: 'text', text: 'Do not use this notification as title' }]
+  })
+  old.append({
+    type: 'message', ts, id: 'non-text', role: 'user',
+    blocks: [{ type: 'context', source: 'skill:test', text: 'Do not use context as title' }]
+  })
+  old.append({ type: 'message', ts, id: 'query', role: 'user', blocks: [{ type: 'text', text: '真实会话标题' }] })
+  old.append({ type: 'message', ts, id: 'result', role: 'assistant', blocks: [{ type: 'text', text: '会话数据' }] })
+  old.append({
+    type: 'compaction', ts, turnId: 'old-turn', droppedIds: ['notification', 'non-text', 'query'],
+    order: ['result'], synthetic: []
+  })
+
+  const rows = store.list()
+  assert.deepEqual(rows.map(({ sessionId }) => sessionId).sort(), ['named-empty', 'old'])
+  const listed = rows.find(({ sessionId }) => sessionId === 'old')
+  assert.equal(listed.title, '真实会话标题')
+  assert.equal(listed.turns, 9)
+  assert.equal(listed.messageCount, 1)
+  const named = rows.find(({ sessionId }) => sessionId === 'named-empty')
+  assert.equal(named.title, 'Untitled session', '显式用户标题不能被占位标题规则替换')
+  assert.equal(named.messageCount, 0)
+  assert.equal(store.restore('empty').status, 'restored', '启动空壳保留可读，列表只跳过显示')
+  const restored = store.restore('old')
+  assert.equal(restored.summary.title, listed.title)
+  assert.equal(restored.messages.length, listed.messageCount)
+  assert.equal(store.readMeta('old').title, 'Untitled session', '读取旧会话不写回元数据')
+})
