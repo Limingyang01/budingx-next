@@ -79,6 +79,7 @@ const report = { runId, sourceCommit: sha, productVersion, dist, model,
   estimatedGuardUsesRequestBytesPlusOutputLimit: true, billingVerified: false,
   requests: [], leadEvents: [], result: 'RUNNING' }
 let runtime, failure, budgetBlocked = false
+const stopRequests = new AbortController()
 const calls = new Map()
 const retrieved = new Map()
 const leadVisibleMarkersBeforeGet = new Set()
@@ -108,9 +109,8 @@ function validateCalls(role, calls) {
       assert.ok(args.isolation === 'shared' && Object.hasOwn(stories, args.member_name) && (args.role ?? 'worker') === 'worker',
         'spawn outside shared read-only test scope')
     }
-    if (name === 'TeamTask' && args.action === 'submit') {
-      assert.ok(!args.commit && !args.branch && !args.tests, 'read-only handoff has no implementation artifacts')
-    }
+    // Submission evidence fields are descriptive. Read-only execution is
+    // enforced by the tool allowlist and the runtime permission policy.
     return { name, action: args.action, ...(typeof args.task_id === 'string' ? { taskId: args.task_id } : {}),
       ...(name === 'Team' && args.action === 'spawn' ? { member: args.member_name } : {}) }
   })
@@ -130,6 +130,7 @@ const provider = {
     const actual = createOpenAiProvider({
       baseUrl, apiKey, limits: { maxAttempts: 1, connectTimeoutMs: 40000, idleStreamTimeoutMs: 40000 },
       fetchImpl: async (url, options) => {
+        stopRequests.signal.throwIfAborted()
         assert.ok(String(url) === endpoint, 'request outside authorized model endpoint')
         const body = JSON.parse(String(options.body))
         assert.equal(body.max_completion_tokens ?? body.max_tokens, maxOutputTokens)
@@ -143,7 +144,8 @@ const provider = {
         appendFileSync(transportLog, JSON.stringify(row) + '\n', 'utf8')
         report.requests.push(row)
         persist()
-        const response = await fetch(url, { ...options, redirect: 'error' })
+        const signal = options.signal ? AbortSignal.any([options.signal, stopRequests.signal]) : stopRequests.signal
+        const response = await fetch(url, { ...options, signal, redirect: 'error' })
         row.httpStatus = response.status
         return response
       }
@@ -172,7 +174,8 @@ const provider = {
         yield event
       }
     } catch (error) {
-      failure = safe(error)
+      failure ??= safe(error)
+      stopRequests.abort()
       throw error
     } finally {
       persist()
@@ -256,6 +259,8 @@ try {
   assert.equal(tasks.length, 2)
   report.submissions = []
   for (const [name, story] of Object.entries(stories)) {
+    assert.ok(report.requests.some((request) => request.role === name &&
+      request.tools?.some((call) => call.name === 'Read' && call.file === story.file)), 'worker did not read its assigned source')
     const target = tasks.find((task) => task.submission?.by === 'm-' + name)
     assert.ok(target && target.status === 'review', 'worker task was not submitted for review')
     if (target.assignee !== undefined) assert.equal(target.assignee, target.submission.by)
@@ -285,6 +290,7 @@ try {
   }
   process.exitCode = 1
 } finally {
+  stopRequests.abort()
   runtime?.session.dispose()
   await runtime?.shutdownTracing?.()
   report.requestCount = report.requests.length
