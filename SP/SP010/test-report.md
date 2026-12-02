@@ -16,7 +16,7 @@
 
 | AC ID | 结论 | 依据（文件 / 命令 / 数量 / 结果） | 恢复条件 |
 | --- | --- | --- | --- |
-| AC-CP-01 任务集分母与快照 | **PASS** | `node scripts/eval/validate.mjs --set cp-v1` 退出码 0：30 条（基本 18 + 保护 12）、8 个类别分布符合、盲测 10 条、每条 fixture 的 snapshot.json 逐文件 SHA-256 与实际一致。`node scripts/eval/tools/verify-fixtures.mjs --set cp-v1`：18 条基本任务在 pristine 快照上**全部**验证失败（未预先解出）。另以参考解验证 18/18 可转绿 | — |
+| AC-CP-01 任务集分母与快照 | **PASS** | `node scripts/eval/validate.mjs --set cp-v1` 退出码 0：30 条（基本 18 + 保护 12）、8 个类别分布符合、盲测 10 条、每条 fixture 的 snapshot.json 逐文件 SHA-256 与实际一致。`node scripts/eval/tools/verify-fixtures.mjs --set cp-v1`：18 条基本任务在 pristine 快照上**全部**验证失败（未预先解出）。另经一次性探针复验可解性（18/18 可转绿，见 §4.4；参考解按盲测纪律不入库，该方向为探针证据而非仓库可复现证据） | — |
 | AC-CP-02 盲测纪律 | **PASS** | 盲测 10 条仅落盘状态、分类与计数（`scripts/eval/lib/run-identity.mjs` 的 `writeRunResult` + `scripts/eval/lib/report.mjs` 的 `redactTaskForDisk`）；定向用例断言盲测结果文件不含失败细节、非盲条目保留细节。B1 已封版（题集 `set-cp-v1.json`），B2（≥20 条）只登记预留位，未凭空扩题 | — |
 | AC-CP-03 预算与回合上限 | **PASS** | 普通题四类预算与超过 8 轮用例继续覆盖。CAN 两回合共用版本化档位、请求、轮数、token 和墙钟期限，批次在发送 HTTP 前扣减剩余请求，续跑沿用已持久化用量。见 §4.14 | — |
 | AC-CP-04 真实编码任务执行 | **闭环 PASS / 正式批次 UNVERIFIED** | `081cc69` 的非盲题 `CP-FIX-01` 使用真实 MiniMax-M3.1-Flash，4 次模型请求。模型触发的初测退出 1，仅修复 `src/order.ts`，模型复测和独立复测均退出 0、2/2 通过，详见 §4.18 | 按 §4.18 冻结正式运行身份和预算，完成 30 题 × 3 次 |
@@ -119,7 +119,9 @@
 
 ### 4.4 任务集的「未预先解出」与可解性
 
-`scripts/eval/tools/verify-fixtures.mjs` 对 18 条基本任务逐条核对：pristine 快照必须让自带校验失败，否则题目在起点就已被解出（无效分母）。另以一组参考解在隔离副本上复验 18/18 可转绿——覆盖 Node 原生 TypeScript、Python unittest、Java 编译自检三类可执行校验，以及 Go/Rust/C# 三类契约式校验（契约校验的原因是评测环境只保证 Node 运行时，这三类的工具链不在保证范围内，此差异已在 readiness 与本报告登记）。
+`scripts/eval/tools/verify-fixtures.mjs` 对 18 条基本任务逐条核对：pristine 快照必须让自带校验失败，否则题目在起点就已被解出（无效分母）。**这一方向是仓库内可复现的证据。**
+
+可解性（GREEN 方向）另经**一次性探针**复验：2026-11-25 在仓库外的隔离临时工作区中，对每题的 fixture 副本应用一组参考解后运行自带校验，18/18 转绿——覆盖 Node 原生 TypeScript、Python unittest、Java 编译自检三类可执行校验，以及 Go/Rust/C# 三类契约式校验（契约校验的原因是评测环境只保证 Node 运行时，这三类的工具链不在保证范围内，此差异已在 readiness 与本报告登记）。**参考解按 SP001 §8 盲测纪律不入库、不进文档**（18 题中 10 题为盲测，已知答案不得出现在仓库内容中），因此 GREEN 方向是探针证据，不能从仓库直接复现；恢复条件：在隔离工作区重新编写参考解并逐题复跑自带校验。
 
 ### 0.9.2 TUI 正文连续性
 

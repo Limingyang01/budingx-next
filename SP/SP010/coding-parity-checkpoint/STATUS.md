@@ -15,7 +15,7 @@
 
 - 阶段清单：[x] 需求 → [x] 设计 → [x] 计划 → [x] 实施补验 → [~] 测试收口 → [ ] 交付（版本 0.10.0 已准备，真实模型验收待补）。
 - 已完成：
-  - **T1**：`scripts/eval/tasks/set-cp-v1.json` 落地 30 题（基本 18 + 保护 12），8 类别分布符合、盲测 10 条；每题一个 fixture 快照目录与逐文件 SHA-256 清单；`validate.mjs --set cp-v1` 退出码 0；`tools/verify-fixtures.mjs` 证明 18 条基本题在 pristine 快照上均未预先解出，另以参考解复验 18/18 可转绿。
+  - **T1**：`scripts/eval/tasks/set-cp-v1.json` 落地 30 题（基本 18 + 保护 12），8 类别分布符合、盲测 10 条；每题一个 fixture 快照目录与逐文件 SHA-256 清单；`validate.mjs --set cp-v1` 退出码 0；`tools/verify-fixtures.mjs` 证明 18 条基本题在 pristine 快照上均未预先解出；可解性另经一次性探针复验 18/18 可转绿（参考解按盲测纪律不入库，见验证报告 §4.4）。
   - **T2**：评估回合上限改由版本化预算档提供（`CHECKPOINT_BUDGET_PROFILES`），四类预算终止均记 `BUDGET` 且优先于断言聚合；文件断言在清理前求值；auth + 验证命令退出 0 仍判失败。
   - **T2（CAN）**：新增 `scripts/eval/lib/can-score.mjs` 与 `can-runner.mjs`，整题按「取消 → 产品恢复入口 → 续跑」两回合计量并只计一次；五类反例（跳过恢复入口、回执失败、回执错会话、历史缺首回合证据、副作用重放）全部判失败。
   - **T3**：live 路径按任务声明装配执行工具、权限档与审批；`read_only` 拒执行、`workspace_edit` 拒绝后可继续。
