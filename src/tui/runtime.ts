@@ -1126,7 +1126,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
       return task
     },
-    close: (teamId: string) => teamHost.closeTeam(teamId),
+    close: (teamId: string) => teamHost.closeTeam(teamId, true),
     ...createTeamDeletion(teamHost.store, options.home, () => workspace.root),
     prepareMerge: async (teamId, taskId): Promise<TeamMergePreview> => {
       assertManageableTeam(teamId)

@@ -446,6 +446,11 @@
       "verificationSource": "ci-artifact-and-independent-install",
       "ciArtifactDownloaded": true,
       "workflowConclusion": "success"
+    },
+    {
+      "version": "0.12.1",
+      "iteration": "SP012",
+      "status": "prepared"
     }
   ]
 }

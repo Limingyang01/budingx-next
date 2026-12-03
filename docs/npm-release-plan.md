@@ -1,5 +1,7 @@
 # TUI 的 npm 打包与一键发布计划
 
+0.12.1 为 SP012 同轮补丁候选，发布前需通过 Windows 与 Ubuntu 托管预演。[发行说明](../release-notes/v0.12.1.md)
+
 **0.12.0 已发布到 npm `latest`。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
 状态：bootstrap 实现及后续扩展计划；r5；2026-11-18（同步路线图 r8，当前只规划 TUI/CLI 制品）。用户已确认 MIT/简易聊天范围并授权验证后发布；本地发布编排与安装 smoke 已实现，正式状态见 release-ledger.json。范围为 TUI/CLI，不把 Desktop、VSIX、维护仓和技能资料整体发布到 npm。

@@ -195,7 +195,7 @@ export function TeamPanel({ team, lang, input, close }: {
           })
         } else if (shortcut === 'r' && current.status !== 'closed') runCommand('resume', current.id)
         else if (shortcut === 'c' && current.status !== 'closed') runCommand('close', current.id)
-        else if (shortcut === 'd' && current.status === 'closed') runCommand('delete', current.id)
+        else if (shortcut === 'd') runCommand('delete', current.id)
       }
       return
     }
@@ -283,7 +283,7 @@ export function TeamPanel({ team, lang, input, close }: {
       <Text dimColor>{current ? pick('↑↓ 选择 · Enter 详情 · N 新建', 'Up/Down Select · Enter Details · N New') : pick('N 新建', 'N New')}</Text>
       {current && (current.status === 'closed' ?
         <Text dimColor>{pick('D 删除团队… · Esc 关闭', 'D Delete team… · Esc Close')}</Text> :
-        <Text dimColor>{pick('E 编辑 · U 使用 · R 接管 · C 关闭团队 · Esc 返回', 'E Edit · U Use · R Resume · C Close team · Esc Back')}</Text>)}
+        <Text dimColor>{pick('E 编辑 · U 使用 · R 接管 · C 关闭 · D 删除… · Esc 返回', 'E Edit · U Use · R Resume · C Close · D Delete… · Esc Back')}</Text>)}
       {!current && <Text dimColor>{pick('Esc 关闭', 'Esc Close')}</Text>}
       {notice && <Text color="yellow" wrap="wrap">{notice}</Text>}
       {busy && <Text dimColor>{pick('正在处理…', 'Working…')}</Text>}

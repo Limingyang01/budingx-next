@@ -93,3 +93,13 @@
 - 官方制品共 219 个文件，SHA-512 为 `sha512-rayL64/GSMRyOEhmMZ32v11nQCAA00fV3rBNGgX+7i3D1rgGMlgWfIdkoeaqpWw1ENLsmUv6xskQxXTWXvcH6Q==`。制品下载字节与 registry integrity 一致。官方隔离安装、npm shim 版本、1 次本地 HTTP 流式请求以及 `npm audit signatures` 均通过。
 - Trusted Publisher 身份为 GitHub Actions。经签名核验的 provenance 绑定本次工作流、源码 SHA 和制品摘要。[npm attestation](https://registry.npmjs.org/-/npm/v1/attestations/budingx@0.12.0)
 - 已下载并导入 Actions 原始回执。
+
+## 0.12.1 团队关闭与删除修复
+
+在 0.12.0 官方包上只读探测确认，活动记录会拒绝删除预览。界面仅为已关闭团队显示 D，而从前一会话留下的活动记录又无法通过当前会话的归属校验。已关闭团队仍能生成删除预览。
+
+补丁先确认关闭，再向用户展示实际工作树清单和第二次删除确认。本机旧进程已退出时，可在团队锁内关停并取消租约。归属验证继续拦截活跃其他会话与外部主机。删除仍由原预览与确认令牌控制，保留工作树目录、Git 登记、junction 和脏文件检查。
+
+真实 Ink 案例在 0.12.0 基线因 D 没有响应而失败，新版本通过。覆盖取消首次确认、关闭后的租约取消、成员未重新启动、第二次取消保留工作树、重新确认回收，以及其他活跃会话和主机拒绝。
+
+恢复条件：正式发布前在同一 master SHA 完成 Windows、Ubuntu 托管 dry-run。用户自行发起 npm 正式发布。
