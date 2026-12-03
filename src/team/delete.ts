@@ -12,6 +12,7 @@ import {
   type WorktreeRemovalSnapshot
 } from '../git/worktree.js'
 import { dataRoot } from '../storage/paths.js'
+import { resolvePhysicalPath } from '../workspace/paths.js'
 import { prepareTeamMemberRemoval, prepareTeamReviewRemoval } from './integration.js'
 import type { TeamStore } from './store.js'
 import { TeamError, type TeamRecord } from './types.js'
@@ -47,8 +48,28 @@ function canonical(path: string) {
   return process.platform === 'win32' ? absolute.toLowerCase() : absolute
 }
 function physical(path: string) {
-  const entry = lstatSync(path, { throwIfNoEntry: false })
-  return canonical(entry ? realpathSync.native(path) : path)
+  return canonical(resolvePhysicalPath(path))
+}
+/** Accept filesystem aliases, including 8.3 names. Reject links in every component. */
+function unlinkedDirectoryPath(path: string, message: string): string {
+  let current = resolve(path)
+  const missing: string[] = []
+  let existing: string | undefined
+  for (;;) {
+    const entry = lstatSync(current, { throwIfNoEntry: false })
+    if (entry) {
+      // Windows junctions are reported as symbolic links by lstat.
+      if (!entry.isDirectory() || entry.isSymbolicLink()) conflict(message)
+      existing ??= current
+    } else if (!existing) {
+      missing.unshift(basename(current))
+    }
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  if (!existing) conflict(message)
+  return join(realpathSync.native(existing), ...missing)
 }
 function checkoutIdentity(path: string): string | undefined {
   const dir = lstatSync(path, { bigint: true, throwIfNoEntry: false })
@@ -83,8 +104,7 @@ export function createTeamDeletion(
     if (!team.members.some((m) => m.worktree || m.review)) return []
     const origin = physical(team.host.workspaceRoot)
     const root = join(dataRoot(home), 'worktrees', repoSlug(team.host.workspaceRoot))
-    const managed = canonical(root)
-    if (physical(root) !== managed) conflict('工作树根目录的真实路径发生变化')
+    const managed = canonical(unlinkedDirectoryPath(root, '工作树根目录的真实路径发生变化'))
     const entries = await listWorktrees(team.host.workspaceRoot)
     const others = store.listTeams().filter((other) => other.id !== team.id)
     const workspaces = others.map((other) => physical(other.host.workspaceRoot))
@@ -97,7 +117,8 @@ export function createTeamDeletion(
       for (const kind of ['member', 'review'] as const) {
         const checkout = kind === 'member' ? member.worktree : member.review
         if (!checkout) continue
-        const path = checkout.path
+        if (!isAbsolute(checkout.path)) conflict('工作树归属或目录边界不符：' + checkout.path)
+        const path = unlinkedDirectoryPath(checkout.path, '工作树归属或目录边界不符：' + checkout.path)
         const key = canonical(path)
         const name = basename(path)
         const suffix = kind === 'member' ? member.name : member.review!.taskId
@@ -111,8 +132,7 @@ export function createTeamDeletion(
           canonical(dirname(path)) !== managed ||
           encloses(key, physical(currentWorkspace())) ||
           encloses(key, origin) ||
-          key === physical(entries[0].path) ||
-          physical(path) !== key
+          key === physical(entries[0].path)
         )
           conflict('工作树归属或目录边界不符：' + path)
         if (
@@ -151,7 +171,7 @@ export function createTeamDeletion(
         }
         // After interruption Git may already have removed this exact directory. Never unlink unknown remnants.
         if (!lstatSync(path, { throwIfNoEntry: false })) {
-          if (entries.some((entry) => canonical(entry.path) === key))
+          if (entries.some((entry) => physical(entry.path) === key))
             conflict('工作树目录缺失但 Git 仍登记，请先核对：' + path)
           targets.push(base)
         } else if (kind === 'member') {
@@ -204,8 +224,11 @@ export function createTeamDeletion(
       )
         conflict('团队工作树或未提交内容发生变化，请重新确认')
       for (const target of targets) {
-        if (checkoutIdentity(target.path) !== target.checkoutIdentity)
-          conflict('工作树目录在审批后发生变化，请重新确认')
+        const changed = '工作树目录在审批后发生变化，请重新确认'
+        if (
+          canonical(unlinkedDirectoryPath(target.path, changed)) !== canonical(target.path) ||
+          checkoutIdentity(target.path) !== target.checkoutIdentity
+        ) conflict(changed)
         if (target.memberSnapshot) {
           await exitWorktree({
             path: target.path,

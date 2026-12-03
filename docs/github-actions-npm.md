@@ -2,9 +2,9 @@
 
 本项目的推荐发布入口是 [Publish TUI to npm](https://github.com/Limingyang01/budingx-next/actions/workflows/publish-tui.yml)。配置文件见 [.github/workflows/publish-tui.yml](../.github/workflows/publish-tui.yml)。本指南说明仓库已实现的流程，以及账号端必须由维护者完成的设置；写入工作流不等于 npm 信任关系已建立或真实发布已验证。
 
-## 当前发布状态（2026-12-02）
+## 当前发布状态（2026-12-03）
 
-SP012 0.12.0 已在 master 完成发布预演。维护者使用 `master / 0.12.0 / latest`，先选择 `dry_run=true` 预演，正式发布选择 `dry_run=false`。本次候选已登记，无需再次运行 minor 准备命令。[0.12.0 发行说明](../release-notes/v0.12.0.md)
+SP012 0.12.0 在 master 完成本地预演后，[正式运行 #44](https://github.com/Limingyang01/budingx-next/actions/runs/47026359383) 的 Windows 验证失败，Ubuntu 通过，OIDC 作业跳过。候选仍为 prepared，官方 npm latest 仍是 0.11.2。[SP012 失败复盘](../SP/SP012/test-report.md#actions-44-windows-验证失败) · [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
 **0.9.1（SP009 补丁）曾发布。** [运行 #32](https://github.com/Limingyang01/budingx-next/actions/runs/45149813230) 的 Windows 和 Ubuntu 验证通过，npm 接受了 OIDC 上传。CI 等待公开可见性超时，官方源随后公开了版本，独立安装与来源核验通过。详见 [0.9.1 发布回执](../release-notes/v0.9.1.md)。
 
@@ -171,7 +171,7 @@ npx --yes npm@11.21.2 trust github budingx --repo Limingyang01/budingx-next --fi
 
 1. 先准备并审阅产品版本和发行说明，提交推送到 master。每个新 SP 交付至少 minor，同轮修复 patch，见 [版本规范](versioning.md)。
 2. 在 Actions 选择 **Publish TUI to npm → Run workflow**，branch 选 master，输入该版本，tag 选 latest 或 next。
-3. 首次可以保持 dry_run 勾选以验证 CI 环境；它不会上传，也不证明 OIDC 授权已成功。
+3. 涉及 Windows 路径、Git/worktree、进程清理或 TUI 事件时，先对计划发布的同一 master SHA 运行托管 dry-run，核对 Windows 和 Ubuntu 两个 Verify 作业均通过。然后对同一 SHA 发起正式运行。
 4. 正式发布取消 dry_run，点击 Run workflow 新建运行；不要用 Re-run jobs 改参数，它会沿用原输入。若发布 job skipped，不能以整体绿色认定已发布。授信允许 direct publish 后，不需要每次 npm 扫码/动态码；GitHub 登录和可选环境审批仍遵守你的账号策略。
 5. 确认 publish job 成功，查看 artifact tui-publication-receipt 的 report.json：state 必须是 published-and-installed。仅 verify job 成功、artifact 上传成功、stage 成功都不等于公开发布。
 
@@ -190,6 +190,24 @@ npm run release:sync -- --receipt C:/path/to/downloaded/report.json
 本机核对公开 npm 元数据和导入回执不需要发布 token。首次手工首发的 session 回执由当时的脚本直接更新台账，本命令专用于 CI/OIDC 报告。
 
 ## 失败与恢复
+
+### 先确认失败发生在哪一步
+
+记录 Actions run ID、提交 SHA、触发参数和首个失败的 job、step。查看该 step 日志里第一条 `not ok` 或具体 npm/Git 错误，保留测试名、文件、预期值和实际值。`Process completed with exit code 1` 只说明命令失败。多个用例失败时，先找能够解释其余症状的错误。原始日志和 `report.json` 留在本机忽略目录。
+
+| 观察到的信号 | 先做什么 | 何时可以重试 |
+| --- | --- | --- |
+| Verify 失败，publish 为 skipped | 看失败平台的第一条测试或打包错误，再查询官方源的精确版本。 | 修复后，在同一发布 SHA 上跑两平台 dry-run。精确版本仍为 404 且目标标签未变化时，可以沿用原版本正式发布。 |
+| `uploaded-awaiting-receipt`，或 npm 已输出 `+ budingx@版本` | 先用 `release:resolve` 核对远端精确版本、摘要和 dist-tag。已公开时，继续验签、独立安装并补回执。 | `unknown` 时只重试查询。确认没有上传或版本不会在传播后出现，再评估重试上传。 |
+| OIDC 上传步骤返回 `ENEEDAUTH`、401 或 403 | 按报错核对 package、repo、workflow、environment、runner、npm 和 id-token 配置，同时查询精确版本和标签。 | 更正具体配置且确认未发布后，沿用原版本和现有工作流重试。 |
+
+### 已有证据的故障模式
+
+- **Windows 路径别名。** 0.12.0 的 #44 中，Windows runner 使用 `C:\Users\RUNNER~1`。团队删除把只经 `resolve` 处理的短路径与 `realpathSync.native` 展开后的长路径比较，误判工作树根已变化；另一个测试把短路径与团队存储的长路径比较，断言失败。9 个失败由这类路径语义差异引起。本地真实短路径回归已通过，同目录的长短路径按实路径核对，越界与 junction 仍被拒绝。发版前按同一修复提交跑托管 Windows、Ubuntu 两项预演。 [日志和源码定位](../SP/SP012/test-report.md#actions-44-windows-验证失败)
+- **测试等待和取样时序。** 0.6.0 的 Windows 运行 #25 在 Node 22 下取消了建议超时用例，也记录过 Git 与进程测试的并行负载波动。0.8.0 的 Ubuntu 首次运行是只读恢复用例的取样竞态。先用单项定位依赖的事件、进程退出或文件就绪条件，再在原 Node、`CI=true`、原并发度下复验全量。单项通过只说明这一次未复现。 [0.6.0 回执](../release-notes/v0.6.0.md) · [0.8.0 回执](../release-notes/v0.8.0.md)
+- **上传成功后的 npm 元数据传播。** 0.9.1 的 #32 和 0.11.2 的 #43 都在上传已被接受后，因公开查询超过等待窗口退出。官方源随后确认版本已发布。#43 后已补充版本和标签晚于旧窗口出现的回归；若同类错误再出现，先查官方版本和摘要，再补发布回执。 [0.9.1 回执](../release-notes/v0.9.1.md) · [#43 复盘](../SP/SP011/test-report.md#25-actions-43-上传后回执轮询复盘)
+
+### 其他恢复入口
 
 - 版本已经存在：停止上传，核对实际 registry 和原运行，不自动 bump 或覆盖版本。
 - 上传后回执/安装失败：先按精确版本查询，保留 report 状态；不要点击重新运行去盲重发。确认已公开但报告不完整时，由维护者核对制品/安装和台账，不能伪造成功报告解锁版本。

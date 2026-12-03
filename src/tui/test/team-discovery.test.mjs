@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgentRuntime } from '../dist/tui/runtime.js'
@@ -125,7 +125,7 @@ test('agent discovers existing team from member and task context before creating
   assert.equal(runtime.teams.activeTeamId(), reusable.id)
   assert.equal(store.readTeam(reusable.id).lead.sessionId, runtime.session.id)
   assert.equal(store.listTeams().length, 1)
-  assert.equal(store.readTeam(reusable.id).host.workspaceRoot, cwd)
+  assert.equal(store.readTeam(reusable.id).host.workspaceRoot, await realpath(cwd))
   if (process.env.BUDINGX_TEAM_TEST_LANGFUSE === '1') {
     assert.equal(process.env.BUDINGX_LANGFUSE_CAPTURE_CONTENT, '0')
     assert.ok(runtime.shutdownTracing)

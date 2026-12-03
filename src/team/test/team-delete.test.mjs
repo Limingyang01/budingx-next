@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { createAgentRuntime } from '../../tui/dist/tui/runtime.js'
 import { ConfigStore } from '../../tui/dist/storage/config-store.js'
 import { createTeamStore } from '../../tui/dist/team/store.js'
 import { createMemberWorktree, createReviewCheckout } from '../../tui/dist/team/member.js'
 
-async function fixture(t) {
-  const home = mkdtempSync(join(tmpdir(), 'budingx-delete-team-'))
+async function fixture(t, sourceHome) {
+  const home = sourceHome ?? mkdtempSync(join(tmpdir(), 'budingx-delete-team-'))
   const cwd = join(home, 'repo')
   mkdirSync(cwd)
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim()
@@ -37,7 +37,7 @@ async function fixture(t) {
   const store = createTeamStore({ home })
   t.after(() => {
     runtime.session.dispose()
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    if (!sourceHome) rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   const teams = runtime.teams
   const team = await teams.createTeam({ name: 'fixture-team' })
@@ -203,4 +203,64 @@ test('replacement checkout at the same approved path and commit invalidates conf
   git('worktree', 'add', '--detach', review.path, review.commit)
   await assert.rejects(teams.delete(team.id, preview), /变|确认|过期/)
   assert.ok(existsSync(worker.path) && existsSync(review.path))
+})
+
+
+test('Windows 8.3 home alias accepts only the confirmed registered worktrees', {
+  skip: process.platform !== 'win32'
+}, async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-delete-team-short-path-'))
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+  const realHome = realpathSync.native(home)
+  const shortHome = execFileSync('cmd.exe', [
+    '/d', '/c', 'for %I in ("%BUDINGX_TEST_LONG_PATH%") do @echo %~sI'
+  ], {
+    env: { ...process.env, BUDINGX_TEST_LONG_PATH: realHome },
+    encoding: 'utf8',
+    windowsVerbatimArguments: true,
+    windowsHide: true
+  }).trim()
+  if (shortHome.toLowerCase() === realHome.toLowerCase()) {
+    t.skip('this Windows volume did not generate an 8.3 alias')
+    return
+  }
+  assert.equal(realpathSync.native(shortHome), realHome)
+  const { teams, team, worker, review, git } = await fixture(t, shortHome)
+  writeFileSync(join(worker.path, 'unsaved.txt'), 'unsaved text\n')
+  await assert.rejects(teams.delete(team.id), /确认/)
+  const preview = await teams.prepareDelete(team.id)
+  assert.equal(preview.worktrees.find(tree => tree.kind === 'member').pendingFiles, 1)
+  await assert.rejects(teams.delete(team.id, { ...preview, token: 'wrong-token' }), /确认/)
+  assert.ok(existsSync(worker.path) && existsSync(review.path))
+  await teams.delete(team.id, preview)
+  assert.ok(!existsSync(worker.path) && !existsSync(review.path))
+  assert.equal(git('branch', '--list', worker.branch), worker.branch)
+})
+
+test('a worktree-shaped link to an external directory cannot enter a deletion preview', async (t) => {
+  const { teams, team, store, worker, home, review } = await fixture(t)
+  const external = join(home, 'external')
+  mkdirSync(external)
+  const sentinel = join(external, 'keep.txt')
+  writeFileSync(sentinel, 'not a team checkout\n')
+  const alias = join(dirname(worker.path), 't-aliased-worker')
+  symlinkSync(external, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  await store.updateTeam(team.id, (record) => {
+    record.members[1].worktree.path = alias
+  })
+  await assert.rejects(teams.prepareDelete(team.id), /目录|工作树/)
+  assert.ok(existsSync(sentinel) && existsSync(worker.path) && existsSync(review.path))
+})
+
+
+test('a managed worktree root changed to a junction or symlink invalidates confirmation', async (t) => {
+  const { teams, team, worker, home } = await fixture(t)
+  const preview = await teams.prepareDelete(team.id)
+  const root = dirname(worker.path)
+  const moved = join(home, 'moved-checkouts')
+  renameSync(root, moved)
+  symlinkSync(moved, root, process.platform === 'win32' ? 'junction' : 'dir')
+  await assert.rejects(teams.delete(team.id, preview), /根目录|确认/)
+  assert.ok(existsSync(worker.path))
+  assert.equal(teams.read(team.id).status, 'closed')
 })

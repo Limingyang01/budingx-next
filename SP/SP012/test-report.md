@@ -65,3 +65,23 @@
 - 交叉门禁在干净副本执行，7 项通过，覆盖题集、全量测试、规格、技能、版本一致性、隔离安装与升级。源工作树的额外本地快照文件保留。另用独立于源码路径前缀的临时目录解决测试夹具的路径判定。门禁回执 `artifacts/merge-gate/feature-SP012-browser-operations-2026-12-03T02-42-23-865Z.md`。
 - 从 master 合并提交在 Windows 的 CI 模式运行 `npm run publish -- --dry-run --expected-version 0.12.0 --tag latest`，使用 Node 22.22.0 和 npm 11.21.2。全量测试 1843 项通过、0 失败、1 项按平台条件跳过。制品共 219 个文件，隔离安装后 CLI 版本为 0.12.0，HTTP 回环请求 1 次。制品 SHA-512 为 `sha512-QlYCLa8AV7iDmrQiaJwBAHtwgj2c1yjR8OpciRM59A8hSDCxOQOHVvLyJmwRPOFxrX6bva1YV3ROUK5vRF8ygg==`，预演回执 `artifacts/release/0.12.0-1796266591371/report.json`。
 - 恢复条件：有头百度流程及实际终端由用户验收。Ubuntu 托管验证和 npm Trusted Publishing 的成功回执按维护者触发后的 Actions 与官方源核对。
+
+## Actions #44 Windows 验证失败
+
+2026-12-03，[运行 #44](https://github.com/Limingyang01/budingx-next/actions/runs/47026359383) 使用 `master` 源码 `0a2b32937d56c274c5334c696e0c1cec8dade66e`。Ubuntu 完成验证和 dry-run 打包。Windows 的 `Check, pack and install the actual tarball` 在 `npm test` 阶段退出，单元测试 1,654 通过、9 失败、1 个平台跳过。OIDC 发布作业跳过。官方源查不到 `budingx@0.12.0`，`latest` 仍为 0.11.2。
+
+| Windows 日志位置 | 证据 |
+| --- | --- |
+| `6_Check, pack and install the actual tarball.txt` 第 4238 行起 | `team-delete.test.mjs` 有 7 项失败，首个错误为 `WORKTREE_CONFLICT`（工作树根目录的真实路径发生变化）。 |
+| 同文件第 9510 行起 | `sp011-team-screen.test.mjs` 等不到删除确认，面板显示同一条工作树根路径错误。 |
+| 同文件第 9590、9604–9605 行 | `team-discovery.test.mjs` 预期路径含 `C:\Users\RUNNER~1`，实际路径含 `C:\Users\runneradmin`。 |
+
+[团队删除](../../src/team/delete.ts) 的 `canonical(root)` 只做绝对化和大小写归一，`physical(root)` 则使用 `realpathSync.native`。直接比较时，Windows 的短路径和展开后的长路径并不相等。[团队存储](../../src/team/store.ts) 对工作区保存实路径，[团队复用测试](../../src/tui/test/team-discovery.test.mjs) 则用临时目录派生的原始路径做期望值。上述两条路径能解释日志中的失败与面板未显示确认。
+
+本地长路径预演无法覆盖 Windows 8.3 短路径。修复验收应让同目录的两种写法通过，并让指向外部目录的 junction、其他团队的工作树及已变化的预览继续被拒绝。先在修复后的同一 master SHA 上通过两平台托管预演，再使用原 0.12.0 候选。原始日志压缩包留在本机。 [发布故障排查](../../docs/github-actions-npm.md#失败与恢复)
+
+### Windows 路径修复与回归
+
+- Windows 本地使用真实 8.3 短路径，修复前复现「工作树根目录的真实路径发生变化」。现在先检查路径各级目录是否包含 junction 或符号链接，再用解析后的真实路径核对管理根、当前工作区、源仓库和所属团队；复用测试的预期值也按真实路径比较。
+- 真实 8.3 路径的删除测试先验证无授权及错误令牌被拒绝，再验证确认后只回收已登记的工作树，保留专用分支。负例覆盖外部目录链接、确认后管理根被换为 junction，以及现有的越界、跨团队、活动工作区、未提交内容变化和过期快照。Windows 本地团队删除、团队面板和复用定向回归 25/25；最后补充并复验的短路径和链接三项 3/3。
+- 正式发版前在包含本次修复的同一 master 提交运行 Windows 和 Ubuntu 的托管预演，两项均成功后再手动触发 0.12.0。
