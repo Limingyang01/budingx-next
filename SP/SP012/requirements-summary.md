@@ -53,3 +53,5 @@
 - 2026-12-03 合入 master，合并提交 `b17d207`。门禁 7 项通过，master 发布预演通过。正式发布已完成，详见[验收报告](test-report.md#正式发布回执)。
 
 - 2026-12-03 **0.12.0 已发布到 npm `latest`。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [正式发布回执](test-report.md#正式发布回执)
+
+- 2026-12-03，0.12.1 候选补齐活动及本机失联团队的关闭与删除入口。关闭和永久删除各有独立确认。详见[补丁验收](test-report.md#0121-团队关闭与删除修复)。

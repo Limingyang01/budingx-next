@@ -202,6 +202,7 @@ test('T9 通过面板确认时使用精确团队 ID 和已展示的操作快照'
 
 test('SP012 /team delete previews each checkout once and passes the exact accepted snapshot', async () => {
   const env = makeSurface()
+  env.team.status = 'closed'
   const snapshot = {
     teamId: env.team.id, teamName: env.team.name, token: 'test-only-preview',
     worktrees: [
@@ -232,4 +233,50 @@ test('SP012 /team delete previews each checkout once and passes the exact accept
   await cmd.run('delete alpha',{interactive:false,team:env.surface,confirm:env.confirm(true)})
   assert.equal(env.confirms.length,2)
   assert.equal(deletions,1)
+})
+
+test('/team delete confirms closing an active team before preparing checkout removal', async () => {
+  const env = makeSurface()
+  const events = []
+  env.surface.close = async id => {
+    assert.equal(id, env.team.id)
+    events.push('close')
+    env.team.status = 'closed'
+    return env.team
+  }
+  env.surface.prepareDelete = async id => {
+    assert.equal(id, env.team.id)
+    assert.equal(env.team.status, 'closed')
+    events.push('preview')
+    return { teamId: id, teamName: env.team.name, token: 'snapshot', worktrees: [] }
+  }
+  env.surface.delete = async (id, preview) => {
+    assert.equal(id, env.team.id)
+    assert.equal(preview.token, 'snapshot')
+    events.push('delete')
+  }
+  await runTeamCommand('delete alpha', { team: env.surface, confirm: async request => {
+    assert.match(request.summary, /关闭团队/)
+    events.push('cancel-close')
+    return false
+  } })
+  assert.deepEqual(events, ['cancel-close'])
+  const declined = await runTeamCommand('delete alpha', { team: env.surface, confirm: async request => {
+    if (request.summary.includes('关闭团队')) {
+      events.push('confirm-close')
+      return true
+    }
+    assert.match(request.summary, /永久删除/)
+    events.push('cancel-delete')
+    return false
+  } })
+  assert.match(declined.text, /团队保持关闭/)
+  assert.deepEqual(events, ['cancel-close', 'confirm-close', 'close', 'preview', 'cancel-delete'])
+  const accepted = await runTeamCommand('delete alpha', { team: env.surface, confirm: async request => {
+    assert.match(request.summary, /永久删除/)
+    events.push('confirm-delete')
+    return true
+  } })
+  assert.equal(accepted.ok, true)
+  assert.deepEqual(events.slice(-3), ['preview', 'confirm-delete', 'delete'])
 })

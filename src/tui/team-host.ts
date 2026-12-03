@@ -106,7 +106,7 @@ export type TuiTeamHost = {
   createTeam: (request: CreateTeamRequest) => Promise<TeamRecord>
   updateTeamSettings: TuiTeamSurface['updateTeamSettings']
   resumeTeam: TuiTeamSurface['resume']
-  closeTeam: TuiTeamSurface['close']
+  closeTeam: (teamId: string, allowAbandoned?: boolean) => Promise<TeamRecord>
   assertOwnedTeam: (team: TeamRecord) => void
   unbindSession: () => void
   bindTeam: (teamId: string) => void
@@ -422,11 +422,26 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     })
   }
 
-  async function closeTeam(teamId: string): Promise<TeamRecord> {
+  async function closeTeam(teamId: string, allowAbandoned = false): Promise<TeamRecord> {
     const closing = await store.updateTeam(teamId, (team) => {
-      assertOwnedTeam(team)
+      // The interactive host may close a local team whose owner has exited without
+      // resuming its members. Recheck under the team lock in case another session took it over.
+      const abandoned = allowAbandoned && team.host.hostId === hostname() &&
+        Number.isSafeInteger(team.host.pid) && team.host.pid >= 0 && !isProcessAlive(team.host.pid)
+      if (!abandoned) assertOwnedTeam(team)
+      if (team.members.some(member => member.workspacePending)) {
+        throw new TeamError('TEAM_BUSY', '团队有尚未完成的工作树准备，请先核对成员工作树')
+      }
       team.status = 'closed'
+      if (abandoned) {
+        for (const member of team.members) {
+          if (member.role === 'lead') continue
+          if (['running', 'starting', 'idle'].includes(member.status)) member.status = 'stopped'
+          delete member.agentId
+        }
+      }
     })
+    supervisor.stop(teamId)
     for (const task of store.listTasks(teamId)) {
       if (task.lease) await store.cancelTask(teamId, task.id, closing.lead.memberId, '团队关闭')
     }

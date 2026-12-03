@@ -125,8 +125,20 @@ export async function runTeamCommand(
       const en = language === 'en'
       if (!target) return fail(en ? 'Team not found.' : '找不到团队。')
       if (!confirm) return fail(en ? 'Deleting a team requires interactive confirmation.' : '删除团队需要交互确认。')
-      const preview = await team.prepareDelete(target.id)
       const clean = (value: string) => stripVTControlCharacters(value).replace(/[\x00-\x1f\x7f]/g, ' ')
+      const wasOpen = target.status !== 'closed'
+      if (wasOpen) {
+        const name = clean(target.name)
+        const approved = await confirm({
+          summary: en ? 'Close team ' + name + ' and review deletion?' : '关闭团队 ' + name + ' 并查看删除预览？',
+          preview: [en
+            ? 'Members and leased tasks will stop. Checkouts are kept until you explicitly confirm deletion.'
+            : '成员会停止，带租约的任务会取消。工作树将保留到你明确确认删除。']
+        })
+        if (!approved) return fail(en ? 'Deletion cancelled.' : '已取消删除。')
+        await team.close(target.id)
+      }
+      const preview = await team.prepareDelete(target.id)
       const name = clean(preview.teamName)
       const count = preview.worktrees.length
       const details = [
@@ -150,7 +162,9 @@ export async function runTeamCommand(
         summary: en ? `Permanently delete team ${name}?` : `永久删除团队 ${name}？`,
         preview: details
       })
-      if (!approved) return fail(en ? 'Deletion cancelled.' : '已取消删除。')
+      if (!approved) return fail(wasOpen
+        ? (en ? 'Deletion cancelled. The team is closed and its worktrees are kept.' : '已取消删除。团队保持关闭，工作树已保留。')
+        : (en ? 'Deletion cancelled.' : '已取消删除。'))
       await team.delete(target.id, preview)
       return { ok: true, text: en ? `Deleted team ${name} and removed ${count} worktree(s).` : `已删除团队 ${name}，回收 ${count} 个工作树。` }
     }

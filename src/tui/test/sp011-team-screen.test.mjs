@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { BUILT_IN_AGENTS } from '../dist/core/agent-definitions.js'
 import { createProfile } from '../dist/storage/profiles.js'
-import { createTeamStore } from '../dist/team/index.js'
+import { createMemberWorktree, createTeamStore } from '../dist/team/index.js'
 import { createAgentRuntime } from '../dist/tui/runtime.js'
 import { mountTty } from './helpers/mount-tty.mjs'
 
@@ -286,4 +286,71 @@ test('/team budget explicitly selects unlimited or default without typing a numb
   await ui.send('\r\r')
   await ui.waitFor(frame=>frame.includes('Team saved'))
   assert.equal(runtime.teams.read(team.id).limits.tokenBudget,undefined)
+})
+
+test('D closes a stale team without restarting members and requires a second worktree confirmation', { timeout: 25000 }, async t => {
+  const { ui, runtime } = await mountTeamScreen(t, { prepareWorkspace(cwd) {
+    const git = (...args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' })
+    git('init', '-q', '-b', 'team-delete-base')
+    git('add', 'seed.txt')
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'baseline')
+  } })
+  const home = ui.root
+  const store = createTeamStore({ home })
+  const team = await store.createTeam({
+    name: 'stale-delete', workspaceRoot: join(home, 'repo'), originBranch: 'team-delete-base',
+    leadSessionId: 'ended-session', pid: 0
+  })
+  const tree = await createMemberWorktree({ team, memberName: 'old-worker', home })
+  const draft = join(tree.path, 'draft.txt')
+  writeFileSync(draft, 'fixture draft\n')
+  await store.updateTeam(team.id, record => {
+    record.members.push({
+      ...record.members[0], id: 'm-old-worker', name: 'old-worker', role: 'worker',
+      status: 'running', prompt: 'must not restart', worktree: tree
+    })
+  })
+  const task = await store.createTask(team.id, { subject: 'stale leased task', createdBy: 'm-lead' })
+  await store.claimTask(team.id, task.id, 'm-old-worker')
+  await ui.send('/team\r')
+  await ui.waitFor(frame => frame.includes('stale-delete'))
+  await ui.send('d')
+  await ui.waitFor(frame => frame.includes('Close team') && frame.includes('Y Confirm'))
+  await ui.send('n')
+  await ui.waitFor(frame => frame.includes('Team management'))
+  assert.equal(store.readTeam(team.id).status, 'active')
+  assert.ok(existsSync(draft))
+  await ui.send('d')
+  await ui.waitFor(frame => frame.includes('Close team') && frame.includes('Y Confirm'))
+  await ui.send('y')
+  await ui.waitFor(frame => frame.includes('Permanently delete') && frame.includes('old-worker') && frame.includes('Y Confirm'))
+  assert.equal(store.readTeam(team.id).status, 'closed')
+  const oldWorker = store.readTeam(team.id).members.find(member => member.id === 'm-old-worker')
+  assert.equal(oldWorker.status, 'stopped')
+  assert.equal(oldWorker.incarnation, team.members[0].incarnation)
+  assert.equal(oldWorker.agentId, undefined)
+  assert.equal(store.readTask(team.id, task.id).status, 'cancelled')
+  assert.equal(store.readTask(team.id, task.id).lease, undefined)
+  await ui.send('n')
+  await ui.waitFor(frame => frame.includes('Team management'))
+  assert.ok(existsSync(draft))
+  await ui.send('d')
+  await ui.waitFor(frame => frame.includes('Permanently delete') && frame.includes('Y Confirm'))
+  await ui.send('y')
+  await ui.waitFor(frame => frame.includes('No teams'))
+  assert.equal(runtime.teams.list().length, 0)
+  assert.ok(!existsSync(tree.path))
+})
+
+test('closing for deletion rejects a live owner, a foreign host and malformed ownership', async t => {
+  const { ui, runtime } = await mountTeamScreen(t)
+  const store = createTeamStore({ home: ui.root })
+  for (const ownership of [{ pid: process.pid }, { pid: 0, hostId: 'foreign-fixture' }, { pid: -1 }]) {
+    const team = await store.createTeam({
+      name: 'keep-' + ownership.pid, leadSessionId: 'other-session',
+      workspaceRoot: join(ui.root, 'repo'), ...ownership
+    })
+    await assert.rejects(runtime.teams.close(team.id), /会话|主机/)
+    assert.equal(store.readTeam(team.id).status, 'active')
+  }
 })
