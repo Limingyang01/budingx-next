@@ -395,3 +395,44 @@ test('T4-8 取消任务会停止持有租约的成员运行', async () => {
     env.cleanup()
   }
 })
+
+
+test('after Other the model cannot bind an old candidate in the same turn', async t => {
+  const env = makeEnv()
+  t.after(env.cleanup)
+  const seeds = []
+  for (const name of ['Morning News', 'Evening News']) {
+    seeds.push(await env.store.createTeam({ name, workspaceRoot: env.home, leadSessionId: 'old', pid: 0 }))
+  }
+  const identity = { memberId: 'm-lead', role: 'lead' }
+  const [handler] = createTeamTools({ store: env.store, identity, workspaceRoot: env.home,
+    leadSessionId: 'user-session', bindTeam(id) { identity.teamId = id },
+    chooseTeam: async () => ({ kind: 'other', prompt: '建立独立的新闻核验组' }) })
+  const run = async input => JSON.parse(await handler.execute(input, { turnId: 'current', callId: 'fixture' }))
+  assert.equal((await run({ action: 'use', query: 'News' })).status, 'custom_request')
+  assert.equal((await run({ action: 'use', team_id: seeds[0].id })).status, 'custom_request')
+  assert.equal(identity.teamId, undefined)
+  assert.equal((await run({ action: 'create', name: seeds[0].name })).status, 'name_in_use')
+  assert.equal(identity.teamId, undefined)
+  const created = await run({ action: 'create', name: 'News Verification' })
+  assert.ok(created.teamId && !seeds.some(team => team.id === created.teamId))
+  assert.equal(env.store.listTeams().length, 3)
+})
+
+
+test('Team.create accepts omitted, explicitly unlimited, and user-specified finite token budgets', async () => {
+  for (const budget of [undefined, 'unlimited', 600000]) {
+    const env = makeEnv()
+    try {
+      const tools = createTeamTools({
+        store: env.store, identity: {memberId:'m-lead',role:'lead'}, leadSessionId:'lead', workspaceRoot:'/repo',
+        bindTeam() {}
+      })
+      const handler = tool(tools,'Team')
+      const created = JSON.parse(await handler.execute({action:'create',name:'Budget test',token_budget:budget},{}))
+      const limits = env.store.readTeam(created.teamId).limits
+      assert.equal(limits.tokenBudget, typeof budget === 'number' ? budget : undefined)
+      assert.equal(limits.tokenBudgetMode, budget === 'unlimited' ? 'unlimited' : undefined)
+    } finally { env.cleanup() }
+  }
+})

@@ -94,7 +94,7 @@ export function createHostEngine(options: CreateHostEngineOptions): HostEngine {
       }
     },
     history(limit?: number): HostHistory {
-      const all: Message[] = [...session.history]
+      const all: Message[] = session.publicHistory
       if (limit === undefined) {
         return { messages: all, truncated: false, needsReview, warnings }
       }

@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { buildTaskGraph, taskReadiness, type TeamRecord, type TeamTask } from '../team/index.js'
 import type { PanelInput } from './panels.js'
 import { renderTextLines } from './render/reducer.js'
+import { formatTeamBudget } from './team-budget.js'
 import { runTeamCommand } from './team-command.js'
 import type { TeamSettings, TuiTeamSurface } from './team-host.js'
 import { TeamSettingsForm } from './team-settings-form.js'
@@ -281,7 +282,7 @@ export function TeamPanel({ team, lang, input, close }: {
       ))}
       <Text dimColor>{current ? pick('↑↓ 选择 · Enter 详情 · N 新建', 'Up/Down Select · Enter Details · N New') : pick('N 新建', 'N New')}</Text>
       {current && (current.status === 'closed' ?
-        <Text dimColor>{pick('D 删除 · Esc 关闭', 'D Delete · Esc Close')}</Text> :
+        <Text dimColor>{pick('D 删除团队… · Esc 关闭', 'D Delete team… · Esc Close')}</Text> :
         <Text dimColor>{pick('E 编辑 · U 使用 · R 接管 · C 关闭团队 · Esc 返回', 'E Edit · U Use · R Resume · C Close team · Esc Back')}</Text>)}
       {!current && <Text dimColor>{pick('Esc 关闭', 'Esc Close')}</Text>}
       {notice && <Text color="yellow" wrap="wrap">{notice}</Text>}
@@ -298,7 +299,7 @@ export function TeamPanel({ team, lang, input, close }: {
         <>
           <Text dimColor>
             {pick('成员', 'Members')} {current.members.length}/{current.limits.maxMembers} ·
-            {' '}{pick('预算', 'tokens')} {current.usage.tokens}{current.limits.tokenBudget ? `/${current.limits.tokenBudget}` : ''}
+            {' '}{pick('预算', 'tokens')} {current.usage.tokens} / {formatTeamBudget(current.limits, lang)}
           </Text>
           {rows.slice(firstRowIndex, firstRowIndex + pageSize).map((row, index) => {
             const selected = firstRowIndex + index === selectedIndex

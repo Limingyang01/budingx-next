@@ -114,6 +114,7 @@ test('Shift+Tab 轮播三档模式且徽标可见；完全权限自动执行不�
     assert.match(ui.raw(), /\x1b\[38;2;229;192;123m(?:\x1b\[[0-9;]*m)*允许编辑/)
     await ui.send('\x1b[Z')
     await ui.waitFor((frame) => frame.includes('全自动') && frame.includes('免审批'))
+    assert.doesNotMatch(ui.last(), /权限模式：全自动/)
     assert.match(ui.raw(), /\x1b\[38;2;255;107;107m.*全自动/)
     await ui.send('write now\r')
     await ui.waitFor(() => !ui.session.isBusy)

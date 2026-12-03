@@ -1,6 +1,8 @@
 // SP011 /team 命令（design §9.1）：团队状态、恢复、合并与受控回收。
 // 破坏性动作一律经宿主 confirm；模型工具不提供合并/删除。
 import { buildTaskGraph, taskReadiness, type TeamTask } from '../team/index.js'
+import { formatTeamBudget } from './team-budget.js'
+import { stripVTControlCharacters } from 'node:util'
 import type { TuiTeamSurface } from './team-host.js'
 
 export type TeamCommandOptions = {
@@ -48,7 +50,7 @@ function teamDetail(team: TuiTeamSurface, teamId: string, language: 'zh' | 'en')
   const lines: string[] = [
     `${record.name} · ${record.id} · ${record.status}`,
     `members=${record.members.length}/${record.limits.maxMembers} running<=${record.limits.maxRunning}` +
-      ` tokens=${record.usage.tokens}${record.limits.tokenBudget ? `/${record.limits.tokenBudget}` : ''}`
+      ` tokens=${record.usage.tokens} limit=${formatTeamBudget(record.limits, language)}`
   ]
   for (const member of record.members) {
     const current = tasks.find((task) => task.lease?.memberId === member.id)
@@ -120,15 +122,37 @@ export async function runTeamCommand(
     }
     if (command === 'delete') {
       const target = selectedTeam(argument || undefined)
-      if (!target) return fail('找不到团队')
-      if (!confirm) return fail('删除团队需要宿主确认')
+      const en = language === 'en'
+      if (!target) return fail(en ? 'Team not found.' : '找不到团队。')
+      if (!confirm) return fail(en ? 'Deleting a team requires interactive confirmation.' : '删除团队需要交互确认。')
+      const preview = await team.prepareDelete(target.id)
+      const clean = (value: string) => stripVTControlCharacters(value).replace(/[\x00-\x1f\x7f]/g, ' ')
+      const name = clean(preview.teamName)
+      const count = preview.worktrees.length
+      const details = [
+        en ? `Team directory: ${clean(preview.teamId)}` : `团队目录：${clean(preview.teamId)}`,
+        en ? `Worktrees to remove: ${count}.` : `将回收 ${count} 个工作树。`
+      ]
+      if (preview.worktrees.some(tree => tree.pendingFiles > 0)) {
+        details.push(en ? 'This permanently discards uncommitted files in the listed worktrees.' : '确认后将丢弃以下工作树中的未提交文件，无法恢复。')
+      }
+      for (const tree of preview.worktrees) {
+        const kind = tree.kind === 'review' ? (en ? 'Review' : '审查') : (en ? 'Member' : '成员')
+        details.push(en
+          ? `${kind} · ${clean(tree.name)} · uncommitted files: ${tree.pendingFiles}`
+          : `${kind} · ${clean(tree.name)} · 未提交文件 ${tree.pendingFiles} 个`)
+        details.push(clean(tree.path))
+        if (tree.unmergedCommits) details.push(en
+          ? `  ${tree.unmergedCommits} unmerged commit(s) retained on the member branch.`
+          : `  成员分支保留 ${tree.unmergedCommits} 个未合并提交。`)
+      }
       const approved = await confirm({
-        summary: `删除团队目录 ${target.name}？`,
-        preview: [`团队：${target.name}（${target.id}）`, '仅在已关闭且没有工作树/租约时允许；不可恢复。']
+        summary: en ? `Permanently delete team ${name}?` : `永久删除团队 ${name}？`,
+        preview: details
       })
-      if (!approved) return fail('已取消。')
-      await team.delete(target.id)
-      return { ok: true, text: `已删除团队 ${target.name}。` }
+      if (!approved) return fail(en ? 'Deletion cancelled.' : '已取消删除。')
+      await team.delete(target.id, preview)
+      return { ok: true, text: en ? `Deleted team ${name} and removed ${count} worktree(s).` : `已删除团队 ${name}，回收 ${count} 个工作树。` }
     }
     if (command === 'merge') {
       const taskId = argument.trim()

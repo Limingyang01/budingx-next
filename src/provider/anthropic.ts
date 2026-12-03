@@ -117,7 +117,11 @@ export function toAnthropicBody(request: ChatRequest): Record<string, unknown> {
     }
     if (message.role === 'user') {
       const blocks = userBlocks(message.content)
-      if (blocks.length > 0) messages.push({ role: 'user', content: blocks })
+      const last = messages.at(-1)
+      if (blocks.some(block => block.type === 'image') && last?.role === 'user' &&
+          last.content.every(block => block.type === 'tool_result')) {
+        last.content = [...last.content, ...blocks]
+      } else if (blocks.length > 0) messages.push({ role: 'user', content: blocks })
       continue
     }
     if (message.role === 'tool') {

@@ -23,6 +23,8 @@ export type TeamLimits = {
   maxRunning: number
   /** 团队 token 预算；缺省表示不设团队级上限。 */
   tokenBudget?: number
+  /** Absence uses the default; an explicit unlimited setting is retained. */
+  tokenBudgetMode?: 'default' | 'unlimited'
   leaseTtlMs: number
 }
 

@@ -1,0 +1,361 @@
+type NativeGuard = { arm(target: Element, event: string): void; received: boolean; clear(): void }
+type GuardWindow = Window & { __budingxInputGuard?: NativeGuard }
+
+// The isolated world guards native input between hit testing and Chromium dispatch.
+// A newly committed document starts with no armed element for the in-flight action.
+export function guardNativeInput() {
+  const win = window as GuardWindow
+  win.__budingxInputGuard?.clear()
+  let target: Element | undefined
+  let expectedEvent = ''
+  const events = [
+    'pointerdown',
+    'pointerup',
+    'pointermove',
+    'pointerover',
+    'pointerenter',
+    'mousedown',
+    'mouseup',
+    'mousemove',
+    'mouseover',
+    'mouseenter',
+    'click',
+    'auxclick',
+    'contextmenu',
+    'keydown',
+    'keypress',
+    'keyup'
+  ]
+  const intercept = (event: Event) => {
+    if (!event.isTrusted) return
+    if (target?.isConnected && event.composedPath().includes(target)) {
+      if (event.type === expectedEvent) guard.received = true
+      return
+    }
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  const clear = () => {
+    for (const type of events) win.removeEventListener(type, intercept, true)
+    delete win.__budingxInputGuard
+  }
+  const guard: NativeGuard = {
+    arm: (element, event) => {
+      target = element
+      expectedEvent = event
+    },
+    received: false,
+    clear
+  }
+  win.__budingxInputGuard = guard
+  for (const type of events) win.addEventListener(type, intercept, true)
+}
+
+// Installed only in the browser driver's isolated world. Keep this function self-contained.
+export function installPageProbe(prefix: string) {
+  let nextRef = 0
+  const refs = new Map<string, { element: WeakRef<HTMLElement>; document: WeakRef<Document> }>()
+  const names = new WeakMap<HTMLElement, string>()
+  const interactive =
+    'a[href],button,input,select,textarea,[role],[contenteditable="true"],[onclick],[tabindex]'
+
+  function elements(selector: string) {
+    const matches: HTMLElement[] = []
+    function visit(root: Document | ShadowRoot, frames: boolean) {
+      for (const match of root.querySelectorAll<HTMLElement>(selector)) matches.push(match)
+      for (const element of root.querySelectorAll('*')) {
+        if (element.shadowRoot) visit(element.shadowRoot, frames)
+        if (frames && element.localName === 'iframe') {
+          const child = (element as HTMLIFrameElement).contentDocument
+          if (child) visit(child, false)
+        }
+      }
+    }
+    visit(document, true)
+    return matches
+  }
+
+  function reference(element: HTMLElement) {
+    let ref = names.get(element)
+    if (ref && refs.has(ref)) return ref
+    ref = prefix + '-' + ++nextRef
+    if (refs.size >= 4096) refs.delete(refs.keys().next().value!)
+    refs.set(ref, { element: new WeakRef(element), document: new WeakRef(element.ownerDocument) })
+    names.set(element, ref)
+    return ref
+  }
+
+  function resolve(input: Record<string, unknown>): HTMLElement {
+    if (typeof input.ref === 'string') {
+      const entry = refs.get(input.ref)
+      const found = entry?.element.deref()
+      if (
+        !found?.isConnected ||
+        found.ownerDocument !== entry?.document.deref() ||
+        (found.ownerDocument !== document &&
+          (found.ownerDocument.defaultView?.frameElement as HTMLIFrameElement | null)?.contentDocument !==
+            found.ownerDocument)
+      )
+        throw Error('BROWSER_STALE_REF')
+      return found
+    }
+    if (typeof input.selector !== 'string' || !input.selector.length) throw Error('BROWSER_ELEMENT_NOT_FOUND')
+    let found
+    try {
+      found = elements(input.selector)
+    } catch {
+      throw Error('BROWSER_INVALID_SELECTOR')
+    }
+    if (found.length !== 1)
+      throw Error(found.length ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
+    return found[0]
+  }
+
+  function visible(el: HTMLElement) {
+    const style = el.ownerDocument.defaultView!.getComputedStyle(el)
+    const box = el.getBoundingClientRect()
+    return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.visibility !== 'collapse'
+  }
+
+  function describe(el: HTMLElement) {
+    const input = el as HTMLInputElement
+    const tag = el.localName
+    const role =
+      el.getAttribute('role') ||
+      (
+        {
+          a: 'link',
+          button: 'button',
+          select: 'combobox',
+          textarea: 'textbox',
+          input:
+            (
+              { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button' } as Record<
+                string,
+                string
+              >
+            )[input.type] ?? 'textbox'
+        } as Record<string, string>
+      )[tag] ||
+      tag
+    const labelled = el
+      .getAttribute('aria-labelledby')
+      ?.split(/\s+/)
+      .map((id) => el.ownerDocument.getElementById(id)?.textContent || '')
+      .join(' ')
+    const label =
+      el.getAttribute('aria-label') ||
+      labelled ||
+      input.labels?.[0]?.textContent ||
+      el.innerText ||
+      input.placeholder ||
+      el.title ||
+      ''
+    return {
+      ref: reference(el),
+      role,
+      name: label.trim().replace(/\s+/g, ' ').slice(0, 120),
+      disabled: el.matches(':disabled,[aria-disabled="true"]'),
+      ...(input.type === 'radio' || input.type === 'checkbox' ? { checked: input.checked } : {})
+    }
+  }
+
+  function hit(el: HTMLElement, x: number, y: number) {
+    const root = el.getRootNode() as Document | ShadowRoot
+    const first = root.elementFromPoint(x, y)
+    return first === el || (!!first && el.contains(first))
+  }
+
+  function geometry(el: HTMLElement) {
+    if (!visible(el)) return null
+    const bounds = el.getBoundingClientRect()
+    const win = el.ownerDocument.defaultView!
+    const left = Math.max(0, bounds.left)
+    const right = Math.min(win.innerWidth, bounds.right)
+    const top = Math.max(0, bounds.top)
+    const bottom = Math.min(win.innerHeight, bounds.bottom)
+    if (left >= right || top >= bottom) return null
+    let x = (left + right) / 2
+    let y = (top + bottom) / 2
+    if (!hit(el, x, y)) return null
+    const frame = win.frameElement as HTMLElement | null
+    if (frame) {
+      const rect = frame.getBoundingClientRect()
+      x += rect.left + frame.clientLeft
+      y += rect.top + frame.clientTop
+      if (!hit(frame, x, y)) return null
+    }
+    return { x, y, width: bounds.width, height: bounds.height }
+  }
+
+  function assertFocused(el: HTMLElement) {
+    const root = el.getRootNode() as Document | ShadowRoot
+    if (
+      !el.isConnected ||
+      root.activeElement !== el ||
+      (el.ownerDocument.defaultView?.frameElement &&
+        document.activeElement !== el.ownerDocument.defaultView.frameElement)
+    )
+      throw Error('BROWSER_STALE_REF')
+  }
+
+  function focus(el: HTMLElement) {
+    el.focus()
+    assertFocused(el)
+  }
+
+  function editable(el: HTMLElement) {
+    if (el.matches('input[type=password]')) throw Error('BROWSER_PASSWORD_FIELD')
+    if (
+      el.matches('input[readonly],textarea[readonly]') ||
+      (!el.matches(
+        'textarea,input:not([type]),input:is([type=text],[type=search],[type=url],[type=tel],[type=email],[type=number])'
+      ) &&
+        !el.isContentEditable)
+    )
+      throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+  }
+
+  function typingTarget(input: Record<string, unknown>, action: string): HTMLElement {
+    if (action !== 'type' || input.ref !== undefined || input.selector !== undefined) return resolve(input)
+    let target = document.activeElement
+    if (target?.localName === 'iframe') {
+      target = (target as HTMLIFrameElement).contentDocument?.activeElement ?? null
+    }
+    while (target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement
+    if (!target || typeof (target as HTMLElement).focus !== 'function') throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+    const element = target as HTMLElement
+    editable(element)
+    return element
+  }
+
+  function check(el: HTMLElement, action: string) {
+    if (!el.isConnected) throw Error('BROWSER_STALE_REF')
+    if (el.matches(':disabled,[aria-disabled="true"]') && action !== 'hover') return null
+    if (action === 'type') {
+      editable(el)
+      if (!visible(el)) return null
+      // Typing checks actual focus in perform. It does not use a pointer hit point.
+      return { x: 0, y: 0, width: 0, height: 0 }
+    }
+    if (action === 'pressKey' && el.matches('input[type=password]')) throw Error('BROWSER_PASSWORD_FIELD')
+    return geometry(el)
+  }
+
+  return {
+    snapshot(input: Record<string, unknown>) {
+      const all = elements(interactive).filter(visible)
+      const text = input.include_text === false ? '' : (document.body?.innerText || '').slice(0, 8001)
+      const info = {
+        url: location.href.slice(0, 1024),
+        title: document.title.slice(0, 256),
+        refs: [] as ReturnType<typeof describe>[],
+        text: text.slice(0, 8000),
+        truncated: text.length > 8000,
+        untrusted: true
+      }
+      let room = 28000 - JSON.stringify(info).length
+      for (const el of all.slice(0, 200)) {
+        const row = describe(el)
+        room -= JSON.stringify(row).length + 1
+        if (room < 0) break
+        info.refs.push(row)
+      }
+      info.truncated ||= info.refs.length < all.length
+      return info
+    },
+    resolve,
+    reference,
+    pin(input: Record<string, unknown>) {
+      return reference(resolve(input))
+    },
+    wait(input: Record<string, unknown>) {
+      if (input.for === 'selector') return elements(String(input.value)).some(visible)
+      if (input.for === 'text') return document.body?.innerText.includes(String(input.value))
+      return false
+    },
+    prepare(input: Record<string, unknown>, action: string) {
+      const el = typingTarget(input, action)
+      if (el.getClientRects().length)
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+      return { ref: reference(el), point: check(el, action) }
+    },
+    perform(input: Record<string, unknown>, action: string) {
+      const el = resolve(input)
+      const point = check(el, action)
+      if (!point) throw Error('BROWSER_ELEMENT_NOT_VISIBLE')
+      if (action === 'type') {
+        if (typeof input.text !== 'string') throw Error('BROWSER_INVALID_ARGUMENT')
+        if (input.selector === undefined && input.focusedTarget === true) assertFocused(el)
+        else focus(el)
+        if (input.clear) {
+          if (el.isContentEditable) {
+            const range = el.ownerDocument.createRange()
+            range.selectNodeContents(el)
+            const selection = el.ownerDocument.getSelection()
+            selection?.removeAllRanges()
+            selection?.addRange(range)
+          } else (el as HTMLInputElement).select()
+        }
+        if (input.text.length || input.clear) {
+          const operation = input.text.length ? 'insertText' : 'delete'
+          if (!el.ownerDocument.execCommand(operation, false, input.text))
+            throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+        }
+      } else if (action === 'select') {
+        if (el.localName !== 'select') throw Error('BROWSER_UNSUPPORTED')
+        const select = el as HTMLSelectElement
+        const choices = Array.from(select.options).filter((o) =>
+          input.value !== undefined ? o.value === input.value : o.label === input.label
+        )
+        if (choices.length !== 1)
+          throw Error(choices.length ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
+        if (choices[0].disabled) throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+        select.selectedIndex = choices[0].index
+        select.dispatchEvent(new Event('input', { bubbles: true }))
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      } else if (action === 'pressKey') focus(el)
+      else if (action === 'scroll')
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      if (['click', 'hover', 'pressKey'].includes(action) || (action === 'type' && input.submit)) {
+        const guard = (el.ownerDocument.defaultView as GuardWindow).__budingxInputGuard
+        if (!guard) throw Error('BROWSER_STALE_REF')
+        const clickEvent =
+          input.button === 'middle' ? 'auxclick' : input.button === 'right' ? 'contextmenu' : 'click'
+        guard.arm(el, action === 'click' ? clickEvent : action === 'hover' ? 'mousemove' : 'keydown')
+      }
+      return point
+    },
+    received(input: Record<string, unknown>) {
+      const el = resolve(input)
+      return (el.ownerDocument.defaultView as GuardWindow).__budingxInputGuard?.received === true
+    },
+    scrollWindow(input: Record<string, unknown>) {
+      const amount = Number(input.amount ?? 1)
+      const distance = Math.min(Math.max(Number.isFinite(amount) ? amount : 1, 0), 10)
+      const directions: Record<string, [number, number]> = {
+        down: [0, 1],
+        up: [0, -1],
+        left: [-1, 0],
+        right: [1, 0]
+      }
+      const vector = directions[String(input.direction ?? 'down')]
+      if (!vector) throw Error('BROWSER_INVALID_ARGUMENT')
+      window.scrollBy({
+        left: vector[0] * distance * innerWidth,
+        top: vector[1] * distance * innerHeight,
+        behavior: 'instant'
+      })
+    },
+    file(input: Record<string, unknown>) {
+      const el = resolve(input)
+      if (!el.matches('input[type="file"]') || el.matches(':disabled')) throw Error('BROWSER_UPLOAD_DENIED')
+      return el
+    },
+    link(input: Record<string, unknown>) {
+      const el = resolve(input)
+      if (!el.matches('a[href]')) throw Error('BROWSER_DOWNLOAD_DENIED')
+      return (el as HTMLAnchorElement).href
+    }
+  }
+}

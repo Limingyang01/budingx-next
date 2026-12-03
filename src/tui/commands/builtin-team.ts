@@ -23,7 +23,7 @@ const teamCommand: CommandDefinition = {
       args,
       {
         ...(context.team ? { team: context.team } : {}),
-        ...(context.confirm ? { confirm: context.confirm } : {})
+        ...(context.confirm && (context.interactive || !/^delete(?:\s|$)/.test(args.trim())) ? { confirm: context.confirm } : {})
       },
       lang(context)
     )

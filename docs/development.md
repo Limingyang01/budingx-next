@@ -2,6 +2,18 @@
 
 统一 Node.js >=22.18、TypeScript、master，不使用 Bun。SP002 已实现「模型与会话闭环」：`src/core`、`src/provider`、`src/storage` 三个新模块与 `src/tui` 的 Ink 对话界面；完整编码工具仍待后续迭代，见 [路线图](iteration-plan.md)，单仓源码边界见 [仓库布局](repository-layout.md)。
 
+## SP012 浏览器回归
+
+在仓库根目录运行下列 PowerShell 命令。真实浏览器验收需要本机已安装 Chrome、Edge 或 Chromium；若安装位置不在标准路径，可设置 `BUDINGX_BROWSER_EXECUTABLE`。测试使用私有临时 profile 和本地 HTTP 页面。
+
+```powershell
+npm run build
+$env:BUDINGX_BROWSER_E2E = '1'
+node --test src/browser/test/e2e/*.test.mjs
+```
+
+普通定向回归执行 `node --test src/browser/test/*.test.mjs src/imaging/test/*.test.mjs src/core/test/sp012-tool-image-results.test.mjs`。0.12.0 候选的制品预演从仓库根运行 `npm run publish -- --dry-run --expected-version 0.12.0 --tag latest`。[验收证据](../SP/SP012/e2e-evidence.md) · [发行说明](../release-notes/v0.12.0.md)
+
 ## 当前真实命令
 
 根目录 `npm start` / `npm run start` 仅用于本地开发测试，使用 Node 原生 `--env-file-if-exists=.env.e2e.local` 自动加载本地测试模型，不写入持久化档案、不打印密钥。没有文件时正常继续；显式进程环境优先。正式安装的 `budingx` 入口不读取该文件，真实环境自行配置。预算与请求数只由显式 live e2e 脚本执行，交互启动不会执行这类计数限制。

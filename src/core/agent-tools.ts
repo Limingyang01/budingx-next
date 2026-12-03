@@ -45,7 +45,7 @@ export function createAgentTools(
   const agent: ToolHandler = {
     name: 'Agent',
     concurrencySafe: true,
-    summary: 'Launch a subagent to handle a task autonomously in its own context.',
+    summary: 'Launch a task-scoped subagent in its own context. For ordinary parallel or multi-agent work, call Agent once per independent task. Persistent teams are a separate user choice.',
     parameters: {
       type: 'object',
       properties: {

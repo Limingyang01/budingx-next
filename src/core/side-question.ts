@@ -94,7 +94,8 @@ async function runSideTool(
     signal.throwIfAborted()
     if (network.policy.decide(permission).action === 'deny') return blocked('联网权限已更改')
     const context = { signal, callId: call.id, approved: true }
-    const content = await (prepared ? prepared.execute(context) : tool.execute(input, context))
+    const result = await (prepared ? prepared.execute(context) : tool.execute(input, context))
+    const content = typeof result === 'string' ? result : result.text
     signal.throwIfAborted()
     outcome = 'success'
     output = content

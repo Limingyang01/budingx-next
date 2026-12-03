@@ -29,7 +29,7 @@ export type TeamSupervisorHost = {
   submit(agentId: string, prompt: string): boolean
   stop(agentId: string): boolean
   onSettled(listener: (settlement: MemberSettlement) => void): () => void
-  notify(text: string, display?: string, scope?: { teamId: string; isCurrent?: () => boolean }): void
+  notify(text: string, display?: string, scope?: { teamId: string; isCurrent?: () => boolean; budgetDecision?: boolean }): void
 }
 
 type MemberWorkspace = Pick<MemberRecord, 'worktree' | 'review'>
@@ -66,7 +66,7 @@ export type TeamSupervisor = {
   dispose(): void
   spawnMember(teamId: string, request: SpawnMemberRequest): Promise<MemberRecord>
   stopMember(teamId: string, memberIdOrName: string): Promise<MemberRecord>
-  resume(teamId: string, leadSessionId?: string, onOwned?: () => void): Promise<MemberRecord[]>
+  resume(teamId: string, leadSessionId?: string, onOwned?: () => void, released?: (team: TeamRecord) => boolean): Promise<MemberRecord[]>
   tick(): Promise<void>
   isRunning(teamId: string): boolean
 }
@@ -393,7 +393,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       type: 'budget_exhausted',
       detail: `${team.usage.tokens}/${team.limits.tokenBudget}`
     })
-    host.notify(`<team-notification type="budget_exhausted" team="${team.name}" usage="${team.usage.tokens}" limit="${team.limits.tokenBudget}">`, undefined, { teamId })
+    host.notify(`<team-notification type="budget_exhausted" team="${team.name}" usage="${team.usage.tokens}" limit="${team.limits.tokenBudget}">`, undefined, { teamId, budgetDecision: true })
     return true
   }
 
@@ -481,7 +481,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
     runtimes.delete(teamId)
   }
 
-  async function resume(teamId: string, leadSessionId?: string, onOwned?: () => void): Promise<MemberRecord[]> {
+  async function resume(teamId: string, leadSessionId?: string, onOwned?: () => void, released?: (team: TeamRecord) => boolean): Promise<MemberRecord[]> {
     let lost: MemberRecord[] = []
     let alreadyOwned = false
     await store.updateTeam(teamId, (record) => {
@@ -489,7 +489,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       if (record.status === 'paused' && record.limits.tokenBudget !== undefined && record.usage.tokens >= record.limits.tokenBudget) {
         throw new TeamError('TEAM_FORBIDDEN', '团队预算已耗尽，请先提高或清除预算上限')
       }
-      if (record.host.pid > 0 && isProcessAlive(record.host.pid)) {
+      if (record.host.pid > 0 && isProcessAlive(record.host.pid) && !released?.(record)) {
         if (record.host.pid !== process.pid || (leadSessionId && record.lead.sessionId !== leadSessionId)) {
           throw new TeamError('TEAM_BUSY', '团队仍由运行中的会话管理，不能接管')
         }

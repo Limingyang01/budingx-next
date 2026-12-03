@@ -1,5 +1,8 @@
+import { createTeamDeletion } from '../team/delete.js'
+import { createBrowserHost } from '../browser/tools.js'
+import { BrowserError } from '../browser/errors.js'
 import { randomUUID } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readSync, realpathSync, rmSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { createAskUserQuestionTool } from '../core/questions.js'
@@ -56,6 +59,7 @@ import type { ReasoningEffort } from '../core/provider.js'
 import type { ResolvedConfig } from '../storage/profiles.js'
 import {
   createPermissionPolicy,
+  isCredentialLike,
   type BudingPermissionPolicy,
   type PermissionRule
 } from '../workspace/policy.js'
@@ -115,6 +119,7 @@ export function workspacePromptOptions(
 }
 
 export type AgentRuntime = {
+  browser(args: string): Promise<string>
   session: Session
   workspace: Workspace
   policy: BudingPermissionPolicy
@@ -274,6 +279,8 @@ export function setupTracing(options: {
 }
 
 export type AgentRuntimeOptions = {
+  interactiveTeamChoices?: boolean
+  onTraceReceipt?: ReceiptReporter
   cwd: string
   getConfig: () => ResolvedConfig
   /** An explicit provider for isolated evaluation hosts. */
@@ -366,6 +373,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   const tracing = setupTracing({
     sessionId,
     modelApiKey: options.getConfig().apiKey,
+    onReceipt: options.onTraceReceipt,
     report: (message) => warnings.push(message)
   })
   const planMode = createPlanModeHost({
@@ -391,9 +399,24 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     defaultCwd: workspace.root,
     sandboxPolicy
   })
+  const browserHost = createBrowserHost({
+    home: options.home,
+    getMode: () => policy.getMode(),
+    checkPolicy: () => policy.decide({ tool: 'Browser', capability: 'network' }).action === 'allow',
+    validateUpload(input) {
+      const file = workspace.resolve(input)
+      if (!file.existed || file.isDirectory || !workspace.isInside(file.real) ||
+        [file.real,file.absolute].some(path => path.split(/[\\/]/).some(isCredentialLike)) ||
+        policy.decide({tool:'Read', capability:'read', path:file.real}).action !== 'allow') {
+        throw new BrowserError('BROWSER_UPLOAD_DENIED', 'Upload blocked by workspace policy')
+      }
+      return file.real
+    }
+  })
   const tools: ToolHandler[] = [
     ...workspaceTools.tools,
     ...execTools,
+    browserHost.tool,
     createWebSearchTool(process.env.BUDINGX_TAVILY_API_KEY),
     createWebFetchTool(
       process.env.BUDINGX_WEB_FETCH_ALLOW_PRIVATE === '1' ? { allowPrivateHosts: true } : {}
@@ -491,6 +514,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
   }
   const disposers: (() => void)[] = [() => { for (const item of runners.values()) item.dispose?.() }]
+  disposers.push(() => { void browserHost.dispose() })
+  policy.onModeChanged?.(mode => {
+    if (mode !== 'full_access') void browserHost.dispose()
+  })
   const unsubscribeMcp = options.mcp?.subscribe?.(() => {
     for (let index = tools.length - 1; index >= 0; index--) {
       if (tools[index].name.startsWith('mcp__')) tools.splice(index, 1)
@@ -601,6 +628,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     resolveProjectContext,
     resolveLocalInstructions,
     // 子政策＝min(父,定义)：宿主以父规则快照＋目标档位重建（core 禁 import workspace，D14）。
+    onChildDispose: id => { void browserHost.dispose(id) },
     createChildPolicy: (mode) =>
       createPermissionPolicy({
         workspace,
@@ -640,6 +668,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
     : undefined
   const teamHost = createTuiTeamHost({
+    interactiveTeamChoices: options.interactiveTeamChoices,
     session,
     registry,
     approval: options.approval,
@@ -658,7 +687,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     ...(options.home ? { home: options.home } : {}),
     notify: (text, display, shouldDeliver) => session.enqueueNotification(text, display, shouldDeliver),
     createMemberEnvironment: async (member: MemberRecord, team: TeamRecord) => {
-      const root = member.review?.path ?? member.worktree?.path ?? originWorkspace.root
+      const root = member.review?.path ?? member.worktree?.path ?? team.host.workspaceRoot
       const memberMode = member.mode
       const memberWorkspace = createWorkspace(root, {
         allowOutside: () => memberMode === 'full_access'
@@ -1007,6 +1036,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           return {
             kind: 'agent' as const, id: agent.agentId, title: agent.description,
             status: agent.state, exitReason: agent.error, tokens: agent.tokens,
+            toolUses: agent.toolUses, recentTools: agent.lastTools.slice(-3),
             ...(label ? { team: label } : {})
           }
         })
@@ -1067,26 +1097,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
 
-  function readWorkspaceTeam(teamId: string): TeamRecord {
-    const team = teamHost.store.readTeam(teamId)
-    teamHost.assertWorkspace(team)
-    return team
-  }
-
   function assertManageableTeam(teamId: string, allowClosed = false): void {
-    const team = readWorkspaceTeam(teamId)
+    const team = teamHost.store.readTeam(teamId)
     if (allowClosed && team.status === 'closed') return
     teamHost.assertOwnedTeam(team)
   }
 
   const teamSurface: TuiTeamSurface = {
     ...(traceTeamOperation ? { traceOperation: traceTeamOperation } : {}),
-    list: (): TeamRecord[] => teamHost.store.listTeams().filter(teamHost.belongsToWorkspace),
-    read: readWorkspaceTeam,
-    tasks: (teamId: string): TeamTask[] => {
-      readWorkspaceTeam(teamId)
-      return teamHost.store.listTasks(teamId)
-    },
+    list: (): TeamRecord[] => teamHost.store.listTeams(),
+    read: teamId => teamHost.store.readTeam(teamId),
+    tasks: teamId => teamHost.store.listTasks(teamId),
     activeTeamId: () => teamHost.activeTeamId(),
     createTeam: (request) => teamHost.createTeam(request),
     updateTeamSettings: (teamId, settings) => teamHost.updateTeamSettings(teamId, settings),
@@ -1106,20 +1127,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return task
     },
     close: (teamId: string) => teamHost.closeTeam(teamId),
-    delete: async (teamId: string): Promise<void> => {
-      const team = readWorkspaceTeam(teamId)
-      if (team.status !== 'closed') throw new Error('只允许删除已关闭的团队')
-      if (team.members.some((member) => member.workspacePending)) {
-        throw new TeamError('TEAM_BUSY', '团队仍在准备成员工作树')
-      }
-      if (teamHost.store.listTasks(teamId).some((task) => task.lease)) {
-        throw new Error('团队仍有有效租约，不能删除')
-      }
-      const worktrees = team.members.flatMap((member) => [member.worktree?.path, member.review?.path])
-        .filter((path): path is string => Boolean(path))
-      if (worktrees.length > 0) throw new Error(`团队仍有工作树，先逐个回收：${worktrees.join('、')}`)
-      rmSync(teamHost.store.teamPath(teamId), { recursive: true, force: true })
-    },
+    ...createTeamDeletion(teamHost.store, options.home, () => workspace.root),
     prepareMerge: async (teamId, taskId): Promise<TeamMergePreview> => {
       assertManageableTeam(teamId)
       return prepareTeamMerge(teamHost.store, teamId, taskId)
@@ -1147,6 +1155,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   return {
+    browser: args => session.planMode.active && policy.getMode() === 'full_access'
+      ? Promise.resolve('请先退出计划模式再操作浏览器')
+      : browserHost.command(session.id, args),
     session, workspace, policy, setPermissionMode, permissionStore, denials, warnings, taskPanel, skillCatalog,
     teams: teamSurface,
     get checkpoint() { return workspaceTools.checkpoint },

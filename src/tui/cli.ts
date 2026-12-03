@@ -120,7 +120,7 @@ function loadStores(): Stores {
 }
 
 /** Run one turn and stream the answer as plain text. */
-function runTurn({ session, workspace, policy }: AgentRuntime, text: string): Promise<number> {
+function runTurn({ session, workspace, policy }: AgentRuntime, text: string, submitOptions?: import('../core/session.js').SubmitOptions): Promise<number> {
   return new Promise<number>((resolve) => {
     const off = session.on((event) => {
       if (event.type === 'text_delta') process.stdout.write(event.text)
@@ -135,7 +135,7 @@ function runTurn({ session, workspace, policy }: AgentRuntime, text: string): Pr
         resolve(0)
       }
     })
-    session.submit(text, workspacePromptOptions(text, workspace, policy))
+    session.submit(text, submitOptions ?? workspacePromptOptions(text, workspace, policy))
   })
 }
 
@@ -172,6 +172,7 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
     if (text.startsWith('/')) {
       const outcome = await runCommand(text, {
         session,
+        browser: runtime.browser,
         configStore: stores.configStore,
         credentialStore: stores.credentialStore,
         getConfig: () => current,
@@ -184,6 +185,9 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
       if (outcome.error) {
         code = 1
         process.stderr.write(`Error: ${outcome.error}\n`)
+      } else if (outcome.prompt?.options?.browserTask) {
+        const turnCode = await runTurn(runtime, outcome.prompt.text, outcome.prompt.options)
+        if (turnCode !== 0) code = turnCode
       } else if (outcome.message) process.stdout.write(`${outcome.message}\n`)
       continue
     }
@@ -223,6 +227,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
     cwd: process.cwd(),
     getConfig: () => current,
     approval: gateway,
+    interactiveTeamChoices: true,
     configStore: stores.configStore,
     persistPermissionMode: true,
     persistence: true,
@@ -272,6 +277,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
         cwd: process.cwd(),
         home: homedir(),
         ...(runtime.tasks ? { tasks: runtime.tasks } : {}),
+        browser: runtime.browser,
         ...(runtime.taskPanel ? { taskPanel: runtime.taskPanel } : {}),
         ...(runtime.skillCatalog ? { skillCatalog: runtime.skillCatalog } : {}),
         ...(runtime.worktree ? { worktree: runtime.worktree } : {}),

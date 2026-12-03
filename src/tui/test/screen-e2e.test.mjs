@@ -278,6 +278,8 @@ test('full screen pins the prompt and mode hint through height and width resize'
     assert.match(frame, /Shift\+Tab 切换/)
   }
   assertPinned(ui.last(), 24, 60)
+  const ruleColors = [...ui.raw().matchAll(/\x1b\[([\d;]+)m(─{60})/g)].map(match => match[1])
+  assert.deepEqual(ruleColors.slice(-2), ['38;2;175;135;255', '38;2;175;135;255'])
   assert.ok(ui.raw().includes('\x1b[?1049h'), 'enter alternate screen')
   await ui.send('\x1b[Z')
   await ui.waitFor((frame) => frame.includes('全自动'))

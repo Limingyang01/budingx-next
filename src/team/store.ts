@@ -1,9 +1,9 @@
 // SP011 团队存储（design §4）：一团队一目录，团队文档 + 任务/邮箱/游标/事件。
 // 写操作统一走「团队锁 → 读 → 校验 revision/租约 → 原子写 → 释放」。
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { writeJsonAtomic } from '../storage/atomic.js'
 import { appendPrivateLine, ensurePrivateDirectory } from '../storage/private-file.js'
 import { teamDir, teamsDir } from '../storage/paths.js'
@@ -123,6 +123,7 @@ export type InboxResult = {
 export interface TeamStore {
   readonly root: string
   teamPath(teamId: string): string
+  removeTeamWithCheckouts(teamId: string, operation: (team: TeamRecord, checkpoint: (memberId: string, kind: 'member' | 'review') => void) => Promise<void>): Promise<void>
   listTeams(): TeamRecord[]
   createTeam(input: NewTeamInput): Promise<TeamRecord>
   readTeam(teamId: string): TeamRecord
@@ -191,8 +192,14 @@ export function normalizeTeamLimits(input: Partial<TeamLimits> = {}): TeamLimits
   if (maxRunning > maxMembers) throw new TeamError('TEAM_INVALID_ARGUMENT', 'maxRunning 不能超过 maxMembers')
   if (leaseTtlMs < 1_000) throw new TeamError('TEAM_INVALID_ARGUMENT', 'leaseTtlMs 不能小于 1000')
   const limits: TeamLimits = { maxMembers, maxRunning, leaseTtlMs }
+  if (input.tokenBudgetMode !== undefined) {
+    if (!['default', 'unlimited'].includes(input.tokenBudgetMode) || input.tokenBudget !== undefined) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', '请选择默认、无上限或具体 token 上限之一')
+    }
+    if (input.tokenBudgetMode === 'unlimited') limits.tokenBudgetMode = 'unlimited'
+  }
   if (input.tokenBudget !== undefined) {
-    if (!Number.isInteger(input.tokenBudget) || input.tokenBudget <= 0) {
+    if (!Number.isSafeInteger(input.tokenBudget) || input.tokenBudget <= 0) {
       throw new TeamError('TEAM_INVALID_ARGUMENT', 'tokenBudget 必须是正整数')
     }
     limits.tokenBudget = input.tokenBudget
@@ -476,6 +483,62 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
       return team
     } finally {
       rootLock.release()
+    }
+  }
+
+  async function removeTeamWithCheckouts(teamId: string, operation: Parameters<TeamStore['removeTeamWithCheckouts']>[1]) {
+    const directory = teamPath(teamId)
+    const checkDirectory = (path: string) => {
+      if (relative(resolve(root), dirname(resolve(path))) !== '' ||
+          lstatSync(root).isSymbolicLink() || lstatSync(dirname(root)).isSymbolicLink() ||
+          lstatSync(path).isSymbolicLink() ||
+          relative(realpathSync.native(path), join(realpathSync.native(root), basename(path))) !== '') {
+        throw new TeamError('TEAM_INVALID_ARGUMENT', '团队目录归属不符')
+      }
+    }
+    checkDirectory(directory)
+    const handles = [await acquireTeamLock(root, lockOptions)]
+    try {
+      const owner = readTeam(teamId)
+      // Prevent a competing team from acquiring the same managed checkout while Git removes it.
+      // Existing preparations happen outside the lock and must finish before this operation.
+      const peers = owner.members.some(member => member.review || member.worktree)
+        ? listTeams().filter(peer => peer.host.workspaceRoot === owner.host.workspaceRoot)
+        : [owner]
+      for (const peer of peers.sort((a,b) => a.id.localeCompare(b.id))) {
+        const folder = teamPath(peer.id)
+        checkDirectory(folder)
+        handles.push(await acquireTeamLock(folder, lockOptions))
+        if (readTeam(peer.id).members.some(member => member.workspacePending))
+          throw new TeamError('TEAM_BUSY', '团队仍在准备成员工作树，请稍后重试')
+      }
+      const current = readTeam(teamId)
+      await operation(current, (id,kind) => {
+        const member = current.members.find(m => m.id === id)!
+        if (kind === 'member') delete member.worktree
+        else delete member.review
+        current.revision++
+        current.updatedAt = now()
+        writeJsonAtomic(join(directory, TEAM_FILE),current)
+      })
+      if (current.status !== 'closed' || current.members.some(m => m.worktree || m.review || m.workspacePending) || listTasks(teamId).some(t => t.lease))
+        throw new TeamError('TEAM_BUSY','团队状态已变化，请重新确认')
+      checkDirectory(directory)
+      const retired = join(root,'.removing-' + teamId + '-' + randomUUID())
+      renameSync(directory,retired)
+      try {
+        checkDirectory(retired)
+        rmSync(retired,{recursive:true,force:true,maxRetries:4,retryDelay:80})
+      } catch(error) {
+        // The Git work completed; preserve a discoverable closed record for a cleanup retry.
+        if (existsSync(retired)) {
+          writeJsonAtomic(join(retired,TEAM_FILE),current)
+          renameSync(retired,directory)
+        }
+        throw error
+      }
+    } finally {
+      for (const handle of handles.reverse()) handle.release()
     }
   }
 
@@ -923,6 +986,7 @@ export function createTeamStore(options: TeamStoreOptions = {}): TeamStore {
     root,
     teamPath,
     listTeams,
+    removeTeamWithCheckouts,
     createTeam,
     readTeam,
     updateTeam,

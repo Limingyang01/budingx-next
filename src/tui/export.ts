@@ -38,7 +38,8 @@ export function serializeSession(
     ...message,
     blocks: message.notificationDisplay
       ? [{ type: 'text', text: message.notificationDisplay }]
-      : message.blocks.filter((block) => block.type !== 'context' || !block.source.startsWith('skill:'))
+      : message.blocks.filter((block) => block.type !== 'tool_image' &&
+          (block.type !== 'context' || !block.source.startsWith('skill:')))
   }, options.knownSecrets) as Message)
   if (format === 'jsonl') {
     return clean.map((message) => JSON.stringify(message)).join('\n') + (clean.length ? '\n' : '')

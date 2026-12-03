@@ -429,6 +429,11 @@
       "verificationSource": "public-registry-provenance-and-independent-install",
       "ciArtifactDownloaded": false,
       "workflowConclusion": "failure"
+    },
+    {
+      "version": "0.12.0",
+      "iteration": "SP012",
+      "status": "prepared"
     }
   ]
 }

@@ -123,6 +123,7 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   stats: { zh: '用量统计', en: 'usage statistics' },
   doctor: { zh: '安装与配置诊断', en: 'installation & config diagnostics' },
   image: { zh: '挂载图片附件', en: 'attach an image' },
+  browser: { zh: '全自动浏览器操作', en: 'isolated browser in full auto mode' },
   team: { zh: '团队状态与受控操作', en: 'team status & controls' }
 }
 

@@ -1,6 +1,7 @@
 import { Box, Text, type Key } from 'ink'
 import { useLayoutEffect, useReducer, useState, type RefObject } from 'react'
 import type { TeamRecord } from '../team/index.js'
+import { formatTeamBudget } from './team-budget.js'
 import { EditorBuffer } from './editor/buffer.js'
 import { applyKey } from './editor/keys.js'
 import type { PanelInput } from './panels.js'
@@ -34,6 +35,9 @@ export function TeamSettingsForm({ team, lang, input, notice, busy, save, close 
     maxRunning: makeEditor(team?.limits.maxRunning),
     tokenBudget: makeEditor(team?.limits.tokenBudget)
   }))
+  const [nonNumericBudget, setNonNumericBudget] = useState<'default' | 'unlimited'>(
+    team?.limits.tokenBudgetMode ?? 'default'
+  )
   const field = fields[index]
   const labels = {
     name: pick('团队名称', 'Team name'),
@@ -60,6 +64,7 @@ export function TeamSettingsForm({ team, lang, input, notice, busy, save, close 
       }
       settings[limit] = Number(value)
     }
+    if (settings.tokenBudget === undefined) settings.tokenBudgetMode = nonNumericBudget
     setValidation(undefined)
     save(settings)
   }
@@ -78,6 +83,14 @@ export function TeamSettingsForm({ team, lang, input, notice, busy, save, close 
   function handleKey(text: string, key: Key) {
     if (busy) return
     if (key.escape) return close()
+    if (field === 'tokenBudget' && text === ' ' && !key.ctrl && !key.meta) {
+      const next = (editors.tokenBudget.text || nonNumericBudget === 'default') ? 'unlimited' : 'default'
+      editors.tokenBudget.clear()
+      setNonNumericBudget(next)
+      setValidation(undefined)
+      renderEdit()
+      return
+    }
     if (key.return && field === 'save') return submit()
     if (key.tab || key.upArrow || key.downArrow || key.return) {
       const delta = key.upArrow || key.shift && key.tab ? -1 : 1
@@ -87,7 +100,10 @@ export function TeamSettingsForm({ team, lang, input, notice, busy, save, close 
     if (field === 'save' || key.ctrl && text === 'j') return
     if (text && !key.ctrl && !key.meta && !key.super && !key.backspace && !key.delete &&
       !key.leftArrow && !key.rightArrow && !key.home && !key.end && !key.pageUp && !key.pageDown) return insert(text)
-    if (key.ctrl && text === 'u') editors[field].clear()
+    if (key.ctrl && text === 'u') {
+      editors[field].clear()
+      if (field === 'tokenBudget') setNonNumericBudget('unlimited')
+    }
     else if (!applyKey(editors[field], key.ctrl ? text : '', key, { busy: false }).handled) return
     setValidation(undefined)
     renderEdit()
@@ -105,9 +121,11 @@ export function TeamSettingsForm({ team, lang, input, notice, busy, save, close 
         <Text key={name} inverse={index === i} wrap="truncate-end">
           {index === i ? '> ' : '  '}{labels[name]}
           {name !== 'save' && '  ' + (editors[name].text || (name === 'name' ? '' : name === 'tokenBudget'
-            ? pick('无上限', 'Unlimited') : pick('默认', 'Default')))}
+            ? formatTeamBudget({ tokenBudgetMode: nonNumericBudget }, lang)
+            : pick('默认', 'Default')))}
         </Text>
       ))}
+      {field === 'tokenBudget' && <Text dimColor>{pick('空格切换默认或无上限，输入数字设置上限。', 'Space toggles default/unlimited. Type a number for a cap.')}</Text>}
       {(validation || notice) && <Text color="yellow" wrap="wrap">{validation || notice}</Text>}
       <Text dimColor>{busy ? pick('正在保存…', 'Saving…') :
         pick('Tab / ↑↓ 移动 · Enter 确认 · Esc 返回', 'Tab / Up/Down move · Enter confirm · Esc back')}</Text>

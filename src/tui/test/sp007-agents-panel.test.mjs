@@ -74,7 +74,7 @@ test('SA-15 并行树：≥2 running → Running N agents…＋├─/└─', (
   assert.ok(lines[0].includes('Running 2 agents…'))
   assert.ok(lines.some((l) => l.startsWith('├─')))
   assert.ok(lines.some((l) => l.startsWith('└─')))
-  assert.deepEqual(agentTreeLines([card()], { now: 1500 }), [])
+  assert.match(agentTreeLines([card()], { now: 1500 })[0], /^Running 1 agent…/)
 })
 
 test('formatDuration：<60s Ns；≥60s Xm Ys', () => {
@@ -243,4 +243,53 @@ test('恢复旧转录时可从 Agent 工具结果还原摘要，保留原始用�
   assert.equal(toolResultDisplay(entries[0], false, true), 'Done (1 tool use · 1.5M tokens · 1m 1s)\n已整理来源')
   assert.equal(entries[0].result, result)
   assert.doesNotMatch(toolResultDisplay({ ...entries[0], text: 'Read(file)' }, false, false), /Done/)
+})
+
+test('SP012 active agents keep compact tree rows and preserve the composer on short screens', async t => {
+  const tty = await mountTty(t, { fullScreen:true, rows:22, columns:78, strategy:'ascii', config:{model:'fixture'} })
+  for (let i=0;i<3;i++) {
+    tty.session.publishAgentEvent({type:'agent_started',turnId:'t',callId:'c'+i,agentId:'agent'+i,
+      agentType:'general-purpose',description:'Unique agent '+i,background:true})
+    tty.session.publishAgentEvent({type:'agent_progress',agentId:'agent'+i,toolUses:8,tokens:1200,
+      lastTools:['detail-one','detail-two','detail-three'],state:'backgrounded'})
+  }
+  const normal = await tty.waitFor(frame=>frame.includes('Running 3 agents…') && frame.includes('Unique agent 2'))
+  for(let i=0;i<3;i++) assert.equal(normal.split('Unique agent '+i).length-1,1)
+  assert.doesNotMatch(normal,/detail-one|detail-two|detail-three|Backgrounded agent|more tool uses/)
+  await tty.resize(52,12)
+  const short = await tty.waitFor(frame=>frame.includes('Running 3 agents…') && frame.includes('/tasks') && frame.includes('+'))
+  assert.ok(short.split('\n').filter(row=>row.includes('Unique agent')).length < 3)
+  await tty.send('prompt-remains-visible')
+  await tty.waitFor(frame=>frame.includes('prompt-remains-visible'))
+})
+
+test('SP012 long plan steps expand inside the scrollable transcript and keep approval actions visible', async t => {
+  let sent = false
+  const plan = {id:'fixture-plan',goal:'Fixture goal',approval:'pending',createdAt:1,updatedAt:1,
+    steps:Array.from({length:24},(_,i)=>({id:'s'+i,title:'Step detail '+String(i+1).padStart(2,'0'),status:'pending'}))}
+  const tty = await mountTty(t, {
+    rows:16, columns:70, fullScreen:true, strategy:'ascii',config:{model:'fixture'},
+    provider:{async *stream() {
+      if (!sent) {
+        sent = true
+        yield {type:'tool_call_delta',index:0,callId:'p',nameDelta:'FixturePlan',argsDelta:'{}'}
+        yield {type:'message_completed',finishReason:'tool_calls'}
+      } else {
+        yield {type:'text_delta',text:'Fixture response visible'}
+        yield {type:'message_completed',finishReason:'stop'}
+      }
+    }},
+    tools:[{name:'FixturePlan',capability:()=>'read',describe:()=>'Fixture plan',
+      async execute(_,context) { context.emit({type:'plan_updated',plan}); return 'Plan loaded' }}]
+  })
+  await tty.send('load plan\r')
+  const compact=await tty.waitFor(frame=>frame.includes('Fixture response visible') && frame.includes('1 allow'))
+  assert.doesNotMatch(compact,/Step detail 24/)
+  await tty.send('\x05')
+  await tty.waitFor(frame=>frame.includes('Step detail 24') && frame.includes('1 allow'))
+  await tty.send('\x1b[5~')
+  await tty.waitFor(frame=>!frame.includes('Step detail 24') && frame.includes('1 allow'))
+  await tty.send('\x05')
+  await tty.send('still-editable')
+  await tty.waitFor(frame=>frame.includes('still-editable'))
 })

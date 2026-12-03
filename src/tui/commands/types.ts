@@ -3,7 +3,7 @@ import type { ChangeRecordSummary, DenialRecord } from '../../core/events.js'
 import type { ExportFormat } from '../export.js'
 import type { PermissionMode } from '../../core/permissions.js'
 import type { ReasoningEffort } from '../../core/provider.js'
-import type { Session } from '../../core/session.js'
+import type { Session, SubmitOptions } from '../../core/session.js'
 import type { ConfigStore } from '../../storage/config-store.js'
 import type { CredentialStore } from '../../storage/credentials.js'
 import type { ResolvedConfig } from '../../storage/profiles.js'
@@ -34,7 +34,7 @@ export type CommandOutcome = {
   /** Interactive hosts open the diff dialog on this instead of printing. */
   openDiffDialog?: boolean
   /** prompt 型命令：宿主把 text 作为下一次模型输入，progress 作为进度提示（CMD-04）。 */
-  prompt?: { text: string; progress?: string }
+  prompt?: { text: string; progress?: string; options?: SubmitOptions }
   /** prompt 型旁路命令：宿主单独提问且不写入会话历史（CMD-06）。 */
   sideQuestion?: string
   /** local-jsx 命令：宿主用模态槽展示只读列表（CMD-03/CMD-09/CMD-10）。 */
@@ -62,6 +62,7 @@ export type CommandOutcome = {
 }
 
 export type CommandContext = {
+  browser?: (args: string) => Promise<string>
   session: Session
   configStore: ConfigStore
   credentialStore: CredentialStore

@@ -66,7 +66,7 @@ import { StatusDialog } from './diagnostics/status-dialog.js'
 import { StatsDialog } from './diagnostics/stats-dialog.js'
 import { DoctorDialog } from './diagnostics/doctor-dialog.js'
 import { homedir } from 'node:os'
-import { agentCardLines, agentTreeLines, type AgentCardInput } from './render/agent-card.js'
+import { agentTreeLines, type AgentCardInput } from './render/agent-card.js'
 import { readClipboardImage, readImageFile, extractImagePaths } from './image-paste.js'
 import { prepareImage } from './image-resize.js'
 import { readClipboard } from './editor/clipboard.js'
@@ -140,6 +140,7 @@ export const COMMAND_NAMES = [
   'worktree',
   'tasks',
   'team',
+  'browser',
   'mcp',
   'skills',
   'reload-skills',
@@ -360,8 +361,15 @@ export function App({
   useEffect(() => setApprovalScroll(0), [frame.approval?.requestId])
   // SP006 §6.3：命令确认（/worktree remove 等）与 local-jsx 只读列表、/btw 回答回显。
   const [commandConfirm, setCommandConfirm] = useState<
-    { summary: string; preview: string[]; resolve: (approved: boolean) => void } | undefined
+    { summary: string; preview: string[]; offset?: number; resolve: (approved: boolean) => void } | undefined
   >()
+  const confirmLines = useMemo(() => renderTextLines(
+    stripVTControlCharacters(commandConfirm?.preview.join('\n') ?? '').replace(/\r\n?/g, '\n'),
+    Math.max(1, width - 2)
+  ), [commandConfirm?.preview, width])
+  const confirmPage = Math.max(1, Math.min(12, rows - 12))
+  const confirmEnd = Math.max(0, confirmLines.length - confirmPage)
+  const confirmStart = Math.min(commandConfirm?.offset ?? 0, confirmEnd)
   const [commandOverlay, setCommandOverlay] = useState<{ title: string; lines: string[] } | undefined>()
   const [sideEntries, setSideEntries] = useState<{ question: string; answer?: string; error?: string }[]>([])
   const [sideIndex, setSideIndex] = useState<number>()
@@ -807,7 +815,7 @@ export function App({
         })
       } else if (result.prompt) {
         if (result.prompt.progress) setHint(result.prompt.progress)
-        session.submit(result.prompt.text)
+        session.submit(result.prompt.text, result.prompt.options)
       } else if (result.openList) {
         setPosition(undefined)
         setCommandOverlay(result.openList)
@@ -1234,11 +1242,13 @@ export function App({
           : Math.max(0, saved))
         setQuestionError(undefined)
       }
-      const submit = (answers: Record<string, string>) => {
+      const submit = (answers: Record<string, string>, freeTextQuestion?: string) => {
         const annotations = Object.fromEntries(pendingQuestion.questions.flatMap((item) => {
           const notes = questionNotes[item.question]?.trim()
           const preview = item.options.find((option) => option.label === answers[item.question])?.preview
-          return notes || preview ? [[item.question, { notes, preview }] as const] : []
+          const freeText = item.question === freeTextQuestion
+          return notes || preview || freeText
+            ? [[item.question, { notes, preview, ...(freeText ? { freeText: true } : {}) }] as const] : []
         }))
         const result = session.answerQuestion(pendingQuestion.questionId, answers,
           Object.keys(annotations).length ? annotations : undefined)
@@ -1316,7 +1326,7 @@ export function App({
           if (option) setQuestionOther((drafts) => ({ ...drafts, [title]: '' }))
         }
         if (questionReviewNeeded) navigate(questionIndex + 1)
-        else submit({ [title]: answer })
+        else submit({ [title]: answer }, questionOtherFocused ? title : undefined)
         return
       }
       if (text && !key.ctrl && !key.meta) appendQuestionText(text)
@@ -1506,7 +1516,7 @@ export function App({
       setScrollTop(undefined)
       return
     }
-    if (fullScreen && (key.pageUp || key.pageDown)) {
+    if (fullScreen && !commandConfirm && (key.pageUp || key.pageDown)) {
       const page = Math.max(1, viewport.clientHeight - 1)
       scrollHistory(key.pageUp ? -page : page)
       return
@@ -1551,6 +1561,11 @@ export function App({
       }
     }
     if (commandConfirm) {
+      if (key.pageUp || key.pageDown || key.upArrow || key.downArrow) {
+        const step = key.pageUp ? -confirmPage : key.pageDown ? confirmPage : key.upArrow ? -1 : 1
+        setCommandConfirm({ ...commandConfirm, offset: Math.max(0, Math.min(confirmEnd, confirmStart + step)) })
+        return
+      }
       if (key.escape || (text && text.toLowerCase() === 'n')) {
         commandConfirm.resolve(false)
         setCommandConfirm(undefined)
@@ -1584,7 +1599,7 @@ export function App({
       setTodosExpanded((value) => !value)
       return
     }
-    if (frame.plan !== undefined && frame.plan.mode !== 'idle' && !typing && editor.isEmpty &&
+    if ((frame.plan?.mode === 'research' || frame.plan?.mode === 'pending') && !typing && editor.isEmpty &&
       (key.upArrow || key.downArrow)) {
       const count = Math.max(1, frame.plan.steps.length)
       setPlanFocus((focus) => (focus + (key.upArrow ? count - 1 : 1)) % count)
@@ -1701,9 +1716,7 @@ export function App({
         ))
         return
       }
-      setHint(
-        pick(`权限模式：${interactiveModeLabel(next, 'zh')}`, `Permission mode: ${interactiveModeLabel(next, 'en')}`)
-      )
+      setHint('')
       return
     }
     if (suggestion && !session.isBusy && editor.isEmpty && key.tab && !key.shift && !approval) {
@@ -1779,7 +1792,7 @@ export function App({
       confirmedDraft.current = undefined
       setLongPasteOpen(false)
       setScrollTop(undefined)
-      editor.commit(submitted)
+      if (literal || !/^\/browser(?:\s|$)/i.test(submitted)) editor.commit(submitted)
       editor.clear()
       setInput('')
       setHint('')
@@ -2032,6 +2045,7 @@ export function App({
   }
   // SP004 T15：四类卡片按 追问 → 计划 → 待办 → 命令 的顺序显示，行宽与终端一致。
   const cardLines: { key: string; dim: boolean; lines: string[] }[] = []
+  const expandedDetails: string[] = []
   if (frame.question !== undefined) {
     cardLines.push({
       key: 'question',
@@ -2052,18 +2066,20 @@ export function App({
     })
   }
   if (frame.plan !== undefined) {
-    cardLines.push({
-      key: 'plan',
-      dim: true,
-      lines: planCardLines(frame.plan, width, { focusIndex: planFocus, zh })
-    })
-  }
-  if (frame.todos !== undefined) {
-    cardLines.push({
-      key: 'todos',
-      dim: true,
-      lines: todoCardLines(frame.todos, width, { expanded: todosExpanded, now, zh })
-    })
+    const plan = frame.plan
+    const planLines = planCardLines(plan, width, { focusIndex: planFocus, zh })
+    const done = plan.steps.filter(step => step.status === 'completed').length
+    const summary = [`${planLines[0]} · ${done}/${plan.steps.length} · Ctrl+E`]
+    if (plan.mode === 'research' || plan.mode === 'pending') {
+      if (plan.steps.length) summary.push(planLines[2 + Math.min(planFocus, plan.steps.length - 1)])
+      summary.push(planLines[planLines.length - 1])
+    }
+    cardLines.push({ key: 'plan', dim: true, lines: summary.map(line => line.replace(/\r?\n/g, ' ')) })
+    if (todosExpanded) expandedDetails.push(...planLines.slice(1, -1))
+  } else if (frame.todos !== undefined) {
+    const todos = todoCardLines(frame.todos, width, { expanded: todosExpanded, now, zh })
+    cardLines.push({ key: 'todos', dim: true, lines: [todos[0] + ' · Ctrl+E'] })
+    if (todosExpanded) expandedDetails.push(...todos.slice(1))
   }
   const liveCommand = working ? activeCommandCard(frame.command) : undefined
   if (liveCommand !== undefined) {
@@ -2073,12 +2089,7 @@ export function App({
       lines: commandCardLines(liveCommand, width, { compact: true, zh })
     })
   } else if (commandExpanded && frame.command !== undefined) {
-    // 完成态默认不占位；只有用户按 Ctrl+E 才展开完整输出。
-    cardLines.push({
-      key: 'command',
-      dim: true,
-      lines: commandCardLines(frame.command, width, { expanded: true, zh })
-    })
+    expandedDetails.push(...commandCardLines(frame.command, width, { expanded: true, zh }))
   }
   const ordinaryAgentCards = [...agentCards.values()].filter((record) => !record.teamMember)
   const teamAgentCount = agentCards.size - ordinaryAgentCards.length
@@ -2169,6 +2180,7 @@ export function App({
           ))}
           {fullScreen && frame.error && <Text color="red">{frame.error}</Text>}
           {fullScreen && hint && <Text>{hint}</Text>}
+          {expandedDetails.map((line, index) => <Text key={'expanded-' + index} dimColor>{line}</Text>)}
         </Box>
       </Box>
       {cardLines.length > 0 && (
@@ -2195,21 +2207,9 @@ export function App({
       )}
       {ordinaryAgentCards.length > 0 && (
         <Box flexDirection="column" flexShrink={0}>
-          {agentTreeLines(ordinaryAgentCards).map((line, index) => (
+          {agentTreeLines(ordinaryAgentCards, { maxRows: Math.max(1, Math.min(8, Math.floor(rows / 4))) }).map((line, index) => (
             <Text key={'agent-tree-' + index} color={ACCENT} wrap="truncate-end">{line}</Text>
           ))}
-          {ordinaryAgentCards.map((record) => {
-            const card = agentCardLines(record)
-            return (
-              <Box key={record.agentId} flexDirection="column">
-                <Text color={card.color} bold wrap="truncate-end">{card.title}</Text>
-                {card.lines.map((line, index) => (
-                  <Text key={index} color={card.color} wrap="truncate-end">{line}</Text>
-                ))}
-                {card.footer ? <Text dimColor wrap="truncate-end">{card.footer}</Text> : null}
-              </Box>
-            )
-          })}
         </Box>
       )}
       {rejectEntry && (
@@ -2269,9 +2269,10 @@ export function App({
       {commandConfirm && (
         <Box flexDirection="column" borderStyle="round" borderColor="yellow">
           <Text color="yellow">{commandConfirm.summary}</Text>
-          {commandConfirm.preview.map((line, index) => (
+          {confirmLines.slice(confirmStart, confirmStart + confirmPage).map((line, index) => (
             <Text key={index} wrap="truncate-end">{line}</Text>
           ))}
+          {confirmEnd > 0 && <Text dimColor>{pick('↑↓ / PgUp/PgDn 滚动', 'Up/Down / PgUp/PgDn scroll')}</Text>}
           <Text>{pick('y 确认 · n 或 Esc 取消', 'y confirm · n or Esc cancel')}</Text>
         </Box>
       )}
@@ -2381,7 +2382,7 @@ export function App({
           )}
         </Box>
         {fullScreen && (
-          <Box height={1} borderStyle="single" borderColor="gray"
+          <Box height={1} borderStyle="single" borderColor={ACCENT}
             borderLeft={false} borderRight={false} borderBottom={false}
           />
         )}
