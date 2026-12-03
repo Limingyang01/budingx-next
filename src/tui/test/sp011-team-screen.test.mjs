@@ -342,10 +342,10 @@ test('D closes a stale team without restarting members and requires a second wor
   assert.ok(!existsSync(tree.path))
 })
 
-test('closing for deletion rejects an active team owned by another live session or host', async t => {
+test('closing for deletion rejects a live owner, a foreign host and malformed ownership', async t => {
   const { ui, runtime } = await mountTeamScreen(t)
   const store = createTeamStore({ home: ui.root })
-  for (const ownership of [{ pid: process.pid }, { pid: 0, hostId: 'foreign-fixture' }]) {
+  for (const ownership of [{ pid: process.pid }, { pid: 0, hostId: 'foreign-fixture' }, { pid: -1 }]) {
     const team = await store.createTeam({
       name: 'keep-' + ownership.pid, leadSessionId: 'other-session',
       workspaceRoot: join(ui.root, 'repo'), ...ownership

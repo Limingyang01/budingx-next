@@ -426,7 +426,8 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     const closing = await store.updateTeam(teamId, (team) => {
       // The interactive host may close a local team whose owner has exited without
       // resuming its members. Recheck under the team lock in case another session took it over.
-      const abandoned = allowAbandoned && team.host.hostId === hostname() && !isProcessAlive(team.host.pid)
+      const abandoned = allowAbandoned && team.host.hostId === hostname() &&
+        Number.isSafeInteger(team.host.pid) && team.host.pid >= 0 && !isProcessAlive(team.host.pid)
       if (!abandoned) assertOwnedTeam(team)
       if (team.members.some(member => member.workspacePending)) {
         throw new TeamError('TEAM_BUSY', '团队有尚未完成的工作树准备，请先核对成员工作树')
