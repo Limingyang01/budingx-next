@@ -82,6 +82,11 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
     await run('type', { selector: '#query', text: 'hello' })
     await run('type', { selector: '#query', text: 'world', clear: true })
     assert.equal(await observe('query.value'), 'world')
+    await run('type', { text: '电风扇', clear: true })
+    assert.equal(await observe('query.value'), '电风扇')
+    await observe('query.blur()')
+    await assert.rejects(run('type', { text: '不要输入' }), { code: 'BROWSER_ELEMENT_NOT_EDITABLE' })
+    assert.equal(await observe('query.value'), '电风扇')
     await run('select', { selector: '#choice', label: 'Banana' })
     assert.equal(await observe('choice.value'), 'b')
     await run('scroll', { selector: '#bottom' })
@@ -105,13 +110,14 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
       onDialog: { type: 'prompt', accept: true, promptText: 'orange' }
     })
     assert.equal(await observe('out.textContent'), 'orange')
+    const parentValue = await observe('query.value')
     await run('click', { selector: '#open' })
     const { targetInfos } = await cdp.send('Target.getTargets')
     const child = await attach(targetInfos.find((i) => i.openerId === page.pageId).targetId)
     await child.run('wait', { for: 'url', value: origin + '/child' }, signal)
     await child.run('wait', { for: 'selector', value: '#query' }, signal)
     await child.run('type', { selector: '#query', text: 'child' }, signal)
-    assert.equal(await observe('query.value'), 'world')
+    assert.equal(await observe('query.value'), parentValue)
     assert.equal(
       (await cdp.send('Runtime.evaluate', { expression: 'query.value' }, child.sessionId)).result.value,
       'child'

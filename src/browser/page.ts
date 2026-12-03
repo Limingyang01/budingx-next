@@ -370,6 +370,7 @@ export class PageContext {
     const requested = this.requestedNav
     const startUrl = this.url
     let ref = input.ref
+    const focusedTarget = action === 'type' && ref === undefined && input.selector === undefined
     const windowScroll = action === 'scroll' && !ref && !input.selector
     if (!windowScroll) {
       let previous: string | undefined
@@ -414,7 +415,7 @@ export class PageContext {
       if (generation !== this.generation) fail('BROWSER_STALE_REF')
       const point = await this.probe(
         windowScroll ? 'scrollWindow' : 'perform',
-        { ...input, ref },
+        { ...input, ref, focusedTarget },
         action,
         true,
         context

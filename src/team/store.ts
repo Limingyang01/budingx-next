@@ -192,8 +192,14 @@ export function normalizeTeamLimits(input: Partial<TeamLimits> = {}): TeamLimits
   if (maxRunning > maxMembers) throw new TeamError('TEAM_INVALID_ARGUMENT', 'maxRunning 不能超过 maxMembers')
   if (leaseTtlMs < 1_000) throw new TeamError('TEAM_INVALID_ARGUMENT', 'leaseTtlMs 不能小于 1000')
   const limits: TeamLimits = { maxMembers, maxRunning, leaseTtlMs }
+  if (input.tokenBudgetMode !== undefined) {
+    if (!['default', 'unlimited'].includes(input.tokenBudgetMode) || input.tokenBudget !== undefined) {
+      throw new TeamError('TEAM_INVALID_ARGUMENT', '请选择默认、无上限或具体 token 上限之一')
+    }
+    if (input.tokenBudgetMode === 'unlimited') limits.tokenBudgetMode = 'unlimited'
+  }
   if (input.tokenBudget !== undefined) {
-    if (!Number.isInteger(input.tokenBudget) || input.tokenBudget <= 0) {
+    if (!Number.isSafeInteger(input.tokenBudget) || input.tokenBudget <= 0) {
       throw new TeamError('TEAM_INVALID_ARGUMENT', 'tokenBudget 必须是正整数')
     }
     limits.tokenBudget = input.tokenBudget

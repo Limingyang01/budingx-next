@@ -14,6 +14,9 @@ const prompt = '用已有的科技新闻采集团队。'
 
 async function main() {
   const env = process.env
+  const otherBrief = process.argv.includes('--other-brief')
+  const newTeamName = 'AI Research Desk'
+  const brief = '请新建一个名为 AI Research Desk 的团队，负责核验人工智能研究新闻。现在只创建团队，不创建任务或成员。'
   if (
     !process.argv.includes('--live') ||
     env.BUDINGX_LANGFUSE_ENABLED !== '1' ||
@@ -69,7 +72,12 @@ async function main() {
       description: '整理科技新闻摘要',
       createdBy: 'm-lead'
     })
-    await store.createTeam({ name: 'Build Desk', workspaceRoot: cwd, leadSessionId: 'other', pid: 0 })
+    const peer = await store.createTeam({
+      name: otherBrief ? 'Evening Desk' : 'Build Desk', workspaceRoot: cwd, leadSessionId: 'other', pid: 0
+    })
+    if (otherBrief) await store.createTask(peer.id, {
+      subject: '每日科技新闻采集与核验', description: '整理科技新闻摘要', createdBy: 'm-lead'
+    })
     const teamIds = () =>
       store
         .listTeams()
@@ -102,6 +110,7 @@ async function main() {
       home,
       cwd,
       mode: 'workspace_edit',
+      interactiveTeamChoices: otherBrief,
       maxIterations: maxRequests,
       provider: {
         preserveToolReasoning: metered.preserveToolReasoning,
@@ -124,6 +133,19 @@ async function main() {
         timeoutMs: 5000
       }),
       approval: { request: async () => ({ outcome: 'deny', via: 'user' }) }
+    })
+    let choice
+    if (otherBrief) runtime.session.on(event => {
+      if (event.type !== 'question_requested') return
+      const question = event.question.questions[0]
+      const labels = question.options.map(option => option.label)
+      assert.deepEqual([...labels].sort(), [candidate.name, peer.name].sort())
+      assert.equal(event.question.allowFreeText, true)
+      assert.equal(runtime.teams.activeTeamId(), undefined)
+      assert.deepEqual(teamIds(), originalIds)
+      choice = { labels, allowFreeText: true, brief }
+      // The test user types in Other. All tool decisions still come from the real model.
+      queueMicrotask(() => runtime.session.answerQuestion(event.question.questionId, { [question.question]: brief }))
     })
     const done = new Promise((resolve) => {
       runtime.session.on((e) => {
@@ -159,12 +181,15 @@ async function main() {
       action: span.metadata?.action,
       outcome: span.metadata?.outcome
     }))
+    const useOutput = span => {
+      let value = span.output
+      for (let n = 0; n < 2 && typeof value === 'string'; n++) value = JSON.parse(value)
+      return value
+    }
     const bindings = toolSpans
       .filter((span) => span.metadata?.action === 'use')
       .map((span) => {
-        // Langfuse can serialize the tool's JSON text as a JSON string.
-        let output = span.output
-        for (let i = 0; i < 2 && typeof output === 'string'; i++) output = JSON.parse(output)
+        const output = useOutput(span)
         return { teamId: output?.teamId, reused: output?.reused }
       })
     const finalIds = teamIds()
@@ -184,6 +209,7 @@ async function main() {
         modelSpans,
         steps,
         bindings,
+        choice,
         originalTeamId: candidate.id,
         activeTeamId,
         originalIds,
@@ -195,13 +221,29 @@ async function main() {
     assert.equal(budget.taskBudgetExceeded(), undefined)
     assert.equal(roots.length, 1)
     assert.equal(roots[0].metadata?.outcome, 'success')
-    assert.ok(spans.every((span) => span.sessionId === runtime.session.id && span.level !== 'ERROR'))
+    assert.ok(spans.every((span) => span.sessionId === runtime.session.id && (otherBrief || span.level !== 'ERROR')))
     assert.ok(toolSpans.every((span) => span.parentObservationId === roots[0].id))
     assert.equal(modelSpans, requests)
     assert.deepEqual(
       steps.map((step) => step.action),
       runtimeSteps.map((block) => block.input.action)
     )
+    if (otherBrief) {
+      assert.ok(choice, 'the model must open the chooser before creating')
+      const custom = toolSpans.findIndex(span => span.metadata?.outcome === 'success' &&
+        useOutput(span)?.status === 'custom_request' && useOutput(span)?.prompt === brief)
+      const creates = toolSpans.filter(span => span.metadata?.action === 'create')
+      assert.equal(creates.length, 1)
+      assert.ok(custom >= 0 && custom < toolSpans.indexOf(creates[0]))
+      assert.equal(creates[0].metadata?.outcome, 'success')
+      assert.ok(activeTeamId && !originalIds.includes(activeTeamId))
+      assert.equal(useOutput(creates[0]).teamId, activeTeamId)
+      assert.deepEqual(finalIds, [...originalIds, activeTeamId].sort())
+      assert.equal(store.readTeam(activeTeamId).name, newTeamName)
+      assert.equal(store.readTeam(activeTeamId).lead.sessionId, runtime.session.id)
+      for (const team of [candidate, peer]) assert.equal(store.readTeam(team.id).lead.sessionId, team.lead.sessionId)
+      return
+    }
     assert.ok(steps.every((step) => step.outcome === 'success' && step.action !== 'create'))
     assert.ok(bindings.length > 0, 'Langfuse did not record Team.use')
     for (const binding of bindings) assert.deepEqual(binding, { teamId: candidate.id, reused: true })

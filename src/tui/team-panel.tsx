@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { buildTaskGraph, taskReadiness, type TeamRecord, type TeamTask } from '../team/index.js'
 import type { PanelInput } from './panels.js'
 import { renderTextLines } from './render/reducer.js'
+import { formatTeamBudget } from './team-budget.js'
 import { runTeamCommand } from './team-command.js'
 import type { TeamSettings, TuiTeamSurface } from './team-host.js'
 import { TeamSettingsForm } from './team-settings-form.js'
@@ -298,7 +299,7 @@ export function TeamPanel({ team, lang, input, close }: {
         <>
           <Text dimColor>
             {pick('成员', 'Members')} {current.members.length}/{current.limits.maxMembers} ·
-            {' '}{pick('预算', 'tokens')} {current.usage.tokens}{current.limits.tokenBudget ? `/${current.limits.tokenBudget}` : ''}
+            {' '}{pick('预算', 'tokens')} {current.usage.tokens} / {formatTeamBudget(current.limits, lang)}
           </Text>
           {rows.slice(firstRowIndex, firstRowIndex + pageSize).map((row, index) => {
             const selected = firstRowIndex + index === selectedIndex

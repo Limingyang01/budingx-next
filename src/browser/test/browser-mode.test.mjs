@@ -30,6 +30,22 @@ for (const mode of ['read_only', 'workspace_edit', 'full_access']) {
       assert.equal(result.handled, true)
       if (mode === 'full_access') assert.deepEqual(JSON.parse(result.message).sessions, [])
       else assert.equal(result.message, '该命令只有全自动模式才能使用')
+      for (const goal of [
+        '打开本地页面，点击保存并核对结果',
+        'open the local page and check its title',
+        'open https://example.test and describe the page'
+      ]) {
+        const routed = await runCommand('/browser ' + goal, {
+          session: runtime.session, browser: runtime.browser, permission: { policy: runtime.policy }
+        })
+        if (mode === 'full_access') {
+          assert.equal(routed.prompt?.text, goal)
+          assert.equal(routed.prompt.options.browserTask, true)
+        } else {
+          assert.equal(routed.message, '该命令只有全自动模式才能使用')
+          assert.equal(routed.prompt, undefined)
+        }
+      }
       assert.equal(existsSync(join(home, '.budingx', 'browser')), false)
     } finally {
       runtime.session.dispose()

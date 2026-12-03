@@ -279,6 +279,7 @@ export function setupTracing(options: {
 }
 
 export type AgentRuntimeOptions = {
+  interactiveTeamChoices?: boolean
   onTraceReceipt?: ReceiptReporter
   cwd: string
   getConfig: () => ResolvedConfig
@@ -667,6 +668,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
     : undefined
   const teamHost = createTuiTeamHost({
+    interactiveTeamChoices: options.interactiveTeamChoices,
     session,
     registry,
     approval: options.approval,
@@ -1034,6 +1036,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           return {
             kind: 'agent' as const, id: agent.agentId, title: agent.description,
             status: agent.state, exitReason: agent.error, tokens: agent.tokens,
+            toolUses: agent.toolUses, recentTools: agent.lastTools.slice(-3),
             ...(label ? { team: label } : {})
           }
         })

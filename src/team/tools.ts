@@ -35,6 +35,12 @@ export type TeamToolOptions = {
   identity: TeamToolIdentity
   bindTeam?: (teamId: string) => void
   leadSessionId?: string
+  chooseTeam?: (
+    candidates: readonly { id: string; name: string }[],
+    context: { turnId?: string; callId?: string }
+  ) => Promise<{kind: 'cancelled'} | {kind: 'other'; prompt: string} | {kind: 'existing'; id: string}>
+  onBudgetExhausted?(team: TeamRecord): void
+  onTeamUsed?(id: string): void
   currentLeadSession?: () => string
   useTeam?: (teamId: string) => Promise<TeamRecord>
   isReleased?: (team: TeamRecord) => boolean
@@ -191,11 +197,12 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
   const now = options.now ?? Date.now
 
   let reviewedCatalog = ''
+  let selection: { turnId: string; owner: string; kind: 'other' | 'cancelled' } | undefined
   const teamTool: ToolHandler = {
     name: 'Team',
     traceActions: TEAM_ACTIONS,
     coordinatorOnly: true,
-    summary: 'When asked to use an existing team, call use with its name, ID or purpose. It discovers and binds a clear match across all workspaces in one call. Use list to compare names, roles and recent tasks before creating a separate team. Ask the user when the fit is uncertain. If asked for an existing team, never create one on a miss. Only create for distinct work. Plan distinct tasks before spawning, and give each member its task ID. Submissions notify the lead automatically. While waiting, finish your turn instead of polling with shell sleeps or file searches. Read each reported result with TeamTask get.',
+    summary: 'Use persistent teams only when the user requests one. Ordinary parallel multi-agent work uses Agent. When asked to use an existing team, call use with its name, ID or purpose. It discovers and binds a clear match across all workspaces in one call. Use list to compare names, roles and recent tasks before creating a separate team. When unsure, use the team chooser: one option per existing candidate plus Other for a free-form new-team brief. Never add a separate Create option or choose a default for the user. If asked for an existing team, never create one on a miss. Only create for distinct work. Plan distinct tasks before spawning, and give each member its task ID. Submissions notify the lead automatically. While waiting, finish your turn instead of polling with shell sleeps or file searches. Read each reported result with TeamTask get.',
     parameters: {
       type: 'object',
       properties: {
@@ -207,7 +214,10 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         explicit_new: { type: 'boolean', description: 'Set only after the user explicitly requests a separate new team despite related candidates.' },
         max_members: { type: 'integer', minimum: 1, maximum: 50 },
         max_running: { type: 'integer', minimum: 1, maximum: 50 },
-        token_budget: { type: 'integer', minimum: 1 },
+        token_budget: {
+          anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string', enum: ['unlimited'] }],
+          description: 'Team-wide token cap. Omit for the default (no limit). Supply a positive number only when the user specifies a finite budget; never invent a cap. Use unlimited for an explicitly unlimited team.'
+        },
         lease_ttl_ms: { type: 'integer', minimum: 1000 },
         member_name: { type: 'string', description: 'Member name for spawn/stop.' },
         role: { type: 'string', enum: ['worker', 'reviewer'] },
@@ -219,7 +229,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     },
     capability: () => 'read',
     describe: (input) => `Team(${String((input as Record<string, unknown>).action ?? '?')})`,
-    async execute(input: Record<string, unknown>): Promise<string> {
+    async execute(input: Record<string, unknown>, context): Promise<string> {
       const action = readAction(input, TEAM_ACTIONS)
       if (action === 'list' || action === 'use' || action === 'create') {
         if (identity.role !== 'lead' || !options.bindTeam) throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以发现或绑定团队')
@@ -229,26 +239,63 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         const owner = options.currentLeadSession?.() ?? options.leadSessionId ?? ''
         const rows = discoverTeams(store, owner, query, purpose, options.isReleased ?? (()=>false))
         const catalog = JSON.stringify([owner,...rows.map(r=>r.id + ":" + r.availability).sort()])
+        if (selection && (selection.owner !== owner || selection.turnId !== context?.turnId)) selection = undefined
+        if (selection?.kind === 'cancelled' && action !== 'list') {
+          return text({ status: 'cancelled', next: 'The user cancelled team selection. Wait for a new request.' })
+        }
+        const creatingFromBrief = selection?.kind === 'other'
+        if (creatingFromBrief && action === 'use') {
+          return text({ status: 'custom_request', next: 'The user chose Other to describe a new team. Follow that brief; do not bind a previous candidate.' })
+        }
         const exactId = rows.find(r=>r.id === query)
         let exact = exactId ? [exactId] : rows.filter(r=>r.exact)
         const related = rows.filter(r=>r.score > 0 && !r.exact)
         const available = rows.filter(r=>r.availability === 'available' || r.availability === 'current')
-        const choices = (status:string, candidates:typeof rows) => text({
-          status, activeTeamId:identity.teamId ?? null, candidates:candidates.slice(0,20).map(({score,exact,strongPurpose,...summary})=>summary),
-          total:candidates.length,
-          next:status === 'listed' ? 'Listing does not bind. When asked to use a team, call use and verify teamId before reporting success.' :
-            status === 'requires_choice' ? 'Use a clearly matching team by ID. If uncertain ask the user to choose before creating.' : undefined
-        })
+        const choices = async (status: string, candidates: typeof rows): Promise<string> => {
+          if (status === 'requires_choice' && options.chooseTeam && candidates.length) {
+            const answer = await options.chooseTeam(candidates, { turnId: context.turnId, callId: context.callId })
+            if (context.turnId && answer.kind !== 'existing') {
+              selection = { turnId: context.turnId, owner, kind: answer.kind }
+            }
+            if (answer.kind === 'cancelled') {
+              return text({ status: 'cancelled', next: 'Stop team selection and wait for a new request.' })
+            }
+            if (answer.kind === 'other') {
+              reviewedCatalog = catalog
+              return text({ status: 'custom_request', prompt: answer.prompt,
+                next: 'Follow the user’s free-form brief. If it requests a new team, call create with explicit_new=true and configure the team as requested.' })
+            }
+            // Re-read ownership and availability after the user answers.
+            return await teamTool.execute({ action: 'use', team_id: answer.id }, context) as string
+          }
+          return text({
+            status, activeTeamId: identity.teamId ?? null,
+            candidates: candidates.slice(0, 20).map(({ score, exact, strongPurpose, ...summary }) => summary),
+            total: candidates.length,
+            next: status === 'listed'
+              ? 'Listing does not bind. Call use with the requested purpose to resolve a match or open the chooser.'
+              : status === 'requires_choice'
+                ? 'Ask the user with one option per candidate and exactly one Other (free text) option. Explain they can describe a new team in Other. Wait for their reply; do not add a separate Create or default option.'
+                : undefined
+          })
+        }
         if (action === 'list') {
           reviewedCatalog = catalog
           return choices('listed',rows)
         }
         if (action === 'use' && !exact.length && !readString(input,'team_id')) {
-          const match = uniquePurposeMatch(available)
+          const match = uniquePurposeMatch(rows.filter(row => available.includes(row) || row.availability === 'budget_exhausted'))
           if (match) exact = [match]
         }
         if (exact.length === 1) {
           const selected = exact[0]
+          if (action === 'create' && creatingFromBrief) {
+            return text({ status: 'name_in_use', name: selected.name, next: 'Choose a distinct name for the requested new team.' })
+          }
+          if (selected.availability === 'budget_exhausted') {
+            options.onBudgetExhausted?.(store.readTeam(selected.id))
+            return text({ status: 'budget_exhausted', teamId: selected.id, next: 'Wait for the user to adjust the budget or explicitly choose another approach.' })
+          }
           if (selected.availability !== 'available' && selected.availability !== 'current') return choices('unavailable',exact)
           if (action === 'create' && identity.teamId && identity.teamId !== selected.id) return choices('requires_choice',exact)
           if (!options.useTeam && selected.availability !== 'current') return choices('unavailable',exact)
@@ -256,6 +303,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
             : options.useTeam ? await options.useTeam(selected.id) : store.readTeam(selected.id)
           if (!options.useTeam && identity.teamId !== team.id) options.bindTeam(team.id)
           identity.teamId = team.id
+          options.onTeamUsed?.(team.id)
           return text({teamId:team.id,name:team.name,limits:team.limits,reused:true,workspaceRoot:team.host.workspaceRoot,
             next:'Inspect TeamTask list for existing work.'})
         }
@@ -266,7 +314,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         }
         if (!identity.teamId && available.length) {
           const similar = related.filter(r=>available.includes(r))
-          if (catalog !== reviewedCatalog || (similar.length && input.explicit_new !== true)) {
+          if (catalog !== reviewedCatalog || (similar.length && !creatingFromBrief && input.explicit_new !== true)) {
             return choices('requires_choice',similar.length ? similar : available)
           }
         }
@@ -277,13 +325,15 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         const name = requireString(input, 'name')
         const maxMembers = readInteger(input, 'max_members')
         const maxRunning = readInteger(input, 'max_running')
-        const tokenBudget = readInteger(input, 'token_budget')
+        const explicitUnlimited = input.token_budget === 'unlimited'
+        const tokenBudget = explicitUnlimited ? undefined : readInteger(input, 'token_budget')
         const leaseTtl = readInteger(input, 'lease_ttl_ms')
         if (!options.workspaceRoot) invalid('宿主未提供工作区根目录，无法创建团队')
         if (!options.leadSessionId) invalid('宿主未提供 lead 会话身份，无法创建团队')
         const limits = {
           ...(maxMembers !== undefined ? { maxMembers } : {}),
           ...(maxRunning !== undefined ? { maxRunning } : {}),
+          ...(explicitUnlimited ? { tokenBudgetMode: 'unlimited' as const } : {}),
           ...(tokenBudget !== undefined ? { tokenBudget } : {}),
           ...(leaseTtl !== undefined ? { leaseTtlMs: leaseTtl } : {})
         }
@@ -298,6 +348,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
             limits
           })
         if (!options.createTeam) options.bindTeam(team.id)
+        selection = undefined
         identity.teamId = team.id
         return text({
           teamId: team.id,
@@ -328,6 +379,11 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         return text({ teamId, status: team.status, cancelledTasks: active.length })
       }
       if (action === 'spawn') {
+        const target = store.readTeam(teamId)
+        if (target.limits.tokenBudget !== undefined && target.usage.tokens >= target.limits.tokenBudget) {
+          options.onBudgetExhausted?.(target)
+          return text({status:'budget_exhausted',teamId})
+        }
         if (identity.role !== 'lead') throw new TeamError('TEAM_FORBIDDEN', '只有 lead 可以派发成员')
         if (!options.spawnMember) invalid('宿主尚未接入成员派发')
         const memberName = requireString(input, 'member_name')

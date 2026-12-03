@@ -13,7 +13,6 @@ function availability(
   if (team.status === 'closed') return 'closed'
   if (team.host.hostId !== hostname()) return 'foreign_host'
   if (
-    team.status === 'paused' &&
     team.limits.tokenBudget !== undefined &&
     team.usage.tokens >= team.limits.tokenBudget
   ) {

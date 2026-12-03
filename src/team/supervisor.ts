@@ -29,7 +29,7 @@ export type TeamSupervisorHost = {
   submit(agentId: string, prompt: string): boolean
   stop(agentId: string): boolean
   onSettled(listener: (settlement: MemberSettlement) => void): () => void
-  notify(text: string, display?: string, scope?: { teamId: string; isCurrent?: () => boolean }): void
+  notify(text: string, display?: string, scope?: { teamId: string; isCurrent?: () => boolean; budgetDecision?: boolean }): void
 }
 
 type MemberWorkspace = Pick<MemberRecord, 'worktree' | 'review'>
@@ -393,7 +393,7 @@ export function createTeamSupervisor(options: TeamSupervisorOptions): TeamSuperv
       type: 'budget_exhausted',
       detail: `${team.usage.tokens}/${team.limits.tokenBudget}`
     })
-    host.notify(`<team-notification type="budget_exhausted" team="${team.name}" usage="${team.usage.tokens}" limit="${team.limits.tokenBudget}">`, undefined, { teamId })
+    host.notify(`<team-notification type="budget_exhausted" team="${team.name}" usage="${team.usage.tokens}" limit="${team.limits.tokenBudget}">`, undefined, { teamId, budgetDecision: true })
     return true
   }
 

@@ -1,6 +1,7 @@
 // SP011 /team 命令（design §9.1）：团队状态、恢复、合并与受控回收。
 // 破坏性动作一律经宿主 confirm；模型工具不提供合并/删除。
 import { buildTaskGraph, taskReadiness, type TeamTask } from '../team/index.js'
+import { formatTeamBudget } from './team-budget.js'
 import { stripVTControlCharacters } from 'node:util'
 import type { TuiTeamSurface } from './team-host.js'
 
@@ -49,7 +50,7 @@ function teamDetail(team: TuiTeamSurface, teamId: string, language: 'zh' | 'en')
   const lines: string[] = [
     `${record.name} · ${record.id} · ${record.status}`,
     `members=${record.members.length}/${record.limits.maxMembers} running<=${record.limits.maxRunning}` +
-      ` tokens=${record.usage.tokens}${record.limits.tokenBudget ? `/${record.limits.tokenBudget}` : ''}`
+      ` tokens=${record.usage.tokens} limit=${formatTeamBudget(record.limits, language)}`
   ]
   for (const member of record.members) {
     const current = tasks.find((task) => task.lease?.memberId === member.id)

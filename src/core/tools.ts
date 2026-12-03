@@ -11,9 +11,11 @@ export function sliceToolOutput(text: string, maxLength: number): string {
 
 export type ToolImage = { mediaType: 'image/png' | 'image/jpeg'; data: string; width: number; height: number; caption?: string }
 export type ToolResult = string | { text: string; images?: readonly ToolImage[] }
-type ToolOwner = { sessionId: string; permissionMode?: PermissionMode }
+type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTask?: boolean }
 
 export type ToolContext = {
+  /** Trusted host scope for an explicit /browser task, never read from model arguments. */
+  browserTask?: boolean
   sessionId?: string
   permissionMode?: PermissionMode
   /** Set only for an explicit approval of this call via the user gateway. */
@@ -53,6 +55,8 @@ export type PreparedTool = {
 export type ToolHandler = {
   name: string
   parameters?: Record<string, unknown>
+  /** An optional host routing constraint evaluated against actual user requests. */
+  availableForRequest?(userRequest: string): boolean
   /** Short static description used for the provider tool specification. */
   summary?: string
   /**

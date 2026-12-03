@@ -11,6 +11,7 @@ type Input = Record<string, unknown>
 const actions = [
   'list',
   'open',
+  'newTab',
   'close',
   'status',
   'navigate',
@@ -31,6 +32,15 @@ const actions = [
   'download'
 ]
 const interact = new Set(['click', 'type', 'select', 'scroll', 'pressKey', 'hover', 'upload', 'download'])
+/** Preserve the old action syntax while routing ordinary text (including English verbs) to the model. */
+export function isBrowserActionCommand(args: string): boolean {
+  if (!args.trim()) return true
+  const [, action, rest] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args.trim())!
+  if (!actions.includes(action) && action !== 'allow' && action !== 'revoke') return false
+  return !rest || rest.startsWith('{') ||
+    (['open', 'newTab', 'navigate'].includes(action) && /^https?:\/\/\S+$/i.test(rest))
+}
+
 let globalCount = 0
 function object(value: unknown): Input {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Input) : {}
@@ -105,10 +115,25 @@ export function createBrowserHost(options: {
         })
       if (action === 'open') {
         const config = loadBrowserConfig(options.home)
-        const name = String(input.session ?? 'default')
+        if (input.headless !== undefined && typeof input.headless !== 'boolean')
+          throw new BrowserError('BROWSER_INVALID_ARGUMENT', 'headless must be true or false')
+        const table = owners.get(owner) ?? new Map<string, BrowserSession>()
+        const selectedDefault = table.get('default')
+        const needsOtherMode = selectedDefault?.state === 'ready' &&
+          typeof input.headless === 'boolean' && selectedDefault.config.headless !== input.headless
+        const defaultName = needsOtherMode ? (input.headless ? 'default-headless' : 'default-headed') : 'default'
+        const name = String(input.session ?? defaultName)
+        if (typeof input.headless === 'boolean') config.headless = input.headless
         if (!/^[\w-]{1,64}$/.test(name))
           throw new BrowserError('BROWSER_CONFIG_INVALID', 'Invalid session name')
-        const table = owners.get(owner) ?? new Map<string, BrowserSession>()
+        const existing = table.get(name)
+        if (existing?.state === 'ready') {
+          if (typeof input.headless === 'boolean' && existing.config.headless !== config.headless)
+            throw new BrowserError('BROWSER_SESSION_MODE_MISMATCH', 'That session uses a different visibility mode; use a different session name')
+          if (typeof input.url === 'string')
+            await existing.enqueue(() => existing.run('navigate', input, ctx.signal, () => mustUseFull(ctx.permissionMode), callId))
+          return JSON.stringify({ ok: true, reused: true, ...existing.status() })
+        }
         const active = [...table.values()].filter((s) => !['closed', 'crashed'].includes(s.state))
         if (
           active.some((s) => s.name === name) ||
@@ -153,6 +178,7 @@ export function createBrowserHost(options: {
       }
       return await session.enqueue(async () => {
         mustUseFull(ctx.permissionMode)
+        if (action === 'newTab') return session.newTab(input, ctx.signal, () => mustUseFull(ctx.permissionMode), callId)
         const current = target(owner, input)
         if (action === 'allow') {
           session.grant(current.origin)
@@ -172,7 +198,7 @@ export function createBrowserHost(options: {
               (pinned.page !== now.page || pinned.origin !== now.origin || pinned.version !== now.version))
           )
             throw new BrowserError('BROWSER_STALE_REF', 'Page changed before the action')
-          if (!direct && interact.has(action) && !session.hasGrant(now.origin)) {
+          if (!direct && !ctx.browserTask && interact.has(action) && !session.hasGrant(now.origin)) {
             if (!pinned || !ctx.userApproved)
               throw new BrowserError('BROWSER_APPROVAL_REQUIRED', 'User approval required for this origin')
           }
@@ -181,6 +207,7 @@ export function createBrowserHost(options: {
         const result = await session.run(action, input, ctx.signal, verify, callId)
         if (
           !direct &&
+          !ctx.browserTask &&
           ctx.userApproved &&
           pinned &&
           interact.has(action) &&
@@ -202,7 +229,7 @@ export function createBrowserHost(options: {
   const tool: ToolHandler = {
     name: 'Browser',
     summary:
-      'Operate an isolated local browser in full auto mode. Open then snapshot. Use pageId and ref for interactions. Inspect status or diagnostics after uncertain results.',
+      'Operate an isolated local browser in full auto mode. Use list to find existing sessions. Use open with headless=false when the user asks for a visible browser. Use newTab for an additional tab in the selected session. Keep the returned sessionId and pageId. Take a snapshot and pass the target ref to type/click. Type can also use the focused editable field when no target is specified. A redacted text length in history is metadata. If an action fails, refresh the snapshot before retrying.',
     parameters: {
       type: 'object',
       properties: {
@@ -224,6 +251,7 @@ export function createBrowserHost(options: {
         clear: { type: 'boolean' },
         submit: { type: 'boolean' },
         full_page: { type: 'boolean' },
+        headless: { type: 'boolean', description: 'For open only. False opens a visible browser window. Keep the returned session name for later actions.' },
         onDialog: {
           type: 'object',
           properties: {
@@ -243,7 +271,7 @@ export function createBrowserHost(options: {
         ? undefined
         : FULL_AUTO_REQUIRED,
     mandatoryApproval(input, owner) {
-      if (!interact.has(String(object(input).action))) return false
+      if (owner.browserTask || !interact.has(String(object(input).action))) return false
       try {
         const t = target(owner.sessionId, object(input))
         return !t.session.hasGrant(t.origin)
@@ -255,7 +283,7 @@ export function createBrowserHost(options: {
       const action = String(object(input).action)
       const args = object(input)
       const t = interact.has(action) && owner ? target(owner.sessionId, args) : undefined
-      if (t && !t.session.hasGrant(t.origin) && args.selector && typeof args.ref !== 'string')
+      if (!owner?.browserTask && t && !t.session.hasGrant(t.origin) && args.selector && typeof args.ref !== 'string')
         throw new BrowserError(
           'BROWSER_STALE_REF',
           'Take a snapshot and use the element ref before requesting approval'
@@ -273,7 +301,7 @@ export function createBrowserHost(options: {
     const action = match?.[1] ?? 'list'
     let input: Input = {}
     if (match?.[2]) {
-      if (['open', 'navigate'].includes(action) && /^https?:\/\//i.test(match[2])) input.url = match[2]
+      if (['open', 'newTab', 'navigate'].includes(action) && /^https?:\/\//i.test(match[2])) input.url = match[2]
       else
         try {
           input = JSON.parse(match[2])

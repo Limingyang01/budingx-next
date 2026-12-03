@@ -1,6 +1,6 @@
 # budingx
 
-This README describes budingx **0.12.0**. In full auto mode, run `/browser open http://localhost:3000` to start an isolated Chrome, Edge, or Chromium session, then `/browser snapshot` to see the page controls. Use `/browser allow` to grant the agent interaction on the current origin, `/browser revoke` to revoke it, and `/browser close` to release the session.
+This README describes budingx **0.12.0**. In full auto mode, type `/browser Open this website and summarize its latest announcement` to hand a browser task to the model. Ask for a visible window or a new tab in the same prompt. For direct actions, run `/browser open http://localhost:3000` to start an isolated Chrome, Edge, or Chromium session, then `/browser snapshot` to see the page controls. Use `/browser allow` to grant the agent interaction on the current origin, `/browser revoke` to revoke it, and `/browser close` to release the session.
 
 Set `BUDINGX_BROWSER_EXECUTABLE` for a nonstandard browser installation. Screenshots, downloads, and their manifest live under `~/.budingx/browser/`. Use `/browser diagnostics` to inspect page errors. Leaving full auto mode closes browser sessions.
 

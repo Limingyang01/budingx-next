@@ -91,15 +91,18 @@ export function agentCardLines(record: AgentCardInput, options?: { now?: number;
   return { title, color: terminalColor, lines: [summary] }
 }
 
-/** 并行代理树：≥2 个运行中代理时显「Running N agents…」＋├─/└─ 树行。 */
-export function agentTreeLines(records: readonly AgentCardInput[], options?: { now?: number }): string[] {
+/** Keep the live agent tree within its share of the terminal, including its heading. */
+export function agentTreeLines(records: readonly AgentCardInput[], options?: { now?: number; maxRows?: number }): string[] {
   const running = records.filter((record) => record.state === 'running' || record.state === 'backgrounded')
-  if (running.length < 2) return []
-  const lines = [`Running ${running.length} agents…`]
-  running.forEach((record, index) => {
-    const branch = index === running.length - 1 ? '└─' : '├─'
+  if (!running.length) return []
+  const visible = running.slice(0, Math.max(0, (options?.maxRows ?? running.length + 1) - 1))
+  const hidden = running.length - visible.length
+  const lines = [`Running ${running.length} agent${running.length === 1 ? '' : 's'}…` +
+    (hidden ? ` (+${hidden})` : '') + ' · /tasks']
+  visible.forEach((record, index) => {
+    const branch = index === visible.length - 1 ? '└─' : '├─'
     const card = agentCardLines(record, { ...(options?.now !== undefined ? { now: options.now } : {}), compact: true })
-    lines.push(`${branch} ${record.description} · ${card.lines[0]}`)
+    lines.push(`${branch} ${record.description.replace(/\s+/g, ' ').trim()} · ${card.lines[0]}`)
   })
   return lines
 }

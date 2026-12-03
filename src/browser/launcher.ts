@@ -59,7 +59,7 @@ export async function launchBrowser(directory: string, config: BrowserConfig, si
       '--disable-component-update',
       'about:blank'
     ],
-    { windowsHide: true, detached: process.platform !== 'win32', stdio: 'ignore' }
+    { windowsHide: config.headless, detached: process.platform !== 'win32', stdio: 'ignore' }
   )
   let failed = false
   const ended = new Promise<void>((done) => {

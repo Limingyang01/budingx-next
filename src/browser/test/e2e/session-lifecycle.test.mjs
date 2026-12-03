@@ -75,6 +75,21 @@ test(
       }
       throw Error('No live isolated profile')
     }
+    await t.test('open reuses the same browser and newTab creates a separate page', async () => {
+      const first = await command('tab-owner', 'open', { url, headless: true })
+      assert.equal(first.ok, true)
+      assert.equal(first.headless, true)
+      const second = await command('tab-owner', 'open', { url })
+      assert.equal(second.pageId, first.pageId)
+      assert.equal(second.reused, true)
+      const tab = await command('tab-owner', 'newTab', { url })
+      assert.equal(tab.ok, true)
+      assert.notEqual(tab.pageId, first.pageId)
+      assert.equal(tab.pages.length, 2)
+      assert.ok(tab.pages.some(page => page.pageId === first.pageId))
+      await command('tab-owner', 'close')
+    })
+
     const processTrees = new Map()
     async function inspectProcess(dir) {
       const [port, path] = (await readFile(join(dir, 'profile', 'DevToolsActivePort'), 'utf8'))

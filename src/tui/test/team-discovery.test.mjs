@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgentRuntime } from '../dist/tui/runtime.js'
 import { createTeamStore } from '../dist/team/store.js'
+import { mountTty } from './helpers/mount-tty.mjs'
 
 async function setup(t) {
   const home = await mkdtemp(join(tmpdir(), 'budingx-team-discovery-'))
@@ -16,7 +17,7 @@ async function setup(t) {
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
   const store = createTeamStore({ home })
-  function start(workspace = cwd, memberProvider) {
+  function start(workspace = cwd, memberProvider, interactiveTeamChoices = false) {
     const receipts = []
     const turns = []
     let action,
@@ -49,6 +50,7 @@ async function setup(t) {
     const runtime = createAgentRuntime({
       home,
       cwd: workspace,
+      interactiveTeamChoices,
       onTraceReceipt: (r) => receipts.push(r),
       mode: 'full_access',
       provider,
@@ -292,4 +294,83 @@ test('use with a clear purpose binds directly; competing topic matches leave ide
   assert.equal(choices.status,'requires_choice')
   assert.deepEqual(choices.candidates.map(c=>c.id).sort(),[news.id,other.id].sort())
   assert.equal(second.runtime.teams.activeTeamId(),undefined)
+})
+
+
+test('interactive ambiguous teams show one option per team and accept a custom new-team brief', async t => {
+  const { store, cwd, start } = await setup(t)
+  const teams = []
+  for (const name of ['News Desk A', 'News Desk B']) {
+    teams.push(await store.createTeam({ name, workspaceRoot: cwd, leadSessionId: 'previous', pid: 0 }))
+  }
+  const { team, runtime } = start(cwd, undefined, true)
+  const brief = '请新建一个 AI News 编辑部，专门核验科技新闻来源。'
+  let requested
+  runtime.session.on(event => {
+    if (event.type !== 'question_requested') return
+    requested = event.question
+    queueMicrotask(() => runtime.session.answerQuestion(requested.questionId, {
+      [requested.questions[0].question]: brief
+    }))
+  })
+  const result = await team({ action: 'use', query: 'News Desk' })
+  assert.ok(requested, 'the TUI should receive a question card')
+  assert.equal(requested.allowFreeText, true)
+  assert.deepEqual(requested.questions[0].options.map(o => o.label), teams.map(t => t.name))
+  assert.equal(result.status, 'custom_request')
+  assert.equal(result.prompt, brief)
+  assert.ok(runtime.session.history.some(message => message.role === 'user' &&
+    message.blocks.some(block => block.type === 'text' && block.text === brief)))
+  assert.equal(runtime.teams.activeTeamId(), undefined)
+  assert.equal(store.listTeams().length, 2)
+  const created = await team({ action: 'create', name: 'AI News', explicit_new: true })
+  assert.equal(created.name, 'AI News')
+  assert.equal(store.listTeams().length, 3)
+})
+
+
+test('choosing a team binds exactly its ID; cancelling leaves every team untouched', async t => {
+  const { store, cwd, start } = await setup(t)
+  const teams = []
+  for (const name of ['News Alpha', 'News Beta']) {
+    teams.push(await store.createTeam({name, workspaceRoot: cwd, leadSessionId: 'previous', pid: 0}))
+  }
+  const { runtime, team } = start(cwd, undefined, true)
+  let cancel = true
+  runtime.session.on(event => {
+    if (event.type !== 'question_requested') return
+    const request = event.question
+    queueMicrotask(() => {
+      if (cancel) runtime.session.cancelQuestion(request.questionId)
+      else runtime.session.answerQuestion(request.questionId, { [request.questions[0].question]: teams[1].name })
+    })
+  })
+  assert.equal((await team({action:'use',query:'News'})).status,'cancelled')
+  assert.equal(runtime.teams.activeTeamId(), undefined)
+  cancel = false
+  assert.equal((await team({action:'use',query:'News'})).teamId, teams[1].id)
+  assert.equal(runtime.teams.activeTeamId(), teams[1].id)
+  assert.equal(store.listTeams().length, 2)
+})
+
+
+test('Other accepts typed text even when it is identical to an existing label', async t => {
+  const { store, cwd, start } = await setup(t)
+  for (const name of ['News Alpha', 'News Beta']) {
+    await store.createTeam({ name, workspaceRoot: cwd, leadSessionId: 'prev', pid: 0 })
+  }
+  const { team, runtime } = start(cwd, undefined, true)
+  const ui = await mountTty(t, { sessionFactory: () => runtime.session, config: { model: 'fixture' } })
+  const pending = team({ action: 'use', query: 'News' })
+  await ui.waitFor(frame => frame.includes('News Alpha') && frame.includes('News Beta') && frame.includes('其他（'))
+  await ui.send('\x1b[B')
+  await ui.send('\x1b[B')
+  await ui.send('News Alpha')
+  await ui.waitFor(frame => frame.includes('其他（输入自定义答案）: News Alpha'))
+  await ui.send('\r')
+  const result = await pending
+  assert.equal(result.status, 'custom_request')
+  assert.equal(result.prompt, 'News Alpha')
+  assert.equal(runtime.teams.activeTeamId(), undefined)
+  assert.equal(store.listTeams().length, 2)
 })

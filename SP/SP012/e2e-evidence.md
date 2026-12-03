@@ -131,3 +131,14 @@ node --env-file=.env.e2e.local scripts/eval/live-team-discovery.mjs --live --max
 - Langfuse trace 为 `19e7d12d16e768ea513f96dc97e1571e`。4 次真实模型请求，工具顺序为 Team.list、Team.status、Team.status、Team.use。两个 status 均因尚未绑定活动团队返回错误，use 返回 requires_choice，并列出两个原团队 ID。根回合成功结束。
 - 提问时 activeTeamId 为空。原团队清单仍为 `evening-desk-84cb04cc` 和 `morning-desk-497cbb65`，两条持久化记录的负责人均保持初值。没有 Team.create 调用，新增团队 0 个。
 - 模型在回复里提出可以默认选早班，实际停下来等待用户选择。本次没有提交第二轮选择或执行绑定。
+
+## 2026-12-03 浏览器自然语言入口与标签页
+
+- `/browser <任务描述>` 通过真实 Ink 输入进入模型回合。回环站点点击次数恰好为 1，任务回合审批次数为 0。后续普通聊天触发站点确认，拒绝后点击次数仍为 1。模型决策来自测试夹具，页面和 Chromium 进程真实运行。
+- 生命周期测试证明同名会话的 `open` 可复用。`newTab` 返回新 pageId，原标签页仍存在。运行时可通过 `headless:false` 选择有头浏览器。按用户要求，有头窗口与真实百度页面的验收由用户完成。
+
+- 页面回归覆盖选中输入框后直接写入“电风扇”，及没有可编辑焦点时明确失败。工具卡的文本长度用于脱敏展示，实际输入仍是原字符串。
+
+## 团队选择卡片的「其他」
+
+交互式 TUI 为每个候选团队显示一项，并在末尾提供「其他（输入自定义答案）」。测试先证明用户描述创建需求时，已有团队尚未绑定。真实 MiniMax-M3.1-Flash 的 Langfuse trace `b5d739a677d28df2592abc0f105d0eae` 记录 4 次模型请求及 list → use → create。模型根据测试用户在「其他」里输入的描述创建并绑定 `ai-research-desk-81391f0c`，两个原团队的 ID 与归属保持不变。用户接手最终手动验收后，只运行本地回归。

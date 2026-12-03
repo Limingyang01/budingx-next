@@ -17,6 +17,7 @@ export class BrowserSession {
   readonly pages = new Map<string, PageContext>()
   readonly grants = new Map<string, number>()
   private openers = new Map<string, string>()
+  private attaching = new Map<string, { ready: Promise<PageContext>; resolve(page: PageContext): void; reject(error: unknown): void }>()
   active = ''
   state: 'starting' | 'ready' | 'closing' | 'closed' | 'crashed' = 'starting'
   reason = ''
@@ -63,6 +64,7 @@ export class BrowserSession {
     void first.catch(() => {})
     cdp.on('disconnected', () => {
       initialReject(new BrowserError('BROWSER_DISCONNECTED', 'Browser disconnected'))
+      for (const pending of this.attaching.values()) pending.reject(new BrowserError('BROWSER_DISCONNECTED', 'Browser disconnected'))
       if (!this.controller.signal.aborted) void this.close('crashed').catch(() => {})
     })
     cdp.on('Fetch.requestPaused', (event, sid) => {
@@ -98,6 +100,7 @@ export class BrowserSession {
         }
     })
     cdp.on('Target.attachedToTarget', ({ targetInfo, sessionId }) => {
+      const pending = targetInfo.type === 'page' ? this.waitForPage(targetInfo.targetId) : undefined
       const job = (async () => {
         if (targetInfo.type !== 'page') {
           await cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId)
@@ -110,12 +113,14 @@ export class BrowserSession {
         this.pages.set(page.pageId, page)
         if (targetInfo.openerId) this.openers.set(page.pageId, targetInfo.openerId)
         if (!this.active) this.active = page.pageId
+        pending?.resolve(page)
         initialResolve()
       })()
       void job.catch((error) => {
+        pending?.reject(error)
         initialReject(error)
         void cdp.send('Target.closeTarget', { targetId: targetInfo.targetId }).catch(() => {})
-      })
+      }).finally(() => this.attaching.delete(targetInfo.targetId))
     })
     await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
     const timed = AbortSignal.timeout(this.config.navigationTimeoutMs)
@@ -132,6 +137,47 @@ export class BrowserSession {
     this.controller.signal.throwIfAborted()
     this.state = 'ready'
     this.idle()
+  }
+
+  private waitForPage(id: string) {
+    const existing = this.attaching.get(id)
+    if (existing) return existing
+    let resolve!: (page: PageContext) => void
+    let reject!: (error: unknown) => void
+    const ready = new Promise<PageContext>((yes, no) => { resolve = yes; reject = no })
+    void ready.catch(() => {})
+    const pending = { ready, resolve, reject }
+    this.attaching.set(id, pending)
+    return pending
+  }
+
+  async newTab(input: Input, signal: AbortSignal, beforeDispatch: () => void, callId: string) {
+    if (typeof input.url === 'string') this.checkUrl(input.url)
+    const cdp = this.driver!.cdp
+    const bounded = AbortSignal.any([signal, this.controller.signal, AbortSignal.timeout(this.config.navigationTimeoutMs)])
+    bounded.throwIfAborted()
+    beforeDispatch()
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' })
+    try {
+      const page = this.pages.get(targetId) ?? await new Promise<PageContext>((resolve, reject) => {
+        const abort = () => reject(new BrowserError('BROWSER_TIMEOUT', 'New browser tab was cancelled or did not attach'))
+        if (bounded.aborted) { abort(); return }
+        bounded.addEventListener('abort', abort, { once: true })
+        this.waitForPage(targetId).ready.then(resolve, reject)
+          .finally(() => bounded.removeEventListener('abort', abort)).catch(() => {})
+      })
+      bounded.throwIfAborted()
+      beforeDispatch()
+      this.active = page.pageId
+      if (typeof input.url === 'string') await this.run('navigate', { ...input, pageId: page.pageId }, bounded, beforeDispatch, callId)
+      await this.store?.record('newTab', page.pageId, safeUrl(page.url), callId)
+      return JSON.stringify({ ok: true, action: 'newTab', ...this.status() })
+    } catch (error) {
+      await cdp.send('Target.closeTarget', { targetId }).catch(() => {})
+      throw error
+    } finally {
+      this.attaching.delete(targetId)
+    }
   }
 
   page(input: Input) {
@@ -176,6 +222,7 @@ export class BrowserSession {
       reason: this.reason,
       pageId: this.active,
       version: this.driver?.version,
+      headless: this.config.headless,
       pages: [...this.pages.values()].map((p) => ({
         pageId: p.pageId,
         openerId: this.openers.get(p.pageId),

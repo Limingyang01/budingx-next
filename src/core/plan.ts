@@ -147,7 +147,7 @@ export type PendingQuestion = {
 export type QuestionAnswers = Record<string, string>
 
 /** 用户对所选项的补充备注（参考 F-15 的 annotations）。 */
-export type QuestionAnnotations = Record<string, { preview?: string; notes?: string }>
+export type QuestionAnnotations = Record<string, { preview?: string; notes?: string; freeText?: boolean }>
 
 /** 按步骤状态计数（TP-09 进度报告的纯逻辑）。 */
 export function planProgress(steps: readonly PlanStep[]): {

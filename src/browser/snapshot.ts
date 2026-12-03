@@ -188,8 +188,7 @@ export function installPageProbe(prefix: string) {
     return { x, y, width: bounds.width, height: bounds.height }
   }
 
-  function focus(el: HTMLElement) {
-    el.focus()
+  function assertFocused(el: HTMLElement) {
     const root = el.getRootNode() as Document | ShadowRoot
     if (
       !el.isConnected ||
@@ -198,6 +197,11 @@ export function installPageProbe(prefix: string) {
         document.activeElement !== el.ownerDocument.defaultView.frameElement)
     )
       throw Error('BROWSER_STALE_REF')
+  }
+
+  function focus(el: HTMLElement) {
+    el.focus()
+    assertFocused(el)
   }
 
   function editable(el: HTMLElement) {
@@ -212,10 +216,28 @@ export function installPageProbe(prefix: string) {
       throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
   }
 
+  function typingTarget(input: Record<string, unknown>, action: string): HTMLElement {
+    if (action !== 'type' || input.ref !== undefined || input.selector !== undefined) return resolve(input)
+    let target = document.activeElement
+    if (target?.localName === 'iframe') {
+      target = (target as HTMLIFrameElement).contentDocument?.activeElement ?? null
+    }
+    while (target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement
+    if (!target || typeof (target as HTMLElement).focus !== 'function') throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+    const element = target as HTMLElement
+    editable(element)
+    return element
+  }
+
   function check(el: HTMLElement, action: string) {
     if (!el.isConnected) throw Error('BROWSER_STALE_REF')
     if (el.matches(':disabled,[aria-disabled="true"]') && action !== 'hover') return null
-    if (action === 'type') editable(el)
+    if (action === 'type') {
+      editable(el)
+      if (!visible(el)) return null
+      // Typing checks actual focus in perform. It does not use a pointer hit point.
+      return { x: 0, y: 0, width: 0, height: 0 }
+    }
     if (action === 'pressKey' && el.matches('input[type=password]')) throw Error('BROWSER_PASSWORD_FIELD')
     return geometry(el)
   }
@@ -253,7 +275,7 @@ export function installPageProbe(prefix: string) {
       return false
     },
     prepare(input: Record<string, unknown>, action: string) {
-      const el = resolve(input)
+      const el = typingTarget(input, action)
       if (el.getClientRects().length)
         el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       return { ref: reference(el), point: check(el, action) }
@@ -264,7 +286,8 @@ export function installPageProbe(prefix: string) {
       if (!point) throw Error('BROWSER_ELEMENT_NOT_VISIBLE')
       if (action === 'type') {
         if (typeof input.text !== 'string') throw Error('BROWSER_INVALID_ARGUMENT')
-        focus(el)
+        if (input.selector === undefined && input.focusedTarget === true) assertFocused(el)
+        else focus(el)
         if (input.clear) {
           if (el.isContentEditable) {
             const range = el.ownerDocument.createRange()

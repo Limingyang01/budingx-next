@@ -115,6 +115,9 @@ src/exec/process-tree.ts  从 runner.ts 抽出的进程树终止助手
 - 上传/下载：上传的路径校验由宿主注入 `validateUpload(path)`（TUI runtime 用 `workspace.resolve` 与凭据名地板规则实现，browser 不 import workspace），拒绝目录/越界/凭据类/超限；下载只允许 http(s)，落会话 downloads 目录，文件名净化、大小上限、结束状态明确，绝不自动打开。
 - 预览显示动作、脱敏 URL、元素及输入长度；页面文字与诊断作为不可信工具结果。
 
+- `/browser <自然语言>` 把原提示词提交给 Agent，宿主单独标记该回合。该回合仅提供 Browser 工具，使用全自动权限，操作不建立普通聊天的站点授权。Enter 提交空命令或原有结构化动作继续走直接命令。
+- `open` 可指定 `headless:false` 启动有头窗口并回报 sessionId。同名会话已就绪时复用，另需标签页时调用 `newTab`，在同一会话中返回新 pageId。
+
 ### 3.6 截图、产物与证据
 
 - 截图：`Page.captureScreenshot`（PNG；`full_page` 用 `Page.getLayoutMetrics` + clip，限制最大高度 20000px 与最大字节 8MB，超限返回 `BROWSER_SCREENSHOT_TOO_LARGE`）。写入 `artifacts/<seq>-<pageId>.png`，临时文件 + 原子重命名，私有权限；返回 `{artifactId, path, bytes, sha256, width, height, url, at}`。

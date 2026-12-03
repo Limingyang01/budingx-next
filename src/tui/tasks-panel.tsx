@@ -16,6 +16,8 @@ export type TasksPanelRow = {
   exitCode?: number
   exitReason?: string
   tokens?: number
+  toolUses?: number
+  recentTools?: readonly string[]
   /** SP011：团队成员运行行（与普通子代理区分）。 */
   team?: { name: string; member: string }
 }
@@ -193,6 +195,10 @@ export function TasksPanel({ tasks, lang, close, input }: {
         <>
           <Text bold wrap="truncate-end">{title(detail)} [{detail.id.slice(0, 8)}]</Text>
           <Text>{typeLabel(detail)} · {statusLabel(detail)}{detail.tokens !== undefined ? ' · ' + formatTokens(detail.tokens) + ' tokens' : ''}</Text>
+          {detail.toolUses !== undefined && <Text wrap="truncate-end">{pick('工具调用', 'Tool calls')} · {detail.toolUses}</Text>}
+          {Boolean(detail.recentTools?.length) && <Text wrap="truncate-end">
+            {pick('最近工具：', 'Recent tools: ')}{detail.recentTools?.join(' · ')}
+          </Text>}
           {detail.exitCode !== undefined && <Text>{pick('退出码', 'Exit code')} {detail.exitCode}</Text>}
           {!isRunning(detail) && detail.exitReason && (
             <Text wrap="truncate-end">{pick('退出原因', 'Exit reason')} {terminalLines(detail.exitReason).join(' ')}</Text>
