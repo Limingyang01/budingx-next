@@ -85,3 +85,11 @@
 - Windows 本地使用真实 8.3 短路径，修复前复现「工作树根目录的真实路径发生变化」。现在先检查路径各级目录是否包含 junction 或符号链接，再用解析后的真实路径核对管理根、当前工作区、源仓库和所属团队；复用测试的预期值也按真实路径比较。
 - 真实 8.3 路径的删除测试先验证无授权及错误令牌被拒绝，再验证确认后只回收已登记的工作树，保留专用分支。负例覆盖外部目录链接、确认后管理根被换为 junction，以及现有的越界、跨团队、活动工作区、未提交内容变化和过期快照。Windows 本地团队删除、团队面板和复用定向回归 25/25；最后补充并复验的短路径和链接三项 3/3。
 - 正式发版前在包含本次修复的同一 master 提交运行 Windows 和 Ubuntu 的托管预演，两项均成功后再手动触发 0.12.0。
+
+## 正式发布回执
+
+- [预演 #45](https://github.com/Limingyang01/budingx-next/actions/runs/47028571088) 在同一修复提交的两平台均通过。Windows 首轮通过，Ubuntu 因 registry 空闲超时在第二次尝试通过。
+- [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 发布源码 `2d167eda63cc29a87e760ff45cb7caec36a02d11`。npm 记录发布时间 `2026-12-03T03:59:49.561Z`，`latest` 指向 `0.12.0`。Windows、Ubuntu 与 OIDC 发布作业均 success。
+- 官方制品共 219 个文件，SHA-512 为 `sha512-rayL64/GSMRyOEhmMZ32v11nQCAA00fV3rBNGgX+7i3D1rgGMlgWfIdkoeaqpWw1ENLsmUv6xskQxXTWXvcH6Q==`。制品下载字节与 registry integrity 一致。官方隔离安装、npm shim 版本、1 次本地 HTTP 流式请求以及 `npm audit signatures` 均通过。
+- Trusted Publisher 身份为 GitHub Actions。经签名核验的 provenance 绑定本次工作流、源码 SHA 和制品摘要。[npm attestation](https://registry.npmjs.org/-/npm/v1/attestations/budingx@0.12.0)
+- 已下载并导入 Actions 原始回执。

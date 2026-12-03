@@ -4,11 +4,11 @@
 
 ## 当前发布状态（2026-12-03）
 
-SP012 0.12.0 在 master 完成本地预演后，[正式运行 #44](https://github.com/Limingyang01/budingx-next/actions/runs/47026359383) 的 Windows 验证失败，Ubuntu 通过，OIDC 作业跳过。候选仍为 prepared，官方 npm latest 仍是 0.11.2。[SP012 失败复盘](../SP/SP012/test-report.md#actions-44-windows-验证失败) · [0.12.0 发行说明](../release-notes/v0.12.0.md)
+**0.12.0 已发布到 npm `latest`。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
 **0.9.1（SP009 补丁）曾发布。** [运行 #32](https://github.com/Limingyang01/budingx-next/actions/runs/45149813230) 的 Windows 和 Ubuntu 验证通过，npm 接受了 OIDC 上传。CI 等待公开可见性超时，官方源随后公开了版本，独立安装与来源核验通过。详见 [0.9.1 发布回执](../release-notes/v0.9.1.md)。
 
-**npm `latest` 当前指向 0.11.2。** [GitHub Actions #43](https://github.com/Limingyang01/budingx-next/actions/runs/46829684477) 从 `a8d89f9` 通过 Windows 与 Ubuntu 验证，公开 npm 来源证明绑定本次 OIDC 发布。发布作业返回失败，详细回执见发行说明。 [0.11.2 发布回执](../release-notes/v0.11.2.md)
+**0.11.2 此前已发布。** [GitHub Actions #43](https://github.com/Limingyang01/budingx-next/actions/runs/46829684477) 从 `a8d89f9` 通过 Windows 与 Ubuntu 验证，公开 npm 来源证明绑定本次 OIDC 发布。发布作业返回失败，详细回执见发行说明。 [0.11.2 发布回执](../release-notes/v0.11.2.md)
 
 **0.10.1（SP010 补丁）此前已发布。** 发布源码为 `8302cac`。Windows、Ubuntu 校验、OIDC 发布和独立安装均通过。 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303) · [0.10.1 发布回执](../release-notes/v0.10.1.md)
 

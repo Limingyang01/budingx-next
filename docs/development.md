@@ -12,7 +12,7 @@ $env:BUDINGX_BROWSER_E2E = '1'
 node --test src/browser/test/e2e/*.test.mjs
 ```
 
-普通定向回归执行 `node --test src/browser/test/*.test.mjs src/imaging/test/*.test.mjs src/core/test/sp012-tool-image-results.test.mjs`。0.12.0 候选的制品预演从仓库根运行 `npm run publish -- --dry-run --expected-version 0.12.0 --tag latest`。[验收证据](../SP/SP012/e2e-evidence.md) · [发行说明](../release-notes/v0.12.0.md)
+普通定向回归执行 `node --test src/browser/test/*.test.mjs src/imaging/test/*.test.mjs src/core/test/sp012-tool-image-results.test.mjs`。0.12.0 发布前曾从仓库根运行 `npm run publish -- --dry-run --expected-version 0.12.0 --tag latest`。[验收证据](../SP/SP012/e2e-evidence.md) · [发行说明](../release-notes/v0.12.0.md)
 
 ## 当前真实命令
 
