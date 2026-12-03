@@ -105,3 +105,5 @@
 命令层回归覆盖已关闭团队一次确认与活动团队两次确认。全量检查曾发现旧用例以活动团队冒充已关闭团队，现已补齐两条真实状态路径；命令层 11/11 通过。拒绝活跃或外地主机团队，也拒绝异常的负责人进程记录。
 
 恢复条件：正式发布前在同一 master SHA 完成 Windows、Ubuntu 托管 dry-run。用户自行发起 npm 正式发布。
+
+托管预演 #47 的 Ubuntu 通过，Windows 的旧后台 Shell 用例 AC-TASKS-01/02 在调用停止前已经进入终态，报告 already-finished。测试曾把带嵌套引号的 JavaScript 放进 PowerShell 原生命令行，日志不足以确定这次子进程提前退出的具体原因。验收夹具改为执行单独的脚本文件，等待真实 Node 子进程写出就绪标记，再断言停止结果和两个任务的终态。保留原断言，不通过延长进程退出时间获取绿测。[#47 Windows 日志](https://github.com/Limingyang01/budingx-next/actions/runs/47101912255/job/144237599479)。

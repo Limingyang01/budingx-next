@@ -254,15 +254,25 @@ async function waitFor(predicate) {
 }
 
 test('AC-TASKS-01/02 运行时查询并终止真实后台 Shell 及子代理', async (t) => {
-  const { home, runtime, replies, requests } = await fixture(t)
+  const { home, cwd, runtime, replies, requests } = await fixture(t)
   t.after(() => rmSync(home, { recursive: true, force: true }))
+  const ready = join(cwd, 'background-ready')
+  // Keep JavaScript out of the native shell command line. Verify that the actual
+  // Node subprocess loaded the fixture before asserting cancellation.
+  writeFileSync(join(cwd, 'background-fixture.cjs'), [
+    "require('node:fs').writeFileSync('background-ready', 'ready')",
+    "console.log('fixture log')",
+    'setInterval(() => {}, 1000)'
+  ].join('\n'))
   const shell = process.platform === 'win32' ? 'PowerShell' : 'Bash'
   const command = (process.platform === 'win32' ? '& ' : '') +
-    `'${process.execPath}' -e 'console.log("fixture log"); setInterval(() => {}, 1000)'`
+    `'${process.execPath}' ./background-fixture.cjs`
   replies.push(tool(shell, { command, run_in_background: true }), null)
   assert.equal((await turn(runtime, 'start fixture shell'))[0].isError, false)
   const task = runtime.taskPanel.list().find((row) => row.kind === 'shell')
   assert.equal(task.status, 'running')
+  await waitFor(() => existsSync(ready) || runtime.taskPanel.list().find(row => row.id === task.id)?.status !== 'running')
+  assert.ok(existsSync(ready), 'Shell subprocess did not start: ' + JSON.stringify(runtime.taskPanel.readLog(task)))
 
   replies.push('hang')
   const started = await runtime.agents.spawn({
