@@ -1,6 +1,6 @@
 # SP012 · 浏览器操作
 
-状态：功能分支已验收，0.12.0 prepared｜更新：2026-12-02｜输入基线：master `01ea04e`（npm 0.11.2 已发布）｜功能分支：`feature/SP012/browser-operations`
+状态：已合入 master，0.12.0 prepared｜更新：2026-12-03｜输入基线：master `01ea04e`（npm 0.11.2 已发布）｜功能分支：`feature/SP012/browser-operations`
 
 本轮依据[路线图 r8](../../docs/iteration-plan.md#迭代总表)的 SP012 行与[高级能力计划](../../docs/advanced-capabilities-plan.md#sp012--浏览器操作)：交付 browser-session、page-actions、browser-artifacts，并承接 [SP010 交接](../../SP/SP010/core-reliability/readiness.md)的 R-05（工具返回图片只有元数据进模型），新增 tool-image-results。范围 USER_CONFIRMED（路线图与高级能力计划）；技术方案、AC 与实施拆分为 MODEL_PROPOSED，随设计文档审阅。
 
@@ -49,3 +49,5 @@
 - 交付源码 `590d67f`，最终制品预演通过，联合 E2E 51/51；外部模型已自主发现并绑定原团队，新增团队 0 个，详见[验收报告](test-report.md)。
 
 - 2026-12-03 继续修订自然语言浏览器命令、有头窗口与标签页、团队选择自由输入、终端固定区和预算行为。验收入口见[浏览器会话需求](browser-session/requirements.md)、[团队需求](team-management/requirements.md)和[端到端记录](e2e-evidence.md)。
+
+- 2026-12-03 合入 master，合并提交 `b17d207`。门禁 7 项通过，master 发布预演通过。npm 发布仍等待维护者触发，详见[验收报告](test-report.md)。

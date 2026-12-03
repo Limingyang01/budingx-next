@@ -36,7 +36,7 @@
 在最终功能源码上构建后，启用 `BUDINGX_BROWSER_E2E=1`、本机 Langfuse 及 `BUDINGX_LANGFUSE_CAPTURE_CONTENT=0`，并运行 `node --test --test-concurrency=2 src/browser/test/e2e/*.test.mjs src/team/test/team-delete.test.mjs src/tui/test/team-discovery.test.mjs src/tui/test/sp011-team-command.test.mjs src/tui/test/sp011-team-screen.test.mjs`。共 51/51 通过，0 跳过，用时约 60 秒。该组合包含父测试与子测试，使用脚本化 Provider 检查工具结果；实际外部视觉模型及自然语言团队样本另见分项记录。
 
 
-## 最终制品预演回执
+## 功能分支制品预演回执
 
 产品源码提交 `590d67f394fc7ad34ecf08e1dd32d4222d286703`。以 `npm run publish -- --dry-run --expected-version 0.12.0 --tag latest` 执行完整测试、打包、隔离安装与模型回环 CLI smoke。最终本地报告为 `artifacts/release/0.12.0-1796205488766/report.json`，状态 `dry-run-complete`，制品含 221 个文件。安装后 CLI 报告版本 0.12.0，回环请求 1 次。压缩包 SHA-512 为 `sha512-opJFJGZjPLpMoWk6gB/A/ZOQILOAOWpVG2L9VxtlYASpR+cvqMeFpTmdxQmebHWkXSxBXW5cNwhPcJIWsQBB/g==`。
 
@@ -57,3 +57,11 @@
 - 最终构建通过。浏览器入口、回环 Chromium、标签页、中文输入及团队路由串行用例共 23 项通过、1 项外部模型浏览器用例跳过。终端布局与团队面板四组串行回归 40/40 通过。团队选择另有独立真实模型回执。
 - 同轮全量 npm test 在最终几个定向修订前通过 1839 项，Windows 跳过 1 项 POSIX 权限用例。最终改动另以构建和定向用例复测。
 - 有头窗口、百度页面与用户实际终端由用户验收。
+
+
+## 2026-12-03 master 集成与发布准备
+
+- 源分支提交 `472cdb792ad7034aa5a41cc6e9595686b24ecb8b`，目标原始提交 `01ea04ebea8fa11a281d69d4a9734af149f11e08`，合并提交 `b17d2075fb14ac170438c54818fc6c34f11b8e3e`。合并无冲突，结果树与合并预演一致，祖先检查确认包含源提交。
+- 交叉门禁在干净副本执行，7 项通过，覆盖题集、全量测试、规格、技能、版本一致性、隔离安装与升级。源工作树的额外本地快照文件保留。另用独立于源码路径前缀的临时目录解决测试夹具的路径判定。门禁回执 `artifacts/merge-gate/feature-SP012-browser-operations-2026-12-03T02-42-23-865Z.md`。
+- 从 master 合并提交在 Windows 的 CI 模式运行 `npm run publish -- --dry-run --expected-version 0.12.0 --tag latest`，使用 Node 22.22.0 和 npm 11.21.2。全量测试 1843 项通过、0 失败、1 项按平台条件跳过。制品共 219 个文件，隔离安装后 CLI 版本为 0.12.0，HTTP 回环请求 1 次。制品 SHA-512 为 `sha512-QlYCLa8AV7iDmrQiaJwBAHtwgj2c1yjR8OpciRM59A8hSDCxOQOHVvLyJmwRPOFxrX6bva1YV3ROUK5vRF8ygg==`，预演回执 `artifacts/release/0.12.0-1796266591371/report.json`。
+- 恢复条件：有头百度流程及实际终端由用户验收。Ubuntu 托管验证和 npm Trusted Publishing 的成功回执按维护者触发后的 Actions 与官方源核对。
