@@ -1,12 +1,12 @@
 # GitHub Actions + npm Trusted Publishing
 
-0.12.1 候选已登记，包含团队关停与删除、Windows Edge 启动及页签复用修复。对 master 上的同一候选先用 `0.12.1 / latest / dry_run=true` 完成两平台预演，通过后再手动开启正式发布。 [0.12.1 发行说明](../release-notes/v0.12.1.md)
+**0.12.1 已发布到 npm `latest`。** 源码 `c45f7b0` 通过 Windows、Ubuntu 和 OIDC 发布作业，官方包隔离安装、签名和 provenance 复验均通过。 [GitHub Actions #50](https://github.com/Limingyang01/budingx-next/actions/runs/47303143906) · [0.12.1 发布回执](../release-notes/v0.12.1.md#正式发布回执)
 
 本项目的推荐发布入口是 [Publish TUI to npm](https://github.com/Limingyang01/budingx-next/actions/workflows/publish-tui.yml)。配置文件见 [.github/workflows/publish-tui.yml](../.github/workflows/publish-tui.yml)。本指南说明仓库已实现的流程，以及账号端必须由维护者完成的设置；写入工作流不等于 npm 信任关系已建立或真实发布已验证。
 
 ## 当前发布状态（2026-12-03）
 
-**0.12.0 已发布到 npm `latest`。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
+**0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
 **0.9.1（SP009 补丁）曾发布。** [运行 #32](https://github.com/Limingyang01/budingx-next/actions/runs/45149813230) 的 Windows 和 Ubuntu 验证通过，npm 接受了 OIDC 上传。CI 等待公开可见性超时，官方源随后公开了版本，独立安装与来源核验通过。详见 [0.9.1 发布回执](../release-notes/v0.9.1.md)。
 

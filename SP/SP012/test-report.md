@@ -120,3 +120,8 @@
 自审核对了隔离 profile、站点授权与宿主归属、`session` 兼容别名及显式新建页签入口。Windows Edge 启动参数仅作用于 `msedge.exe`。产品说明书、npm README 和发行说明已同步。[浏览器回归命令与证据](e2e-evidence.md#2026-12-04-浏览器多轮续办与默认复用页签)。
 
 恢复条件：需要上游模型验收时，在隔离配置中开启已存在的真实模型与 Langfuse 用例。正式 npm 上传由维护者在当前 master 的两平台托管预演成功后手动触发。
+
+## 0.12.1 正式发布回执
+
+- 同一 master 源码 `c45f7b02a5605ee0facb8de9a425d0cb2ec1d9dd` 通过 Windows 和 Ubuntu 预演。正式运行的 Windows、Ubuntu 与 OIDC 发布作业均为 success。 [预演 #49](https://github.com/Limingyang01/budingx-next/actions/runs/47301474766) · [正式运行 #50](https://github.com/Limingyang01/budingx-next/actions/runs/47303143906)
+- npm 记录发布时间 `2026-12-04T09:20:29.775Z`，`latest` 指向 0.12.1。已导入 CI 原始回执。CI 制品和官方下载的摘要一致，隔离安装、CLI 版本、一次本地 HTTP 请求、registry 签名及 provenance 均通过。 [制品与回执详情](../../release-notes/v0.12.1.md#正式发布回执)

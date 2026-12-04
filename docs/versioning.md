@@ -19,7 +19,7 @@
 
 准备工具入口为 `npm run version:prepare -- kind --iteration SPnnn`，按已确定的类型与迭代替换参数。新 SP 首次交付使用 minor，同轮修复使用 patch。SP011 终端命令补丁 [0.11.2](../release-notes/v0.11.2.md) 已登记正式回执。准备下一版本前处理任何仍为 prepared 的候选，并确认上一版本的发布回执。命令保留台账未知字段，根维护包版本沿用现有值。
 
-SP012 首次 minor 版本 **0.12.0** 已登记为 `published`，npm `latest` 已指向该版本。[0.12.0 发行说明](../release-notes/v0.12.0.md)
+SP012 首次 minor 版本 **0.12.0** 已登记为 `published`。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
 ## Actions 发布回执
 
@@ -29,4 +29,4 @@ SP009 按用户 2026-11-24 决定以同轮 patch 发布 [0.9.2](../release-notes
 
 bootstrap 阶段的维护修复使用 `npm run version:prepare -- patch --iteration bootstrap`，例如 0.1.0 → 0.1.1；这不代表新 SP 已开始。正式迭代仍使用已确认的 SP 编号，新 SP 不允许只增加 patch。
 
-SP012 同轮补丁 **0.12.1** 已准备，0.12.0 保持 `latest`，等待 0.12.1 的实际发布回执。
+SP012 同轮补丁 **0.12.1** 已登记为 `published`，npm `latest` 指向 0.12.1。 [正式发布回执](../release-notes/v0.12.1.md#正式发布回执)
