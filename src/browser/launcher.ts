@@ -43,6 +43,9 @@ export async function launchBrowser(directory: string, config: BrowserConfig, si
     throw new BrowserError('BROWSER_CDP_FAILED', 'Expected a new isolated browser profile')
   }
   ensurePrivateDirectory(profile)
+  // Edge can relaunch itself without the Windows compatibility layer, leaving
+  // us with an exited child before CDP is ready and no process to reap.
+  const windowsEdge = process.platform === 'win32' && basename(binary).toLowerCase() === 'msedge.exe'
   const child = spawn(
     binary,
     [
@@ -53,6 +56,7 @@ export async function launchBrowser(directory: string, config: BrowserConfig, si
       '--window-size=' + config.viewport.width + ',' + config.viewport.height,
       '--no-first-run',
       '--no-default-browser-check',
+      ...(windowsEdge ? ['--edge-skip-compat-layer-relaunch'] : []),
       '--disable-background-networking',
       '--disable-sync',
       '--disable-extensions',

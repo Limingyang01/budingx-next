@@ -107,3 +107,16 @@
 恢复条件：正式发布前在同一 master SHA 完成 Windows、Ubuntu 托管 dry-run。用户自行发起 npm 正式发布。
 
 托管预演 #47 的 Ubuntu 通过，Windows 的旧后台 Shell 用例 AC-TASKS-01/02 在调用停止前已经进入终态，报告 already-finished。测试曾把带嵌套引号的 JavaScript 放进 PowerShell 原生命令行，日志不足以确定这次子进程提前退出的具体原因。验收夹具改为执行单独的脚本文件，等待真实 Node 子进程写出就绪标记，再断言停止结果和两个任务的终态。保留原断言，不通过延长进程退出时间获取绿测。[#47 Windows 日志](https://github.com/Limingyang01/budingx-next/actions/runs/47101912255/job/144237599479)。
+
+## 0.12.1 浏览器补丁自审
+
+| 验收 | 结论 | 证据 |
+| --- | --- | --- |
+| AC-BS-10 浏览器入口与授权 | PASS | Ink 任务只提供 Browser，回合内免逐步确认，普通聊天首次站点交互仍要求审批 |
+| AC-BS-11 多轮页签复用 | PASS | Windows Chrome 和 Edge 的有头与无头回合保持原页签 ID 和页面状态，访问其他网址时页签数量保持，明确新增后按 ID 可回原页 |
+| AC-BS-12 Edge 首次启动与清理 | PASS | 本机复现启动进程退出后由另一 PID 接管。修复后 Edge 有头首次启动成功，无头生命周期覆盖关闭、闲置回收和崩溃恢复 |
+| 上游真实模型与 Langfuse 联调 | UNVERIFIED | 本轮使用本地脚本模型与回环网页验证工具、浏览器和 TUI |
+
+自审核对了隔离 profile、站点授权与宿主归属、`session` 兼容别名及显式新建页签入口。Windows Edge 启动参数仅作用于 `msedge.exe`。产品说明书、npm README 和发行说明已同步。[浏览器回归命令与证据](e2e-evidence.md#2026-12-04-浏览器多轮续办与默认复用页签)。
+
+恢复条件：需要上游模型验收时，在隔离配置中开启已存在的真实模型与 Langfuse 用例。正式 npm 上传由维护者在当前 master 的两平台托管预演成功后手动触发。

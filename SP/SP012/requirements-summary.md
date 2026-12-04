@@ -55,3 +55,4 @@
 - 2026-12-03 **0.12.0 已发布到 npm `latest`。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [正式发布回执](test-report.md#正式发布回执)
 
 - 2026-12-03，0.12.1 候选补齐活动及本机失联团队的关闭与删除入口。关闭和永久删除各有独立确认。详见[补丁验收](test-report.md#0121-团队关闭与删除修复)。
+- 2026-12-04，0.12.1 候选修复 Windows Edge 首次启动，并让连续 `/browser` 默认复用原页签。详见 [浏览器验收](e2e-evidence.md#2026-12-04-浏览器多轮续办与默认复用页签)。
