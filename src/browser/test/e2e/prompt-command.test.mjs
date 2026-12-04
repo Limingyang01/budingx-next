@@ -14,6 +14,7 @@ import { createAgentRuntime } from '../../../tui/dist/tui/runtime.js'
 import { runCommand } from '../../../tui/dist/tui/commands.js'
 
 const enabled = process.env.BUDINGX_BROWSER_E2E === '1'
+const headed = process.env.BUDINGX_BROWSER_PROMPT_HEADED === '1'
 
 function completed(session) {
   return new Promise(resolve => {
@@ -88,7 +89,7 @@ async function exercise(t, live) {
   let followup = false
   let ref
   const nextActions = [
-    () => ({ action: 'open', url }),
+    () => ({ action: 'open', url, ...(headed ? { headless: false } : {}) }),
     () => ({ action: 'snapshot' }),
     () => ({ action: 'click', ref }),
     () => ({ action: 'wait', for: 'text', value: '登记次数：1' }),
@@ -150,6 +151,9 @@ async function exercise(t, live) {
   if (!live) assert.deepEqual(actions, ['open','snapshot','click','wait','snapshot'])
   assert.ok(actions.includes('open') && actions.includes('click') && actions.includes('snapshot'), actions.join(','))
   assert.ok(outcomes.every(result => !result.isError), JSON.stringify(outcomes.map(r=>[r.callId,r.errorCode])))
+  const status = JSON.parse(await runtime.browser('status'))
+  if (!live) assert.equal(status.headless, !headed)
+  t.diagnostic(status.version + (status.headless ? ' (headless)' : ' (headed)'))
   const completedPage = JSON.parse(await runtime.browser('snapshot'))
   assert.match(completedPage.text, /登记次数：1/)
   ref = completedPage.refs.find(entry => entry.name === '登记一次').ref
@@ -169,6 +173,47 @@ async function exercise(t, live) {
   assert.deepEqual(approvals, ['Browser'])
   assert.ok(outcomes.at(-1).isError)
   assert.equal(count, 1)
+  if (!connection) {
+    const runBrowserTurn = async (goal, calls) => {
+      const start = outcomes.length
+      nextActions.push(...calls)
+      const done = completed(runtime.session)
+      await ui.send('/browser ' + goal + '\r')
+      assert.equal((await done).outcome, 'completed')
+      const results = outcomes.slice(start)
+      assert.equal(results.length, calls.length)
+      assert.ok(results.every(result => !result.isError), JSON.stringify(results.map(r => r.errorCode)))
+      return results.map(result => JSON.parse(result.content))
+    }
+    const continued = await runBrowserTurn('继续用当前页面，不要打开新标签，再登记一次。', [
+      () => ({ action: 'newTab', url }),
+      () => ({ action: 'snapshot' }),
+      () => ({ action: 'click', ref }),
+      () => ({ action: 'wait', for: 'text', value: '登记次数：2' })
+    ])
+    assert.ok(continued.every(result => result.pageId === completedPage.pageId))
+    assert.ok(continued.every(result => result.pages.length === 1))
+    assert.equal(count, 2)
+    const [tab, snapshot] = await runBrowserTurn('请打开一个新页签访问 ' + url, [
+      () => ({ action: 'newTab', url }), () => ({ action: 'snapshot' })
+    ])
+    assert.equal(tab.pages.length, 2)
+    assert.notEqual(tab.pageId, completedPage.pageId)
+    assert.equal(snapshot.pageId, tab.pageId)
+    const [original] = await runBrowserTurn('查看原来的页面', [
+      () => ({ action: 'snapshot', pageId: completedPage.pageId })
+    ])
+    assert.match(original.text, /登记次数：2/)
+    assert.equal(original.pages.length, 2)
+    const [navigated, nextPage] = await runBrowserTurn('继续访问 ' + url + '/next', [
+      () => ({ action: 'newTab', url: url + '/next' }), () => ({ action: 'snapshot' })
+    ])
+    assert.equal(navigated.pageId, completedPage.pageId)
+    assert.equal(navigated.pages.find(page => page.pageId === navigated.pageId).url, url + '/next')
+    assert.equal(nextPage.pageId, completedPage.pageId)
+    assert.equal(nextPage.pages.length, 2)
+    assert.deepEqual(approvals, ['Browser'])
+  }
   if (connection) {
     await runtime.shutdownTracing()
     const receipt = traceReceipts.find(r => r.turnId === turn.turnId)

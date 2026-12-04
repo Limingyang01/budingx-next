@@ -1,6 +1,6 @@
 # GitHub Actions + npm Trusted Publishing
 
-0.12.1 候选已登记。对 master 上的同一候选先用 `0.12.1 / latest / dry_run=true` 完成两平台预演，通过后再手动开启正式发布。[0.12.1 发行说明](../release-notes/v0.12.1.md)
+0.12.1 候选已登记，包含团队关停与删除、Windows Edge 启动及页签复用修复。对 master 上的同一候选先用 `0.12.1 / latest / dry_run=true` 完成两平台预演，通过后再手动开启正式发布。 [0.12.1 发行说明](../release-notes/v0.12.1.md)
 
 本项目的推荐发布入口是 [Publish TUI to npm](https://github.com/Limingyang01/budingx-next/actions/workflows/publish-tui.yml)。配置文件见 [.github/workflows/publish-tui.yml](../.github/workflows/publish-tui.yml)。本指南说明仓库已实现的流程，以及账号端必须由维护者完成的设置；写入工作流不等于 npm 信任关系已建立或真实发布已验证。
 

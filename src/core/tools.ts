@@ -16,6 +16,8 @@ type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTa
 export type ToolContext = {
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean
+  /** Current user instruction, excluding model-generated content and tool results. */
+  userRequest?: string
   sessionId?: string
   permissionMode?: PermissionMode
   /** Set only for an explicit approval of this call via the user gateway. */

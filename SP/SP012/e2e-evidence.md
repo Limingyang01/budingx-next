@@ -139,6 +139,13 @@ node --env-file=.env.e2e.local scripts/eval/live-team-discovery.mjs --live --max
 
 - 页面回归覆盖选中输入框后直接写入“电风扇”，及没有可编辑焦点时明确失败。工具卡的文本长度用于脱敏展示，实际输入仍是原字符串。
 
+## 2026-12-04 浏览器多轮续办与默认复用页签
+
+- 旧代码在两项回归中分别选错浏览器会话和新增不需要的页签。修复后，用返回的 `sessionId` 或 `pageId` 可在同一宿主会话中找回页面。关闭当前浏览器后，默认回到仍就绪的会话。
+- Windows Edge 修复前会在启动时退出最初的进程，退出码为 0。独立探测看到同一隔离 profile 的后继进程以不同 PID 成功连接 DevTools，且带有 Edge 自己追加的 `--edge-skip-compat-layer-relaunch`。单独为 Windows Edge 传入这个参数后，启动器可以跟踪实际进程，正常关闭并回收进程和 profile。
+- Windows Chrome 158.0.8127.38 和 Edge 158.0.4370.45 各通过 41 项无头浏览器回归，另各通过一项真实有头 Ink 多轮用例。用例验证保留原页状态、换网址仍用同一 pageId、明确要求后才增加页签、按 ID 返回原页，以及普通聊天的站点审批。页面和浏览器是真实进程，模型决策来自本地夹具。真实模型与 Langfuse 联调用例跳过。
+- 复测通过 `BUDINGX_BROWSER_EXECUTABLE` 分别选两个已安装的浏览器。设置 `BUDINGX_BROWSER_E2E=1` 后使用 `node --test --test-concurrency=1 src/browser/test/*.test.mjs src/browser/test/e2e/*.test.mjs` 跑无头回归。另设 `BUDINGX_BROWSER_PROMPT_HEADED=1`，执行 `node --test --test-name-pattern='natural /browser' src/browser/test/e2e/prompt-command.test.mjs` 跑有头用例。
+
 ## 团队选择卡片的「其他」
 
 交互式 TUI 为每个候选团队显示一项，并在末尾提供「其他（输入自定义答案）」。测试先证明用户描述创建需求时，已有团队尚未绑定。真实 MiniMax-M3.1-Flash 的 Langfuse trace `b5d739a677d28df2592abc0f105d0eae` 记录 4 次模型请求及 list → use → create。模型根据测试用户在「其他」里输入的描述创建并绑定 `ai-research-desk-81391f0c`，两个原团队的 ID 与归属保持不变。用户接手最终手动验收后，只运行本地回归。

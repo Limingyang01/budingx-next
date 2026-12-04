@@ -1,4 +1,4 @@
-**0.12.1 为待发布候选。** `/team` 按 D 可按确认顺序关闭并删除活动团队。旧负责人已退出的本机团队可以关停，工作树仍需独立确认。[发行说明](../release-notes/v0.12.1.md)
+**0.12.1 为待发布候选。** `/team` 按 D 可按确认顺序关闭并删除活动团队。旧负责人已退出的本机团队可以关停，工作树仍需独立确认。此版也修复了 Windows Edge 兼容层重启导致的启动失败，连续使用 `/browser` 默认复用原页签。 [发行说明](../release-notes/v0.12.1.md)
 
 **0.12.0 已发布到 npm `latest`。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 在全自动模式使用 `/browser` 打开隔离页面、操作表单、查看诊断并收集截图与文件证据。Windows 本机 Chrome 与 Edge 的实战任务已有记录。0.12.0 也包含用户级团队发现和复用、确认后清理团队工作树，以及输入框上下紫色分隔线。官方包隔离安装、签名和 provenance 核验通过。[0.12.0 发行说明](../release-notes/v0.12.0.md) · [SP012 验收证据](../SP/SP012/e2e-evidence.md)
 

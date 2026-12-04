@@ -1,6 +1,6 @@
 # 文档导航
 
-0.12.1 补丁已准备，覆盖活动团队关闭与删除。[发行说明](../release-notes/v0.12.1.md)
+0.12.1 补丁已准备，覆盖活动团队关闭与删除、Windows Edge 首次启动以及浏览器多轮页签复用。 [发行说明](../release-notes/v0.12.1.md)
 
 0.12.0 已发布到 npm `latest`，覆盖 SP012 浏览器操作与团队管理。[发行说明](../release-notes/v0.12.0.md) · [SP012 需求与进度](../SP/SP012/requirements-summary.md)
 

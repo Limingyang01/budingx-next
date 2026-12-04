@@ -116,7 +116,7 @@ src/exec/process-tree.ts  从 runner.ts 抽出的进程树终止助手
 - 预览显示动作、脱敏 URL、元素及输入长度；页面文字与诊断作为不可信工具结果。
 
 - `/browser <自然语言>` 把原提示词提交给 Agent，宿主单独标记该回合。该回合仅提供 Browser 工具，使用全自动权限，操作不建立普通聊天的站点授权。Enter 提交空命令或原有结构化动作继续走直接命令。
-- `open` 可指定 `headless:false` 启动有头窗口并回报 sessionId。同名会话已就绪时复用，另需标签页时调用 `newTab`，在同一会话中返回新 pageId。
+- `open` 可指定 `headless:false` 选用有头窗口并回报 sessionId。默认复用最近使用的就绪会话及其当前标签页，其他网址在原标签页导航。同一宿主内可用返回的 `sessionId` 或 `pageId` 选中已有会话或标签。用户明确要求新增时，`newTab` 在同一会话中返回新 pageId。若模型在普通续办任务中调用 `newTab`，宿主复用标签页。
 
 ### 3.6 截图、产物与证据
 

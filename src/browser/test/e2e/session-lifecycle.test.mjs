@@ -90,6 +90,27 @@ test(
       await command('tab-owner', 'close')
     })
 
+    await t.test('later calls reuse the selected browser and accept returned identifiers', async () => {
+      const initial = await command('routing-owner', 'open', { url })
+      const selected = await command('routing-owner', 'open', { session: 'selected', url })
+      assert.equal(selected.ok, true, JSON.stringify(selected))
+      assert.notEqual(selected.pageId, initial.pageId)
+      assert.equal((await command('routing-owner', 'snapshot', { sessionId: selected.sessionId })).pageId, selected.pageId)
+      assert.equal((await command('routing-owner', 'snapshot', { pageId: selected.pageId })).pageId, selected.pageId)
+      assert.equal((await command('routing-owner', 'snapshot')).pageId, selected.pageId)
+      const reused = await command('routing-owner', 'open', { url })
+      assert.equal(reused.pageId, selected.pageId)
+      assert.equal(reused.reused, true)
+      assert.equal(reused.pages.length, 1)
+      assert.equal((await command('routing-owner', 'snapshot', {
+        sessionId: initial.sessionId, pageId: selected.pageId
+      })).code, 'BROWSER_UNKNOWN_PAGE')
+      assert.equal((await command('routing-other', 'snapshot', { pageId: selected.pageId })).ok, false)
+      await command('routing-owner', 'close')
+      assert.equal((await command('routing-owner', 'snapshot')).pageId, initial.pageId)
+      await command('routing-owner', 'close')
+    })
+
     const processTrees = new Map()
     async function inspectProcess(dir) {
       const [port, path] = (await readFile(join(dir, 'profile', 'DevToolsActivePort'), 'utf8'))
@@ -264,7 +285,12 @@ test(
       }
     )
 
-    await t.test('AC-BS-07 configuration, unavailable executable, and startup timeout', async () => {
+    await t.test('AC-BS-07 configuration, unavailable executable, and startup timeout', async (t) => {
+      const executable = process.env.BUDINGX_BROWSER_EXECUTABLE
+      delete process.env.BUDINGX_BROWSER_EXECUTABLE
+      t.after(() => {
+        if (executable !== undefined) process.env.BUDINGX_BROWSER_EXECUTABLE = executable
+      })
       await assert.rejects(CdpConnection.connect(url.replace('http:', 'ws:'), 3000), {
         code: 'BROWSER_CDP_FAILED'
       })

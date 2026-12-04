@@ -41,6 +41,13 @@ export function isBrowserActionCommand(args: string): boolean {
     (['open', 'newTab', 'navigate'].includes(action) && /^https?:\/\/\S+$/i.test(rest))
 }
 
+function requestsNewTab(request = ''): boolean {
+  return request.split(/[，。！？；,;\n]/).some(clause =>
+    /新(?:的)?\s*(?:标签(?:页)?|页签)|(?:新开|再开|再建|再打开|开另一).*(?:标签|页签)|\b(?:new|another|additional|separate)\s+(?:browser\s+)?tab(?:s)?\b/iu.test(clause) &&
+    !/不要|不用|无需|不必|禁止|别|\b(?:no|not|never|without|don['’]t)\b/iu.test(clause)
+  )
+}
+
 let globalCount = 0
 function object(value: unknown): Input {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Input) : {}
@@ -56,7 +63,7 @@ function errorText(error: unknown) {
 function publicInput(input: unknown): Input {
   const data = object(input)
   const copy: Input = {}
-  for (const field of ['action', 'session', 'pageId', 'ref', 'direction', 'button', 'wait', 'timeout'])
+  for (const field of ['action', 'session', 'sessionId', 'pageId', 'ref', 'direction', 'button', 'wait', 'timeout'])
     if (field in data) copy[field] = data[field]
   if (typeof data.text === 'string') copy.text = '[length ' + data.text.length + ']'
   if (data.onDialog)
@@ -71,11 +78,28 @@ export function createBrowserHost(options: {
   checkPolicy: () => boolean
 }) {
   const owners = new Map<string, Map<string, BrowserSession>>()
+  const selected = new Map<string, BrowserSession>()
+  function readySession(owner: string, headless?: boolean) {
+    const matches = (session: BrowserSession | undefined) =>
+      session?.state === 'ready' && (headless === undefined || session.config.headless === headless)
+    const current = selected.get(owner)
+    if (matches(current)) return current
+    return [...(owners.get(owner)?.values() ?? [])].reverse().find(matches)
+  }
   function lookup(owner: string, input: Input) {
-    const name = String(input.session ?? 'default')
-    const session = owners.get(owner)?.get(name)
+    const table = owners.get(owner)
+    const name = input.session ?? input.sessionId
+    const pageId = input.pageId
+    if (name === undefined && typeof pageId === 'string') {
+      const session = [...(table?.values() ?? [])].find(s => s.state === 'ready' && s.pages.has(pageId))
+      if (session) return session
+      throw new BrowserError('BROWSER_UNKNOWN_PAGE', 'Choose a current pageId from Browser list')
+    }
+    const session = name === undefined
+      ? readySession(owner) ?? selected.get(owner) ?? table?.get('default')
+      : table?.get(String(name))
     if (!session) {
-      if ([...owners.values()].some((table) => table.has(name)))
+      if (name !== undefined && [...owners.values()].some((other) => other.has(String(name))))
         throw new BrowserError('BROWSER_NOT_OWNER', 'Browser session belongs to another owner')
       throw new BrowserError('BROWSER_UNKNOWN_SESSION', 'Open this browser session first')
     }
@@ -86,8 +110,7 @@ export function createBrowserHost(options: {
       throw new BrowserError('BROWSER_MODE_REQUIRED', FULL_AUTO_REQUIRED)
     if (!options.checkPolicy()) throw new BrowserError('BROWSER_INTERACT_DENIED', 'Browser denied by policy')
   }
-  function target(owner: string, input: Input) {
-    const session = lookup(owner, input)
+  function target(session: BrowserSession, input: Input) {
     const page = session.page(input)
     const origin = URL.canParse(page.url) ? new URL(page.url).origin : ''
     return { session, page, origin, version: page.documentVersion }
@@ -104,7 +127,9 @@ export function createBrowserHost(options: {
       const owner = ctx.sessionId
       if (!owner) throw new BrowserError('BROWSER_NOT_OWNER', 'Missing owner identity')
       const input = object(data)
-      const action = String(input.action ?? 'list')
+      const requestedAction = String(input.action ?? 'list')
+      const reuseTab = requestedAction === 'newTab' && !direct && !requestsNewTab(ctx.userRequest)
+      const action = reuseTab ? 'open' : requestedAction
       if (!actions.includes(action) && !(direct && ['allow', 'revoke'].includes(action)))
         throw new BrowserError('BROWSER_UNSUPPORTED', 'Unknown browser action')
       const callId = ctx.callId ?? randomUUID()
@@ -118,11 +143,14 @@ export function createBrowserHost(options: {
         if (input.headless !== undefined && typeof input.headless !== 'boolean')
           throw new BrowserError('BROWSER_INVALID_ARGUMENT', 'headless must be true or false')
         const table = owners.get(owner) ?? new Map<string, BrowserSession>()
-        const selectedDefault = table.get('default')
-        const needsOtherMode = selectedDefault?.state === 'ready' &&
-          typeof input.headless === 'boolean' && selectedDefault.config.headless !== input.headless
+        const explicit = input.session ?? input.sessionId
+        const existingByPage = input.pageId === undefined ? undefined : lookup(owner, input)
+        const preferred = readySession(owner, input.headless)
+        const defaultSession = table.get('default')
+        const needsOtherMode = defaultSession?.state === 'ready' &&
+          typeof input.headless === 'boolean' && defaultSession.config.headless !== input.headless
         const defaultName = needsOtherMode ? (input.headless ? 'default-headless' : 'default-headed') : 'default'
-        const name = String(input.session ?? defaultName)
+        const name = String(explicit ?? existingByPage?.name ?? preferred?.name ?? defaultName)
         if (typeof input.headless === 'boolean') config.headless = input.headless
         if (!/^[\w-]{1,64}$/.test(name))
           throw new BrowserError('BROWSER_CONFIG_INVALID', 'Invalid session name')
@@ -130,8 +158,15 @@ export function createBrowserHost(options: {
         if (existing?.state === 'ready') {
           if (typeof input.headless === 'boolean' && existing.config.headless !== config.headless)
             throw new BrowserError('BROWSER_SESSION_MODE_MISMATCH', 'That session uses a different visibility mode; use a different session name')
-          if (typeof input.url === 'string')
-            await existing.enqueue(() => existing.run('navigate', input, ctx.signal, () => mustUseFull(ctx.permissionMode), callId))
+          await existing.enqueue(async () => {
+            mustUseFull(ctx.permissionMode)
+            ctx.signal.throwIfAborted()
+            const page = existing.page(input)
+            if (typeof input.url === 'string' && (!URL.canParse(input.url) || new URL(input.url).href !== page.url))
+              await existing.run('navigate', input, ctx.signal, () => mustUseFull(ctx.permissionMode), callId)
+            existing.active = page.pageId
+            selected.set(owner, existing)
+          })
           return JSON.stringify({ ok: true, reused: true, ...existing.status() })
         }
         const active = [...table.values()].filter((s) => !['closed', 'crashed'].includes(s.state))
@@ -162,6 +197,7 @@ export function createBrowserHost(options: {
             await session.enqueue(() =>
               session.run('navigate', input, ctx.signal, () => mustUseFull(ctx.permissionMode), callId)
             )
+          if (session.state === 'ready') selected.set(owner, session)
           return JSON.stringify({ ok: true, ...session.status() })
         } catch (error) {
           await session.close('crashed')
@@ -178,8 +214,12 @@ export function createBrowserHost(options: {
       }
       return await session.enqueue(async () => {
         mustUseFull(ctx.permissionMode)
-        if (action === 'newTab') return session.newTab(input, ctx.signal, () => mustUseFull(ctx.permissionMode), callId)
-        const current = target(owner, input)
+        if (action === 'newTab') {
+          const result = await session.newTab(input, ctx.signal, () => mustUseFull(ctx.permissionMode), callId)
+          selected.set(owner, session)
+          return result
+        }
+        const current = target(session, input)
         if (action === 'allow') {
           session.grant(current.origin)
           return JSON.stringify({ ok: true, ...session.status() })
@@ -190,7 +230,7 @@ export function createBrowserHost(options: {
         }
         const verify = () => {
           mustUseFull(ctx.permissionMode)
-          const now = target(owner, input)
+          const now = target(session, input)
           if (
             now.page !== current.page ||
             now.origin !== current.origin ||
@@ -205,6 +245,10 @@ export function createBrowserHost(options: {
         }
         verify()
         const result = await session.run(action, input, ctx.signal, verify, callId)
+        if (session.pages.has(current.page.pageId)) {
+          session.active = current.page.pageId
+          selected.set(owner, session)
+        }
         if (
           !direct &&
           !ctx.browserTask &&
@@ -229,12 +273,13 @@ export function createBrowserHost(options: {
   const tool: ToolHandler = {
     name: 'Browser',
     summary:
-      'Operate an isolated local browser in full auto mode. Use list to find existing sessions. Use open with headless=false when the user asks for a visible browser. Use newTab for an additional tab in the selected session. Keep the returned sessionId and pageId. Take a snapshot and pass the target ref to type/click. Type can also use the focused editable field when no target is specified. A redacted text length in history is metadata. If an action fails, refresh the snapshot before retrying.',
+      'Operate an isolated local browser in full auto mode. Reuse the current tab across turns. Use list to check sessions and navigate to change URLs in the same tab. Open with headless=false when a visible browser is requested. Use newTab only when the user explicitly requests an additional tab. Use the returned sessionId and pageId to target a specific tab. Take a fresh snapshot after navigation, switching tabs or a stale ref, then use its ref to type or click. Type can also use the focused editable field without a target. A redacted text length in history is metadata.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: actions },
-        session: { type: 'string' },
+        sessionId: { type: 'string', description: 'Browser session ID from a tool result. Omit to reuse the selected session.' },
+        session: { type: 'string', description: 'Alias for sessionId.' },
         url: { type: 'string' },
         pageId: { type: 'string' },
         ref: { type: 'string' },
@@ -273,7 +318,8 @@ export function createBrowserHost(options: {
     mandatoryApproval(input, owner) {
       if (owner.browserTask || !interact.has(String(object(input).action))) return false
       try {
-        const t = target(owner.sessionId, object(input))
+        const args = object(input)
+        const t = target(lookup(owner.sessionId, args), args)
         return !t.session.hasGrant(t.origin)
       } catch {
         return false
@@ -282,7 +328,7 @@ export function createBrowserHost(options: {
     prepareApproval(input, owner) {
       const action = String(object(input).action)
       const args = object(input)
-      const t = interact.has(action) && owner ? target(owner.sessionId, args) : undefined
+      const t = interact.has(action) && owner ? target(lookup(owner.sessionId, args), args) : undefined
       if (!owner?.browserTask && t && !t.session.hasGrant(t.origin) && args.selector && typeof args.ref !== 'string')
         throw new BrowserError(
           'BROWSER_STALE_REF',
@@ -320,8 +366,13 @@ export function createBrowserHost(options: {
   async function dispose(owner?: string) {
     const tables = owner ? [owners.get(owner)] : [...owners.values()]
     const pending = tables.flatMap((table) => [...(table?.values() ?? [])].map((session) => session.close()))
-    if (owner) owners.delete(owner)
-    else owners.clear()
+    if (owner) {
+      owners.delete(owner)
+      selected.delete(owner)
+    } else {
+      owners.clear()
+      selected.clear()
+    }
     await Promise.allSettled(pending)
   }
   return { tool, command, dispose }
