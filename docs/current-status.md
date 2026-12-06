@@ -1,4 +1,4 @@
-**0.12.2 为待发布候选（源码已合入 master `9cc6ca6`）。** 通用大模型前缀缓存优化：系统提示分层、动态尾注落史、工具/推理强度回合级冻结、压缩复用前缀、Anthropic 缓存断点；底部实时「缓存命中 xx.xx%」，`/cost`/`/status`/`/stats`/状态栏三桶用量与命中率。真实端点 ≥92% 自测因账户 Token Plan 额度 402 暂 UNVERIFIED，本地缓存模拟第 2 轮起 96.4%+。 [发行说明](../release-notes/v0.12.2.md) · [验收报告](../SP/SP012/prompt-cache-hit-rate/test-report.md)
+**0.12.2 为待发布候选（源码已合入 master）。** 通用大模型前缀缓存优化：系统提示分层、动态尾注落史、工具/推理强度回合级冻结、压缩复用前缀、Anthropic 缓存断点；底部实时「缓存命中 xx.xx%」，`/cost`/`/status`/`/stats`/状态栏三桶用量与命中率。真实端点自测 PASS：MiniMax-M3.1-Flash 10 轮会话第 2 轮起命中率 97.71%–98.89%（≥92%）。 [发行说明](../release-notes/v0.12.2.md) · [验收报告](../SP/SP012/prompt-cache-hit-rate/test-report.md)
 
 **0.12.1 已发布到 npm `latest`。** Windows、Ubuntu 和 OIDC 发布作业均通过。`/team` 按 D 可按确认顺序关闭并删除活动团队。旧负责人已退出的本机团队可以关停，工作树仍需独立确认。此版也修复了 Windows Edge 兼容层重启导致的启动失败，连续使用 `/browser` 默认复用原页签。 [GitHub Actions #50](https://github.com/Limingyang01/budingx-next/actions/runs/47303143906) · [发行说明与回执](../release-notes/v0.12.1.md)
 

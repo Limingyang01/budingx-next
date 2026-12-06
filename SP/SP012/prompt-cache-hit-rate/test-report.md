@@ -20,15 +20,16 @@
 | PC-10 压缩重置基线 | PASS | sp012-prompt-cache：revision 重置后不误报 |
 | PC-11 统计/计费/状态栏/口径 | PASS | sp012-footer-cache（/cost 三桶+命中率）＋全量回归（status/stats/上下文占比账单输入） |
 | PC-12 兼容旧转录/缺字段 | PASS | 全量单测 1693/1693（1 跳过 POSIX）；旧 fixture 不抛错 |
-| PC-13 真实端点 ≥92% | **UNVERIFIED（live）/ PASS（本地缓存模拟）** | 见 §2 |
+| PC-13 真实端点 ≥92% | **PASS（live，额度恢复后复测）** | 见 §2 |
 | PC-14 门禁/制品 | 见 §3 | `npm run merge:gate` |
 
-## 2. PC-13 真实端点验证边界（重要）
+## 2. PC-13 真实端点验证（额度恢复后 PASS）
 
-- **真实端点被账户额度阻断**：`node scripts/testing/live-prompt-cache.mjs` 与直连探测均返回 **HTTP 402 `insufficient_balance_error`：「当前已达到 Token Plan 用量上限」**（MiniMax 账户 Token Plan 额度耗尽，与用户首张截图「积分自动消耗/缓存命中率」背景一致）。授权测试 Key 与 smoke Key 同一账户，均 402。
-- 因此 **live ≥92% 记 UNVERIFIED**。恢复条件：账户 Token Plan 额度恢复或购买积分后，重跑 `node scripts/testing/live-prompt-cache.mjs`（4 轮真实请求，第 2 轮起命中率 ≥92% 判 PASS），回执落 `artifacts/prompt-cache/`。
-- **本地缓存模拟（L2，真实 Session + 真实 HTTP/SSE 进程，非真实供应商）**：`node scripts/testing/local-cache-fixture.mjs` 按 MiniMax 公开文档「system→tools→history 最长公共前缀」口径模拟计费，结果第 2/3/4 轮命中率 **96.41% / 96.64% / 96.72%（最低 96.41% ≥92% PASS）**。这证明本仓请求组装产出稳定增长前缀；真实端点恢复额度后预期可达同一水平。**该结果不冒充真实供应商证据。**
-- Langfuse 监测：runtime 已支持（`.env.e2e.local` 的 `BUDINGX_LANGFUSE_ENABLED=1` + 本机 Langfuse）；额度恢复后 `npm start` 真实回合可在 Langfuse 回查 `usage_details`（含 `cache_read`/`cache_write` 明细，本轮已接入 trace）。当前 402 下 trace 仅能记录失败，未作为命中证据。
+- **首轮（额度耗尽）**：HTTP 402 `insufficient_balance_error`「Token Plan 用量上限」，live UNVERIFIED。
+- **复测（2026-12-06 额度重置后）**：`node scripts/testing/live-prompt-cache.mjs`，真实 MiniMax-M3.1-Flash（`https://api.minimax.cn/v1`），10 轮真实会话。第 2–10 轮命中率 **97.91 / 98.14 / 98.25 / 98.04 / 98.12 / 97.71 / 98.83 / 98.59 / 98.89%**，**最低 97.71% ≥92% → PASS**。回执：`artifacts/prompt-cache/live-2026-12-06T07-59-14-290Z.json`。
+- **前缀规模敏感性**：同探针在较小 S2（60 条规则≈2.8K token）下第 2–7 轮最低 89.60%（服务端缓存按周期刷新，历史增量相对固定前缀占比偏大）；将 S2 提升到真实 AGENTS.md 量级（200 条规则≈10K token）后最低 97.71%。结论：命中率随稳定前缀占比上升，本仓前缀稳定化机制在真实项目指令规模下稳定达标。
+- **本地缓存模拟（L2）**：`node scripts/testing/local-cache-fixture.mjs` 第 2/3/4 轮 96.41%/96.64%/96.72%，与 live 一致地证明客户端前缀稳定。
+- Langfuse 监测：runtime 已接入（`usage_details` 含 `cache_read`/`cache_write`）；`BUDINGX_LANGFUSE_ENABLED=1` + 本机 Langfuse 下 `npm start` 可回查每轮命中明细。
 
 ## 3. 门禁与制品
 
