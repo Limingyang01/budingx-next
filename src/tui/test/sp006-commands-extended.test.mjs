@@ -277,8 +277,16 @@ test('CMD-09/CMD-10 /mcp 与 /skills：交互式打开只读列表，非交互�
 
 test('CMD-07 /worktree 在非 git 目录给出可读错误而不是崩溃', async (t) => {
   const dir = tempDir(t, 'budingx-wt-bad-')
-  const result = await runCommand('/worktree list', baseCtx({ cwd: dir, home: dir }))
-  assert.match(result.message, /无法列出 worktree/)
+  // 环境硬化：本机 home 可能是 Git 仓库；GIT_DIR 指向不存在路径强制非 Git 语义。
+  const prevGitDir = process.env.GIT_DIR
+  process.env.GIT_DIR = join(dir, '.git-absent')
+  try {
+    const result = await runCommand('/worktree list', baseCtx({ cwd: dir, home: dir }))
+    assert.match(result.message, /无法列出 worktree/)
+  } finally {
+    if (prevGitDir === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = prevGitDir
+  }
 })
 
 test('CMD-05…CMD-11 命令帮助包含七条新增命令', async () => {

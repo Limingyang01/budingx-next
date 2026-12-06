@@ -54,6 +54,7 @@ import {
 } from './render/completion.js'
 import { collapseReadSearch, HistoryWindow } from './render/history-window.js'
 import { TranscriptMessage } from './render/transcript.js'
+import { cacheHitLabel } from './render/footer.js'
 import { workspacePromptOptions } from './runtime.js'
 import { ModelManager } from './model-manager.js'
 import { RulesManager } from './rules-manager.js'
@@ -301,6 +302,17 @@ export function App({
     } : undefined)
   }, [commandContext.contextUsage])
   useEffect(refreshContextInfo, [refreshContextInfo, frame.status.state, frame.transcript.length])
+  // SP012 0.12.2：底部实时缓存命中率。每次 usage / message_completed 事件刷新。
+  const [cacheUsage, setCacheUsage] = useState<import('../core/events.js').Usage | undefined>(undefined)
+  useEffect(() => {
+    const off = session.on((event) => {
+      if (event.type === 'usage') setCacheUsage(event.usage)
+      else if (event.type === 'message_completed' && event.usage) setCacheUsage(event.usage)
+      else if (event.type === 'conversation_cleared') setCacheUsage(undefined)
+    })
+    return off
+  }, [session])
+  const cacheLabel = cacheHitLabel(cacheUsage, zh)
   // SP006 §4.4：外部状态栏命令（可选）。触发源只有「最后一条消息 / 权限模式 /
   // 模型」变化，300ms 去抖；失败静默回落到内置状态栏。
   const [statusConfig] = useState(() => {
@@ -335,7 +347,15 @@ export function App({
       version,
       contextWindow: {
         ...(contextInfo?.usedTokens === undefined ? {} : { usedTokens: contextInfo.usedTokens }),
-        ...(contextInfo?.maxTokens === undefined ? {} : { windowSize: contextInfo.maxTokens })
+        ...(contextInfo?.maxTokens === undefined ? {} : { windowSize: contextInfo.maxTokens }),
+        ...(cacheUsage === undefined ? {} : {
+          currentUsage: {
+            ...(cacheUsage.inputTokens === undefined ? {} : { inputTokens: cacheUsage.inputTokens }),
+            ...(cacheUsage.outputTokens === undefined ? {} : { outputTokens: cacheUsage.outputTokens }),
+            ...(cacheUsage.cacheReadTokens === undefined ? {} : { cacheReadInputTokens: cacheUsage.cacheReadTokens }),
+            ...(cacheUsage.cacheWriteTokens === undefined ? {} : { cacheCreationInputTokens: cacheUsage.cacheWriteTokens })
+          }
+        })
       }
     }
   })
@@ -2408,14 +2428,14 @@ export function App({
             )}
           </Box>
         )}
-        {(showStatusLine || permissionHandles || contextLabel !== undefined || effortLabel !== undefined || footerHint || (!fullScreen && hint && !hint.includes('\n'))) && (
+        {(showStatusLine || permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || footerHint || (!fullScreen && hint && !hint.includes('\n'))) && (
           // SP006 §4.1：页脚是独立区域（固定行数 = 元信息行 + 可选状态栏行），
           // 与输入区、消息区分离；外部状态栏输出不挤占输入框。
           <Box flexDirection="column" flexShrink={0} height={footerHeight + (footerHint ? 1 : 0)}>
             {showStatusLine && (
               <Text dimColor wrap="truncate-end">{statusView.text}</Text>
             )}
-            {(permissionHandles || contextLabel !== undefined || effortLabel !== undefined || (!fullScreen && hint && !hint.includes('\n'))) && (
+            {(permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || (!fullScreen && hint && !hint.includes('\n'))) && (
               // 0.5.4：底部元信息合并为一行（模式 · 上下文 · 推理强度 · 快捷键），
               // 不再让上下文/免审批各自占一行（用户反馈占据行数过多）。
               <Box justifyContent="space-between">
@@ -2432,9 +2452,12 @@ export function App({
               )}
               {!fullScreen && hint && !hint.includes('\n') ? ` — ${hint}` : ''}
             </Text>
-            {(effortLabel !== undefined || contextLabel !== undefined) && (
+            {(effortLabel !== undefined || contextLabel !== undefined || cacheLabel !== undefined) && (
               <Text wrap="truncate-end">
-                <Text dimColor>{effortLabel}{effortLabel && contextLabel ? ' · ' : ''}</Text>
+                <Text dimColor>{effortLabel}{effortLabel && (cacheLabel || contextLabel) ? ' · ' : ''}</Text>
+                {cacheLabel !== undefined && (
+                  <Text dimColor>{cacheLabel}{contextLabel !== undefined ? ' · ' : ''}</Text>
+                )}
                 {contextLabel !== undefined && (
                   <Text color={contextTone} dimColor={contextTone === undefined}>
                     {contextLabel}

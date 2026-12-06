@@ -974,7 +974,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       // 不再用本地估算代替百分比（用户明确要求「不需要估算」）。
       // SP009 0.9.1：窗口取活预算（按模型动态解析），阈值与会话循环同源。
       const providerUsage = session.usage
-      const usedTokens = providerUsage?.inputTokens
+      // SP012 0.12.2：上下文占用用账单输入（未缓存+缓存读+缓存写），口径与命中率分母一致。
+      const usedTokens = providerUsage === undefined
+        ? undefined
+        : (providerUsage.inputTokens ?? 0) + (providerUsage.cacheReadTokens ?? 0) + (providerUsage.cacheWriteTokens ?? 0)
       const window = contextBudgetLive.maxTokens
       const reserved = normalizeBudget(window, contextBudgetLive.reservedOutputTokens).reservedOutputTokens
       return {

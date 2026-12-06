@@ -17,7 +17,11 @@ export type StatusReportInput = {
   settingSources: string[]
   warnings: string[]
   config: { source: string; protocol?: string; model: string; tools: boolean; vision?: boolean }
-  usage: { requests: number; inputTokens: number; outputTokens: number; elapsedMs: number }
+  usage: {
+    requests: number; inputTokens: number; outputTokens: number; elapsedMs: number
+    uncachedInputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number
+    cacheHitPercent?: string | null
+  }
   performance: {
     requestMs: { p50: number; p95: number; last: number }
     firstTokenMs?: { p50: number; p95: number; last: number }
@@ -60,7 +64,9 @@ export function assembleStatusReport(input: StatusReportInput): StatusReport {
   const perf = input.performance
   const usage: StatusField[] = [
     { label: '请求数', value: String(input.usage.requests) },
-    { label: '输入 token', value: formatTokens(input.usage.inputTokens) },
+    { label: '账单输入 token', value: formatTokens(input.usage.inputTokens) },
+    { label: '缓存读 / 写', value: formatTokens(input.usage.cacheReadTokens ?? 0) + ' / ' + formatTokens(input.usage.cacheWriteTokens ?? 0) },
+    { label: '缓存命中率', value: (input.usage.cacheHitPercent ?? '无数据') + '%' },
     { label: '输出 token', value: formatTokens(input.usage.outputTokens) },
     { label: '耗时', value: ms(input.usage.elapsedMs) },
     { label: '请求 p50/p95', value: ms(perf.requestMs.p50) + ' / ' + ms(perf.requestMs.p95) },

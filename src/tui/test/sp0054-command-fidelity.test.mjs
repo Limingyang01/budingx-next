@@ -26,10 +26,10 @@ test('0.5.4 /new 与 /reset 为 /clear 别名且保留规则提示', async () =>
 
 test('0.5.4 /cost 与 /usage 报累计 token 与时长', async () => {
   const out = await runCommand('/cost', baseCtx())
-  assert.match(out.message, /累计输入/)
+  assert.match(out.message, /账单输入/)
   assert.match(out.message, /1 分 5 秒/)
   const alias = await runCommand('/usage', baseCtx())
-  assert.match(alias.message, /累计输入/)
+  assert.match(alias.message, /账单输入/)
 })
 
 test('0.5.4 /compact 调用手动压缩', async () => {

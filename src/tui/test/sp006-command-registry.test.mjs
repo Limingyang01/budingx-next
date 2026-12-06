@@ -105,7 +105,7 @@ test('CMD-12 runCommand 委派注册表后行为不变（清理/退出/配置/�
   assert.equal(exitOut.exit, true)
   assert.equal(exited.called, true)
   assert.match((await runCommand('/config', baseCtx())).message, /端点：b/)
-  assert.match((await runCommand('/cost', baseCtx())).message, /累计输入/)
+  assert.match((await runCommand('/cost', baseCtx())).message, /账单输入/)
   assert.match((await runCommand('/help', baseCtx())).message, /compact/)
   const unknown = await runCommand('/nope-xyz', baseCtx())
   assert.match(unknown.error, /未知命令/)

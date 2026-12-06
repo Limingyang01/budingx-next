@@ -48,7 +48,9 @@ async function collectReply(
         finish = event.finishReason
         if (event.usage) trace?.tracer.setAttributes(span, {
           'langfuse.observation.usage_details': JSON.stringify({
-            input: event.usage.inputTokens ?? 0, output: event.usage.outputTokens ?? 0
+            input: (event.usage.inputTokens ?? 0) + (event.usage.cacheReadTokens ?? 0) + (event.usage.cacheWriteTokens ?? 0),
+            output: event.usage.outputTokens ?? 0,
+            cache_read: event.usage.cacheReadTokens ?? 0
           })
         })
         break

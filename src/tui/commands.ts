@@ -750,15 +750,19 @@ export function costCommand(context: CommandContext, pick: (zh: string, en: stri
   const minutes = Math.floor(totals.elapsedMs / 60000)
   const seconds = Math.floor((totals.elapsedMs % 60000) / 1000)
   const lines = [
-    pick(`累计输入：${formatTokens(totals.inputTokens)} token · 输出：${formatTokens(totals.outputTokens)} token · 请求 ${totals.requests} 次`,
-      `Input: ${formatTokens(totals.inputTokens)} tokens · Output: ${formatTokens(totals.outputTokens)} tokens · ${totals.requests} requests`),
+    pick(`账单输入：${formatTokens(totals.inputTokens)} token（未缓存 ${formatTokens(totals.uncachedInputTokens)} · 缓存读 ${formatTokens(totals.cacheReadTokens)} · 缓存写 ${formatTokens(totals.cacheWriteTokens)}）· 输出：${formatTokens(totals.outputTokens)} token · 请求 ${totals.requests} 次`,
+      `Billed input: ${formatTokens(totals.inputTokens)} tokens (uncached ${formatTokens(totals.uncachedInputTokens)} · cache read ${formatTokens(totals.cacheReadTokens)} · cache write ${formatTokens(totals.cacheWriteTokens)}) · Output: ${formatTokens(totals.outputTokens)} tokens · ${totals.requests} requests`),
+    pick(`缓存命中率：${totals.cacheHitPercent ?? '无数据'}%`, `Cache hit: ${totals.cacheHitPercent ?? 'n/a'}%`),
     pick(`会话时长：${minutes} 分 ${seconds} 秒`, `Duration: ${minutes}m ${seconds}s`)
   ]
   const priceIn = Number(process.env.BUDINGX_PRICE_INPUT_PER_MTOK ?? '')
   const priceOut = Number(process.env.BUDINGX_PRICE_OUTPUT_PER_MTOK ?? '')
+  const priceCache = Number(process.env.BUDINGX_PRICE_CACHE_READ_PER_MTOK ?? '')
   if (Number.isFinite(priceIn) && Number.isFinite(priceOut) && (priceIn > 0 || priceOut > 0)) {
-    const cost = (totals.inputTokens / 1e6) * priceIn + (totals.outputTokens / 1e6) * priceOut
-    lines.push(pick(`预估费用：$${cost.toFixed(4)}（按环境变量单价）`, `Estimated cost: $${cost.toFixed(4)} (env pricing)`))
+    const cacheRate = Number.isFinite(priceCache) && priceCache > 0 ? priceCache : priceIn
+    const cost = (totals.uncachedInputTokens / 1e6) * priceIn + (totals.cacheReadTokens / 1e6) * cacheRate + (totals.outputTokens / 1e6) * priceOut
+    const note = Number.isFinite(priceCache) && priceCache > 0 ? '' : pick('（缓存读按输入价估算）', ' (cache read priced as input)')
+    lines.push(pick(`预估费用：$${cost.toFixed(4)}（按环境变量单价）${note}`, `Estimated cost: $${cost.toFixed(4)} (env pricing)${note}`))
   } else {
     lines.push(pick('预估费用：未配置单价（BUDINGX_PRICE_*_PER_MTOK）', 'Estimated cost: no pricing configured (BUDINGX_PRICE_*_PER_MTOK)'))
   }
