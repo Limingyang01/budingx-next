@@ -30,3 +30,5 @@ SP009 按用户 2026-11-24 决定以同轮 patch 发布 [0.9.2](../release-notes
 bootstrap 阶段的维护修复使用 `npm run version:prepare -- patch --iteration bootstrap`，例如 0.1.0 → 0.1.1；这不代表新 SP 已开始。正式迭代仍使用已确认的 SP 编号，新 SP 不允许只增加 patch。
 
 SP012 同轮补丁 **0.12.1** 已登记为 `published`，npm `latest` 指向 0.12.1。 [正式发布回执](../release-notes/v0.12.1.md#正式发布回执)
+
+SP012 同轮补丁 **0.12.2**（通用大模型提示词缓存优化）已准备（`prepared`），源码合入 master `9cc6ca6`，等待维护者触发发布；npm `latest` 仍为 0.12.1。 [发行说明](../release-notes/v0.12.2.md)
