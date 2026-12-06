@@ -30,6 +30,17 @@
 - **前缀规模敏感性**：同探针在较小 S2（60 条规则≈2.8K token）下第 2–7 轮最低 89.60%（服务端缓存按周期刷新，历史增量相对固定前缀占比偏大）；将 S2 提升到真实 AGENTS.md 量级（200 条规则≈10K token）后最低 97.71%。结论：命中率随稳定前缀占比上升，本仓前缀稳定化机制在真实项目指令规模下稳定达标。
 - **本地缓存模拟（L2）**：`node scripts/testing/local-cache-fixture.mjs` 第 2/3/4 轮 96.41%/96.64%/96.72%，与 live 一致地证明客户端前缀稳定。
 - Langfuse 监测：runtime 已接入（`usage_details` 含 `cache_read`/`cache_write`）；`BUDINGX_LANGFUSE_ENABLED=1` + 本机 Langfuse 下 `npm start` 可回查每轮命中明细。
+- **Langfuse 真实回合回查（生产 CLI 路径，2026-12-06）**：`printf '…\n…\n' | BUDINGX_LANGFUSE_CAPTURE_CONTENT=0 node --env-file-if-exists=.env.e2e.local src/tui/dist/tui/cli.js` 跑真实两问（模型实际调用 Read/Glob/Bash 工具），session `fe48e8e5-bf30-4acc-9b63-41265fbcd35d`。经 `/api/public/v2/observations`（v4 events_only 模式旧 traces 端点不可用）回查 5 次 `model.request` 的 `usageDetails`：
+
+  | 请求 | input(账单) | cache_read | uncached | 命中率 |
+  | --- | --- | --- | --- | --- |
+  | 1（冷启动） | 7995 | 186 | 7809 | 2.33% |
+  | 2 | 8085 | 7995 | 90 | 98.89% |
+  | 3（大工具结果入史） | 9587 | 8085 | 1502 | 84.33% |
+  | 4 | 9666 | 9587 | 79 | 99.18% |
+  | 5 | 10461 | 9666 | 795 | 92.40% |
+
+  `input` 为账单输入（=uncached+cache_read+cache_write），与本轮 traceUsage 口径一致；稳态请求 92.4%–99.18%，第 3 轮回落系一次性大工具结果进入未缓存增量所致。证明命中率与缓存明细可在 Langfuse 逐请求核对。探针脚本 `scripts/testing/live-langfuse-cache.mjs` 已改用 v2 observations 回查。
 
 ## 3. 门禁与制品
 
