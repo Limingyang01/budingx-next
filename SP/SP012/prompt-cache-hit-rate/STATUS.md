@@ -17,7 +17,7 @@
 | 2 事实与来源 | 完成 | 本仓请求组装/用量链路逐点核对（设计 §2）；参考仓与运行平台机制对照（设计 §8） |
 | 3 设计与计划 | **v0.2 自审通过，待用户审核** | 2026-12-06 完成 Agent 自审（review.zh.md R1–R9）：修订动态尾注落史+钉住、用量单点结算、keyed 签名补子代理、工具回合级冻结、PC-13 基线方法论；补齐 agent-runtime/side-question/status-report 消费者。本轮用户明确「先出设计文档和计划文档，我审核后再开始做」 |
 | 4 实施 | 完成 | T2–T10 已实施并合入 master `9cc6ca6`（feature `c6d3814`） |
-| 5 测试收口 | 完成 | 全量单测 1693/0/1skip；定向 24 例 PASS；PC-13 live UNVERIFIED（402 额度），本地缓存模拟 96.4%+ |
+| 5 测试收口 | 完成 | 全量单测 1693/0/1skip；定向 24 例 PASS；**PC-13 live PASS（额度恢复后 10 轮真实会话最低 97.71% ≥92%）**；本地缓存模拟 96.4%+ |
 | 6 交付与合入 | 完成 | `npm run merge:gate` GREEN；合入 master 并推送，origin/master=`53d4cbc`（代码合入 `9cc6ca6` + 版本准备 `53d4cbc`） |
 | 7 版本准备（0.12.2） | 完成 | `version:prepare -- patch --iteration SP012`；version:check OK；`npm ci` + `CI=true publish --dry-run --expected-version 0.12.2 --tag latest` PASS（report: artifacts/release/0.12.2-1796539921573/report.json）；待维护者触发发布 |
 
