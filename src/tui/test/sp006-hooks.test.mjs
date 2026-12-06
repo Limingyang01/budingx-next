@@ -354,7 +354,7 @@ test('HK-04 allow 跳过审批、ask 转人工、updatedInput 覆盖入参', asy
     hooks: createHookRunner(loadHooksConfig(patchHome).config, { homeDir: patchHome }),
     script: [FINAL]
   })
-  assert.match(contextual.calls[0].messages[0].content, /CTX-42/)
+  assert.match(JSON.stringify(contextual.calls[0].messages), /CTX-42/)
 })
 
 test('startHooks 汇总配置告警且 runner 可用', async () => {

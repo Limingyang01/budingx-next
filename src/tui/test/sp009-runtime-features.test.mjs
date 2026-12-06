@@ -100,7 +100,7 @@ test('AC-SKILL-01…03 Skill 运行时目录、隐藏资源与回合工具限制
   replies.push(tool('Skill', { name: 'restricted' }), tool('Write', { path: 'denied.txt', content: 'denied' }),
     tool('Read', { path: 'same.txt' }), null)
   const results = await turn(runtime, 'activate the model skill')
-  assert.match(requests[0].messages[0].content, /restricted: Fixture restriction/)
+  assert.match(requests[0].messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n'), /restricted: Fixture restriction/)
   assert.match(JSON.stringify(requests[1].messages), /INTERNAL-FIXTURE-SKILL-TEXT/)
   assert.deepEqual(requests[1].tools.map((entry) => entry.function.name), ['Read'])
   assert.match(results[0].content, /activated/)
@@ -139,8 +139,9 @@ test('AC-RULES-01 局部规则在相关工具之前交回模型，兄弟目录�
   }
   replies.push(tool('Read', { path: 'alpha/file.txt' }), tool('Read', { path: 'alpha/file.txt' }), null)
   const first = await turn(runtime, 'read alpha')
-  assert.match(requests[0].messages[0].content, /Imported base rule/)
-  assert.doesNotMatch(requests[0].messages[0].content, /ALPHA-RULE|BETA-RULE/)
+  const firstSystem = requests[0].messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n')
+  assert.match(firstSystem, /Imported base rule/)
+  assert.doesNotMatch(firstSystem, /ALPHA-RULE|BETA-RULE/)
   assert.match(first[0].content, /ALPHA-RULE/)
   assert.doesNotMatch(first[0].content, /BETA-RULE/)
   assert.match(first[1].content, /alpha contents/)

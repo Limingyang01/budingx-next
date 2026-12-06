@@ -192,9 +192,10 @@ test('PI-01 真实进程：项目指令进入系统上下文且位于用户消�
   assert.equal((await done).outcome, 'completed')
   const messages = requests[0].messages
   assert.equal(messages[0].role, 'system')
-  assert.ok(messages[0].content.includes('PROJECT-RULE-ONLY'))
+  const systemText = messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n')
+  assert.ok(systemText.includes('PROJECT-RULE-ONLY'))
   const userIndex = messages.findIndex((message) => message.role === 'user')
-  assert.equal(userIndex, 1)
+  assert.ok(userIndex >= 1)
   assert.ok(JSON.stringify(messages[userIndex]).includes('保留我的原文'))
 })
 

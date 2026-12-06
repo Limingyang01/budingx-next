@@ -143,7 +143,7 @@ test('LC-06 自动压缩用模型摘要：被裁剪回合以摘要保留在压�
   const calls = []
   const provider = {
     async *stream(request) {
-      const isSummary = String(request.messages?.[0]?.content ?? '').includes('<conversation>')
+      const isSummary = JSON.stringify(request.messages ?? []).includes('<conversation>')
       calls.push({ isSummary, request })
       if (isSummary) {
         yield { type: 'text_delta', text: '<analysis>thinking</analysis><summary>早期历史摘要：修好了 add()</summary>' }

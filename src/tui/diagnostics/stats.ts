@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export type ModelUsage = { input: number; output: number }
+export type ModelUsage = { input: number; output: number; cacheRead?: number; cacheWrite?: number }
 export type StatsData = {
   days: Record<string, Record<string, ModelUsage>>
   sessions: number
@@ -17,10 +17,13 @@ export function emptyStats(): StatsData {
   return { days: {}, sessions: 0, sessionMessages: {}, toolUses: 0, subagentTokens: { input: 0, output: 0 } }
 }
 
-function addUsage(day: Record<string, ModelUsage>, model: string, usage: { inputTokens?: number; outputTokens?: number }): void {
+function addUsage(day: Record<string, ModelUsage>, model: string, usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }): void {
   const entry = (day[model] ??= { input: 0, output: 0 })
   entry.input += usage.inputTokens ?? 0
   entry.output += usage.outputTokens ?? 0
+  // SP012 0.12.2：缓存桶单独累计；旧转录缺字段按 0 计。
+  entry.cacheRead = (entry.cacheRead ?? 0) + (usage.cacheReadTokens ?? 0)
+  entry.cacheWrite = (entry.cacheWrite ?? 0) + (usage.cacheWriteTokens ?? 0)
 }
 
 /** 摄入一条转录记录（纯函数，便于单测）。isSubagent 时计 token 不计会话。 */
@@ -36,6 +39,8 @@ export function ingestRecord(stats: StatsData, record: any, opts: { isSubagent: 
       if (opts.isSubagent) {
         stats.subagentTokens.input += record.usage.inputTokens ?? 0
         stats.subagentTokens.output += record.usage.outputTokens ?? 0
+        stats.subagentTokens.cacheRead = (stats.subagentTokens.cacheRead ?? 0) + (record.usage.cacheReadTokens ?? 0)
+        stats.subagentTokens.cacheWrite = (stats.subagentTokens.cacheWrite ?? 0) + (record.usage.cacheWriteTokens ?? 0)
       }
       addUsage((stats.days[date] ??= {}), model, record.usage)
     }

@@ -527,7 +527,8 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
           if (completedTools.length > DIAGNOSTIC_TOOL_LIMIT) completedTools.shift()
         }
       } else if (event.type === 'message_completed' && event.usage) {
-        record.tokens += (event.usage.inputTokens ?? 0) + (event.usage.outputTokens ?? 0)
+        record.tokens += (event.usage.inputTokens ?? 0) + (event.usage.outputTokens ?? 0) +
+          (event.usage.cacheReadTokens ?? 0) + (event.usage.cacheWriteTokens ?? 0)
         publishProgress()
         if (record.tokens >= tokenLimit && !internal.budgetExceeded && !internal.finished) {
           internal.budgetExceeded = true

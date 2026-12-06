@@ -93,7 +93,9 @@ test('T6-3 路径含空格与中文：-z 解析不误切', async () => {
 test('T6-4 非 Git 目录：isRepository=false，不伪造状态', async () => {
   const plain = mkdtempSync(join(tmpdir(), 'budingx-plain-'))
   try {
-    const status = await readGitStatus(plain)
+    // 环境硬化：本机 home 可能是 Git 仓库，tmpdir 在其下会被误判为仓库。
+    // 用 GIT_DIR 指向不存在路径，强制「非 Git 目录」语义可复现（ceiling 在本机无效）。
+    const status = await readGitStatus(plain, { env: { ...process.env, GIT_DIR: join(plain, '.git-absent') } })
     assert.equal(status.isRepository, false)
     assert.equal(status.gitAvailable, true)
     assert.deepEqual(status.staged, [])

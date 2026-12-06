@@ -81,6 +81,10 @@ test('discovery: invalid file skipped with path warning; non-git cwd only local 
     mkdirSync(join(base, 'plain', '.budingx', 'agents'), { recursive: true })
     mkdirSync(plain, { recursive: true })
     writeAgent(join(base, 'plain', '.budingx', 'agents'), 'parent-level')
+    // 环境硬化：本机 home 可能含 .git，向上探测会把 plain 的父级当作项目根。
+    // 在 plain 自身放置 .git 使其成为根，从而只扫描本层（与 non-git 仅本层等价）。
+    mkdirSync(join(plain, '.git'), { recursive: true })
+    invalidateAgentCache()
     const local = loadAgentDefinitions({ cwd: plain, home })
     assert.ok(!local.agents.some((a) => a.name === 'parent-level'))
   } finally {

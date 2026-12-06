@@ -200,7 +200,7 @@ test('Session.buildRequest 消费 filter＋notice；未知延迟工具失败引�
   const firstTools = provider.requests[0].tools.map((t) => t.name)
   assert.ok(firstTools.includes('ToolSearch'))
   assert.ok(!firstTools.includes('mcp__srv__search_docs'))
-  assert.match(provider.requests[0].messages[0].content, /<available-deferred-tools>/)
+  assert.match(JSON.stringify(provider.requests[0].messages), /<available-deferred-tools>/)
   // 未知延迟工具 → 错误结果带 select 引导
   assert.equal(results.length, 1)
   assert.equal(results[0].isError, true)

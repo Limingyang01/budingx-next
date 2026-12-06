@@ -93,6 +93,7 @@ export type ProviderEvent =
       argsDelta?: string
     }
   | { type: 'message_completed'; finishReason: FinishReason; usage?: Usage }
+  | { type: 'usage'; usage: Usage }
   | {
       type: 'retry'
       attempt: number

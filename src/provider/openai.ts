@@ -77,6 +77,10 @@ export type ProviderOptions = {
   limits?: Partial<ProviderLimits>
   fetchImpl?: typeof fetch
   sleep?: (ms: number) => Promise<void>
+  /** SP012 0.12.2：Anthropic 缓存断点开关（默认 auto＝开启）；off 或 BUDINGX_PROMPT_CACHE=off 关闭。 */
+  promptCache?: 'auto' | 'off'
+  /** SP012 0.12.2：OpenAI 兼容路径显式开启时发送稳定 prompt_cache_key（会话身份）。 */
+  promptCacheKey?: string
 }
 
 export type ProbeProfile = {
@@ -220,6 +224,8 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
     }
     const specs = toolSpecs(request.tools)
     if (specs) body.tools = specs
+    // SP012 0.12.2：仅在档案显式提供稳定会话 key 时发送；默认不发，避免网关 400。
+    if (options.promptCacheKey) body.prompt_cache_key = options.promptCacheKey
 
     const controller = new AbortController()
     const signals: AbortSignal[] = [controller.signal]
@@ -343,6 +349,9 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
         usage?: {
           prompt_tokens?: number
           completion_tokens?: number
+          total_tokens?: number
+          prompt_tokens_details?: { cached_tokens?: number } | null
+          input_tokens_details?: { cached_tokens?: number } | null
         } | null
         choices?: {
           delta?: {
@@ -370,10 +379,20 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
         throw providerError('bad_request', 'Provider reported an error', { secrets })
       }
       if (payload.usage && (payload.usage.prompt_tokens !== undefined || payload.usage.completion_tokens !== undefined)) {
+        // SP012 0.12.2：OpenAI 兼容 prompt_tokens 为总输入（含缓存读取），
+        // 减去 cached_tokens 得到未缓存输入；缓存字段缺失时保持 undefined。
+        const cached = payload.usage.prompt_tokens_details?.cached_tokens
+          ?? payload.usage.input_tokens_details?.cached_tokens
+        const prompt = payload.usage.prompt_tokens
         usage = {
-          inputTokens: payload.usage.prompt_tokens,
-          outputTokens: payload.usage.completion_tokens
+          ...(prompt === undefined
+            ? {}
+            : { inputTokens: cached === undefined ? prompt : Math.max(0, prompt - cached) }),
+          ...(payload.usage.completion_tokens === undefined ? {} : { outputTokens: payload.usage.completion_tokens }),
+          ...(cached === undefined ? {} : { cacheReadTokens: cached }),
+          ...(payload.usage.total_tokens === undefined ? {} : { totalTokens: payload.usage.total_tokens })
         }
+        pending.push({ type: 'usage', usage })
       }
       const choice = payload.choices?.[0]
       const delta = choice?.delta

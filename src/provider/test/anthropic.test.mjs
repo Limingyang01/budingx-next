@@ -8,7 +8,7 @@ const BASE = 'https://api.anthropic.example'
 
 test('请求形状：system 顶层、x-api-key、anthropic-version、max_tokens 缺省 8192、tools input_schema', async () => {
   const fetchImpl = fakeFetch(() => sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 3), stopFrame]))
-  const provider = createAnthropicProvider({ baseUrl: BASE, apiKey: 'sk-ant-test', fetchImpl })
+  const provider = createAnthropicProvider({ baseUrl: BASE, apiKey: 'sk-ant-test', fetchImpl, promptCache: 'off' })
   await collect(provider, {
     model: 'claude-x',
     messages: [
@@ -22,7 +22,7 @@ test('请求形状：system 顶层、x-api-key、anthropic-version、max_tokens 
   assert.equal(call.url, BASE + '/v1/messages')
   assert.equal(call.init.headers['x-api-key'], 'sk-ant-test')
   assert.equal(call.init.headers['anthropic-version'], '2023-06-01')
-  assert.equal(call.body.system, 'you are helpful')
+  assert.deepEqual(call.body.system, [{ type: 'text', text: 'you are helpful' }])
   assert.equal(call.body.max_tokens, 8192)
   assert.equal(call.body.stream, true)
   assert.deepEqual(call.body.messages, [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }])
@@ -41,7 +41,7 @@ test('maxTokens 显式值透传；无 tools 不发 tool_choice', async () => {
 
 test('多模态 parts→image source blocks；assistant tool_calls→tool_use；role:tool→user tool_result', async () => {
   const fetchImpl = fakeFetch(() => sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 3), stopFrame]))
-  const provider = createAnthropicProvider({ baseUrl: BASE, fetchImpl })
+  const provider = createAnthropicProvider({ baseUrl: BASE, fetchImpl, promptCache: 'off' })
   await collect(provider, {
     model: 'm',
     messages: [

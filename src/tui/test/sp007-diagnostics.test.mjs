@@ -159,7 +159,7 @@ test('RD-01/02/03 status 字段：不显权限模式；MCP 计数；RSS/p50/p95�
   assert.ok(report.usage.some((field) => field.label === '进程 RSS' && field.value === '100.0 MB'))
   assert.ok(report.usage.some((field) => field.label === '请求 p50/p95' && field.value.includes('100ms') && field.value.includes('300ms')))
   assert.ok(report.config.some((field) => field.label === '协议' && field.value === 'anthropic'))
-  assert.equal(report.usage.find((field) => field.label === '输入 token').value, '204.9K')
+  assert.equal(report.usage.find((field) => field.label === '账单输入 token').value, '204.9K')
   assert.equal(report.usage.find((field) => field.label === '输出 token').value, '1.5M')
 })
 
