@@ -106,8 +106,10 @@ function userBlocks(content: string | ApiContentPart[]): AnthropicBlock[] {
   return blocks
 }
 
-/** ChatRequest (OpenAI-shaped ApiMessage) → Anthropic Messages body. */
-export function toAnthropicBody(request: ChatRequest): Record<string, unknown> {
+/** ChatRequest (OpenAI-shaped ApiMessage) → Anthropic Messages body.
+ * `cache` adds ≤3 ephemeral breakpoints: last system block, last tool, and the
+ * last content block of the last message (single message-level marker). */
+export function toAnthropicBody(request: ChatRequest, cache = false): Record<string, unknown> {
   const systemParts: string[] = []
   const messages: { role: 'user' | 'assistant'; content: AnthropicBlock[] }[] = []
   for (const message of request.messages as ApiMessage[]) {
@@ -161,19 +163,46 @@ export function toAnthropicBody(request: ChatRequest): Record<string, unknown> {
     max_tokens: request.maxTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS,
     stream: request.stream !== false
   }
-  if (systemParts.length > 0) body.system = systemParts.join('\n\n')
+  if (systemParts.length > 0) {
+    // SP012 0.12.2：保留块边界（S1/S2），断点落在最后一块（会话稳定段）。
+    const systemBlocks = systemParts.map((text) => ({ type: 'text', text }))
+    if (cache) (systemBlocks[systemBlocks.length - 1] as Record<string, unknown>).cache_control = { type: 'ephemeral' }
+    body.system = systemBlocks
+  }
   if (request.tools && request.tools.length > 0) {
-    body.tools = request.tools.map((tool: ToolSpec) => ({
+    const toolBlocks = request.tools.map((tool: ToolSpec) => ({
       name: tool.name,
       description: tool.description,
       input_schema: tool.parameters ?? { type: 'object', properties: {} }
     }))
+    if (cache) (toolBlocks[toolBlocks.length - 1] as Record<string, unknown>).cache_control = { type: 'ephemeral' }
+    body.tools = toolBlocks
     body.tool_choice = { type: 'auto' }
+  }
+  if (cache && messages.length > 0) {
+    const lastMessage = messages[messages.length - 1]
+    const lastBlock = lastMessage.content[lastMessage.content.length - 1] as Record<string, unknown>
+    if (lastBlock) lastBlock.cache_control = { type: 'ephemeral' }
   }
   if (request.reasoningEffort !== undefined) {
     body.thinking = { type: 'enabled', budget_tokens: EFFORT_BUDGET[request.reasoningEffort] ?? 4096 }
   }
   return body
+}
+
+/** Remove every cache_control marker (400 degrade path, SP012 0.12.2). */
+export function stripCacheControl(body: Record<string, unknown>): void {
+  const strip = (value: unknown): void => {
+    if (Array.isArray(value)) { for (const item of value) strip(item); return }
+    if (value && typeof value === 'object') {
+      const record = value as Record<string, unknown>
+      delete record.cache_control
+      for (const child of Object.values(record)) strip(child)
+    }
+  }
+  strip(body.system)
+  strip(body.tools)
+  strip(body.messages)
 }
 
 export function createAnthropicProvider(options: ProviderOptions): ModelProvider {
@@ -207,7 +236,8 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
     request: ChatRequest,
     context: { retryAfter?: number }
   ): AsyncGenerator<ProviderEvent> {
-    const body = toAnthropicBody(request)
+    const cacheEnabled = options.promptCache !== 'off' && process.env.BUDINGX_PROMPT_CACHE !== 'off'
+    let body = toAnthropicBody(request, cacheEnabled)
     const controller = new AbortController()
     const signals: AbortSignal[] = [controller.signal]
     if (request.signal) signals.push(request.signal)
@@ -228,6 +258,7 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
       })
 
     let response: Response
+    let preRead: any
     const connectTimer = setTimeout(() => controller.abort(), limits.connectTimeoutMs)
     try {
       response = await send()
@@ -246,6 +277,26 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
         if (/thinking/i.test(String(payload?.error?.message ?? ''))) {
           delete body.thinking
           response = await send()
+        } else {
+          preRead = payload
+        }
+      }
+      // SP012 0.12.2：网关拒绝 cache_control 时去掉全部断点重试一次（不整轮失败）。
+      if (response.status === 400 && cacheEnabled) {
+        let payload: any
+        try {
+          payload = await readJsonLimited(
+            response,
+            AbortSignal.any([combined, AbortSignal.timeout(limits.idleStreamTimeoutMs)])
+          )
+        } catch {
+          payload = undefined
+        }
+        if (/cache_control|cache control|extra inputs|unexpected.*cache/i.test(String(payload?.error?.message ?? ''))) {
+          stripCacheControl(body)
+          response = await send()
+        } else {
+          preRead = payload
         }
       }
     } catch (error) {
@@ -276,14 +327,16 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
     clearTimeout(connectTimer)
 
     if (!response.ok) {
-      let payload: any
-      try {
-        payload = await readJsonLimited(
-          response,
-          AbortSignal.any([combined, AbortSignal.timeout(limits.idleStreamTimeoutMs)])
-        )
-      } catch {
-        /* Fall back to HTTP classification, never echo response text. */
+      let payload: any = preRead
+      if (payload === undefined) {
+        try {
+          payload = await readJsonLimited(
+            response,
+            AbortSignal.any([combined, AbortSignal.timeout(limits.idleStreamTimeoutMs)])
+          )
+        } catch {
+          /* Fall back to HTTP classification, never echo response text. */
+        }
       }
       context.retryAfter = parseRetryAfter(response.headers.get('retry-after'))
       const errorClass = anthropicErrorClass(payload?.error?.type, payload?.error?.message, response.status)
@@ -349,8 +402,18 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
       }
       switch (payload.type) {
         case 'message_start': {
-          const input = payload.message?.usage?.input_tokens
-          if (typeof input === 'number') usage = { ...usage, inputTokens: input }
+          // SP012 0.12.2：Anthropic input_tokens 已排除缓存读取，直接作为未缓存输入；
+          // 缓存读/写单独成桶，缺失保持 undefined。
+          const startUsage = payload.message?.usage
+          if (startUsage && typeof startUsage === 'object') {
+            const next: Usage = { ...usage }
+            if (typeof startUsage.input_tokens === 'number') next.inputTokens = startUsage.input_tokens
+            if (typeof startUsage.output_tokens === 'number') next.outputTokens = startUsage.output_tokens
+            if (typeof startUsage.cache_read_input_tokens === 'number') next.cacheReadTokens = startUsage.cache_read_input_tokens
+            if (typeof startUsage.cache_creation_input_tokens === 'number') next.cacheWriteTokens = startUsage.cache_creation_input_tokens
+            usage = next
+            pending.push({ type: 'usage', usage })
+          }
           return
         }
         case 'content_block_start': {
@@ -389,8 +452,14 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
             finishReason = finishReasonOf(payload.delta.stop_reason)
             received = true
           }
-          const output = payload.usage?.output_tokens
-          if (typeof output === 'number') usage = { ...usage, outputTokens: output }
+          const deltaUsage = payload.usage
+          if (deltaUsage && typeof deltaUsage === 'object') {
+            const next: Usage = { ...usage }
+            if (typeof deltaUsage.output_tokens === 'number') next.outputTokens = deltaUsage.output_tokens
+            if (typeof deltaUsage.cache_read_input_tokens === 'number') next.cacheReadTokens = deltaUsage.cache_read_input_tokens
+            if (typeof deltaUsage.cache_creation_input_tokens === 'number') next.cacheWriteTokens = deltaUsage.cache_creation_input_tokens
+            usage = next
+          }
           return
         }
         case 'message_stop': {
