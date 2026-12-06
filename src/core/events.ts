@@ -55,6 +55,9 @@ export type NoticeCode =
   | 'image_downgraded'
   | 'image_rejected'
   | 'tool_search'
+  /** SP012 0.12.2：缓存前缀变更归因 / 前缀未变仍未命中（TTL 或服务端回收）。 */
+  | 'cache_prefix_changed'
+  | 'cache_stale'
 
 export type ErrorClass =
   | 'auth'
@@ -79,9 +82,22 @@ export type ErrorInfo = {
   toolFailure?: { callId: string; code: string }
 }
 
+/**
+ * Token accounting for one model call (SP012 0.12.2 prompt-cache).
+ * Counts are DISJOINT: `inputTokens` is uncached input only; cached input is
+ * reported separately as `cacheReadTokens`/`cacheWriteTokens`. Billed input =
+ * sum of the three. Adapters whose providers fold cache hits into a total
+ * prompt count (OpenAI `prompt_tokens`) subtract them out; Anthropic
+ * `input_tokens` already excludes cache reads and is used as-is.
+ * Fields stay `undefined` when the provider omits them (never zero-filled).
+ */
 export type Usage = {
   inputTokens?: number
   outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  /** Provider-reported grand total when available; not used as hit-rate denominator. */
+  totalTokens?: number
 }
 
 export type TurnSnapshot = {
@@ -198,6 +214,16 @@ export type SessionEvent =
       turnId: string
       messageId: string
       usage?: Usage
+    }
+  | {
+      /**
+       * SP012 0.12.2：流中用量快照（Anthropic message_start 很早到达）。
+       * 只供页脚实时刷新与 lastUsage；累计结算仍只在 message_completed。
+       */
+      type: 'usage'
+      turnId: string
+      usage: Usage
+      cache?: { hitRate?: number; billedInputTokens?: number }
     }
   | {
       type: 'tool_call_completed'
