@@ -23,6 +23,7 @@
 | browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | 实施及定向验收完成 | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
 | tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～07） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | 实施及定向验收完成 | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
 | team-management | 2026-12-02 用户追加 | 用户级团队发现、复用、歧义选择；确认后清理团队工作树 | Team 工具、团队存储、Git 维护、TUI | 实施及定向验收完成 | [需求](team-management/requirements.md) · [状态](team-management/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
+| prompt-cache-hit-rate | 2026-12-05 用户追加 | 通用大模型前缀缓存命中率优化 + 底部实时 `缓存命中 xx.xx%` + 用量三桶（PC-01～PC-14） | `src/core`（usage/分段/指纹）＋ `src/provider`（归一/断点）＋ `src/tui`（页脚/统计） | 实施中（0.12.2） | [需求](prompt-cache-hit-rate/requirements.md) · [设计](prompt-cache-hit-rate/design/design.zh.md) · [计划](prompt-cache-hit-rate/design/plan.zh.md) · [自审](prompt-cache-hit-rate/design/review.zh.md) · [状态](prompt-cache-hit-rate/STATUS.md) | 见[验收报告](prompt-cache-hit-rate/test-report.md) | 功能分支 | 门禁 GREEN 后合入 master 并准备 0.12.2 |
 
 设计正本：[design.zh.md](design/design.zh.md)。计划正本：[plan.zh.md](design/plan.zh.md)。
 
@@ -45,6 +46,8 @@
 | 日期 | 范围或状态变化 | 原因/来源 | 影响及处理 |
 | --- | --- | --- | --- |
 | 2026-12-02 | 建立本轮汇总、四份需求与 STATUS，设计/计划文档待审阅 | 用户 2026-12-02 指令：生成 SP12 设计文档与计划文档并交审阅；路线图 r8 与高级能力计划 | 需求与设计为 MODEL_PROPOSED，未开始实施；无产品代码与发布动作 |
+| 2026-12-05 | 新增 prompt-cache-hit-rate：需求、设计 v0.1、计划 v0.1、STATUS | 用户 2026-12-05：缓存命中率低，结合 `buding-worker-space` 与 `deepseek-harness` 优化，目标 0.12.2；底部实时 `缓存命中 xx.xx%`；限定通用大模型 | 只读盘点与文档 |
+| 2026-12-06 | 设计/计划升 v0.2 + 自审 review.zh.md（R1–R9）；用户批准实施 | 用户「审核一下这个设计文档」「实现它，作为 0.12.2 单独从 master 拉功能分支，提交推送、合并 master、做发布前准备」 | 从 master `b737e1a` 建 `feature/SP012/0.12.2-prompt-cache`，按 T1–T12 实施 |
 
 - 交付源码 `590d67f`，最终制品预演通过，联合 E2E 51/51；外部模型已自主发现并绑定原团队，新增团队 0 个，详见[验收报告](test-report.md)。
 
