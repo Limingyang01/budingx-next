@@ -102,7 +102,7 @@ test('CB-01/02/03/04 压缩后真实的模型请求仍保留约束、计划与�
     assert.equal(requests.length, 2, 'one summary request plus the real turn request')
     const summaryRequest = requests[0]
     assert.ok(
-      String(summaryRequest.messages?.[0]?.content ?? '').includes('<conversation>'),
+      JSON.stringify(summaryRequest.messages ?? []).includes('<conversation>'),
       'the summary request must carry the conversation to summarize'
     )
     const sent = requests[1].messages

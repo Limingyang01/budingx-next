@@ -137,7 +137,7 @@ test('T6-2 成员环境说明替代 registry 级 environment', async () => {
     environment: 'member-env: worktree /tmp/wt'
   })
   await settle(registry, result.agentId)
-  const system = provider.requests[0].messages.find((message) => message.role === 'system').content
+  const system = provider.requests[0].messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n\n')
   assert.ok(system.includes('member-env: worktree /tmp/wt'))
   assert.ok(!system.includes('parent-env'))
 })

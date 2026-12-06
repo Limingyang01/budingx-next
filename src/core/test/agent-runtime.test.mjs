@@ -208,7 +208,7 @@ test('独立上下文：子请求不含父历史，系统提示含定义正文�
   assert.equal(result.status, 'completed')
   const request = childProvider.requests[0]
   assert.ok(!JSON.stringify(request.messages).includes('PARENT_SECRET_HISTORY'))
-  const system = request.messages.find((message) => message.role === 'system')
+  const system = { content: request.messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n\n') }
   assert.ok(system.content.includes('You are a test subagent.'))
   assert.ok(system.content.includes('cwd: /test'))
   const user = request.messages.find((message) => message.role === 'user')
