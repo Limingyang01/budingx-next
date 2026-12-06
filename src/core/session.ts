@@ -1303,10 +1303,16 @@ export class Session {
   }
 
   private traceUsage(handle: TraceHandle | undefined, usage: Usage): void {
-    const input = usage.inputTokens ?? 0
+    // SP012 0.12.2：Langfuse 报账单输入（三桶和）并附缓存明细，便于回查命中率。
+    const input = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
     const output = usage.outputTokens ?? 0
     this.traceAttributes(handle, {
-      'langfuse.observation.usage_details': JSON.stringify({ input, output })
+      'langfuse.observation.usage_details': JSON.stringify({
+        input, output,
+        uncached_input: usage.inputTokens ?? 0,
+        cache_read: usage.cacheReadTokens ?? 0,
+        cache_write: usage.cacheWriteTokens ?? 0
+      })
     })
   }
 
