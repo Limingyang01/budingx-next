@@ -23,7 +23,7 @@
 | browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | 实施及定向验收完成 | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
 | tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～07） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | 实施及定向验收完成 | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
 | team-management | 2026-12-02 用户追加 | 用户级团队发现、复用、歧义选择；确认后清理团队工作树 | Team 工具、团队存储、Git 维护、TUI | 实施及定向验收完成 | [需求](team-management/requirements.md) · [状态](team-management/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
-| prompt-cache-hit-rate | 2026-12-05 用户追加，2026-12-07 复核 | 通用大模型提示词缓存和 CLI 命中率 | `src/core`、`src/provider`、`src/tui` | 0.12.2 已发布，0.12.3 已准备 | [需求](prompt-cache-hit-rate/requirements.md) · [0.12.3 补丁记录](prompt-cache-hit-rate/STATUS.md#0123-复核与优化) | [0.12.2 验收](prompt-cache-hit-rate/test-report.md) · [0.12.3 真实端点对照](prompt-cache-hit-rate/STATUS.md#真实端点对照) | 见当轮验收与门禁回执 | 维护者手动发布 |
+| prompt-cache-hit-rate | 2026-12-05 用户追加，2026-12-07 复核 | 通用大模型提示词缓存和 CLI 命中率 | `src/core`、`src/provider`、`src/tui` | 0.12.2 与 0.12.3 均已发布 | [需求](prompt-cache-hit-rate/requirements.md) · [0.12.3 补丁记录](prompt-cache-hit-rate/STATUS.md#0123-复核与优化) | [0.12.2 验收](prompt-cache-hit-rate/test-report.md) · [0.12.3 真实端点对照](prompt-cache-hit-rate/STATUS.md#真实端点对照) | 已合入 master，npm `latest` 为 0.12.3 | [正式发布回执](../../release-notes/v0.12.3.md#正式发布回执) |
 
 设计正本：[design.zh.md](design/design.zh.md)。计划正本：[plan.zh.md](design/plan.zh.md)。
 

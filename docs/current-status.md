@@ -1,6 +1,6 @@
-**0.12.3 已准备。** 修复工具回合缓存前缀和 CLI 用量显示。MiniMax-M3.1-Flash 对照中，两次工具续请求的加权命中率为 9.38% → 86.46%，6 次页脚命中率均与供应商用量一致。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
+**0.12.3 已发布到 npm `latest`。** 修复工具回合缓存前缀和 CLI 用量显示。MiniMax-M3.1-Flash 对照中，两次工具续请求的加权命中率为 9.38% → 86.46%，6 次页脚命中率均与供应商用量一致。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 
-**0.12.2 已发布到 npm `latest`。** [发行说明与回执](../release-notes/v0.12.2.md)
+**0.12.2 此前已发布。** [发行说明与回执](../release-notes/v0.12.2.md)
 
 **0.12.1 此前已发布。** `/team` 按 D 可按确认顺序关闭并删除活动团队。此版本还修复了 Windows Edge 首次启动失败与连续 `/browser` 多轮复用问题。[发行说明与回执](../release-notes/v0.12.1.md)
 

@@ -142,3 +142,7 @@ Linux 复跑还复现 WebSocket 双客户端用例先收到结束事件、后安
 
 - 同一 master 源码 `c45f7b02a5605ee0facb8de9a425d0cb2ec1d9dd` 通过 Windows 和 Ubuntu 预演。正式运行的 Windows、Ubuntu 与 OIDC 发布作业均为 success。 [预演 #49](https://github.com/Limingyang01/budingx-next/actions/runs/47301474766) · [正式运行 #50](https://github.com/Limingyang01/budingx-next/actions/runs/47303143906)
 - npm 记录发布时间 `2026-12-04T09:20:29.775Z`，`latest` 指向 0.12.1。已导入 CI 原始回执。CI 制品和官方下载的摘要一致，隔离安装、CLI 版本、一次本地 HTTP 请求、registry 签名及 provenance 均通过。 [制品与回执详情](../../release-notes/v0.12.1.md#正式发布回执)
+
+## 0.12.3 正式发布回执
+
+工作流从 `2e4e017` 完成 Windows、Ubuntu 验证和 OIDC 发布。npm `latest` 指向 0.12.3，制品摘要与 provenance 一致。官方包隔离安装、CLI 版本、回环 HTTP 请求和 npm 签名验证均通过。[GitHub Actions #52](https://github.com/Limingyang01/budingx-next/actions/runs/47807245990) · [回执详情](../../release-notes/v0.12.3.md#正式发布回执)

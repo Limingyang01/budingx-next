@@ -1,8 +1,8 @@
 # 文档导航
 
-0.12.3 已准备，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
+0.12.3 已发布到 npm `latest`，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 
-0.12.2 已发布到 npm `latest`，包含通用大模型提示词缓存、CLI 命中率和三桶用量。[发行说明与发布回执](../release-notes/v0.12.2.md)
+0.12.2 此前已发布，包含通用大模型提示词缓存、CLI 命中率和三桶用量。[发行说明与发布回执](../release-notes/v0.12.2.md)
 
 0.12.0 交付了 SP012 浏览器操作与团队管理。 [发行说明](../release-notes/v0.12.0.md) · [SP012 需求与进度](../SP/SP012/requirements-summary.md)
 

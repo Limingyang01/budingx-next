@@ -31,6 +31,6 @@ bootstrap 阶段的维护修复使用 `npm run version:prepare -- patch --iterat
 
 SP012 同轮补丁 **0.12.1** 已登记为 `published`。[正式发布回执](../release-notes/v0.12.1.md#正式发布回执)
 
-SP012 同轮补丁 **0.12.2** 已登记为 `published`，npm `latest` 指向 0.12.2。[正式发布回执](../release-notes/v0.12.2.md#正式发布回执)
+SP012 同轮补丁 **0.12.2** 已登记为 `published`。[正式发布回执](../release-notes/v0.12.2.md#正式发布回执)
 
-**0.12.3** 已登记为 `prepared`，由维护者手动发布。[发行说明](../release-notes/v0.12.3.md)
+**0.12.3** 已登记为 `published`，npm `latest` 指向 0.12.3。[正式发布回执](../release-notes/v0.12.3.md#正式发布回执)

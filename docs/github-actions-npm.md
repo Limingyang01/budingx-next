@@ -1,6 +1,6 @@
 # GitHub Actions + npm Trusted Publishing
 
-**0.12.3 已准备，npm `latest` 为 0.12.2。** 0.12.2 源码 `6f36d39` 通过 Windows、Ubuntu 和 OIDC 发布作业。[0.12.3 发行说明](../release-notes/v0.12.3.md) · [0.12.2 发布回执](../release-notes/v0.12.2.md#正式发布回执)
+**0.12.3 已发布到 npm `latest`。** 源码 `2e4e017` 通过 Windows、Ubuntu 和 OIDC 发布作业。[GitHub Actions #52](https://github.com/Limingyang01/budingx-next/actions/runs/47807245990) · [正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
 
 本项目的推荐发布入口是 [Publish TUI to npm](https://github.com/Limingyang01/budingx-next/actions/workflows/publish-tui.yml)。配置文件见 [.github/workflows/publish-tui.yml](../.github/workflows/publish-tui.yml)。本指南说明仓库已实现的流程，以及账号端必须由维护者完成的设置；写入工作流不等于 npm 信任关系已建立或真实发布已验证。
 
