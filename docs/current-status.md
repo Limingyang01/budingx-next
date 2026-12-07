@@ -1,6 +1,8 @@
-**0.12.2 为待发布候选（源码已合入 master）。** 通用大模型前缀缓存优化：系统提示分层、动态尾注落史、工具/推理强度回合级冻结、压缩复用前缀、Anthropic 缓存断点；底部实时「缓存命中 xx.xx%」，`/cost`/`/status`/`/stats`/状态栏三桶用量与命中率。真实端点自测 PASS：MiniMax-M3.1-Flash 10 轮会话第 2 轮起命中率 97.71%–98.89%（≥92%）。 [发行说明](../release-notes/v0.12.2.md) · [验收报告](../SP/SP012/prompt-cache-hit-rate/test-report.md)
+**0.12.3 已准备。** 修复工具回合缓存前缀和 CLI 用量显示。MiniMax-M3.1-Flash 对照中，两次工具续请求的加权命中率为 9.38% → 86.46%，6 次页脚命中率均与供应商用量一致。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 
-**0.12.1 已发布到 npm `latest`。** Windows、Ubuntu 和 OIDC 发布作业均通过。`/team` 按 D 可按确认顺序关闭并删除活动团队。旧负责人已退出的本机团队可以关停，工作树仍需独立确认。此版也修复了 Windows Edge 兼容层重启导致的启动失败，连续使用 `/browser` 默认复用原页签。 [GitHub Actions #50](https://github.com/Limingyang01/budingx-next/actions/runs/47303143906) · [发行说明与回执](../release-notes/v0.12.1.md)
+**0.12.2 已发布到 npm `latest`。** [发行说明与回执](../release-notes/v0.12.2.md)
+
+**0.12.1 此前已发布。** `/team` 按 D 可按确认顺序关闭并删除活动团队。此版本还修复了 Windows Edge 首次启动失败与连续 `/browser` 多轮复用问题。[发行说明与回执](../release-notes/v0.12.1.md)
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 在全自动模式使用 `/browser` 打开隔离页面、操作表单、查看诊断并收集截图与文件证据。Windows 本机 Chrome 与 Edge 的实战任务已有记录。0.12.0 也包含用户级团队发现和复用、确认后清理团队工作树，以及输入框上下紫色分隔线。官方包隔离安装、签名和 provenance 核验通过。[0.12.0 发行说明](../release-notes/v0.12.0.md) · [SP012 验收证据](../SP/SP012/e2e-evidence.md)
 

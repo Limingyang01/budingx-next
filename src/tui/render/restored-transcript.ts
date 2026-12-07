@@ -7,7 +7,7 @@
 //
 // Pure function, no I/O: the input array is walked once and every message
 // contributes at most a handful of entries, so a long session stays cheap.
-import type { Message } from '../../core/events.js'
+import { isRuntimeContextMessage, type Message } from '../../core/events.js'
 import { appendThinkingText, startThinkingEntry } from './thinking.js'
 import type { ThinkingTranscriptEntry, TranscriptEntry, ToolTranscriptEntry } from './types.js'
 import { toolArgument } from './tool-summary.js'
@@ -32,6 +32,7 @@ export function restoredTranscriptEntries(messages: readonly Message[]): Transcr
 
   for (const message of messages) {
     if (message.role === 'user') {
+      if (isRuntimeContextMessage(message)) continue
       if (typeof message.notificationDisplay === 'string') {
         if (message.notificationDisplay) entries.push({ kind: 'meta', text: message.notificationDisplay })
         continue

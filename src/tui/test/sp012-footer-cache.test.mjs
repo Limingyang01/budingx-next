@@ -41,5 +41,5 @@ test('PC-12: /cost without cache data shows 无数据 and does not throw', () =>
       cacheHitPercent: null
     })
   }, pick)
-  assert.ok(outcome.message.includes('缓存命中率：无数据%'))
+  assert.ok(outcome.message.split('\n').includes('缓存命中率：无数据'))
 })

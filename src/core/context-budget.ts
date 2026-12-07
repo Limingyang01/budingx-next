@@ -1,7 +1,7 @@
 // SP005 §4：上下文预算核算与压缩（纯逻辑，零 IO）。
 // 压缩保留项来自结构化状态（用户约束 / 已批准计划 / 未完成工具调用），
 // 不用文本摘要替代，保证压缩后约束、计划与工具状态不丢。
-import type { Message, MessageBlock } from './events.js'
+import { isRuntimeContextMessage, type Message, type MessageBlock } from './events.js'
 
 /** 触发压缩的比例（SP005 旧公式，0.9.1 起弃用，保留导出避免外部引用断裂）。 */
 export const COMPACT_TRIGGER_RATIO = 0.85
@@ -297,7 +297,7 @@ export function clampPreservedItems(
 
 /** 消息是否是「可压缩单元」的起点（用户消息视为回合边界）。 */
 function isBoundary(message: Message): boolean {
-  return message.role === 'user'
+  return message.role === 'user' && !isRuntimeContextMessage(message)
 }
 
 /** 生成未完成工具调用的占位失败结果（绝不伪造成功）。 */

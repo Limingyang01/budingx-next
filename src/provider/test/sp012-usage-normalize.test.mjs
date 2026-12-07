@@ -53,6 +53,40 @@ test('OpenAI usage without cache fields keeps undefined (PC-01/PC-12)', async ()
   assert.equal(usage.cacheReadTokens, undefined)
 })
 
+for (const [name, inputUsage] of [
+  ['DeepSeek', { prompt_cache_hit_tokens: 900, prompt_cache_miss_tokens: 100 }],
+  ['OpenAI', { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 900 } }]
+]) {
+  test(name + ' cache usage survives an output-only final frame', async () => {
+    const frames = [
+      { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }], usage: inputUsage },
+      { choices: [], usage: { completion_tokens: 20, total_tokens: 1020 } }
+    ]
+    const provider = createOpenAiProvider({
+      baseUrl: 'https://example.test/v1',
+      fetchImpl: async () => new Response(sseBody(frames), { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const events = await collect(provider, baseRequest)
+    const expected = { inputTokens: 100, cacheReadTokens: 900, outputTokens: 20, totalTokens: 1020 }
+    assert.deepEqual(events.filter((e) => e.type === 'usage').at(-1)?.usage, expected)
+    assert.deepEqual(events.find((e) => e.type === 'message_completed')?.usage, expected)
+  })
+}
+
+test('OpenAI usage keeps an explicit miss and drops an impossible cache count', async () => {
+  const frames = [
+    { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } } },
+    { choices: [], usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 900 } } }
+  ]
+  const provider = createOpenAiProvider({
+    baseUrl: 'https://example.test/v1',
+    fetchImpl: async () => new Response(sseBody(frames), { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const events = await collect(provider, baseRequest)
+  assert.deepEqual(events.find((e) => e.type === 'usage')?.usage, { inputTokens: 100, cacheReadTokens: 0 })
+  assert.deepEqual(events.find((e) => e.type === 'message_completed')?.usage, { inputTokens: 100 })
+})
+
 test('Anthropic usage keeps input_tokens as uncached and reads cache buckets (PC-01)', async () => {
   const frames = [
     { type: 'message_start', message: { usage: { input_tokens: 108, output_tokens: 1, cache_read_input_tokens: 14813, cache_creation_input_tokens: 0 } } },

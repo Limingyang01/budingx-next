@@ -12,7 +12,7 @@ $env:BUDINGX_BROWSER_E2E = '1'
 node --test src/browser/test/e2e/*.test.mjs
 ```
 
-普通定向回归执行 `node --test src/browser/test/*.test.mjs src/imaging/test/*.test.mjs src/core/test/sp012-tool-image-results.test.mjs`。0.12.2 候选的发布预演从仓库根运行 `npm run publish -- --dry-run --expected-version 0.12.2 --tag latest`；缓存命中率定向回归 `node --test src/core/test/sp012-prompt-cache.test.mjs src/core/test/sp012-prefix-stability.test.mjs src/provider/test/sp012-usage-normalize.test.mjs src/tui/test/sp012-footer-cache.test.mjs`。0.12.1 的两平台预演及正式发布见回执。 [验收证据](../SP/SP012/e2e-evidence.md) · [发布回执](../release-notes/v0.12.1.md#正式发布回执)
+普通定向回归执行 `node --test src/browser/test/*.test.mjs src/imaging/test/*.test.mjs src/core/test/sp012-tool-image-results.test.mjs`。0.12.3 的发布预演从仓库根运行 `npm run publish -- --dry-run --expected-version 0.12.3 --tag latest`。缓存命中率定向回归执行 `node --test src/core/test/sp012-prompt-cache.test.mjs src/core/test/sp012-prefix-stability.test.mjs src/provider/test/sp012-usage-normalize.test.mjs src/tui/test/sp012-footer-cache.test.mjs`。[验收证据](../SP/SP012/e2e-evidence.md) · [缓存对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 
 ## 当前真实命令
 

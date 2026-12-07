@@ -10,6 +10,7 @@ import {
   QUEUE_AUTOSTART_MS,
   TOOL_OUTPUT_CAP
 } from './constants.js'
+import { isRuntimeContextMessage, RUNTIME_CONTEXT_SOURCE } from './events.js'
 import type {
   ErrorInfo,
   Message,
@@ -24,10 +25,11 @@ import { normalizeForApi } from './normalize.js'
 import {
   billedInputTokens,
   cacheHitRate,
+  cacheMeasuredInputTokens,
   createCacheTracker,
+  formatCacheHitPercent,
   hashKey,
-  toolsFingerprint,
-  usageCacheHitPercent
+  toolsFingerprint
 } from './prompt-cache.js'
 import { restoreImageBlocks, toolResultContent, type ToolImageBlock } from './tool-images.js'
 import { runSideQuestion, type ConfirmSideSearch, type SideQuestionResult } from './side-question.js'
@@ -205,6 +207,8 @@ type ActiveTurn = {
   traceRoot?: TraceHandle
 }
 
+type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'allowedSkillTools' | 'frozenToolNames'>
+
 /** SP007 SA-05：并行派发组内缓冲的工具结果，按调用原序回灌。 */
 type DispatchResult = {
   images?: ToolImageBlock[]
@@ -372,6 +376,7 @@ export class Session {
   // 0.5.4 /cost：会话累计用量（跨回合），清空会话时重置。
   // SP012 0.12.2：四桶不相交；inputTokens 字段对外表示账单输入（三桶和）。
   private totalUsage = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 }
+  private measuredCache = { input: 0, read: 0 }
   // SP012 0.12.2：S2 会话稳定上下文缓存（key 变化才替换）与工具描述快照。
   private systemContextCache?: { key: string; text: string }
   private readonly toolDescriptionCache = new Map<string, string>()
@@ -425,6 +430,8 @@ export class Session {
   restoreHistory(messages: readonly Message[]): void {
     this.messages.splice(0, this.messages.length, ...messages.map(message => message.role === 'tool'
       ? { ...message, blocks: restoreImageBlocks(message.blocks) } : message))
+    this.lastUsage = undefined
+    this.cacheTracker.reset()
     this.emit({ type: 'conversation_restored', messages: this.publicHistory })
   }
 
@@ -472,6 +479,8 @@ export class Session {
     const kept = this.messages.slice(0, index)
     const removedMessages = this.messages.length - kept.length
     this.messages.splice(0, this.messages.length, ...kept)
+    this.lastUsage = undefined
+    this.cacheTracker.reset()
     const entries = kept
       .filter((message) => message.role === 'user' || message.role === 'assistant')
       .map((message) => ({
@@ -480,7 +489,7 @@ export class Session {
       }))
       .filter((entry) => entry.text.trim().length > 0)
     this.emit({ type: 'conversation_rewound', entries, removedCount: removedMessages })
-    const userIndex = kept.filter((message) => message.role === 'user').length
+    const userIndex = kept.filter((message) => message.role === 'user' && !isRuntimeContextMessage(message)).length
     const removedTurns = Math.max(0, this.turnLog.length - userIndex)
     this.turnLog.splice(userIndex)
     return { ok: true, removedTurns, removedMessages }
@@ -517,7 +526,8 @@ export class Session {
     if (snapshot) {
       const summaryText = await this.generateCompactionSummary({
         provider: this.options.resolveProvider?.() ?? this.options.provider,
-        model: snapshot.model,
+        snapshot,
+        scope: { effort: this.options.resolveReasoningEffort?.() },
         dropped: messages.slice(probe.replacedRange.from, probe.replacedRange.to + 1),
         signal: new AbortController().signal,
         instruction,
@@ -605,7 +615,7 @@ export class Session {
       uncachedInputTokens: t.uncachedInputTokens,
       cacheReadTokens: t.cacheReadTokens,
       cacheWriteTokens: t.cacheWriteTokens,
-      cacheHitPercent: usageCacheHitPercent({ inputTokens: t.uncachedInputTokens, cacheReadTokens: t.cacheReadTokens, cacheWriteTokens: t.cacheWriteTokens })
+      cacheHitPercent: formatCacheHitPercent(this.measuredCache.read, this.measuredCache.input)
     }
   }
 
@@ -1134,6 +1144,7 @@ export class Session {
   clearHistory(): void {
     this.lastUsage = undefined
     this.totalUsage = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 }
+    this.measuredCache = { input: 0, read: 0 }
     this.perfSamples.length = 0
     this.cacheTracker.reset()
     this.cacheRevision++
@@ -1588,7 +1599,8 @@ export class Session {
       const dropped = this.messages.slice(probe.replacedRange.from, probe.replacedRange.to + 1)
       summaryText = await this.generateCompactionSummary({
         provider: turn.provider,
-        model: snapshot.model,
+        snapshot,
+        scope: turn,
         dropped,
         signal: turn.controller.signal,
         traceParent: turn.traceRoot,
@@ -1628,7 +1640,8 @@ export class Session {
    */
   private async generateCompactionSummary(opts: {
     provider: ModelProvider
-    model: string
+    snapshot: TurnSnapshot
+    scope: RequestScope
     dropped: Message[]
     signal: AbortSignal
     instruction?: string
@@ -1641,7 +1654,7 @@ export class Session {
       'context.compact',
       {
         'langfuse.observation.type': 'generation',
-        'gen_ai.request.model': opts.model,
+        'gen_ai.request.model': opts.snapshot.model,
         'session.id': this.id,
         'turn.id': opts.turnId
       },
@@ -1649,28 +1662,12 @@ export class Session {
     )
     this.tracePayload(trace, 'input', [{ role: 'user', content: transcript }])
     try {
-      // SP012 0.12.2：摘要请求复用主会话前缀（S1/S2 + tools），被裁剪历史作历史、
-      // 摘要指令作最后 user 消息，避免每次压缩冷启动整段前缀（参考实测不共享≈98% miss）。
-      const summaryS2Raw = this.options.resolveSystemContext?.()
-      const summaryS2 = typeof summaryS2Raw === 'string' ? summaryS2Raw : summaryS2Raw?.text
-      const summaryMessages: ChatRequest['messages'] = [
-        { role: 'system', content: '你是 budingx，一款在终端运行的编程助手。用户询问你的身份时，介绍 budingx。' },
-        ...(summaryS2 ? [{ role: 'system' as const, content: summaryS2 }] : []),
+      const request = this.buildRequestPrefix(opts.snapshot, opts.scope)
+      request.signal = opts.signal
+      request.messages.push(
         ...normalizeForApi(opts.dropped, undefined, false),
         { role: 'user', content: buildSummaryPrompt(transcript, opts.instruction) }
-      ]
-      const request: ChatRequest = {
-        model: opts.model,
-        messages: summaryMessages,
-        ...(this.tools.length > 0 ? {
-          tools: this.tools.map((tool) => ({
-            name: tool.name,
-            parameters: tool.parameters ?? { type: 'object', properties: {} },
-            description: this.toolDescriptionCache.get(tool.name) ?? tool.summary ?? tool.describe({})
-          }))
-        } : {}),
-        signal: opts.signal
-      }
+      )
       let raw = ''
       let completed = false
       for await (const event of opts.provider.stream(request)) {
@@ -1759,11 +1756,11 @@ export class Session {
   private buildRequest(snapshot: TurnSnapshot, turn: ActiveTurn): ChatRequest {
     // SP009 0.9.1：压缩已在 runTurn 里以异步 autoCompact 完成（模型摘要），
     // 这里直接取当前消息，不再做同步压缩。
-    const source = this.messages
-    // SP012 0.12.2：动态上下文（hook/延迟清单/浏览器说明）落史并回合内钉住，
-    // 不再进入 system 前缀；追加到触发 user 消息的 context 块，append-only。
+    const request = this.buildRequestPrefix(snapshot, turn)
+    request.signal = turn.controller.signal
+    // Append runtime context after the tool results so earlier wire messages
+    // stay byte-stable between requests and the same context survives resume.
     const toolSearch = this.options.toolSearch
-    toolSearch?.scanHistory(this.messages)
     const hookContext = this.hookContext.splice(0, this.hookContext.length).join('\n\n')
     const baseDynamic = turn.dynamicBaseAttached ? [] : [
       turn.allowedSkillTools ? undefined : toolSearch?.notice(),
@@ -1774,29 +1771,25 @@ export class Session {
     turn.dynamicBaseAttached = true
     const dynamic = [...baseDynamic, hookContext].filter(Boolean).join('\n\n')
     if (dynamic) {
-      for (let index = this.messages.length - 1; index >= 0; index--) {
-        if (this.messages[index].role === 'user') {
-          this.messages[index].blocks.push({ type: 'context', source: 'runtime:context', content: dynamic })
-          break
-        }
+      const context: Message = {
+        id: randomUUID(),
+        role: 'user',
+        blocks: [{ type: 'context', source: RUNTIME_CONTEXT_SOURCE, content: dynamic }]
       }
+      turn.messageIds.push(context.id)
+      this.messages.push(context)
+      this.recordMessage(context)
     }
-    // SP012 0.12.2：回合开始冻结推理强度，回合内 /effort 不改变本回合请求。
-    const effort = turn.effort ?? this.options.resolveReasoningEffort?.()
-    const request: ChatRequest = {
-      model: snapshot.model,
-      // 0.5.2：每次请求重新读取，/effort 修改后立即生效。
-      ...(effort === undefined ? {} : { reasoningEffort: effort }),
-      messages: normalizeForApi(source, turn.provider.preserveToolReasoning?.(snapshot.model)
+    request.messages = request.messages.concat(
+      normalizeForApi(this.messages, turn.provider.preserveToolReasoning?.(snapshot.model)
         ? (message) => {
             const source = this.reasoningSource.get(message)
             return source?.modelId === snapshot.modelId &&
               source.model === snapshot.model &&
               source.baseUrlHost === snapshot.baseUrlHost
           }
-        : undefined, snapshot.capabilities.vision),
-      signal: turn.controller.signal
-    }
+        : undefined, snapshot.capabilities.vision)
+    )
     // SP007 MM-09：单请求媒体上限 100，超出丢最旧并可见提示（不静默丢弃）。
     {
       const MAX_MEDIA = 100
@@ -1827,7 +1820,20 @@ export class Session {
         })
       }
     }
-    // SP012 0.12.2：system 拆 S1（静态身份）/S2（会话稳定上下文），易变内容已落史尾注。
+    return request
+  }
+
+  private buildRequestPrefix(snapshot: TurnSnapshot, scope: RequestScope): ChatRequest {
+    const request: ChatRequest = {
+      model: snapshot.model,
+      ...(scope.effort === undefined ? {} : { reasoningEffort: scope.effort }),
+      messages: [{
+        role: 'system',
+        content: '你是 budingx，一款在终端运行的编程助手。用户询问你的身份时，介绍 budingx。' +
+          '用户询问底层模型时，按本次请求配置的模型 ID 回答：' + snapshot.model +
+          '。根据本轮实际提供的工具说明能力，使用用户的语言回答。'
+      }]
+    }
     const systemContextRaw = this.options.resolveSystemContext?.()
     const s2 = typeof systemContextRaw === 'string'
       ? (systemContextRaw ? { key: hashKey(systemContextRaw), text: systemContextRaw } : undefined)
@@ -1835,23 +1841,19 @@ export class Session {
     if (s2 && (!this.systemContextCache || this.systemContextCache.key !== s2.key)) {
       this.systemContextCache = s2
     }
-    request.messages.unshift({
-      role: 'system',
-      content: '你是 budingx，一款在终端运行的编程助手。用户询问你的身份时，介绍 budingx。' +
-        '用户询问底层模型时，按本次请求配置的模型 ID 回答：' + snapshot.model +
-        '。根据本轮实际提供的工具说明能力，使用用户的语言回答。'
-    })
     if (this.systemContextCache?.text) {
-      request.messages.splice(1, 0, { role: 'system', content: this.systemContextCache.text })
+      request.messages.push({ role: 'system', content: this.systemContextCache.text })
     }
+    const toolSearch = this.options.toolSearch
+    toolSearch?.scanHistory(this.messages)
     if (this.tools.length > 0 && snapshot.capabilities.tools) {
       // SP012 0.12.2：工具段按注册顺序稳定输出；发现集只增；availableForRequest 回合级冻结。
-      const visible = !turn.browserTask && toolSearch?.enabled ? toolSearch.filter(this.tools) : this.tools
+      const visible = !scope.browserTask && toolSearch?.enabled ? toolSearch.filter(this.tools) : this.tools
       const allowedNames = new Set(visible.map((tool) => tool.name))
       request.tools = this.tools
         .filter((tool) => allowedNames.has(tool.name) &&
-          (!turn.allowedSkillTools || turn.allowedSkillTools.has(tool.name)) &&
-          (!turn.frozenToolNames || turn.frozenToolNames.has(tool.name)))
+          (!scope.allowedSkillTools || scope.allowedSkillTools.has(tool.name)) &&
+          (!scope.frozenToolNames || scope.frozenToolNames.has(tool.name)))
         .map((tool) => {
           let description = this.toolDescriptionCache.get(tool.name)
           if (description === undefined) {
@@ -1946,9 +1948,8 @@ export class Session {
       let firstDeltaAt: number | undefined
 
       try {
-        for await (const event of turn.provider.stream(
-          this.buildRequest(snapshot, turn)
-        )) {
+        const request = this.buildRequest(snapshot, turn)
+        for await (const event of turn.provider.stream(request)) {
           if (turn.finalized) break
           switch (event.type) {
             case 'text_delta':
@@ -1985,55 +1986,61 @@ export class Session {
                 for (const listener of this.toolPreviewListeners) listener(names)
               }
               break
-            case 'usage':
+            case 'usage': {
               // SP012 0.12.2：流中用量快照只刷新页脚/lastUsage，不累计（单点结算）。
               this.lastUsage = event.usage
+              modelUsage = event.usage
+              const hitRate = cacheHitRate(event.usage)
+              const billed = billedInputTokens(event.usage)
               this.emit({
                 type: 'usage',
                 turnId: turn.id,
                 usage: event.usage,
                 cache: {
-                  ...(cacheHitRate(event.usage) === undefined ? {} : { hitRate: cacheHitRate(event.usage) }),
-                  ...(billedInputTokens(event.usage) === undefined ? {} : { billedInputTokens: billedInputTokens(event.usage) })
+                  ...(hitRate === undefined ? {} : { hitRate }),
+                  ...(billed === undefined ? {} : { billedInputTokens: billed })
                 }
               })
               break
-            case 'message_completed':
+            }
+            case 'message_completed': {
               finishReason = event.finishReason
-              usage = event.usage
-              modelUsage = event.usage
-              if (event.usage) {
-                this.lastUsage = event.usage
-                this.totalUsage.uncachedInputTokens += event.usage.inputTokens ?? 0
-                this.totalUsage.outputTokens += event.usage.outputTokens ?? 0
-                this.totalUsage.cacheReadTokens += event.usage.cacheReadTokens ?? 0
-                this.totalUsage.cacheWriteTokens += event.usage.cacheWriteTokens ?? 0
+              modelUsage = event.usage ?? modelUsage
+              usage = modelUsage
+              this.lastUsage = modelUsage
+              if (modelUsage) {
+                this.totalUsage.uncachedInputTokens += modelUsage.inputTokens ?? 0
+                this.totalUsage.outputTokens += modelUsage.outputTokens ?? 0
+                this.totalUsage.cacheReadTokens += modelUsage.cacheReadTokens ?? 0
+                this.totalUsage.cacheWriteTokens += modelUsage.cacheWriteTokens ?? 0
                 this.totalUsage.requests += 1
-                // SP012 0.12.2：缓存断裂检测（只喂主循环；压缩经 revision 重置基线）。
-                const observation = this.cacheTracker.observe({
-                  systemKey: hashKey((this.systemContextCache?.text ?? '') + '|' + snapshot.model),
-                  toolsKey: toolsFingerprint(this.tools.map((tool) => ({
-                    name: tool.name,
-                    description: this.toolDescriptionCache.get(tool.name) ?? tool.summary ?? ''
-                  }))),
-                  model: snapshot.model,
-                  effort: turn.effort ?? '',
-                  revision: this.cacheRevision
-                }, event.usage)
-                if (observation.reason !== 'none') {
-                  this.emit({
-                    type: 'notice', level: 'info', code: 'cache_prefix_changed',
-                    text: `缓存前缀变更（${observation.reason}），本轮输入将重新计费。`
-                  })
-                }
-                if (observation.stale) {
-                  this.emit({
-                    type: 'notice', level: 'warning', code: 'cache_stale',
-                    text: '缓存前缀未变但命中显著下降：可能是服务端 TTL 过期或缓存回收。'
-                  })
+                const measuredInput = cacheMeasuredInputTokens(modelUsage)
+                if (measuredInput !== undefined) {
+                  this.measuredCache.input += measuredInput
+                  this.measuredCache.read += modelUsage.cacheReadTokens ?? 0
                 }
               }
+              const observation = this.cacheTracker.observe({
+                systemKey: hashKey(JSON.stringify(request.messages.filter((message) => message.role === 'system'))),
+                toolsKey: toolsFingerprint(request.tools ?? []),
+                model: request.model,
+                effort: request.reasoningEffort ?? '',
+                revision: this.cacheRevision
+              }, modelUsage)
+              if (observation.reason !== 'none') {
+                this.emit({
+                  type: 'notice', level: 'info', code: 'cache_prefix_changed',
+                  text: `缓存前缀变更（${observation.reason}），可能降低本次请求的命中率。`
+                })
+              }
+              if (observation.stale) {
+                this.emit({
+                  type: 'notice', level: 'warning', code: 'cache_stale',
+                  text: '系统提示、工具和模型配置未变，但缓存命中显著下降。'
+                })
+              }
               break
+            }
             case 'retry':
               this.emit({
                 type: 'notice',

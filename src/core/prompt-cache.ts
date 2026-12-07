@@ -14,10 +14,15 @@ export function billedInputTokens(usage: Usage | undefined): number | undefined 
 
 /** Cache-hit share of billed input; undefined when there is no billed input. */
 export function cacheHitRate(usage: Usage | undefined): number | undefined {
-  const billed = billedInputTokens(usage)
+  const billed = cacheMeasuredInputTokens(usage)
   if (billed === undefined || billed <= 0) return undefined
-  const read = usage?.cacheReadTokens ?? 0
-  return read / billed
+  return (usage?.cacheReadTokens ?? 0) / billed
+}
+
+/** Only calculate a hit rate when the provider reported both input and cache reads. */
+export function cacheMeasuredInputTokens(usage: Usage | undefined): number | undefined {
+  if (usage?.inputTokens === undefined || usage.cacheReadTokens === undefined) return undefined
+  return billedInputTokens(usage)
 }
 
 /**
@@ -64,7 +69,7 @@ export function formatCacheHitPercent(
 
 /** Convenience: hit-rate percent string for a Usage, or null when no data. */
 export function usageCacheHitPercent(usage: Usage | undefined, decimals = 2): string | null {
-  const billed = billedInputTokens(usage)
+  const billed = cacheMeasuredInputTokens(usage)
   if (billed === undefined) return null
   return formatCacheHitPercent(usage?.cacheReadTokens ?? 0, billed, decimals)
 }
@@ -119,9 +124,9 @@ export function createCacheTracker() {
     let reason: CacheChangeReason = 'none'
     if (previous) {
       if (fingerprint.revision !== previous.revision) reason = 'compacted'
+      else if (fingerprint.model !== previous.model) reason = 'model'
       else if (fingerprint.systemKey !== previous.systemKey) reason = 'system'
       else if (fingerprint.toolsKey !== previous.toolsKey) reason = 'tools'
-      else if (fingerprint.model !== previous.model) reason = 'model'
       else if (fingerprint.effort !== previous.effort) reason = 'effort'
     }
     let stale = false
@@ -145,7 +150,7 @@ export function createCacheTracker() {
     previous = fingerprint
     // Only advance the cache-read baseline when we actually have a reading;
     // a missing reading must not erase the comparison baseline.
-    if (cacheRead !== undefined) previousCacheRead = cacheRead
+    if (cacheRead !== undefined || reason !== 'none') previousCacheRead = cacheRead
     return observation
   }
 

@@ -61,6 +61,17 @@ test('CB-05 未超触发阈值时不压缩', () => {
   assert.equal(result.messages.length, 2)
 })
 
+test('runtime context appended by a hook does not split the active turn during compaction', () => {
+  const messages = [
+    user('Active task details. '.repeat(200)),
+    assistant('Working'),
+    { id: 'hook', role: 'user', blocks: [{ type: 'context', source: 'runtime:context', content: 'Updated context' }] }
+  ]
+  const result = manager.compact({ messages, maxTokens: 1000, force: true }, [])
+  assert.equal(result.compacted, false)
+  assert.deepEqual(result.messages, messages)
+})
+
 test('CB-02 压缩后保留用户约束', () => {
   const messages = [
     user('不要修改 README 文件'),

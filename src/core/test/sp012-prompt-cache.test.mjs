@@ -39,7 +39,9 @@ test('formatCacheHitPercent never rounds a partial hit to 100', () => {
 })
 
 test('usageCacheHitPercent returns null without cache data', () => {
-  assert.equal(usageCacheHitPercent({ inputTokens: 100, outputTokens: 10 }), '0.00')
+  assert.equal(usageCacheHitPercent({ inputTokens: 100, outputTokens: 10 }), null)
+  assert.equal(usageCacheHitPercent({ cacheReadTokens: 100 }), null)
+  assert.equal(usageCacheHitPercent({ inputTokens: 100, cacheReadTokens: 0 }), '0.00')
   assert.equal(usageCacheHitPercent(undefined), null)
   assert.equal(usageCacheHitPercent({ inputTokens: 400, cacheReadTokens: 800 }), '66.67')
 })

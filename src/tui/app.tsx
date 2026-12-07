@@ -307,8 +307,9 @@ export function App({
   useEffect(() => {
     const off = session.on((event) => {
       if (event.type === 'usage') setCacheUsage(event.usage)
-      else if (event.type === 'message_completed' && event.usage) setCacheUsage(event.usage)
-      else if (event.type === 'conversation_cleared') setCacheUsage(undefined)
+      else if (event.type === 'message_completed' || event.type === 'turn_finalized') setCacheUsage(session.usage)
+      else if (event.type === 'conversation_cleared' || event.type === 'context_compacted' ||
+        event.type === 'conversation_restored' || event.type === 'conversation_rewound') setCacheUsage(undefined)
     })
     return off
   }, [session])

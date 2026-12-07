@@ -153,6 +153,14 @@ export type Message = {
   notificationDisplay?: string
 }
 
+export const RUNTIME_CONTEXT_SOURCE = 'runtime:context'
+
+export function isRuntimeContextMessage(message: Message): boolean {
+  const block = message.blocks[0]
+  return message.role === 'user' && message.blocks.length === 1 &&
+    block.type === 'context' && block.source === RUNTIME_CONTEXT_SOURCE
+}
+
 export type TurnFinalizedEvent = {
   type: 'turn_finalized'
   turnId: string

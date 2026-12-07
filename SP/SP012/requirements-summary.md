@@ -23,7 +23,7 @@
 | browser-artifacts | 高级能力计划 SP012 | 截图、上传/下载约束、证据链与清理（AC-BA-01～06） | `src/browser/`（artifacts、image）＋ `src/imaging/` | 实施及定向验收完成 | [需求](browser-artifacts/requirements.md) · [状态](browser-artifacts/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
 | tool-image-results | SP010 readiness R-05 交接 | 工具结果图片契约、模型映射、转录恢复与回归（AC-TI-01～07） | `src/core/`（tools、events、session、normalize）＋ provider 适配器 | 实施及定向验收完成 | [需求](tool-image-results/requirements.md) · [状态](tool-image-results/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
 | team-management | 2026-12-02 用户追加 | 用户级团队发现、复用、歧义选择；确认后清理团队工作树 | Team 工具、团队存储、Git 维护、TUI | 实施及定向验收完成 | [需求](team-management/requirements.md) · [状态](team-management/STATUS.md) | 见[验收报告](test-report.md) | 功能分支 | 同上 |
-| prompt-cache-hit-rate | 2026-12-05 用户追加 | 通用大模型前缀缓存命中率优化 + 底部实时 `缓存命中 xx.xx%` + 用量三桶（PC-01～PC-14） | `src/core`（usage/分段/指纹）＋ `src/provider`（归一/断点）＋ `src/tui`（页脚/统计） | 已合入 master，0.12.2 准备中 | [需求](prompt-cache-hit-rate/requirements.md) · [设计](prompt-cache-hit-rate/design/design.zh.md) · [计划](prompt-cache-hit-rate/design/plan.zh.md) · [自审](prompt-cache-hit-rate/design/review.zh.md) · [状态](prompt-cache-hit-rate/STATUS.md) | 见[验收报告](prompt-cache-hit-rate/test-report.md)（PC-13 live PASS，最低 97.71%） | master 已推送 | 维护者触发 0.12.2 发布 |
+| prompt-cache-hit-rate | 2026-12-05 用户追加，2026-12-07 复核 | 通用大模型提示词缓存和 CLI 命中率 | `src/core`、`src/provider`、`src/tui` | 0.12.2 已发布，0.12.3 已准备 | [需求](prompt-cache-hit-rate/requirements.md) · [0.12.3 补丁记录](prompt-cache-hit-rate/STATUS.md#0123-复核与优化) | [0.12.2 验收](prompt-cache-hit-rate/test-report.md) · [0.12.3 真实端点对照](prompt-cache-hit-rate/STATUS.md#真实端点对照) | 见当轮验收与门禁回执 | 维护者手动发布 |
 
 设计正本：[design.zh.md](design/design.zh.md)。计划正本：[plan.zh.md](design/plan.zh.md)。
 

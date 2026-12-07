@@ -336,6 +336,16 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
     let finishReason: FinishReason | undefined
     // SP004/SP005 观测：真实端点建议在流末尾单独回一条 usage 帧。
     let usage: Usage | undefined
+    type WireUsage = {
+      prompt_tokens?: number
+      completion_tokens?: number
+      total_tokens?: number
+      prompt_cache_hit_tokens?: number
+      prompt_cache_miss_tokens?: number
+      prompt_tokens_details?: { cached_tokens?: number } | null
+      input_tokens_details?: { cached_tokens?: number } | null
+    }
+    let wireUsage: WireUsage = {}
     let done = false
     const pending: ProviderEvent[] = []
 
@@ -346,13 +356,7 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
       }
       let payload: {
         error?: unknown
-        usage?: {
-          prompt_tokens?: number
-          completion_tokens?: number
-          total_tokens?: number
-          prompt_tokens_details?: { cached_tokens?: number } | null
-          input_tokens_details?: { cached_tokens?: number } | null
-        } | null
+        usage?: WireUsage | null
         choices?: {
           delta?: {
             content?: unknown
@@ -378,21 +382,31 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
       if (!payload || payload.error) {
         throw providerError('bad_request', 'Provider reported an error', { secrets })
       }
-      if (payload.usage && (payload.usage.prompt_tokens !== undefined || payload.usage.completion_tokens !== undefined)) {
-        // SP012 0.12.2：OpenAI 兼容 prompt_tokens 为总输入（含缓存读取），
-        // 减去 cached_tokens 得到未缓存输入；缓存字段缺失时保持 undefined。
-        const cached = payload.usage.prompt_tokens_details?.cached_tokens
-          ?? payload.usage.input_tokens_details?.cached_tokens
-        const prompt = payload.usage.prompt_tokens
-        usage = {
-          ...(prompt === undefined
-            ? {}
-            : { inputTokens: cached === undefined ? prompt : Math.max(0, prompt - cached) }),
-          ...(payload.usage.completion_tokens === undefined ? {} : { outputTokens: payload.usage.completion_tokens }),
-          ...(cached === undefined ? {} : { cacheReadTokens: cached }),
-          ...(payload.usage.total_tokens === undefined ? {} : { totalTokens: payload.usage.total_tokens })
+      if (payload.usage) {
+        // Gateway frames can report input and output separately. Merge raw snapshots
+        // within this request so a completion-only frame cannot erase cache data.
+        wireUsage = { ...wireUsage, ...payload.usage }
+        const count = (value: unknown): number | undefined =>
+          typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+        const nativeHit = count(wireUsage.prompt_cache_hit_tokens)
+        const nativeMiss = count(wireUsage.prompt_cache_miss_tokens)
+        const nativeTotal = nativeHit !== undefined && nativeMiss !== undefined ? count(nativeHit + nativeMiss) : undefined
+        const prompt = count(wireUsage.prompt_tokens) ?? nativeTotal
+        const reportedRead = nativeHit !== undefined && (nativeTotal === undefined || nativeTotal === prompt)
+          ? nativeHit
+          : count(wireUsage.prompt_tokens_details?.cached_tokens) ?? count(wireUsage.input_tokens_details?.cached_tokens)
+        const cached = prompt !== undefined && reportedRead !== undefined && reportedRead <= prompt ? reportedRead : undefined
+        const output = count(wireUsage.completion_tokens)
+        const total = count(wireUsage.total_tokens)
+        if (prompt !== undefined || output !== undefined || total !== undefined) {
+          usage = {
+            ...(prompt === undefined ? {} : { inputTokens: prompt - (cached ?? 0) }),
+            ...(cached === undefined ? {} : { cacheReadTokens: cached }),
+            ...(output === undefined ? {} : { outputTokens: output }),
+            ...(total === undefined ? {} : { totalTokens: total })
+          }
+          pending.push({ type: 'usage', usage })
         }
-        pending.push({ type: 'usage', usage })
       }
       const choice = payload.choices?.[0]
       const delta = choice?.delta

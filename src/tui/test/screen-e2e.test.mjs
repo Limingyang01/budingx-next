@@ -12,6 +12,7 @@ import { mountTty, frameWidths } from './helpers/mount-tty.mjs'
 import { agentFixture } from './helpers/agent-fixture.mjs'
 import { rmSync } from 'node:fs'
 import { createProfile } from '../dist/storage/profiles.js'
+import { terminalTitle } from '../dist/tui/render/header.js'
 
 const pause = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -32,6 +33,37 @@ function gatedStream(chunks) {
 }
 
 const done = { type: 'message_completed', finishReason: 'stop' }
+
+test('window title updates do not replace the latest visible terminal frame', async (t) => {
+  const ui = await mountTty(t, {
+    provider: { async *stream() { yield done } },
+    fullScreen: true
+  })
+  const before = ui.last()
+  assert.ok(before)
+  const title = terminalTitle('工具回合 · 缓存审计', false)
+  ui.stdout.write(title)
+  assert.ok(ui.raw().includes(title))
+  assert.equal(ui.last(), before)
+})
+
+test('cache footer clears when the latest completed request has no usage', async (t) => {
+  let requests = 0
+  const ui = await mountTty(t, {
+    config: { model: 'fixture' },
+    provider: {
+      async *stream() {
+        requests++
+        yield { type: 'text_delta', text: requests === 1 ? 'first answer' : 'second answer' }
+        yield requests === 1 ? { ...done, usage: { inputTokens: 100, cacheReadTokens: 900 } } : done
+      }
+    }
+  })
+  await ui.send('first\r')
+  await ui.waitFor((frame) => /缓存命中 90\.00%|Cache hit 90\.00%/.test(frame))
+  await ui.send('second\r')
+  await ui.waitFor((frame) => frame.includes('second answer') && !/缓存命中|Cache hit/.test(frame))
+})
 
 test('S1 未配置首屏：中文欢迎框、几何不越界、配置引导、无密钥痕迹', async (t) => {
   const ui = await mountTty(t, {
