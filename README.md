@@ -1,8 +1,8 @@
 # budingx-next
 
-**0.12.2 为待发布候选**：通用大模型前缀缓存优化，底部实时显示「缓存命中 xx.xx%」，`/cost` 报未缓存/缓存读/缓存写三桶。 [0.12.2 发行说明](release-notes/v0.12.2.md)
+**0.12.3 已准备。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
 
-**0.12.1 已发布到 npm `latest`**，补齐活动团队的关闭与删除入口，修复 Windows Edge 启动和浏览器多轮页签复用。 [0.12.1 发行说明与发布回执](release-notes/v0.12.1.md)
+**npm `latest` 为 0.12.2。** 此版本加入底部缓存命中率和三桶用量。[0.12.2 发行说明与发布回执](release-notes/v0.12.2.md)
 
 0.12.0 交付了 SP012 浏览器操作与团队管理。全自动模式下可用 `/browser` 驱动本机 Chromium，填写表单、查看页面错误、上传下载并保存截图证据。 [0.12.0 发行说明](release-notes/v0.12.0.md)
 
@@ -34,4 +34,4 @@
 
 推荐 TUI 发布方式现为 [GitHub Actions + npm Trusted Publishing](docs/github-actions-npm.md)：在 Actions 手动 Run workflow，无需 NPM_TOKEN secret。首次建包及账号授信仍需维护者在个人可信设备上验证，未配置前不宣称可发布。
 
-使用 `npm install -g budingx@latest` 安装或升级。当前公开版本为 [budingx@0.12.1](https://www.npmjs.com/package/budingx/v/0.12.1)。发布历史见 [发布台账](release-ledger.json)。
+使用 `npm install -g budingx@latest` 安装或升级。当前公开版本为 [budingx@0.12.2](https://www.npmjs.com/package/budingx/v/0.12.2)。发布历史见 [发布台账](release-ledger.json)。

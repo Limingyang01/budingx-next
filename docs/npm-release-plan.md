@@ -1,6 +1,6 @@
 # TUI 的 npm 打包与一键发布计划
 
-0.12.1 为 SP012 同轮补丁，已通过 Windows 与 Ubuntu 托管预演，并通过 OIDC 正式发布。 [发行说明与发布回执](../release-notes/v0.12.1.md)
+0.12.3 为 SP012 同轮补丁，已完成版本准备。[发行说明](../release-notes/v0.12.3.md)
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
@@ -27,7 +27,7 @@ SP009 起，本机与 CI 共用同一组发布相关命令：
 
 失败被分类为 `gate`（本地门禁）、`local`（本地校验）、`auth`、`permission`、`conflict`、`network`、`unknown`；分类只用于给出处置建议，**不会**改 registry、换账号或换通道。上传之后发生失败时，报告状态停在 `uploaded-awaiting-receipt`，必须先用 `release:resolve` 判定远端状态，禁止重复上传。
 
-当前 npm `latest` 为 [0.12.1](../release-notes/v0.12.1.md)。历次发布回执见 [发布台账](../release-ledger.json)。后续版本完成准备后，可按下面命令预演。
+当前 npm `latest` 为 [0.12.2](../release-notes/v0.12.2.md)。历次发布回执见 [发布台账](../release-ledger.json)。已准备的版本可按下面命令预演。
 
 ```powershell
 $releaseVersion = (Get-Content src/tui/package.json -Raw | ConvertFrom-Json).version

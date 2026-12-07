@@ -66,7 +66,7 @@ export function assembleStatusReport(input: StatusReportInput): StatusReport {
     { label: '请求数', value: String(input.usage.requests) },
     { label: '账单输入 token', value: formatTokens(input.usage.inputTokens) },
     { label: '缓存读 / 写', value: formatTokens(input.usage.cacheReadTokens ?? 0) + ' / ' + formatTokens(input.usage.cacheWriteTokens ?? 0) },
-    { label: '缓存命中率', value: (input.usage.cacheHitPercent ?? '无数据') + '%' },
+    { label: '缓存命中率', value: input.usage.cacheHitPercent == null ? '无数据' : input.usage.cacheHitPercent + '%' },
     { label: '输出 token', value: formatTokens(input.usage.outputTokens) },
     { label: '耗时', value: ms(input.usage.elapsedMs) },
     { label: '请求 p50/p95', value: ms(perf.requestMs.p50) + ' / ' + ms(perf.requestMs.p95) },

@@ -5,6 +5,11 @@ import { readdirSync, readFileSync, statSync, existsSync, writeFileSync } from '
 import { join } from 'node:path'
 
 export type ModelUsage = { input: number; output: number; cacheRead?: number; cacheWrite?: number }
+
+function billedModelInput(usage: ModelUsage): number {
+  return usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0)
+}
+
 export type StatsData = {
   days: Record<string, Record<string, ModelUsage>>
   sessions: number
@@ -57,7 +62,7 @@ export function dayTotals(stats: StatsData, fromDate?: string): Record<string, n
   for (const [date, models] of Object.entries(stats.days)) {
     if (fromDate && date < fromDate) continue
     let sum = 0
-    for (const usage of Object.values(models)) sum += usage.input + usage.output
+    for (const usage of Object.values(models)) sum += billedModelInput(usage) + usage.output
     if (sum > 0) totals[date] = sum
   }
   return totals
@@ -111,7 +116,7 @@ export function computeOverview(stats: StatsData, opts: { today: string; fromDat
   for (const [date, models] of Object.entries(stats.days)) {
     if (opts.fromDate && date < opts.fromDate) continue
     for (const [model, usage] of Object.entries(models)) {
-      const sum = usage.input + usage.output
+      const sum = billedModelInput(usage) + usage.output
       modelTotals[model] = (modelTotals[model] ?? 0) + sum
       totalTokens += sum
     }
@@ -143,15 +148,16 @@ export function computeOverview(stats: StatsData, opts: { today: string; fromDat
 export type ModelEntry = { model: string; tokens: number; input: number; output: number; percent: number }
 
 export function computeModels(stats: StatsData, opts: { fromDate?: string } = {}): ModelEntry[] {
-  const acc: Record<string, ModelUsage> = {}
+  const acc: Record<string, Pick<ModelUsage, 'input' | 'output'>> = {}
   let total = 0
   for (const [date, models] of Object.entries(stats.days)) {
     if (opts.fromDate && date < opts.fromDate) continue
     for (const [model, usage] of Object.entries(models)) {
       const entry = (acc[model] ??= { input: 0, output: 0 })
-      entry.input += usage.input
+      const input = billedModelInput(usage)
+      entry.input += input
       entry.output += usage.output
-      total += usage.input + usage.output
+      total += input + usage.output
     }
   }
   return Object.entries(acc)
@@ -170,7 +176,7 @@ export function modelDailySeries(stats: StatsData, model: string, fromDate?: str
   const dates = Object.keys(stats.days).filter((date) => !fromDate || date >= fromDate).sort()
   const values = dates.map((date) => {
     const usage = stats.days[date]?.[model]
-    return usage ? usage.input + usage.output : 0
+    return usage ? billedModelInput(usage) + usage.output : 0
   })
   return { dates, values }
 }

@@ -33,6 +33,24 @@ function gatedStream(chunks) {
 
 const done = { type: 'message_completed', finishReason: 'stop' }
 
+test('cache footer clears when the latest completed request has no usage', async (t) => {
+  let requests = 0
+  const ui = await mountTty(t, {
+    config: { model: 'fixture' },
+    provider: {
+      async *stream() {
+        requests++
+        yield { type: 'text_delta', text: requests === 1 ? 'first answer' : 'second answer' }
+        yield requests === 1 ? { ...done, usage: { inputTokens: 100, cacheReadTokens: 900 } } : done
+      }
+    }
+  })
+  await ui.send('first\r')
+  await ui.waitFor((frame) => /缓存命中 90\.00%|Cache hit 90\.00%/.test(frame))
+  await ui.send('second\r')
+  await ui.waitFor((frame) => frame.includes('second answer') && !/缓存命中|Cache hit/.test(frame))
+})
+
 test('S1 未配置首屏：中文欢迎框、几何不越界、配置引导、无密钥痕迹', async (t) => {
   const ui = await mountTty(t, {
     provider: {

@@ -57,6 +57,60 @@ test('PC-04: S1/S2 byte-stable across turns; dynamic context not in system', asy
   session.dispose()
 })
 
+test('hook context extends the tool-loop prefix and survives transcript reconstruction', async (t) => {
+  const toolCall = [
+    { type: 'tool_call_delta', index: 0, callId: 'read1', nameDelta: 'Read', argsDelta: '{}' },
+    { type: 'message_completed', finishReason: 'tool_calls' }
+  ]
+  const { provider, requests } = recordingProvider([toolCall, done, done])
+  const records = []
+  const session = mkSession(provider, {
+    resolveSystemContext: () => 'PROJECT RULES STATIC',
+    tools: [{ name: 'Read', capability: () => 'read', describe: () => 'Read', execute: async () => 'file content' }],
+    hooks: {
+      async run(event) {
+        if (event === 'UserPromptSubmit') return { blocked: false, additionalContext: ['SUBMIT CONTEXT'] }
+        if (event === 'PostToolUse') return { blocked: false, additionalContext: ['POST TOOL CONTEXT'] }
+        return { blocked: false }
+      }
+    },
+    transcript: { append: (record) => records.push(structuredClone(record)) }
+  })
+  t.after(() => session.dispose())
+  session.submit('read the file')
+  await waitIdle(session)
+  assert.equal(requests.length, 2)
+  const [first, second] = requests
+  assert.match(JSON.stringify(first.messages), /SUBMIT CONTEXT/)
+  assert.deepEqual(second.messages.slice(0, first.messages.length), first.messages)
+  assert.match(second.messages.at(-1).content, /POST TOOL CONTEXT/)
+  const restored = mkSession(provider, {
+    resolveSystemContext: () => 'PROJECT RULES STATIC'
+  })
+  t.after(() => restored.dispose())
+  restored.restoreHistory(records.filter((r) => r.type === 'message'))
+  restored.submit('continue')
+  await waitIdle(restored)
+  assert.deepEqual(requests[2].messages.slice(0, second.messages.length), second.messages)
+})
+
+test('session cache hit rate is input-weighted over reported samples only', async (t) => {
+  const responses = [
+    { inputTokens: 800, outputTokens: 1 },
+    { inputTokens: 300, cacheReadTokens: 0, outputTokens: 1 },
+    { inputTokens: 100, cacheReadTokens: 600, outputTokens: 1 }
+  ].map((usage) => [done[0], { ...done[1], usage }])
+  const { provider } = recordingProvider(responses)
+  const session = mkSession(provider)
+  t.after(() => session.dispose())
+  for (let i = 0; i < responses.length; i++) {
+    session.submit('test ' + i)
+    await waitIdle(session)
+    assert.equal(session.usageTotals.cacheHitPercent, [null, '0.00', '60.00'][i])
+  }
+  assert.equal(session.usageTotals.inputTokens, 1800)
+})
+
 test('PC-06: effort frozen within a turn, changes next turn', async () => {
   const { provider, requests } = recordingProvider([done, done])
   let effort = 'low'
@@ -95,7 +149,8 @@ test('PC-09: compaction summary request reuses main system prefix and tools', as
   const { provider, requests } = recordingProvider([summaryDone, done, done])
   const tool = { name: 'Read', concurrencySafe: true, summary: 'read', parameters: { type: 'object', properties: {} }, capability: () => 'read', describe: () => 'Read', execute: async () => 'ok' }
   const session = mkSession(provider, {
-    tools: [tool],
+    tools: [tool, { ...tool, name: 'Restricted', availableForRequest: () => false }],
+    resolveReasoningEffort: () => 'low',
     resolveSystemContext: () => ({ key: 'k', text: 'STABLE PROJECT CONTEXT' }),
     contextBudget: { maxTokens: 20000, reservedOutputTokens: 2000 }
   })
@@ -109,8 +164,11 @@ test('PC-09: compaction summary request reuses main system prefix and tools', as
   await waitIdle(session)
   const summaryRequest = requests.find((r) => JSON.stringify(r.messages).includes('<conversation>'))
   assert.ok(summaryRequest, 'summary request issued')
-  const sys = summaryRequest.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n')
-  assert.ok(sys.includes('STABLE PROJECT CONTEXT'), 'summary reuses S2')
-  assert.ok((summaryRequest.tools ?? []).some((t) => t.name === 'Read'), 'summary reuses tools')
+  const mainRequest = requests.at(-1)
+  const system = (r) => r.messages.filter((m) => m.role === 'system')
+  assert.deepEqual(system(summaryRequest), system(mainRequest))
+  assert.deepEqual(summaryRequest.tools, mainRequest.tools)
+  assert.deepEqual(summaryRequest.tools.map((t) => t.name), ['Read'])
+  assert.equal(summaryRequest.reasoningEffort, mainRequest.reasoningEffort)
   session.dispose()
 })

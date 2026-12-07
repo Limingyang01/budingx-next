@@ -11,6 +11,22 @@ import { assembleStatusReport } from '../dist/tui/diagnostics/status-report.js'
 import { contextWarnings, MAX_INSTRUCTION_CHARS, MAX_AGENT_DESCRIPTION_TOKENS, MAX_MCP_SCHEMA_TOKENS } from '../dist/tui/diagnostics/doctor-warnings.js'
 import { buildDoctorReport, cleanupStaleTemp } from '../dist/tui/diagnostics/doctor.js'
 
+test('stats counts cached input once and keeps legacy records without cache fields', () => {
+  const stats = emptyStats()
+  const opts = { isSubagent: false, sessionId: 'test' }
+  ingestRecord(stats, {
+    type: 'message', role: 'assistant', model: 'fixture', ts: '2026-12-07T00:00:00Z',
+    usage: { inputTokens: 30, cacheReadTokens: 900, cacheWriteTokens: 70, outputTokens: 10 }
+  }, opts)
+  ingestRecord(stats, {
+    type: 'message', role: 'assistant', model: 'fixture', ts: '2026-12-07T00:00:01Z',
+    usage: { inputTokens: 90, outputTokens: 20 }
+  }, opts)
+  assert.equal(computeOverview(stats, { today: '2026-12-07' }).totalTokens, 1120)
+  assert.deepEqual(computeModels(stats), [{ model: 'fixture', input: 1090, output: 30, tokens: 1120, percent: 100 }])
+  assert.deepEqual(modelDailySeries(stats, 'fixture').values, [1120])
+})
+
 function msg(date, model, input, output, role = 'assistant') {
   return { type: 'message', ts: date + 'T10:00:00Z', id: 'm', role, blocks: [], model, usage: { inputTokens: input, outputTokens: output } }
 }
