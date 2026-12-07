@@ -196,10 +196,12 @@ test('TB-02/SO-02: two WS clients share one ordered event stream; observer disco
   const observerEvents = eventLog(observer)
 
   assert.deepEqual(await owner.request('submit', { text: 'fan out to both' }), { accepted: true })
-  const ownerFinal = await waitForEvent(owner, (event) => event.type === 'turn_finalized', 'owner finalized')
-  const observerFinal = await waitForEvent(observer, (event) => event.type === 'turn_finalized', 'observer finalized')
-  assert.equal(observerFinal.turnId, ownerFinal.turnId)
-  assert.equal(ownerFinal.outcome, 'completed')
+  const [ownerFinal, observerFinal] = await Promise.all([
+    waitForRecorded(ownerEvents, (entry) => entry.type === 'turn_finalized', 'owner finalized', 20_000),
+    waitForRecorded(observerEvents, (entry) => entry.type === 'turn_finalized', 'observer finalized', 20_000)
+  ])
+  assert.equal(observerFinal.event.turnId, ownerFinal.event.turnId)
+  assert.equal(ownerFinal.event.outcome, 'completed')
 
   const ownerTypes = ownerEvents.map((entry) => entry.type)
   const observerTypes = observerEvents.map((entry) => entry.type)
@@ -236,7 +238,7 @@ test('TB-03: an approval round-trips over WS and an allowed tool turn completes'
   assert.deepEqual(await client.request('approval', { requestId: requested.requestId, outcome: 'allow' }), {
     accepted: true
   })
-  const finalized = await waitForEvent(client, (event) => event.type === 'turn_finalized', 'turn_finalized')
+  const finalized = await waitForRecorded(events, (event) => event.type === 'turn_finalized', 'turn_finalized', 20_000)
   assert.equal(finalized.outcome, 'completed')
   const resolved = events.find((event) => event.type === 'approval_resolved')
   assert.equal(resolved.outcome, 'allow')
