@@ -109,8 +109,10 @@ export async function mountTty(t, options = {}) {
   let raw = ''
   const frames = []
   stdout.on('data', (chunk) => {
-    raw += chunk
-    const clean = stripVTControlCharacters(chunk.toString())
+    const output = chunk.toString()
+    raw += output
+    // Node's ANSI stripper can leave the title text behind when it contains Unicode.
+    const clean = stripVTControlCharacters(output.replace(/\x1b\]0;[^\x07]*\x07/g, ''))
     if (clean.trim()) frames.push(clean)
   })
 
