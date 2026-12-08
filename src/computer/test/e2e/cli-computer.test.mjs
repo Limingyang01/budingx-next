@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -117,7 +117,7 @@ function modelImages(request) {
 
 test(observeOnly ? 'offscreen CLI observes a real Windows window only after consent'
   : 'the TUI requires observation and input grants before driving a real Windows note window', {
-  skip: !foreground && !observeOnly, timeout: 150_000
+  skip: !foreground && !observeOnly, timeout: 330_000
 }, async t => {
   // This file runs in its own Node test worker. Keep model traffic confined to the scripted provider.
   process.env.BUDINGX_LANGFUSE_ENABLED = '0'
@@ -132,8 +132,18 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   let mountedRoot
   const fixtureClosers = []
   let scriptError
+  let verified = false
   t.after(async () => {
     try {
+      if (!verified) {
+        const checkpoint = events.flatMap(event => {
+          if (event.type === 'tool_result') return [{ call: event.callId, error: event.errorCode, ok: !event.isError }]
+          if (event.type === 'approval_resolved') return [{ decision: event.outcome }]
+          if (event.type === 'turn_finalized') return [{ outcome: event.outcome, error: event.error?.code }]
+          return []
+        })
+        t.diagnostic(JSON.stringify({ checkpoint, status: await runtime?.computer('status') }))
+      }
       await runtime?.computer('stop')
     } finally {
       runtime?.session.dispose()
@@ -154,7 +164,7 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
       runtime = createAgentRuntime({
         cwd: home, home, configStore, getConfig: () => ({ ...getConfig(), profileId: profile.id }),
         approval: gateway, mode: 'full_access',
-        persistence: false, maxIterations: 20,
+        persistence: false, maxIterations: 42,
         provider: {
           async *stream(request) {
             providerRequests.push(request)
@@ -194,6 +204,7 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   const other = await temporaryNote(executable, secondary, 'B', onClose)
   const hwnd = await temporaryNote(executable, primary, 'A', onClose)
   assert.notEqual(other, hwnd)
+  if (!observeOnly) t.diagnostic('等待聚焦：SP013 Temporary Note A，窗口已打开')
   const focusReceipt = join(primary, 'focused.txt')
   if (!observeOnly) await until(async () => {
     try {
@@ -202,7 +213,7 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
       if (error.code !== 'ENOENT') throw error
       return false
     }
-  }, 'the user to focus "SP013 Temporary Note A"', 90_000)
+  }, 'the user to focus the editor in "SP013 Temporary Note A"', 240_000)
   const typed = join(primary, 'typed.txt')
   const records = join(primary, 'records.txt')
   const withWindow = (action, fields = {}) => ({ action, window: hwnd, ...fields })
@@ -216,7 +227,7 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   const finishTurn = async offset => {
     const final = await until(
       () => events.slice(offset).find(event => event.type === 'turn_finalized'),
-      'Computer turn to finish', 30_000
+      'Computer turn to finish', 60_000
     )
     assert.equal(final.outcome, 'completed')
     assert.equal(steps.length, 0, 'The fixture provider did not execute every planned action')
@@ -239,8 +250,9 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
     } else {
       assert.equal(await readFile(typed, 'utf8'), expectedTyped)
     }
-    assert.equal(existsSync(records), recorded)
+    assert.equal(existsSync(records), recorded, 'unexpected click receipt before approval ' + id)
     assert.equal(existsSync(join(secondary, 'typed.txt')), false)
+    if (id === 'grant-input' || id === 'background-input-grant') await writeFile(join(primary, 'armed.txt'), '')
     await ui.send(key)
     const resolved = await until(() => events.find(
       event => event.type === 'approval_resolved' && event.requestId === approval.requestId
@@ -298,43 +310,60 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
     assert.equal(existsSync(join(secondary, 'typed.txt')), false)
     await ui.send('/computer stop\r')
     await ui.waitFor(frame => /已停止 Computer Use|Computer Use stopped/.test(frame))
+    verified = true
     return
   }
   enqueue('grant-input', () => withWindow('type', { ...edit(), text: note }))
   enqueue('activate', () => withWindow('activate'))
-  enqueue('type', () => withWindow('type', { ...reference(fresh('activate'), 'Note text'), text: note }))
-  enqueue('verify-note', () => {
-    success(events, 'type')
-    return withWindow('snapshot')
+  const runs = [
+    { text: note, key: 'End' },
+    { text: 'SP013 第二轮 café', key: 'Home' },
+    { text: 'SP013 第三轮 中文 123', key: 'Right' }
+  ]
+  const recordsExpected = runs.map(run => run.text + '\r\n').join('')
+  runs.forEach(({ text, key }, index) => {
+    const focus = index === 0 ? 'activate' : `focus-${index}`
+    if (index > 0) {
+      enqueue(focus, () => withWindow('click', reference(fresh(`after-record-${index - 1}`), 'Note text')))
+    }
+    enqueue(`type-${index}`, () => withWindow('type', { ...reference(fresh(focus), 'Note text'), text }))
+    enqueue(`assert-${index}`, () => withWindow('assert', {
+      ...reference(fresh(`type-${index}`), 'Note text'), value_equals: text
+    }))
+    enqueue(`key-${index}`, () => {
+      assert.equal(fresh(`assert-${index}`).ok, true)
+      return withWindow('key', { keys: key })
+    })
+    enqueue(`record-${index}`, () => withWindow('click', reference(fresh(`key-${index}`), 'Record note')))
+    enqueue(`after-record-${index}`, () => {
+      assert.match(success(events, `record-${index}`), /Note recorded/)
+      return withWindow('snapshot')
+    })
   })
-  enqueue('assert-note', () => withWindow('assert', {
-    ...reference(fresh('verify-note'), 'Note text'), value_equals: note
-  }))
-  enqueue('end-key', () => withWindow('key', { keys: 'End' }))
-  enqueue('verify-target', () => {
-    success(events, 'end-key')
-    return withWindow('snapshot')
-  })
-  enqueue('record', () => withWindow('click', reference(fresh('verify-target'), 'Record note')))
-  enqueue('verify-record', () => withWindow('snapshot'))
   enqueue('reject-stale-type', () => withWindow('type', {
-    ...reference(fresh('verify-target'), 'Note text'), text: 'Stale input must stay out of the editor'
+    ...reference(fresh('type-0'), 'Note text'), text: 'Stale input must stay out of the editor'
   }))
   enqueue('reject-second-window', () => ({ action: 'snapshot', window: other }))
   const start = await beginTurn(task)
   await decide('grant-observation', /观察|observation/i, '1')
   await decide('grant-input', /输入|input/i, '1')
-  await decide('record', /确认此单次操作|confirm.*operation/i, '1', { expectedTyped: note })
-  await decide('reject-second-window', /观察|observation/i, '\x1b', { expectedTyped: note, recorded: true })
+  for (const [index, run] of runs.entries()) {
+    await decide(`record-${index}`, /确认此单次操作|confirm.*operation/i, '1',
+      { expectedTyped: run.text, recorded: index > 0 })
+  }
+  const lastText = runs.at(-1).text
+  await decide('reject-second-window', /观察|observation/i, '\x1b', { expectedTyped: lastText, recorded: true })
   const active = await finishTurn(start)
   assert.ok(fresh('list-windows').some(window => window.hwnd === hwnd && /budingx-cu-note-fixture/i.test(window.app)))
   assert.equal(observed().window.hwnd, hwnd)
   assert.equal(observed().window.title, title)
   assert.match(success(active, 'grant-observation'), /已授权|granted/i)
   assert.match(success(active, 'grant-input'), /已授权|granted/i)
-  for (const id of ['screenshot', 'type', 'end-key', 'record']) success(active, id)
-  assert.equal(fresh('assert-note').ok, true)
-  assert.match(success(active, 'verify-record'), /Note recorded/)
+  success(active, 'screenshot')
+  for (const index of runs.keys()) {
+    for (const kind of ['type', 'key', 'record']) success(active, `${kind}-${index}`)
+    assert.equal(fresh(`assert-${index}`).ok, true)
+  }
   const stale = toolResult(active, 'reject-stale-type')
   assert.equal(stale.isError, true)
   assert.match(stale.content, /BUDINGX_COMPUTER_005/)
@@ -345,23 +374,26 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
   assert.ok(image.readUInt32BE(16) > 0 && image.readUInt32BE(20) > 0)
   assert.doesNotMatch(ui.raw(), /data:image\/png;base64,|iVBORw0KGgo/)
-  assert.equal(await readFile(typed, 'utf8'), note)
-  assert.equal(await readFile(join(primary, 'key.txt'), 'utf8'), 'End')
-  assert.equal(await readFile(records, 'utf8'), note + '\r\n')
+  assert.equal(await readFile(typed, 'utf8'), lastText)
+  assert.deepEqual((await readFile(join(primary, 'key.txt'), 'utf8')).trim().split(/\r?\n/),
+    runs.map(run => run.key))
+  assert.equal(await readFile(records, 'utf8'), recordsExpected)
   assert.equal(existsSync(join(secondary, 'records.txt')), false)
   assert.deepEqual(active.filter(event => event.type === 'approval_requested').map(event => event.callId),
-    ['grant-observation', 'grant-input', 'record', 'reject-second-window'])
+    ['grant-observation', 'grant-input', ...runs.map((_, index) => `record-${index}`), 'reject-second-window'])
   assert.ok(providerRequests.every(request => request.tools?.length === 1 && request.tools[0].name === 'Computer'))
 
   await ui.send('/computer stop\r')
   await ui.waitFor(frame => /已停止 Computer Use|Computer Use stopped/.test(frame))
-  assert.equal(await readFile(records, 'utf8'), note + '\r\n')
+  assert.equal(await readFile(records, 'utf8'), recordsExpected)
   const journalRoot = join(home, '.budingx', 'computer', 'sessions')
   const journals = (await readdir(journalRoot, { recursive: true })).filter(path => path.endsWith('journal.jsonl'))
   assert.ok(journals.length > 0)
   const rawJournal = (await Promise.all(journals.map(path => readFile(join(journalRoot, path), 'utf8')))).join('\n')
-  assert.equal(rawJournal.includes(note), false, 'Computer audit persisted the note in plaintext')
+  for (const run of runs) assert.equal(rawJournal.includes(run.text), false, 'Computer audit persisted the note in plaintext')
   const receipts = rawJournal.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line))
-  assert.ok(receipts.some(row => row.operation === 'type' && row.state === 'observed'))
-  assert.ok(receipts.some(row => row.operation === 'assert' && row.state === 'done'))
+  assert.equal(receipts.filter(row => row.operation === 'type' && row.state === 'observed').length, runs.length)
+  assert.equal(receipts.filter(row => row.operation === 'assert' && row.state === 'done').length, runs.length)
+  t.diagnostic(`${runs.length} verified text entries, ${runs.length} key receipts and ${runs.length} verified Record clicks`)
+  verified = true
 })

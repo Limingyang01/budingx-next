@@ -12,9 +12,20 @@ internal sealed class TemporaryNoteWindow : Form
     private readonly TextBox note;
     private readonly Label status;
     private readonly Timer focusTimer;
+    private bool clickedEditor;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo
+    {
+        public uint Size;
+        public uint Time;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInputInfo info);
 
     private TemporaryNoteWindow(string root, string slot, bool offscreen)
     {
@@ -26,8 +37,9 @@ internal sealed class TemporaryNoteWindow : Form
         StartPosition = FormStartPosition.Manual;
         Location = new Point(area.Left + (area.Width - Width) / 2,
             primary ? area.Top + 30 : area.Bottom - Height - 30);
-        if (offscreen) Location = new Point(SystemInformation.VirtualScreen.Left - 2000, area.Top);
-        ShowInTaskbar = false;
+        if (offscreen || !primary) Location = new Point(SystemInformation.VirtualScreen.Left - 2000, area.Top);
+        ShowInTaskbar = primary && !offscreen;
+        TopMost = primary && !offscreen;
         MaximizeBox = false;
         MinimizeBox = false;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -35,8 +47,14 @@ internal sealed class TemporaryNoteWindow : Form
         note = new TextBox {
             AccessibleName = "Note text", Location = new Point(16, 30), Width = 388
         };
-        note.TextChanged += (sender, e) => Write("typed.txt", note.Text);
-        note.KeyUp += (sender, e) => Write("key.txt", e.KeyCode.ToString());
+        note.MouseDown += (sender, e) => {
+            if (e.Button == MouseButtons.Left && !Armed) clickedEditor = true;
+        };
+        note.TextChanged += (sender, e) => { if (Armed) Write("typed.txt", note.Text); };
+        note.KeyUp += (sender, e) => {
+            if (Armed) File.AppendAllText(Path.Combine(root, "key.txt"),
+                e.KeyCode.ToString() + Environment.NewLine, new UTF8Encoding(false));
+        };
         var record = new Button {
             AccessibleName = "Record note", Text = "Record note",
             Location = new Point(16, 112), Size = new Size(112, 32)
@@ -45,6 +63,10 @@ internal sealed class TemporaryNoteWindow : Form
             Text = "Waiting for note", AutoSize = true, Location = new Point(150, 120)
         };
         record.Click += (sender, e) => {
+            if (!Armed) {
+                note.Focus();
+                return;
+            }
             File.AppendAllText(Path.Combine(root, "records.txt"), note.Text + Environment.NewLine, new UTF8Encoding(false));
             status.Text = "Note recorded";
         };
@@ -76,7 +98,9 @@ internal sealed class TemporaryNoteWindow : Form
     {
         var focus = Path.Combine(root, "focused.txt");
         bool wasForeground = File.Exists(focus);
-        bool isForeground = GetForegroundWindow() == Handle;
+        var last = new LastInputInfo { Size = (uint)Marshal.SizeOf(typeof(LastInputInfo)) };
+        bool quiet = GetLastInputInfo(ref last) && unchecked((uint)Environment.TickCount - last.Time) >= 2000;
+        bool isForeground = clickedEditor && GetForegroundWindow() == Handle && note.Focused && quiet;
         if (isForeground && !wasForeground) Write("focused.txt", Handle.ToInt64().ToString());
         if (!isForeground && wasForeground) File.Delete(focus);
     }
@@ -85,6 +109,8 @@ internal sealed class TemporaryNoteWindow : Form
     {
         File.WriteAllText(Path.Combine(root, file), value, new UTF8Encoding(false));
     }
+
+    private bool Armed { get { return File.Exists(Path.Combine(root, "armed.txt")); } }
 
     [STAThread]
     private static void Main(string[] args)
