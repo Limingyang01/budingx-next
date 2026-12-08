@@ -13,7 +13,7 @@
     "skills:test": "node --test scripts/skills/*.test.mjs",
     "spec:check": "node scripts/spec/check-spec.mjs",
     "spec:test": "node --test scripts/spec/*.test.mjs",
-    "build": "tsc -p src/tui/tsconfig.json",
+    "build": "tsc -p src/tui/tsconfig.json && node scripts/build-assets.mjs",
     "start": "node --env-file-if-exists=.env.e2e.local src/tui/dist/tui/cli.js",
     "test:unit": "npm run build && node --test --test-concurrency=4 src/*/test/*.test.mjs src/host/transport/test/*.test.mjs",
     "test:checks": "node scripts/checks/module-boundaries.mjs",

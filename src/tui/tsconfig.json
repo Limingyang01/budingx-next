@@ -17,6 +17,7 @@
   "include": [
     "../core/**/*.ts",
     "../browser/**/*.ts",
+    "../computer/**/*.ts",
     "../imaging/**/*.ts",
     "../provider/**/*.ts",
     "../storage/**/*.ts",
