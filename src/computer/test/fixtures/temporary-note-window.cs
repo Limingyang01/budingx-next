@@ -1,0 +1,95 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+internal sealed class TemporaryNoteWindow : Form
+{
+    private readonly string root;
+    private readonly bool primary;
+    private readonly TextBox note;
+    private readonly Label status;
+    private readonly Timer focusTimer;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    private TemporaryNoteWindow(string root, string slot, bool offscreen)
+    {
+        this.root = root;
+        primary = slot == "A";
+        Text = "SP013 Temporary Note " + slot;
+        ClientSize = new Size(420, 170);
+        var area = Screen.PrimaryScreen.WorkingArea;
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(area.Left + (area.Width - Width) / 2,
+            primary ? area.Top + 30 : area.Bottom - Height - 30);
+        if (offscreen) Location = new Point(SystemInformation.VirtualScreen.Left - 2000, area.Top);
+        ShowInTaskbar = false;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+
+        note = new TextBox {
+            AccessibleName = "Note text", Location = new Point(16, 30), Width = 388
+        };
+        note.TextChanged += (sender, e) => Write("typed.txt", note.Text);
+        note.KeyUp += (sender, e) => Write("key.txt", e.KeyCode.ToString());
+        var record = new Button {
+            AccessibleName = "Record note", Text = "Record note",
+            Location = new Point(16, 112), Size = new Size(112, 32)
+        };
+        status = new Label {
+            Text = "Waiting for note", AutoSize = true, Location = new Point(150, 120)
+        };
+        record.Click += (sender, e) => {
+            File.AppendAllText(Path.Combine(root, "records.txt"), note.Text + Environment.NewLine, new UTF8Encoding(false));
+            status.Text = "Note recorded";
+        };
+        Controls.AddRange(new Control[] { note, record, status });
+        ActiveControl = note;
+        if (primary)
+        {
+            focusTimer = new Timer { Interval = 100 };
+            focusTimer.Tick += (sender, e) => CheckForeground();
+        }
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (focusTimer != null) focusTimer.Start();
+        Write("ready.txt", Handle.ToInt64().ToString());
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        if (focusTimer != null) focusTimer.Dispose();
+        base.OnFormClosed(e);
+    }
+
+    private void CheckForeground()
+    {
+        var focus = Path.Combine(root, "focused.txt");
+        bool wasForeground = File.Exists(focus);
+        bool isForeground = GetForegroundWindow() == Handle;
+        if (isForeground && !wasForeground) Write("focused.txt", Handle.ToInt64().ToString());
+        if (!isForeground && wasForeground) File.Delete(focus);
+    }
+
+    private void Write(string file, string value)
+    {
+        File.WriteAllText(Path.Combine(root, file), value, new UTF8Encoding(false));
+    }
+
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.Run(new TemporaryNoteWindow(args[0], args[1], args.Length == 3 && args[2] == "offscreen"));
+    }
+}

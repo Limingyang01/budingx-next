@@ -135,6 +135,9 @@ export function reduceFrame(
     case 'permission_changed':
       next.permissionMode = event.mode
       return next
+    case 'computer_activity':
+      next.computerActivity = event
+      return next
     case 'change_set':
       next.changes = [...next.changes, ...event.changes]
       return next
@@ -413,6 +416,7 @@ export function reduceFrame(
       return next
     }
     case 'turn_finalized': {
+      next.computerActivity = undefined
       // 回合结束即收起追问卡（兜底；正常路径已在 tool_result 时收起）。
       next.question = undefined
       // 过程性提示（重试/回退等）随回合结束收起，不再长期占位（0.5.4）。

@@ -1,6 +1,6 @@
 # SP013 · Computer Use 实施计划
 
-版本 v0.3（T2 已完成，T3 暂停）｜2026-12-08｜设计：[design.zh.md](design.zh.md)｜分支 `feature/SP013/computer-use`｜基线 master `41bbd47`
+版本 v0.3｜2026-12-08｜设计：[design.zh.md](design.zh.md)｜分支 `feature/SP013/computer-use`｜基线 master `41bbd47`
 
 ## 0. 约束
 
@@ -65,4 +65,4 @@ npm run merge:gate             # 交付前
 
 ## 6. 批准与自审
 
-本计划对应设计 v0.3，自审见设计 §14，T2 证据见[恢复 STATUS](../desktop-control-recovery/STATUS.md)。T3 暂停。
+用户要求直接按 SDD 继续实施，端到端验收只在可丢弃的应用或测试数据中执行。设计自审见 §14，执行状态及证据见[验收报告](../test-report.md)。

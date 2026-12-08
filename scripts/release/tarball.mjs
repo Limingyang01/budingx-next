@@ -5,7 +5,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
-const allowedRoots = new Set(['package.json', 'README.md', 'LICENSE'])
+export const computerHelperFiles = Object.freeze([
+  'dist/computer/helper/windows-helper.ps1',
+  'dist/computer/helper/WindowsDesktop.cs',
+  'dist/computer/helper/overlay-helper.ps1',
+  'dist/computer/helper/Overlay.cs'
+])
+const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...computerHelperFiles])
 const credentialPattern =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|npm_[A-Za-z0-9]{30,}|sk-proj-[A-Za-z0-9_-]{25,}/
 
@@ -14,7 +20,7 @@ export function assertPackedFiles(packed) {
   if (!packed || !Array.isArray(packed.files))
     throw new Error('Unexpected npm pack output')
   const unexpected = packed.files.filter((file) => {
-    if (allowedRoots.has(file.path)) return false
+    if (allowedFiles.has(file.path)) return false
     return !(file.path.startsWith('dist/') && file.path.endsWith('.js'))
   })
   if (unexpected.length > 0)
@@ -24,6 +30,11 @@ export function assertPackedFiles(packed) {
     )
   if (!packed.files.some((file) => file.path === 'dist/tui/cli.js'))
     throw new Error('Product tarball is missing dist/tui/cli.js')
+  if (packed.files.some(file => file.path === 'dist/computer/overlay.js')) {
+    for (const file of computerHelperFiles) {
+      if (!packed.files.some(entry => entry.path === file)) throw new Error('Missing Computer Use resource: ' + file)
+    }
+  }
   return packed.files.map((file) => file.path)
 }
 

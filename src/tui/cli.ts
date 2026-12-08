@@ -173,6 +173,8 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
       const outcome = await runCommand(text, {
         session,
         browser: runtime.browser,
+        computer: runtime.computer,
+        computerSupported: runtime.computerSupported,
         configStore: stores.configStore,
         credentialStore: stores.credentialStore,
         getConfig: () => current,
@@ -278,6 +280,8 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
         home: homedir(),
         ...(runtime.tasks ? { tasks: runtime.tasks } : {}),
         browser: runtime.browser,
+        computer: runtime.computer,
+        computerSupported: runtime.computerSupported,
         ...(runtime.taskPanel ? { taskPanel: runtime.taskPanel } : {}),
         ...(runtime.skillCatalog ? { skillCatalog: runtime.skillCatalog } : {}),
         ...(runtime.worktree ? { worktree: runtime.worktree } : {}),

@@ -1,0 +1,52 @@
+import { COMPUTER_ERROR, ComputerError } from './errors.js'
+
+const actions = new Set([
+  'status', 'windows', 'displays', 'snapshot', 'screenshot', 'click', 'type', 'key', 'scroll',
+  'drag', 'activate', 'launch', 'assert', 'stop'
+])
+const fields = new Set([
+  'action', 'window', 'label', 'generation', 'frame', 'x', 'y', 'button', 'count', 'text',
+  'keys', 'direction', 'amount', 'from', 'to', 'app', 'maxNodes', 'value_equals', 'text_contains', 'label_exists', 'window_title'
+])
+export type Input = Record<string, unknown> & { action: string }
+
+export function parseComputerInput(raw: unknown): Input {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+  const input = raw as Input
+  if (!actions.has(input.action) || Object.keys(input).some(key => !fields.has(key)))
+    throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+  return input
+}
+
+export function cleanDisplayText(text: string, max = 160): string {
+  return text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, max)
+}
+
+export const computerParameters = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', enum: [...actions] },
+    window: { type: 'string', description: 'HWND from windows' },
+    label: { type: 'string', description: 'Label from the latest snapshot' },
+    generation: { type: 'integer' },
+    frame: { type: 'string', description: 'Frame from screenshot, required for image coordinates' },
+    x: { type: 'integer' },
+    y: { type: 'integer' },
+    button: { type: 'string', enum: ['left', 'right'] },
+    count: { type: 'integer', enum: [1, 2] },
+    text: { type: 'string', maxLength: 2000 },
+    keys: { type: 'string' },
+    direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
+    amount: { type: 'integer' },
+    maxNodes: { type: 'integer', minimum: 1, maximum: 2000 },
+    from: { type: 'object' },
+    to: { type: 'object' },
+    app: { type: 'string' },
+    value_equals: { type: 'string' },
+    text_contains: { type: 'string' },
+    label_exists: { type: 'boolean' },
+    window_title: { type: 'string' }
+  },
+  required: ['action']
+}

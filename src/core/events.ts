@@ -201,6 +201,8 @@ export type ContextCompactedEvent = {
 }
 
 export type SessionEvent =
+  | { type: 'computer_activity'; turnId: string; app: string; action: string; step: number; elapsedMs: number;
+      state: 'observing' | 'acting' | 'paused' }
   | { type: 'conversation_cleared' }
   | { type: 'conversation_rewound'; entries: { kind: 'user' | 'assistant'; text: string }[]; removedCount: number }
   | {

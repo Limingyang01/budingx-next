@@ -1,5 +1,6 @@
 import { createTeamDeletion } from '../team/delete.js'
 import { createBrowserHost } from '../browser/tools.js'
+import { createComputerToolHost } from '../computer/tools.js'
 import { BrowserError } from '../browser/errors.js'
 import { randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
@@ -120,6 +121,8 @@ export function workspacePromptOptions(
 
 export type AgentRuntime = {
   browser(args: string): Promise<string>
+  computer(args: string): Promise<string>
+  computerSupported: boolean
   session: Session
   workspace: Workspace
   policy: BudingPermissionPolicy
@@ -413,10 +416,18 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return file.real
     }
   })
+  const computerHost = createComputerToolHost({
+    home: options.home,
+    getMode: () => policy.getMode(),
+    checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
+    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') }
+  })
+  warnings.push(...computerHost.warnings)
   const tools: ToolHandler[] = [
     ...workspaceTools.tools,
     ...execTools,
     browserHost.tool,
+    ...(computerHost.supported ? [computerHost.tool] : []),
     createWebSearchTool(process.env.BUDINGX_TAVILY_API_KEY),
     createWebFetchTool(
       process.env.BUDINGX_WEB_FETCH_ALLOW_PRIVATE === '1' ? { allowPrivateHosts: true } : {}
@@ -515,8 +526,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   const disposers: (() => void)[] = [() => { for (const item of runners.values()) item.dispose?.() }]
   disposers.push(() => { void browserHost.dispose() })
+  disposers.push(() => { void computerHost.close().catch(() => undefined) })
   policy.onModeChanged?.(mode => {
-    if (mode !== 'full_access') void browserHost.dispose()
+    if (mode !== 'full_access') {
+      void browserHost.dispose()
+      void computerHost.close().catch(() => undefined)
+    }
   })
   const unsubscribeMcp = options.mcp?.subscribe?.(() => {
     for (let index = tools.length - 1; index >= 0; index--) {
@@ -751,6 +766,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   session.on((event) => {
     if (event.type === 'denial_recorded') denials.push(event.denial)
+    if (event.type === 'turn_finalized') void computerHost.close(session.id, event.turnId).catch(() => undefined)
   })
   function setPermissionMode(mode: PermissionMode): boolean {
     policy.setMode(mode)
@@ -1161,6 +1177,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     browser: args => session.planMode.active && policy.getMode() === 'full_access'
       ? Promise.resolve('请先退出计划模式再操作浏览器')
       : browserHost.command(session.id, args),
+    computer: async args => {
+      try { return await computerHost.command(session.id, args) }
+      catch (error) { return error instanceof Error ? error.message : 'Computer Use 操作失败' }
+    },
+    computerSupported: computerHost.supported,
     session, workspace, policy, setPermissionMode, permissionStore, denials, warnings, taskPanel, skillCatalog,
     teams: teamSurface,
     get checkpoint() { return workspaceTools.checkpoint },

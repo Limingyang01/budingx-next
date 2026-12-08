@@ -124,6 +124,7 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   doctor: { zh: '安装与配置诊断', en: 'installation & config diagnostics' },
   image: { zh: '挂载图片附件', en: 'attach an image' },
   browser: { zh: '全自动浏览器操作', en: 'isolated browser in full auto mode' },
+  computer: { zh: '操作已授权的 Windows 窗口', en: 'operate an authorized Windows window' },
   team: { zh: '团队状态与受控操作', en: 'team status & controls' }
 }
 

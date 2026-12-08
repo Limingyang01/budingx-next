@@ -1,6 +1,43 @@
 export type FixtureWindow = { hwnd: string; pid: number }
 
 export type Rectangle = { left: number; top: number; width: number; height: number }
+export type DesktopBounds = Rectangle
+
+export type DesktopWindow = FixtureWindow & {
+  processStartedAt: string
+  app: string
+  path: string
+  title: string
+  bounds: Rectangle
+  foreground: boolean
+  desktopLayout?: string
+}
+
+export type WindowsTargetIdentity = Pick<DesktopWindow, 'hwnd' | 'pid' | 'processStartedAt'>
+
+export type DesktopElement = {
+  label: string
+  name: string
+  controlType: string
+  automationId: string
+  bounds: Rectangle
+  isEnabled: boolean
+  isPassword: boolean
+  patterns: string[]
+  value?: string
+}
+
+export type DesktopSnapshot = { window: DesktopWindow; generation: number; elements: DesktopElement[] }
+
+export type DesktopPoint = { x: number; y: number } | { label: string; generation: number }
+
+export type DesktopAction =
+  | { kind: 'click'; at: DesktopPoint; button?: 'left' | 'right'; count?: 1 | 2 }
+  | { kind: 'type'; text: string; at?: DesktopPoint; submit?: boolean }
+  | { kind: 'key'; keys: string }
+  | { kind: 'scroll'; at: DesktopPoint; direction: 'up' | 'down' | 'left' | 'right'; amount?: number }
+  | { kind: 'drag'; from: DesktopPoint; to: DesktopPoint }
+  | { kind: 'activate' }
 
 export type Display = {
   id: string
@@ -14,11 +51,14 @@ export type Display = {
 export type Screenshot = {
   frameId: string
   bounds: Rectangle
+  desktopLayout?: string
   width: number
   height: number
   mediaType: 'image/png'
   data: string
 }
+
+export type DesktopScreenshot = Screenshot
 
 export type StopReceipt = {
   generation: number
@@ -29,7 +69,11 @@ export type StopReceipt = {
 
 export interface ComputerDriver {
   displays(): Promise<Display[]>
-  screenshot(target: FixtureWindow, maxEdge?: number): Promise<Screenshot>
+  windows(): Promise<DesktopWindow[]>
+  screenshot(target: DesktopWindow, maxEdge?: number): Promise<Screenshot>
+  snapshot(target: DesktopWindow, maxNodes?: number): Promise<DesktopSnapshot>
+  perform(target: DesktopWindow, action: DesktopAction): Promise<void>
+  launch(app: string): Promise<void>
   stop(): Promise<StopReceipt>
   close(): Promise<void>
 }

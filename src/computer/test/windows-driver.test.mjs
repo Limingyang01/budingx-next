@@ -28,3 +28,16 @@ test('T2 rejects unsupported platforms without starting a helper', async () => {
   await assert.rejects(driver.displays(), { code: 'BUDINGX_COMPUTER_001' })
   await driver.close()
 })
+
+test('native desktop operations fail closed before dispatch on unsupported platforms', async () => {
+  const { WindowsComputerDriver } = await import(new URL('windows-driver.js', output))
+  const driver = new WindowsComputerDriver({ platform: 'linux' })
+  const target = { hwnd: '123', pid: 1, processStartedAt: '456', app: 'fixture.exe', path: 'fixture.exe',
+    title: 'Synthetic fixture', bounds: { left: 0, top: 0, width: 400, height: 300 }, foreground: true }
+  await assert.rejects(driver.windows(), { code: 'BUDINGX_COMPUTER_001' })
+  await assert.rejects(driver.snapshot(target), { code: 'BUDINGX_COMPUTER_001' })
+  await assert.rejects(driver.perform(target, { kind: 'activate' }), { code: 'BUDINGX_COMPUTER_001' })
+  await assert.rejects(driver.launch('notepad'), { code: 'BUDINGX_COMPUTER_001' })
+  assert.equal(driver.diagnostics.workerPid, undefined)
+  await driver.close()
+})

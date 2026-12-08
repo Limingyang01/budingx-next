@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { assertPackedFiles, computerHelperFiles } from './tarball.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const product = join(root, 'src', 'tui')
@@ -64,23 +65,11 @@ async function main() {
     if (!packed || !Array.isArray(packed.files))
       throw new Error('Unexpected npm pack output')
     const tarball = join(workspace, packed.filename)
-    const files = packed.files.map((file) => file.path)
+    const files = assertPackedFiles(packed)
     console.log('tarball:', packed.filename)
     console.log('files:', files.length)
 
-    const helperResources = [
-      'dist/computer/helper/windows-helper.ps1',
-      'dist/computer/helper/WindowsDesktop.cs'
-    ]
-    const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...helperResources])
-    const unexpected = files.filter(
-      (file) =>
-        !allowedFiles.has(file) &&
-        !(file.startsWith('dist/') && file.endsWith('.js'))
-    )
-    assert.deepEqual(unexpected, [], 'unexpected files in the tarball')
-    assert.ok(files.includes('dist/tui/cli.js'), 'the CLI entry must be packed')
-    for (const file of helperResources) assert.ok(files.includes(file), file + ' must be packed')
+    for (const file of computerHelperFiles) assert.ok(files.includes(file), file + ' must be packed')
 
     const installDir = join(workspace, 'install')
     mkdirSync(installDir, { recursive: true })

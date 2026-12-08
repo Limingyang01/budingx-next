@@ -60,7 +60,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、0.11.2 已发布**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | **0.12.1 已发布至 npm `latest`** |
-| SP013 | Computer Use            | computer-permissions、screen-actions、desktop-control-recovery                                             | 规划中 |
+| SP013 | Computer Use            | Windows 前台窗口、独立授权、屏幕提示与急停                                                                 | 功能分支验证中 |
 | SP014 | 定时任务                | schedule-management、durable-scheduler、scheduled-agent-run                                                | 规划中 |
 | SP015 | 当前范围全能力集成与交付 | tui-capability-integration、advanced-distribution、full-upgrade                                            | 规划中；2026-11-24 补排已细化 tui-capability-integration（直接 Shell 输入、统一设置面板与组合验收，PLANNED，见[需求](SP/SP015/tui-capability-integration/requirements.md)） |
 | SP016 | 当前范围完整替代验收    | full-agent-parity、long-running-reliability、final-release-evidence                                        | 规划中 |
@@ -543,6 +543,16 @@ Anthropic 协议默认在会话稳定段末尾、最后一个工具、最后一�
 工具执行产生的 hook 上下文追加到对话尾部，并随会话恢复。压缩摘要与主请求共用系统提示、工具清单和推理强度，减少可复用前缀的变化。
 
 页脚显示最近一次模型请求的缓存读取占比。模型上报的账单输入包含未缓存输入、缓存读取和缓存写入。最新请求缺少缓存计数时隐藏百分比，明确上报零命中时显示 `0.00%`。OpenAI 兼容接口同时识别 DeepSeek 的缓存计数，并保留流中分批上报的用量。`/cost` 和 `/status` 的会话命中率按有缓存计数的请求输入量加权。`/stats` 的输入量和总量包含缓存读取和写入。缓存命中率还会随新工具输出的体量与服务端缓存策略波动。[验证记录](SP/SP012/prompt-cache-hit-rate/STATUS.md#0123-复核与优化)
+
+### SP013 · Windows Computer Use（功能分支）
+
+在 Windows 10/11 本机 TUI 选择支持工具调用的模型、切换至完全权限，再输入 `/computer <任务描述>`。例如，让模型在你打开的空白编辑器里输入一条测试笔记。窗口观察和输入分别确认。Windows 拒绝切换焦点时，请把已授权的目标窗口切到前台。使用 `/computer status` 查看状态，使用屏幕上的「停止」、`/computer stop` 或取消当前回合结束操作。`/computer revoke` 撤销当前任务授权。
+
+会话在当前目标显示器边缘显示渐变边框和状态条。提示保持目标窗口的焦点，PowerShell 辅助进程隐藏启动。测试窗体仅属于显式测试用例。检测到用户接管时停止当前任务，下一轮由用户再次发起并授权。
+
+Computer Use 使用单独的临时对话。已获授权的窗口截图和 UIA 内容可发送给当前模型。普通会话转录、输入历史与外部追踪不保存这些内容。截图证据在用户私有 `~/.budingx/computer/sessions/`，保留期默认七天，动作审计保存结果、输入长度和哈希。已知无视觉能力的模型可以使用 UIA 快照。
+
+当前实现按窗口限定捕获，并拒绝终端、凭据界面和密码输入。操作失败且结果不明时停止副作用动作，等待复核。功能分支的实测范围和待验收项见 [SP013 验收报告](SP/SP013/test-report.md)。
 
 ## 6. 数据与隐私
 - 产品数据统一落在 `~/.budingx`；不读取、不回退、不写入 `~/.claude`。

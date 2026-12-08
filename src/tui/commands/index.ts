@@ -27,6 +27,26 @@ export type { CommandRegistry, ParsedCommandInput, ResolvedCommand } from './reg
 /** 注册本轮全部内置命令（22 条既有 + 后续新增）。 */
 export function registerBuiltinCommands(registry: CommandRegistry): CommandRegistry {
   registry.register({
+    name: 'computer', kind: 'local', summary: '操作已授权的 Windows 窗口，或查看状态与急停',
+    async run(args, context) {
+      const task = args.trim()
+      if (!task || /^(?:status|stop|revoke|allow)(?:\s|$)/i.test(task)) {
+        return { kind: 'text', value: context.computer
+          ? await context.computer(task)
+          : 'Computer Use 需要 Windows 交互会话' }
+      }
+      if (!context.computer || !context.computerSupported)
+        return { kind: 'text', value: 'Computer Use 需要 Windows 交互会话' }
+      if (context.permission?.policy.getMode() !== 'full_access')
+        return { kind: 'text', value: 'Computer Use 需要完全权限' }
+      if (context.session.planMode.active)
+        return { kind: 'text', value: '请先退出计划模式再使用 Computer Use' }
+      return { kind: 'text', value: '', outcome: {
+        handled: true, prompt: { text: task, options: { computerTask: true } }
+      } }
+    }
+  })
+  registry.register({
     name: 'browser', kind: 'local', summary: '用自然语言让模型操作浏览器（全自动模式）',
     async run(args, context) {
       if (!isBrowserActionCommand(args)) {

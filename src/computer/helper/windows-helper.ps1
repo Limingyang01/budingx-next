@@ -9,24 +9,23 @@ $WarningPreference = 'SilentlyContinue'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
-if ($Role -eq 'worker') {
-  try {
-    Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
-    Add-Type -Path (Join-Path $PSScriptRoot 'WindowsDesktop.cs') -ReferencedAssemblies System.Drawing,System.Windows.Forms,UIAutomationClient,UIAutomationTypes
-    [Budingx.WindowsDesktop]::Initialize()
-    $supported = $true
-  } catch {
-    $supported = $false
-  }
+try {
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms, System.Web.Extensions, UIAutomationClient, UIAutomationTypes, WindowsBase
+  Add-Type -Path (Join-Path $PSScriptRoot 'WindowsDesktop.cs') -ReferencedAssemblies System.Drawing,System.Windows.Forms,System.Web.Extensions,UIAutomationClient,UIAutomationTypes,WindowsBase
+  [Budingx.WindowsDesktop]::Initialize()
+  $supported = $true
+} catch {
+  $supported = $false
 }
 
+$generation = 0
 while ($null -ne ($line = [Console]::ReadLine())) {
   $reply = @{ id = $null; ok = $false; error = @{ code = 'BUDINGX_COMPUTER_009' } }
   try {
     $request = ConvertFrom-Json -InputObject $line
     $reply.id = $request.id
     $params = $request.params
-    if ($Role -eq 'worker' -and -not $supported) {
+    if (-not $supported) {
       throw 'BUDINGX_COMPUTER_001'
     }
 
@@ -34,12 +33,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       'ping' { 1 }
       'stop' {
         if ($Role -ne 'control') { throw 'BUDINGX_COMPUTER_009' }
-        # The host confirms the worker exited before requesting the receipt.
-        # T2 has no input operation, so this generation owns no injected keys.
+        $generation = $params.generation
         @{
-          generation = $params.generation
+          generation = $generation
           cancelled = $params.cancelled
-          released = 0
+          released = [Budingx.WindowsDesktop]::ReleaseInput()
           stoppedAt = [DateTime]::UtcNow.ToString('o')
         }
       }
@@ -47,9 +45,40 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
         ,([Budingx.WindowsDesktop]::Displays())
       }
-      'screenshot' {
+      'fixtureScreenshot' {
         if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
         [Budingx.WindowsDesktop]::Screenshot($params.hwnd, $params.pid, $params.maxEdge)
+      }
+      'windows' {
+        if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
+        ,([Budingx.WindowsDesktop]::Windows())
+      }
+      'screenshot' {
+        if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
+        $target = ConvertTo-Json -InputObject $params -Compress -Depth 6
+        [Budingx.WindowsDesktop]::WindowScreenshot($target, $params.maxEdge)
+      }
+      'snapshot' {
+        if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
+        $target = ConvertTo-Json -InputObject $params.target -Compress -Depth 6
+        [Budingx.WindowsDesktop]::Snapshot($target, $params.maxNodes, $params.generation)
+      }
+      'prepareAction' {
+        if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
+        $target = ConvertTo-Json -InputObject $params.target -Compress -Depth 6
+        $action = ConvertTo-Json -InputObject $params.action -Compress -Depth 6
+        [Budingx.WindowsDesktop]::PrepareAction($target, $action)
+      }
+      'performInput' {
+        if ($Role -ne 'control') { throw 'BUDINGX_COMPUTER_009' }
+        if ($generation -ne $params.generation) { throw 'BUDINGX_COMPUTER_010' }
+        $target = ConvertTo-Json -InputObject $params.target -Compress -Depth 6
+        $action = ConvertTo-Json -InputObject $params.prepared -Compress -Depth 6
+        [Budingx.WindowsDesktop]::PerformInput($target, $action)
+      }
+      'launch' {
+        if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
+        [Budingx.WindowsDesktop]::Launch($params.app)
       }
       'probeUia' {
         if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }

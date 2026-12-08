@@ -1,0 +1,367 @@
+import assert from 'node:assert/strict'
+import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { createProfile } from '../../../tui/dist/storage/profiles.js'
+import { runCommand } from '../../../tui/dist/tui/commands.js'
+import { createAgentRuntime } from '../../../tui/dist/tui/runtime.js'
+import { mountTty } from '../../../tui/test/helpers/mount-tty.mjs'
+
+const foreground = process.platform === 'win32' && process.env.BUDINGX_COMPUTER_FOREGROUND_E2E === '1'
+const observeOnly = !foreground && process.platform === 'win32' && process.env.BUDINGX_COMPUTER_E2E === '1'
+const note = 'SP013 temporary note 彩色'
+const title = 'SP013 Temporary Note A'
+const task = 'Fill in the temporary note, record it once, and check the result.'
+
+test('/computer starts a scoped prompt only with full access and dispatches status locally', async () => {
+  let mode = 'full_access'
+  const localActions = []
+  const context = {
+    lang: 'zh',
+    session: { planMode: { active: false } },
+    permission: { policy: { getMode: () => mode } },
+    computerSupported: true,
+    computer: async action => {
+      localActions.push(action)
+      return 'local status receipt'
+    }
+  }
+
+  const prompt = await runCommand('/computer ' + task, context)
+  assert.equal(prompt.prompt?.text, task)
+  assert.equal(prompt.prompt?.options?.computerTask, true)
+  assert.deepEqual(localActions, [])
+  assert.equal((await runCommand('/computer status', context)).message, 'local status receipt')
+  assert.deepEqual(localActions, ['status'])
+
+  for (mode of ['read_only', 'workspace_edit']) {
+    const denied = await runCommand('/computer ' + task, context)
+    assert.equal(denied.prompt, undefined)
+    assert.match(denied.message ?? denied.error ?? '', /全自动|全权限|完全|full.access/i)
+  }
+  assert.deepEqual(localActions, ['status'])
+})
+
+async function until(read, description, timeout = 8000) {
+  const deadline = performance.now() + timeout
+  do {
+    const value = await read()
+    if (value) return value
+    await delay(25)
+  } while (performance.now() < deadline)
+  assert.fail('Timed out waiting for ' + description)
+}
+
+async function compileNote(home) {
+  const executable = join(home, 'budingx-cu-note-fixture.exe')
+  const source = fileURLToPath(new URL('../fixtures/temporary-note-window.cs', import.meta.url))
+  const csc = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')
+  await promisify(execFile)(csc, [
+    '/nologo', '/target:winexe', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
+    '/out:' + executable, source
+  ], { windowsHide: true })
+  return executable
+}
+
+async function temporaryNote(executable, root, slot, registerCleanup) {
+  await mkdir(root)
+  // The fixture is a Windows-subsystem executable and has no console to hide.
+  const child = spawn(executable, [root, slot, ...(observeOnly ? ['offscreen'] : [])], { stdio: 'ignore' })
+  let launchError
+  child.once('error', error => { launchError = error })
+  const closed = new Promise(resolve => child.once('close', resolve))
+  registerCleanup(async () => {
+    child.kill()
+    await closed
+  })
+  const ready = join(root, 'ready.txt')
+  const hwnd = await until(async () => {
+    if (launchError) throw launchError
+    assert.equal(child.exitCode, null, 'temporary note process exited before showing its window')
+    return existsSync(ready) && await readFile(ready, 'utf8')
+  }, 'temporary note HWND')
+  assert.match(hwnd, /^\d+$/)
+  return hwnd
+}
+
+function toolResult(events, callId) {
+  const event = events.find(event => event.type === 'tool_result' && event.callId === callId)
+  assert.ok(event, 'Missing tool result for ' + callId)
+  return event
+}
+
+function success(events, callId) {
+  const event = toolResult(events, callId)
+  assert.equal(event.isError, false, callId + ': ' + event.content)
+  return event.content
+}
+
+function reference(snapshot, name) {
+  const element = snapshot.elements.find(element => element.name === name)
+  assert.ok(element?.label, 'Missing UIA label for ' + name + '. Window controls: ' +
+    snapshot.elements.map(element => element.controlType + '=' + element.name).join(', '))
+  return { label: element.label, generation: snapshot.generation }
+}
+
+function modelImages(request) {
+  return request.messages.flatMap(message => Array.isArray(message.content)
+    ? message.content.filter(part => part.type === 'image_url').map(part => part.image_url.url)
+    : [])
+}
+
+test(observeOnly ? 'offscreen CLI observes a real Windows window only after consent'
+  : 'the TUI requires observation and input grants before driving a real Windows note window', {
+  skip: !foreground && !observeOnly, timeout: 150_000
+}, async t => {
+  // This file runs in its own Node test worker. Keep model traffic confined to the scripted provider.
+  process.env.BUDINGX_LANGFUSE_ENABLED = '0'
+  process.env.BUDINGX_PROMPT_SUGGESTIONS = '0'
+  delete process.env.BUDINGX_TAVILY_API_KEY
+  const home = await mkdtemp(join(tmpdir(), 'budingx computer TUI '))
+  const events = []
+  const steps = []
+  const providerRequests = []
+  const port = {}
+  let runtime
+  let mountedRoot
+  const fixtureClosers = []
+  let scriptError
+  t.after(async () => {
+    try {
+      await runtime?.computer('stop')
+    } finally {
+      runtime?.session.dispose()
+      await Promise.all(fixtureClosers.map(close => close()))
+      await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      if (mountedRoot) await rm(mountedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  })
+  // Verify the route before launching a window so a missing integration fails without touching the desktop.
+  const ui = await mountTty(t, {
+    strategy: 'ascii', config: { model: 'fixture' }, commandOverrides: port,
+    sessionFactory: ({ gateway, getConfig, configStore, root }) => {
+      mountedRoot = root
+      const profile = createProfile({
+        label: 'Computer test fixture', model: 'fixture', baseUrl: 'https://fixture.invalid/v1', tools: true, vision: true
+      })
+      configStore.update(config => { config.models.push(profile) })
+      runtime = createAgentRuntime({
+        cwd: home, home, configStore, getConfig: () => ({ ...getConfig(), profileId: profile.id }),
+        approval: gateway, mode: 'full_access',
+        persistence: false, maxIterations: 20,
+        provider: {
+          async *stream(request) {
+            providerRequests.push(request)
+            const step = steps.shift()
+            if (!step) {
+              yield { type: 'text_delta', text: 'The fixture action sequence ended.' }
+              yield { type: 'message_completed', finishReason: 'stop' }
+              return
+            }
+            try {
+              yield {
+                type: 'tool_call_delta', index: 0, callId: step.id,
+                nameDelta: 'Computer', argsDelta: JSON.stringify(step.args())
+              }
+            } catch (error) {
+              scriptError = error
+              throw error
+            }
+            yield { type: 'message_completed', finishReason: 'tool_calls' }
+          }
+        }
+      })
+      port.computer = runtime.computer
+      port.computerSupported = runtime.computerSupported
+      port.permission = { policy: runtime.policy, workspace: runtime.workspace, checkpointChanges: () => [] }
+      runtime.session.on(event => events.push(event))
+      return runtime.session
+    }
+  })
+  const parsed = await runCommand('/computer ' + task, { ...port, session: runtime.session, lang: 'zh' })
+  assert.equal(parsed.prompt?.text, task)
+  assert.equal(parsed.prompt.options?.computerTask, true)
+  const executable = await compileNote(home)
+  const primary = join(home, 'note-a')
+  const secondary = join(home, 'note-b')
+  const onClose = close => fixtureClosers.push(close)
+  const other = await temporaryNote(executable, secondary, 'B', onClose)
+  const hwnd = await temporaryNote(executable, primary, 'A', onClose)
+  assert.notEqual(other, hwnd)
+  const focusReceipt = join(primary, 'focused.txt')
+  if (!observeOnly) await until(async () => {
+    try {
+      return (await readFile(focusReceipt, 'utf8')) === hwnd
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      return false
+    }
+  }, 'the user to focus "SP013 Temporary Note A"', 90_000)
+  const typed = join(primary, 'typed.txt')
+  const records = join(primary, 'records.txt')
+  const withWindow = (action, fields = {}) => ({ action, window: hwnd, ...fields })
+  const enqueue = (id, args) => steps.push({ id, args })
+
+  const beginTurn = async text => {
+    const offset = events.length
+    await ui.send('/computer ' + text + '\r')
+    return offset
+  }
+  const finishTurn = async offset => {
+    const final = await until(
+      () => events.slice(offset).find(event => event.type === 'turn_finalized'),
+      'Computer turn to finish', 30_000
+    )
+    assert.equal(final.outcome, 'completed')
+    assert.equal(steps.length, 0, 'The fixture provider did not execute every planned action')
+    return events.slice(offset)
+  }
+  const decide = async (id, capability, key, { expectedTyped, recorded = false } = {}) => {
+    const approval = await until(() => {
+      if (scriptError) throw scriptError
+      const request = events.find(event => event.type === 'approval_requested' && event.callId === id)
+      if (request) return request
+      const prematureResult = events.find(event => event.type === 'tool_result' && event.callId === id)
+      assert.equal(prematureResult, undefined, id + ' returned a result before its approval card')
+    }, id + ' approval')
+    assert.equal(approval.name, 'Computer')
+    assert.match([approval.summary, ...(approval.preview ?? [])].join(' '), capability)
+    await ui.waitFor(frame => /需要审批|Approval needed/.test(frame) && frame.includes('Computer'))
+    assert.equal(ui.gateway.pendingRequests.filter(request => request.requestId === approval.requestId).length, 1)
+    if (expectedTyped === undefined) {
+      assert.equal(existsSync(typed), false, 'input reached the window before user approval')
+    } else {
+      assert.equal(await readFile(typed, 'utf8'), expectedTyped)
+    }
+    assert.equal(existsSync(records), recorded)
+    assert.equal(existsSync(join(secondary, 'typed.txt')), false)
+    await ui.send(key)
+    const resolved = await until(() => events.find(
+      event => event.type === 'approval_resolved' && event.requestId === approval.requestId
+    ), id + ' decision')
+    assert.equal(resolved.via, 'user')
+    assert.equal(resolved.outcome, key === '1' ? 'allow' : 'deny')
+  }
+
+  enqueue('list-before-denial', () => ({ action: 'windows' }))
+  enqueue('deny-observation', () => withWindow('screenshot'))
+  const deniedStart = await beginTurn('Inspect the temporary note window.')
+  await decide('deny-observation', /观察|observation/i, '\x1b')
+  const denied = toolResult(await finishTurn(deniedStart), 'deny-observation')
+  assert.equal(denied.isError, true)
+  assert.doesNotMatch(denied.content, /data:image|iVBORw0KGgo/)
+  assert.ok(providerRequests.length > 1, 'denied tool result did not return to the provider')
+  assert.deepEqual(providerRequests.flatMap(modelImages), [])
+
+  let initial
+  const observed = () => initial ??= JSON.parse(success(events, 'snapshot'))
+  const edit = () => reference(observed(), 'Note text')
+  const fresh = id => JSON.parse(success(events, id))
+  enqueue('list-windows', () => ({ action: 'windows' }))
+  enqueue('grant-observation', () => {
+    const ownWindow = fresh('list-windows').find(window => window.hwnd === hwnd)
+    assert.ok(ownWindow, 'Own fixture missing from window list')
+    assert.equal(ownWindow.foreground, !observeOnly, 'Unexpected foreground state for the temporary note')
+    return withWindow('snapshot')
+  })
+  enqueue('snapshot', () => withWindow('snapshot'))
+  enqueue('screenshot', () => withWindow('screenshot'))
+  if (observeOnly) {
+    enqueue('background-input-grant', () => withWindow('type', { ...edit(), text: note }))
+    enqueue('background-input-rejected', () => withWindow('type', { ...edit(), text: note }))
+    enqueue('other-window-denied', () => ({ action: 'snapshot', window: other }))
+    const offset = await beginTurn('Inspect the temporary note window without changing it.')
+    await decide('grant-observation', /观察|observation/i, '1')
+    await decide('background-input-grant', /输入|input/i, '1')
+    await decide('other-window-denied', /观察|observation/i, '\x1b')
+    const active = await finishTurn(offset)
+    assert.equal(observed().window.hwnd, hwnd)
+    assert.equal(observed().window.title, title)
+    assert.ok(reference(observed(), 'Note text').label)
+    success(active, 'screenshot')
+    const rejected = toolResult(active, 'background-input-rejected')
+    assert.equal(rejected.isError, true)
+    assert.match(rejected.content, /BUDINGX_COMPUTER_006/)
+    assert.equal(toolResult(active, 'other-window-denied').isError, true)
+    const image = providerRequests.flatMap(modelImages).find(url => url.startsWith('data:image/png;base64,'))
+    assert.ok(image, 'authorized screenshot did not reach the provider as a PNG')
+    assert.equal(Buffer.from(image.split(',')[1], 'base64').subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+    assert.doesNotMatch(ui.raw(), /data:image\/png;base64,|iVBORw0KGgo/)
+    assert.equal(existsSync(typed), false)
+    assert.equal(existsSync(records), false)
+    assert.equal(existsSync(join(secondary, 'typed.txt')), false)
+    await ui.send('/computer stop\r')
+    await ui.waitFor(frame => /已停止 Computer Use|Computer Use stopped/.test(frame))
+    return
+  }
+  enqueue('grant-input', () => withWindow('type', { ...edit(), text: note }))
+  enqueue('activate', () => withWindow('activate'))
+  enqueue('type', () => withWindow('type', { ...reference(fresh('activate'), 'Note text'), text: note }))
+  enqueue('verify-note', () => {
+    success(events, 'type')
+    return withWindow('snapshot')
+  })
+  enqueue('assert-note', () => withWindow('assert', {
+    ...reference(fresh('verify-note'), 'Note text'), value_equals: note
+  }))
+  enqueue('end-key', () => withWindow('key', { keys: 'End' }))
+  enqueue('verify-target', () => {
+    success(events, 'end-key')
+    return withWindow('snapshot')
+  })
+  enqueue('record', () => withWindow('click', reference(fresh('verify-target'), 'Record note')))
+  enqueue('verify-record', () => withWindow('snapshot'))
+  enqueue('reject-stale-type', () => withWindow('type', {
+    ...reference(fresh('verify-target'), 'Note text'), text: 'Stale input must stay out of the editor'
+  }))
+  enqueue('reject-second-window', () => ({ action: 'snapshot', window: other }))
+  const start = await beginTurn(task)
+  await decide('grant-observation', /观察|observation/i, '1')
+  await decide('grant-input', /输入|input/i, '1')
+  await decide('record', /确认此单次操作|confirm.*operation/i, '1', { expectedTyped: note })
+  await decide('reject-second-window', /观察|observation/i, '\x1b', { expectedTyped: note, recorded: true })
+  const active = await finishTurn(start)
+  assert.ok(fresh('list-windows').some(window => window.hwnd === hwnd && /budingx-cu-note-fixture/i.test(window.app)))
+  assert.equal(observed().window.hwnd, hwnd)
+  assert.equal(observed().window.title, title)
+  assert.match(success(active, 'grant-observation'), /已授权|granted/i)
+  assert.match(success(active, 'grant-input'), /已授权|granted/i)
+  for (const id of ['screenshot', 'type', 'end-key', 'record']) success(active, id)
+  assert.equal(fresh('assert-note').ok, true)
+  assert.match(success(active, 'verify-record'), /Note recorded/)
+  const stale = toolResult(active, 'reject-stale-type')
+  assert.equal(stale.isError, true)
+  assert.match(stale.content, /BUDINGX_COMPUTER_005/)
+  assert.equal(toolResult(active, 'reject-second-window').isError, true)
+  const png = providerRequests.flatMap(modelImages).find(url => url.startsWith('data:image/png;base64,'))
+  assert.ok(png, 'authorized screenshot did not reach the provider as a PNG')
+  const image = Buffer.from(png.split(',')[1], 'base64')
+  assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  assert.ok(image.readUInt32BE(16) > 0 && image.readUInt32BE(20) > 0)
+  assert.doesNotMatch(ui.raw(), /data:image\/png;base64,|iVBORw0KGgo/)
+  assert.equal(await readFile(typed, 'utf8'), note)
+  assert.equal(await readFile(join(primary, 'key.txt'), 'utf8'), 'End')
+  assert.equal(await readFile(records, 'utf8'), note + '\r\n')
+  assert.equal(existsSync(join(secondary, 'records.txt')), false)
+  assert.deepEqual(active.filter(event => event.type === 'approval_requested').map(event => event.callId),
+    ['grant-observation', 'grant-input', 'record', 'reject-second-window'])
+  assert.ok(providerRequests.every(request => request.tools?.length === 1 && request.tools[0].name === 'Computer'))
+
+  await ui.send('/computer stop\r')
+  await ui.waitFor(frame => /已停止 Computer Use|Computer Use stopped/.test(frame))
+  assert.equal(await readFile(records, 'utf8'), note + '\r\n')
+  const journalRoot = join(home, '.budingx', 'computer', 'sessions')
+  const journals = (await readdir(journalRoot, { recursive: true })).filter(path => path.endsWith('journal.jsonl'))
+  assert.ok(journals.length > 0)
+  const rawJournal = (await Promise.all(journals.map(path => readFile(join(journalRoot, path), 'utf8')))).join('\n')
+  assert.equal(rawJournal.includes(note), false, 'Computer audit persisted the note in plaintext')
+  const receipts = rawJournal.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line))
+  assert.ok(receipts.some(row => row.operation === 'type' && row.state === 'observed'))
+  assert.ok(receipts.some(row => row.operation === 'assert' && row.state === 'done'))
+})

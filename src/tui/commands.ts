@@ -76,6 +76,8 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
   /tasks                列出后台或未完成任务（别名 /bashes）
   /browser <任务描述>   让模型操作浏览器（全自动模式）
+  /computer <任务描述>  操作已授权的 Windows 窗口
+  /computer stop        停止桌面操作
   /team                 管理团队、成员和共享任务
   /agents               子代理管理面板（列表/新建向导/查看）
   /agent <类型> <任务>   直接派发一个子代理
@@ -117,6 +119,8 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /worktree [list|create <name>|remove <path>]  manage isolated worktrees
   /tasks                list background or unfinished tasks (alias /bashes)
   /browser <task>       ask the model to operate the browser in full auto mode
+  /computer <task>      operate an authorized Windows window
+  /computer stop       stop desktop control
   /team                 manage teams, members and shared tasks
   /agents               subagent manager (list / create wizard / inspect)
   /agent <type> <task>  dispatch one subagent directly

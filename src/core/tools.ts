@@ -11,11 +11,15 @@ export function sliceToolOutput(text: string, maxLength: number): string {
 
 export type ToolImage = { mediaType: 'image/png' | 'image/jpeg'; data: string; width: number; height: number; caption?: string }
 export type ToolResult = string | { text: string; images?: readonly ToolImage[] }
-type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTask?: boolean }
+type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTask?: boolean; computerTask?: boolean }
 
 export type ToolContext = {
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean
+  /** Set only for a desktop task started explicitly by the host. */
+  computerTask?: boolean
+  /** An explicit false prevents opening a desktop capture for a text-only model. */
+  vision?: boolean
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string
   sessionId?: string
@@ -51,6 +55,8 @@ export type ToolContext = {
 
 export type PreparedTool = {
   preview: readonly string[]
+  /** A host surface can finish pausing before the user sees the approval prompt. */
+  beforeApproval?: Promise<void>
   execute(context: ToolContext): Promise<ToolResult>
 }
 
@@ -66,6 +72,8 @@ export type ToolHandler = {
    * 装配的成员工具表可见，通用 Agent 子代理不得通过继承获得。
    */
   coordinatorOnly?: boolean
+  /** This tool is visible only in an explicit Computer Use turn. */
+  computerTaskOnly?: boolean
   /** Fixed action names that may be traced without recording tool input. */
   traceActions?: readonly string[]
   describe(input: unknown): string

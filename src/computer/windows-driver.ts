@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { COMPUTER_ERROR, ComputerError, computerErrorCode } from './errors.js'
-import type { ComputerDriver, Display, FixtureWindow, Screenshot, StopReceipt } from './driver.js'
+import type {
+  ComputerDriver, DesktopAction, DesktopSnapshot, DesktopWindow, Display, FixtureWindow, Screenshot, StopReceipt
+} from './driver.js'
 
 const helper = fileURLToPath(new URL('./helper/windows-helper.ps1', import.meta.url))
 const stopDeadlineMs = 1000
@@ -106,6 +108,7 @@ export class WindowsComputerDriver implements ComputerDriver {
   private stopResult?: Promise<StopReceipt>
   private stopping = false
   private generation = 0
+  private snapshotGeneration = 0
   private helperHash?: string
 
   constructor(private readonly options: Options = {}) {}
@@ -118,11 +121,36 @@ export class WindowsComputerDriver implements ComputerDriver {
     return this.call('displays', {})
   }
 
+  windows(): Promise<DesktopWindow[]> {
+    return this.call('windows', {})
+  }
+
   async screenshot(target: FixtureWindow, maxEdge = 1280): Promise<Screenshot> {
     if (!Number.isInteger(maxEdge) || maxEdge < 1 || maxEdge > 1568)
       throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
-    const frame = await this.call<Omit<Screenshot, 'frameId'>>('screenshot', { ...target, maxEdge })
-    return { ...frame, frameId: randomUUID() }
+    const liveTarget = 'processStartedAt' in target ? target as DesktopWindow : undefined
+    const op = liveTarget ? 'screenshot' : 'fixtureScreenshot'
+    const frame = await this.call<Omit<Screenshot, 'frameId'>>(op, { ...target, maxEdge })
+    return { ...frame, frameId: randomUUID(), desktopLayout: liveTarget?.desktopLayout }
+  }
+
+  snapshot(target: DesktopWindow, maxNodes = 200): Promise<DesktopSnapshot> {
+    if (!Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > 2000)
+      return Promise.reject(new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED))
+    return this.call('snapshot', { target, maxNodes, generation: ++this.snapshotGeneration })
+  }
+
+  async perform(target: DesktopWindow, action: DesktopAction): Promise<void> {
+    const prepared = await this.call<{ dispatched?: boolean }>('prepareAction', { target, action })
+    if (prepared?.dispatched) return
+    if (!prepared) throw crashed()
+    if (this.stopping) throw stopped()
+    await this.control!.request('performInput', { target, prepared, generation: this.generation },
+      this.options.actionTimeoutMs ?? 10_000)
+  }
+
+  launch(app: string): Promise<void> {
+    return this.call('launch', { app })
   }
 
   // The only UIA operation at T2 is a capability probe on a marked fixture.
@@ -206,7 +234,7 @@ export class WindowsComputerDriver implements ComputerDriver {
       const receipt = await control.request<StopReceipt>('stop', { generation, cancelled }, timeLeft)
       if (performance.now() > deadline) throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
       if (receipt?.generation !== generation || receipt.cancelled !== cancelled ||
-        receipt.released !== 0 || !Number.isFinite(Date.parse(receipt.stoppedAt))) throw crashed()
+        !Number.isSafeInteger(receipt.released) || receipt.released < 0 || !Number.isFinite(Date.parse(receipt.stoppedAt))) throw crashed()
       return receipt
     } finally {
       clearTimeout(timer)

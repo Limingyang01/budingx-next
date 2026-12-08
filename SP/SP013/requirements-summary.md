@@ -1,6 +1,6 @@
 # SP013 · Computer Use
 
-状态：ACTIVE（T2 阶段验收完成，T3 暂停）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
+状态：ACTIVE（功能分支实施，前台与真实模型验收待完成）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
 
 ## 本轮目标与边界
 
@@ -14,11 +14,11 @@
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、观察与输入独立授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → ⏸实施（T2 已完成） | [需求](computer-permissions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | T2 能力与停止链路通过；完整权限 UNVERIFIED | `531859c`（T1） | T3 暂停 |
-| screen-actions | 同上；CAP-L2-16 | 窗口与区域的物理像素换算、截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `src/computer/helper/` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → ⏸实施（T2 已完成） | [需求](screen-actions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](screen-actions/STATUS.md) | T2 合成窗口 PNG 通过；完整动作 UNVERIFIED | `531859c`（T1） | T3 暂停 |
-| desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、释放键鼠后回执、证据缺失暂停复核、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → ⏸实施（T2 已完成） | [需求](desktop-control-recovery/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | T2 UIA 挂起急停 5/5；输入释放与屏幕提示 UNVERIFIED | `531859c`（T1） | T3 暂停 |
+| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、观察与输入独立授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](computer-permissions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | 权限定向与急停通过；完整权限 UNVERIFIED | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
+| screen-actions | 同上；CAP-L2-16 | 窗口与区域的物理像素换算、截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `src/computer/helper/` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](screen-actions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](screen-actions/STATUS.md) | 原生窗口截图/UIA 通过；真实前台动作 UNVERIFIED | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
+| desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、释放键鼠后回执、证据缺失暂停复核、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](desktop-control-recovery/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UIA 挂起急停 5/5、隔离浮层通过；前台验收 UNVERIFIED | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 
-设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3，T3 暂停）。
+设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3）。[验收报告](test-report.md)。
 
 ## 效果硬门槛（本轮出口的一部分）
 
@@ -36,7 +36,7 @@
 - 未完成/延期项：macOS/Linux、后台虚拟桌面、多 agent 并行、开源 grounding 本地化——均不在本轮，后续另立。
 - 下一轮输入：SP015 以本轮的授权/动作/审计/恢复契约做团队→浏览器→桌面→定时组合；SP016 按能力清单 v1.4 验收。
 - 风险/回退：Windows UIA 覆盖不全、DPI/多屏坐标、中文 IME、PowerShell helper 被安全软件拦截；回退方式是不装配 `Computer` 工具，其他产品行为不变。
-- Git/产品发布：分支 `feature/SP013/computer-use`；T1 `531859c`，T2 已完成，T3 暂停。
+- Git/产品发布：分支 `feature/SP013/computer-use`；前台与效果门槛验收完成后再集成。
 
 ## 变更记录
 
@@ -45,3 +45,4 @@
 | 2026-12-08 | 建立本轮需求，范围收窄为"日常可用中短任务 + Windows 优先" | 用户 2026-12-08 两次口径；调研报告 §11–§12 | 原路线图"通用 Computer Use"改为窄场景；效果门槛写入出口 |
 | 2026-12-08 | 设计与实施计划更新至 v0.3，完成六项文档自审 | 用户要求先暂停 T2 | 授权、急停、坐标、未知结果、证据留存及评测口径详见设计 §14。Windows 与真实模型验收为 UNVERIFIED。 |
 | 2026-12-08 | T2 完成，T3 保持暂停 | 用户授权 T2 实施并要求实测 | [恢复 STATUS](desktop-control-recovery/STATUS.md)记录 UIA 阻塞急停。T8 增补 Codex 式渐变边框、屏幕提示及保持终端面板原状。 |
+| 2026-12-08 | 用户恢复 SDD 实施并要求安全端到端测试 | 真实 CLI 的合成窗口验收、Windows 原生与浮层用例 | 离屏 CLI 2/2 通过，观察授权后向模型交付 PNG，后台输入及第二窗口未授权观察拒绝。前台输入、真实模型评测与完整恢复仍待验收。 |

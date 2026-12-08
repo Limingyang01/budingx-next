@@ -127,6 +127,7 @@ export type Frame = {
   status: { state: SessionState; note?: string }
   queue: QueueItem[]
   approval?: ApprovalCard
+  computerActivity?: { app: string; action: string; step: number; elapsedMs: number; state: 'observing' | 'acting' | 'paused' }
   /** SP004 T15 四类卡片。 */
   command?: CommandCard
   plan?: PlanCard

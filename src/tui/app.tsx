@@ -142,6 +142,7 @@ export const COMMAND_NAMES = [
   'tasks',
   'team',
   'browser',
+  'computer',
   'mcp',
   'skills',
   'reload-skills',
@@ -1813,7 +1814,7 @@ export function App({
       confirmedDraft.current = undefined
       setLongPasteOpen(false)
       setScrollTop(undefined)
-      if (literal || !/^\/browser(?:\s|$)/i.test(submitted)) editor.commit(submitted)
+      if (literal || !/^\/(?:browser|computer)(?:\s|$)/i.test(submitted)) editor.commit(submitted)
       editor.clear()
       setInput('')
       setHint('')
@@ -2429,10 +2430,18 @@ export function App({
             )}
           </Box>
         )}
-        {(showStatusLine || permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || footerHint || (!fullScreen && hint && !hint.includes('\n'))) && (
+        {(showStatusLine || permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || footerHint || frame.computerActivity || (!fullScreen && hint && !hint.includes('\n'))) && (
           // SP006 §4.1：页脚是独立区域（固定行数 = 元信息行 + 可选状态栏行），
           // 与输入区、消息区分离；外部状态栏输出不挤占输入框。
-          <Box flexDirection="column" flexShrink={0} height={footerHeight + (footerHint ? 1 : 0)}>
+          <Box flexDirection="column" flexShrink={0} height={footerHeight + (footerHint ? 1 : 0) + (frame.computerActivity ? 1 : 0)}>
+            {frame.computerActivity && (
+              <Text color="cyan" wrap="truncate-end">
+                Computer · {frame.computerActivity.app} · {frame.computerActivity.state === 'paused'
+                  ? pick('已暂停', 'Paused') : frame.computerActivity.action}
+                {' · '}{pick('第', 'Step ')}{frame.computerActivity.step}{pick(' 步', '')}
+                {' · '}{Math.floor(frame.computerActivity.elapsedMs / 1000)}s
+              </Text>
+            )}
             {showStatusLine && (
               <Text dimColor wrap="truncate-end">{statusView.text}</Text>
             )}

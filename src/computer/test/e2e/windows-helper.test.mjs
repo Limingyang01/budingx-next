@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -9,14 +9,42 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { WindowsComputerDriver } from '../../../tui/dist/computer/windows-driver.js'
 import { decodePng } from '../../../tui/dist/imaging/png.js'
 
 const live = process.platform === 'win32' && process.env.BUDINGX_COMPUTER_E2E === '1'
+const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+
+async function passwordFixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'budingx computer t3 '))
+  let closeFixture
+  t.after(async () => {
+    await closeFixture?.()
+    await rm(root, { recursive: true, force: true })
+  })
+  const path = join(root, 'PasswordWindow.exe')
+  await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+    'Add-Type -Path $env:BUDINGX_TEST_FIXTURE -ReferencedAssemblies System.Windows.Forms,System.Drawing -OutputType ConsoleApplication -OutputAssembly $env:BUDINGX_TEST_EXE'], {
+    windowsHide: true,
+    env: { ...process.env, BUDINGX_TEST_FIXTURE: fileURLToPath(new URL('../fixtures/password-window.cs', import.meta.url)),
+      BUDINGX_TEST_EXE: path }
+  })
+  const child = spawn(path, [], { windowsHide: true })
+  const closed = once(child, 'close')
+  const lines = createInterface({ input: child.stdout })
+  closeFixture = async () => {
+    lines.close()
+    child.kill()
+    await closed
+  }
+  const [hwnd] = await Promise.race([once(lines, 'line'), closed.then(() => { throw new Error('Password fixture exited') })])
+  return { hwnd, pid: child.pid }
+}
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'budingx computer t2 '))
-  const child = spawn(join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
+  const child = spawn(powershell, [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', fileURLToPath(new URL('../fixtures/uia-window.ps1', import.meta.url)), '-Root', root
   ], { windowsHide: true })
@@ -135,4 +163,44 @@ test('a blocked worker times out without replay and a new explicit call starts a
   assert.ok(!existsSync(join(root, 'returned')))
   assert.ok((await driver.displays()).length > 0)
   assert.notEqual(driver.diagnostics.workerPid, oldWorker)
+})
+
+test('native discovery, isolated capture and UIA redact a synthetic password and reject stale or background targets', {
+  skip: !live, timeout: 35_000
+}, async t => {
+  const driver = new WindowsComputerDriver()
+  t.after(() => driver.close())
+  const fixture = await passwordFixture(t)
+  const windows = await driver.windows()
+  const target = windows.find(window => window.hwnd === fixture.hwnd)
+  assert.ok(target, 'the native fixture has an independently verified app identity')
+  assert.equal(target.pid, fixture.pid)
+  assert.match(target.processStartedAt, /^\d+$/)
+  assert.equal(target.app, 'PasswordWindow.exe')
+  assert.equal(target.foreground, false)
+  const snapshot = await driver.snapshot(target)
+  const note = snapshot.elements.find(element => element.name === 'Test note')
+  const password = snapshot.elements.find(element => element.isPassword)
+  assert.equal(note?.value, 'synthetic public value')
+  assert.ok(note.patterns.includes('Value'))
+  assert.ok(password)
+  assert.equal(Object.hasOwn(password, 'value'), false)
+  assert.doesNotMatch(JSON.stringify(snapshot), /synthetic password marker/)
+  const limited = await driver.snapshot(target, 1)
+  assert.equal(limited.elements.length, 1)
+  assert.ok(limited.generation > snapshot.generation)
+  await assert.rejects(driver.snapshot(target, 2001), { code: 'BUDINGX_COMPUTER_012' })
+  const frame = await driver.screenshot(target)
+  const { rgba } = decodePng(Buffer.from(frame.data, 'base64'))
+  const x = Math.floor((password.bounds.left - frame.bounds.left + password.bounds.width / 2) * frame.width / frame.bounds.width)
+  const y = Math.floor((password.bounds.top - frame.bounds.top + password.bounds.height / 2) * frame.height / frame.bounds.height)
+  assert.deepEqual([...rgba.subarray((y * frame.width + x) * 4, (y * frame.width + x) * 4 + 3)], [0, 0, 0])
+  await assert.rejects(driver.snapshot({ ...target, processStartedAt: '0' }), { code: 'BUDINGX_COMPUTER_004' })
+  await assert.rejects(driver.snapshot({ ...target, desktopLayout: 'stale' }), { code: 'BUDINGX_COMPUTER_006' })
+  await assert.rejects(driver.screenshot({ ...target, bounds: { ...target.bounds, left: target.bounds.left + 1 } }), {
+    code: 'BUDINGX_COMPUTER_006'
+  })
+  await assert.rejects(driver.perform(target, { kind: 'click', at: { x: 0, y: 0 } }), { code: 'BUDINGX_COMPUTER_006' })
+  await assert.rejects(driver.perform(target, { kind: 'activate' }), { code: 'BUDINGX_COMPUTER_006' })
+  await assert.rejects(driver.launch('cmd /c echo synthetic'), { code: 'BUDINGX_COMPUTER_004' })
 })
