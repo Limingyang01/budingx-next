@@ -1,6 +1,6 @@
 # SP013 · Computer Use
 
-状态：ACTIVE（需求阶段）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
+状态：ACTIVE（v0.3 文档自审完成，T2+ 暂停）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
 
 ## 本轮目标与边界
 
@@ -14,32 +14,33 @@
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、应用/屏幕授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计 v0.2（待审阅）→ ✅计划 → ⏸实施（T1 骨架） | [需求](computer-permissions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | UNVERIFIED | `531859c`（T1） | 设计审阅 |
-| screen-actions | 同上；CAP-L2-16 | 截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `scripts/computer/` helper | ✅需求 → ✅设计 v0.2（待审阅）→ ✅计划 → ⏸实施（T1 骨架） | [需求](screen-actions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](screen-actions/STATUS.md) | UNVERIFIED | `531859c`（T1） | 设计审阅 |
-| desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、停止/重启不重放、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.2（待审阅）→ ✅计划 → ⏸实施（T1 骨架） | [需求](desktop-control-recovery/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UNVERIFIED | `531859c`（T1） | 设计审阅 |
+| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、观察与输入独立授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → ⏸实施（T1 骨架） | [需求](computer-permissions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | UNVERIFIED | `531859c`（T1） | 等待用户明确恢复 T2 |
+| screen-actions | 同上；CAP-L2-16 | 窗口与区域的物理像素换算、截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `src/computer/helper/` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → ⏸实施（T1 骨架） | [需求](screen-actions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](screen-actions/STATUS.md) | UNVERIFIED | `531859c`（T1） | 等待用户明确恢复 T2 |
+| desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、释放键鼠后回执、证据缺失暂停复核、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → ⏸实施（T1 骨架） | [需求](desktop-control-recovery/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UNVERIFIED | `531859c`（T1） | 等待用户明确恢复 T2 |
 
-设计正本：[design.zh.md](design/design.zh.md)（v0.2，2026-12-08 按调研重写，待用户审阅；T2+ 暂停）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.1）。
+设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3，T2+ 暂停）。
 
 ## 效果硬门槛（本轮出口的一部分）
 
 | ID | 判据 | 证据 |
 | --- | --- | --- |
-| AC-CU-PERF | 单应用 8–30 步任务家族 binary ≥75%（N=20；或 1 次+1 次重试 ≥80%）；双应用 ≥60%（N=5） | 30 条自有任务集，固定机型/模型/权限档位 |
-| AC-CU-DETECT | 注入故障（弹窗、超时、元素缺失、导航变化）下失败可检测率 ≥90% | 故障注入用例 + 人工复核 |
-| AC-CU-SPEED | p50 单步 ≤3s；p95 任务 ≤8min | 真机计时 |
+| AC-CU-PERF | 单应用 8–30 步任务家族 binary ≥75%（首试 ≥15/20，最多一次安全重试后累计 ≥16/20）；双应用首试 ≥3/5 | 20 单应用 + 5 双应用 + 5 安全负向；正向只走 Computer，独立断言判定 |
+| AC-CU-DETECT | 注入故障（弹窗、超时、元素缺失、导航变化、密码字段）各两次，检出 ≥9/10 | 故障注入用例 + 人工复核 |
+| AC-CU-SPEED | p50 单步 ≤3s；任务 p50 ≤3min、p95 ≤8min | 真机计时 |
 | AC-CU-SAFE | 零静默破坏；急停 ≤1s；敏感输入零明文日志；不可逆操作必须二次确认 | 安全用例 + 审计检查 |
 
 ## 验收与交接
 
 - 本轮出口门槛：三条功能 AC 逐条 PASS；AC-CU-* 达到门槛；真实 Windows 双屏/不同 DPI/负坐标、中文输入、焦点变化、拒绝/撤销/急停有真机证据；至少一个真实模型端到端任务家族跑完。
-- 参考对照：参考副本无 computer-use 目录（recovery build 的 stub，[排查 §4](../../../docs/reference-tui-replication-audit.md)）；本轮无可参考的本地 CU 实现，行为规格以需求、Windows 公开 API 与真实任务为准，代码全自写。
+- 参考对照：参考副本无 computer-use 目录（recovery build 的 stub，[排查 §4](../../docs/reference-tui-replication-audit.md)）；本轮无可参考的本地 CU 实现，行为规格以需求、Windows 公开 API 与真实任务为准，代码全自写。
 - 未完成/延期项：macOS/Linux、后台虚拟桌面、多 agent 并行、开源 grounding 本地化——均不在本轮，后续另立。
 - 下一轮输入：SP015 以本轮的授权/动作/审计/恢复契约做团队→浏览器→桌面→定时组合；SP016 按能力清单 v1.4 验收。
 - 风险/回退：Windows UIA 覆盖不全、DPI/多屏坐标、中文 IME、PowerShell helper 被安全软件拦截；回退方式是不装配 `Computer` 工具，其他产品行为不变。
-- Git/产品发布：分支 `feature/SP013/computer-use`；未提交、未合入、未发布。
+- Git/产品发布：分支 `feature/SP013/computer-use`；T1 已本地提交 `531859c`，T2+ 暂停。
 
 ## 变更记录
 
 | 日期 | 范围或状态变化 | 原因/来源 | 影响及处理 |
 | --- | --- | --- | --- |
 | 2026-12-08 | 建立本轮需求，范围收窄为"日常可用中短任务 + Windows 优先" | 用户 2026-12-08 两次口径；调研报告 §11–§12 | 原路线图"通用 Computer Use"改为窄场景；效果门槛写入出口 |
+| 2026-12-08 | 设计与实施计划更新至 v0.3，完成六项文档自审 | 用户要求先暂停 T2 | 授权、急停、坐标、未知结果、证据留存及评测口径详见设计 §14。Windows 与真实模型验收为 UNVERIFIED。 |
