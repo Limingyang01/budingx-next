@@ -8,7 +8,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const product = join(root, 'src', 'tui')
@@ -68,14 +68,19 @@ async function main() {
     console.log('tarball:', packed.filename)
     console.log('files:', files.length)
 
-    const allowedRoots = new Set(['package.json', 'README.md', 'LICENSE'])
+    const helperResources = [
+      'dist/computer/helper/windows-helper.ps1',
+      'dist/computer/helper/WindowsDesktop.cs'
+    ]
+    const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...helperResources])
     const unexpected = files.filter(
       (file) =>
-        !allowedRoots.has(file) &&
+        !allowedFiles.has(file) &&
         !(file.startsWith('dist/') && file.endsWith('.js'))
     )
     assert.deepEqual(unexpected, [], 'unexpected files in the tarball')
     assert.ok(files.includes('dist/tui/cli.js'), 'the CLI entry must be packed')
+    for (const file of helperResources) assert.ok(files.includes(file), file + ' must be packed')
 
     const installDir = join(workspace, 'install')
     mkdirSync(installDir, { recursive: true })
@@ -83,6 +88,23 @@ async function main() {
     npm(['install', tarball, '--no-audit', '--no-fund'], installDir)
 
     const installed = join(installDir, 'node_modules', 'budingx')
+    if (process.platform === 'win32' && process.env.BUDINGX_COMPUTER_E2E === '1') {
+      const driverModule = pathToFileURL(join(installed, 'dist/computer/windows-driver.js')).href
+      const probe = await runNode(['--input-type=module', '-e', `
+        import assert from 'node:assert/strict'
+        const { WindowsComputerDriver } = await import(process.argv[1])
+        const driver = new WindowsComputerDriver()
+        try {
+          assert.ok((await driver.displays()).length > 0)
+          assert.match(driver.diagnostics.helperHash, /^[a-f0-9]{64}$/)
+          await driver.stop()
+        } finally {
+          await driver.close()
+        }
+      `, driverModule], { cwd: installDir })
+      assert.equal(probe.code, 0, probe.err)
+      console.log('installed Windows helper: PASS')
+    }
     const manifest = JSON.parse(
       readFileSync(join(installed, 'package.json'), 'utf8')
     )

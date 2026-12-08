@@ -12,11 +12,23 @@
 ## 进度（断线续接入口）
 
 - T1 骨架已提交 `531859c`。设计与计划 v0.3 已完成文档自审，六项结论见[设计 §14](../design/design.zh.md)。
-- T2+ 暂停。用户明确恢复后，迭代从 T2 继续，各功能按计划依赖接入。
+- T2 已完成。T3 暂停。用户确认屏幕提示参考 Codex，运行时显示渐变边框和状态条，禁止自动打开终端面板。已纳入[设计 §4.3](../design/design.zh.md#43-运行中)和计划 T8。
 
 ## 验证与验收
 
-注入 UIA 挂起、拖拽中断、动作已生效但回执丢失。验收暂停延迟、键鼠释放、unknown 复核及不可逆操作零重放。 以上均为待执行用例。现有证据仅覆盖 T1 配置骨架，功能、真机与模型验收为 UNVERIFIED。
+### T2 Windows 真机
+
+从仓库根运行 `$env:BUDINGX_COMPUTER_E2E='1'` 后执行 `node --test src/computer/test/e2e/windows-helper.test.mjs`。环境为 Windows 11 Pro build 26100、Windows PowerShell 5.1、Node 22.22.0，3 个用例通过，0 失败、0 跳过。
+
+Computer 定向单测 7/7 通过。仓库产品单测 1710 项，1709 通过、1 项平台条件跳过、0 失败。模块边界与规格检查通过。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| UIA 挂起时独立急停，≤1 秒 | **PASS**。屏幕外的 WinForms 合成窗口在 `WM_GETOBJECT` 内阻塞。5 次宿主调用 `stop()` 至校验回执，依次 **45.6、34.0、38.6、49.7、37.6 ms**，中位 38.6 ms，最大 49.7 ms。 |
+| 在途取消、排队取消、封闭派发 | **PASS**。每次回执前工作进程已退出，取消 2 个请求，后续调用返回 `BUDINGX_COMPUTER_010`。收到回执时窗口仍在原阻塞点。 |
+| 进程崩溃与请求超时 | **PASS**。崩溃后重建工作进程；独立超时用例返回 `BUDINGX_COMPUTER_007`，下一次显式调用启动新工作进程。 |
+| npm 隔离安装 | **PASS**。开启 `BUDINGX_COMPUTER_E2E` 执行 `node scripts/release/pack-smoke.mjs`，231 文件的 tarball 在仓库外安装，从安装目录启动 Windows helper，枚举显示器并完成停止。 |
+| 已按下键鼠释放、物理接管、真实 CLI 屏幕提示、重启后动作复核 | **UNVERIFIED**。T2 仅有探测及观察操作，回执的 `released=0` 表示没有注入输入。T8 从真实 CLI 验证渐变边框、停止按钮和进入时无额外窗口或终端面板。 |
 
 ## 集成与发布
 
