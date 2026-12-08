@@ -25,6 +25,8 @@ budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式
 12. [TUI 还原度差距基线](tui-fidelity-gap-baseline.md)：对照参考仓的规模差距、分层差距、落地机制与 P0–P3 优先级；还原度判定口径（结构覆盖率 + 行为用例）。
 13. [TUI 命令路线图](tui-command-roadmap.md)：用户清单 18 项 + /models 的逐项现状、参考机制事实、SP 归属与别名/快捷键；2026-11-20 补排。
 13. [集成门禁与自审流程](integration-gate.md)：2026-11-17 委托——Agent 自审、交叉验证门禁 GREEN 才合入 master、自动化命令与报告。
+14. [Computer Use 开源调研](requirements/computer-use-research/research.md)：SP013 前置调研——开源 CU 能力上限、Codex CU 边界、Windows 执行层选型、效果门槛；不授权开发。
+15. [SP013 Computer Use](../SP/SP013/requirements-summary.md)：Windows 前台受控、日常可用中短任务；需求/设计/计划/STATUS 入口。
 
 开发约定见 [AGENTS.md](../AGENTS.md)，开发技能入口见 [skills/README.md](../skills/README.md)，第三方许可见 [声明](../THIRD-PARTY-NOTICES.md)。
 

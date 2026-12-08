@@ -108,7 +108,7 @@ USER_CONFIRMED。先将盘点中的 7 项未排期、5 项待拆分及通用 Wor
 | SP010 | 中期编码效果检查：coding-parity-checkpoint、core-reliability | SP009 | 固定/盲测核对基本编码能力、长任务与 TUI npm 制品；修复影响高级能力接入的 Core 缺陷，交接稳定基线。此轮只报告中期结果，不能称完整替代。（2026-11-24 开轮：需求与设计完成、待实施；中期任务集分母固定 30 条（18 基本 + 12 保护用例），保护用例全通过为硬门槛，盲测失败细节脱敏且不回流调优；评估回合上限与产品不一致列为必修项。详见 [SP010 汇总](../SP/SP010/requirements-summary.md)） |
 | SP011 | 多代理团队：team-lifecycle、task-coordination、team-messaging、worktree-isolation | SP010 | 多成员真实并行、任务依赖/租约、消息重放去重、权限/预算/取消传播、冲突合并和崩溃恢复均通过；至少完成一次跨文件开发+独立审查的团队实战。 |
 | SP012 | 浏览器操作：browser-session、page-actions、browser-artifacts | SP010 | 导航、定位、点击/输入、等待、截图、上传/下载在批准范围内真实执行；页面变化/弹窗/断连和不可信内容可控；不以网页抓取代替浏览器操作。用户追加团队发现/复用、删除确认及输入框样式，已随 0.12.0 发布。[进度与验收](../SP/SP012/requirements-summary.md) |
-| SP013 | Computer Use：computer-permissions、screen-actions、desktop-control-recovery | SP012 | 授权截图/应用/显示器选择、坐标/键鼠动作、多屏/DPI、焦点变化、拒绝/撤销与紧急停止有真实 Windows 证据；经 TUI 宿主独立使用。 |
+| SP013 | Computer Use：computer-permissions、screen-actions、desktop-control-recovery | SP012 | 授权截图/应用/显示器选择、坐标/键鼠动作、多屏/DPI、焦点变化、拒绝/撤销与紧急停止有真实 Windows 证据；经 TUI 宿主独立使用。**2026-12-08 用户口径收窄**：只承诺"日常可用、单/双应用中短任务（8–30 动作）跑完"，Windows 优先；效果门槛见 [SP013 汇总](../SP/SP013/requirements-summary.md#效果硬门槛本轮出口的一部分)（binary ≥75%/双应用 ≥60%、失败可检测 ≥90%、p50 单步 ≤3s、急停 ≤1s）。不做 3+ 应用长流程、无人值守、后台并行。 |
 | SP014 | 定时任务：schedule-management、durable-scheduler、scheduled-agent-run | SP010；团队任务依赖 SP011 | 一次性/周期任务、时区/DST、重启/错过触发、租约/重复触发、并发上限、权限快照/撤销、执行历史/通知/取消通过；无交互时不挂起等审批，也不绕过权限。管理入口为 TUI/headless，使用本地或无头回执。 |
 | SP015 | 当前范围全能力集成与交付：tui-capability-integration、advanced-distribution、full-upgrade | SP011–SP013、SP014、SP009 | 团队→浏览器→桌面操作→定时执行的组合任务在 TUI/headless 宿主通过；TUI npm 全能力包与配套可选资源、升级/权限/历史迁移、发布回执重新验证，旧轻量包不能代表全能力包可用；开轮前以 inventory v2 补齐当前范围高级任务与盲测配额。**TUI 还原度 P1 达标**：命令注册表三型契约（local/local-jsx/prompt）、面板类命令、工具卡片族与折叠/转录交互按[还原度基线](tui-fidelity-gap-baseline.md)§5 判定。 |
 | SP016 | 当前范围完整替代验收：full-agent-parity、long-running-reliability、final-release-evidence | SP015 | [能力清单 v1.4](../SP/SP001/capability-baseline/capability-manifest.md#统计)的 49 项必交能力无缺项/FAIL/UNVERIFIED；固定任务与独立盲测、恢复/负向安全、npm 公开安装和用户工作试用分别验收；有证据不足或实质差距则继续修复/增轮，不宣布完整替代。**TUI 还原度公布**：按[还原度基线](tui-fidelity-gap-baseline.md)§6 的结构覆盖率口径公布 PASS/PARTIAL/MISS 分母与结果；缺项或 FAIL 不得宣称完整替代，禁用「已对齐/同等效果」措辞。 |
@@ -200,6 +200,7 @@ r5 历史提议（排查文档 §5）：① manifest v2 新增 15 项 CAP ID 的
 
 | 版本 | 日期 | 变化 | 身份 |
 | --- | --- | --- | --- |
+| r8 SP013 收窄 | 2026-12-08 | SP013 改为"Windows 优先、日常可用中短任务"，新增效果硬门槛，明确不做 3+ 应用长流程/无人值守/后台并行 | USER_CONFIRMED（范围与目标）；AC/门槛为 MODEL_PROPOSED |
 | r8 补排 | 2026-11-24 | 登记 13 项 TUI 差距，明确 SP009 0.9.2、SP011 团队交接与 SP015 P1 归属，校正 SP016 对能力清单 v1.4 的引用 | USER_CONFIRMED（范围与文档补排）；细化分工和 AC 为 MODEL_PROPOSED |
 | r8 补排复核 | 2026-11-24 | 逐项复核参考事实与本仓现状后修订：MCP 补 WebSocket、标注自研与有意偏离项、`allowed-tools` 改限制语义、worktree 合并标新增、回填 SP009 汇总过期状态、同步能力矩阵归属、补齐 SP011/SP015 模板小节与依赖风险 | MODEL_PROPOSED（事实复核与文档修订） |
 | r8 补排缺陷 | 2026-11-24 | 登记 #42 子代理失败兜底（用户现场报告；四层根因已核实），0.9.2 由 11 项 25 条 AC 扩为 12 项 28 条 AC；版本按用户决定保持 0.9.2 | USER_CONFIRMED（缺陷范围与版本口径）；AC 切分与根因判定为 MODEL_PROPOSED |

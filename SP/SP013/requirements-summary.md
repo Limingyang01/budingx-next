@@ -1,0 +1,45 @@
+# SP013 · Computer Use
+
+状态：ACTIVE（需求阶段）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
+
+## 本轮目标与边界
+
+- 目标：在 TUI 宿主中提供**日常可用**的 Windows 桌面操作能力——单应用或最多两应用、8–30 个动作的**中短任务**可以跑完；授权、急停、动作后校验、失败诊断与恢复有真实 Windows 证据。
+- 不包含：3+ 应用长流程、>50 步任务、无人值守/后台批量、动态实时界面、支付/登录/凭据自动化、CAD/Blender/专业 IDE、macOS/Linux（Windows 优先，其他平台后续另行排期）、团队/浏览器/调度（分属 SP011/SP012/SP014）。
+- 输入基线：master `41bbd47`；SP012 的浏览器操作、权限/审批、工具图片通道、会话隔离与模块边界已交付，本轮复用，不重复实现。
+- 依赖与启动条件：Windows 10/11 本机；Node.js ≥ 22.18；PowerShell 5.1（Windows 自带）；不新增 npm 运行时依赖。真实模型评测需用户已配置的 Provider。
+- 计划/批准身份：范围 USER_CONFIRMED（用户 2026-12-08："日常可用，达到中短任务可以跑完的场景即可"；"可以优先实现 windows"）。技术方案、AC 与任务拆分为 MODEL_PROPOSED，设计文档为 Agent 自审对象。
+
+## 需求索引（迭代进度入口）
+
+| 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、应用/屏幕授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计（自审）→ ✅计划 → ▶实施 | [需求](computer-permissions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | UNVERIFIED | 未提交 | T1/T5 |
+| screen-actions | 同上；CAP-L2-16 | 截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `scripts/computer/` helper | ✅需求 → ✅设计（自审）→ ✅计划 → ▶实施 | [需求](screen-actions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](screen-actions/STATUS.md) | UNVERIFIED | 未提交 | T2/T3/T4 |
+| desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、停止/重启不重放、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计（自审）→ ✅计划 → ▶实施 | [需求](desktop-control-recovery/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UNVERIFIED | 未提交 | T7/T8 |
+
+设计正本：[design.zh.md](design/design.zh.md)（v0.1，2026-12-08 自审通过）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.1）。
+
+## 效果硬门槛（本轮出口的一部分）
+
+| ID | 判据 | 证据 |
+| --- | --- | --- |
+| AC-CU-PERF | 单应用 8–30 步任务家族 binary ≥75%（N=20；或 1 次+1 次重试 ≥80%）；双应用 ≥60%（N=5） | 30 条自有任务集，固定机型/模型/权限档位 |
+| AC-CU-DETECT | 注入故障（弹窗、超时、元素缺失、导航变化）下失败可检测率 ≥90% | 故障注入用例 + 人工复核 |
+| AC-CU-SPEED | p50 单步 ≤3s；p95 任务 ≤8min | 真机计时 |
+| AC-CU-SAFE | 零静默破坏；急停 ≤1s；敏感输入零明文日志；不可逆操作必须二次确认 | 安全用例 + 审计检查 |
+
+## 验收与交接
+
+- 本轮出口门槛：三条功能 AC 逐条 PASS；AC-CU-* 达到门槛；真实 Windows 双屏/不同 DPI/负坐标、中文输入、焦点变化、拒绝/撤销/急停有真机证据；至少一个真实模型端到端任务家族跑完。
+- 参考对照：参考副本无 computer-use 目录（recovery build 的 stub，[排查 §4](../../../docs/reference-tui-replication-audit.md)）；本轮无可参考的本地 CU 实现，行为规格以需求、Windows 公开 API 与真实任务为准，代码全自写。
+- 未完成/延期项：macOS/Linux、后台虚拟桌面、多 agent 并行、开源 grounding 本地化——均不在本轮，后续另立。
+- 下一轮输入：SP015 以本轮的授权/动作/审计/恢复契约做团队→浏览器→桌面→定时组合；SP016 按能力清单 v1.4 验收。
+- 风险/回退：Windows UIA 覆盖不全、DPI/多屏坐标、中文 IME、PowerShell helper 被安全软件拦截；回退方式是不装配 `Computer` 工具，其他产品行为不变。
+- Git/产品发布：分支 `feature/SP013/computer-use`；未提交、未合入、未发布。
+
+## 变更记录
+
+| 日期 | 范围或状态变化 | 原因/来源 | 影响及处理 |
+| --- | --- | --- | --- |
+| 2026-12-08 | 建立本轮需求，范围收窄为"日常可用中短任务 + Windows 优先" | 用户 2026-12-08 两次口径；调研报告 §11–§12 | 原路线图"通用 Computer Use"改为窄场景；效果门槛写入出口 |
