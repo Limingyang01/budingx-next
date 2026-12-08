@@ -14,11 +14,11 @@
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、应用/屏幕授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计（自审）→ ✅计划 → ▶实施（T1） | [需求](computer-permissions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | UNVERIFIED | `531859c`（T1） | T1/T5 |
-| screen-actions | 同上；CAP-L2-16 | 截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `scripts/computer/` helper | ✅需求 → ✅设计（自审）→ ✅计划 → ▶实施（T1） | [需求](screen-actions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](screen-actions/STATUS.md) | UNVERIFIED | `531859c`（T1） | T2/T3/T4 |
-| desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、停止/重启不重放、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计（自审）→ ✅计划 → ▶实施（T1） | [需求](desktop-control-recovery/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UNVERIFIED | `531859c`（T1） | T7/T8 |
+| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、应用/屏幕授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计 v0.2（待审阅）→ ✅计划 → ⏸实施（T1 骨架） | [需求](computer-permissions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | UNVERIFIED | `531859c`（T1） | 设计审阅 |
+| screen-actions | 同上；CAP-L2-16 | 截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `scripts/computer/` helper | ✅需求 → ✅设计 v0.2（待审阅）→ ✅计划 → ⏸实施（T1 骨架） | [需求](screen-actions/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](screen-actions/STATUS.md) | UNVERIFIED | `531859c`（T1） | 设计审阅 |
+| desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、停止/重启不重放、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.2（待审阅）→ ✅计划 → ⏸实施（T1 骨架） | [需求](desktop-control-recovery/requirements.md) · [设计](../design/design.zh.md) · [计划](../design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UNVERIFIED | `531859c`（T1） | 设计审阅 |
 
-设计正本：[design.zh.md](design/design.zh.md)（v0.1，2026-12-08 自审通过）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.1）。
+设计正本：[design.zh.md](design/design.zh.md)（v0.2，2026-12-08 按调研重写，待用户审阅；T2+ 暂停）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.1）。
 
 ## 效果硬门槛（本轮出口的一部分）
 
