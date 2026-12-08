@@ -168,7 +168,7 @@ SP008 自 SP001/005 承接共享数据约束，以契约和轻量测试客户端
 | SP008/SP009 | **暂缓（r6）**；/desktop 交接对话框；IDE openDiff/close_tab RPC、selection/at_mentioned/getDiagnostics、ws-ide 传输等参考事实保留作恢复储备 |
 | SP010 | 存储事务锁/迁移门控/rename 竞态 guard/权限桥行为面 → 自定最小契约+符合性测试 |
 | SP013 | swarm 消息协议（广播成本警告/shutdown request_id）、teammate pills/banner、团队记忆；worktree 隔离保持更强门槛 |
-| SP014/SP015 | **参考副本为 recovery build：WebBrowser 为 stub、无 computer-use 目录 → 无本地实现可参考**；行为规格以公开描述+高级能力计划为准，全自写（Playwright/CDP、Windows 公开 API）；门槛不降 |
+| SP014/SP015 | **参考副本为 recovery build：WebBrowser 为 stub；Computer Use 有 Codex 风格 vendor 副本（pyautogui/mss，macOS/Windows，仓内无 LICENSE、不可复制）→ 只读机制、代码全自写**（Playwright/CDP、Windows 公开 API）；行为对照见 [CU 盘点](requirements/computer-use-research/reference-implementation.md)，门槛不降 |
 | SP019 | cron 四工具卡片、durable:false 会话级 vs 持久双档、jitter、任务类型族 |
 | SP020/SP021 | 按 r6 当前范围（TUI + 团队/浏览器/CU/调度）验收；以自有测量+覆盖度（分母 47）+保护用例+用户试用（O5=B）；inventory v2 补齐高级任务/盲测配额后才可宣称全量覆盖 |
 

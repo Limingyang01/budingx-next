@@ -27,6 +27,7 @@ budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式
 13. [集成门禁与自审流程](integration-gate.md)：2026-11-17 委托——Agent 自审、交叉验证门禁 GREEN 才合入 master、自动化命令与报告。
 14. [Computer Use 开源调研](requirements/computer-use-research/research.md)：SP013 前置调研——开源 CU 能力上限、Codex CU 边界、Windows 执行层选型、效果门槛；不授权开发。
 15. [SP013 Computer Use](../SP/SP013/requirements-summary.md)：Windows 前台受控、日常可用中短任务；需求/设计/计划/STATUS 入口。
+16. [参考仓 Computer Use 实现盘点](requirements/computer-use-research/reference-implementation.md)：参考副本确有 vendor CU（Codex 风格 20 工具 + pyautogui/mss helper），但无 LICENSE、不可复制；只读机制。
 
 开发约定见 [AGENTS.md](../AGENTS.md)，开发技能入口见 [skills/README.md](../skills/README.md)，第三方许可见 [声明](../THIRD-PARTY-NOTICES.md)。
 

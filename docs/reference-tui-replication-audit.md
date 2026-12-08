@@ -83,9 +83,9 @@
 
 真实工具（34 族）：Agent（旧 Task，子代理派发，卡片进度≤3 行 + ctrl+o 展开全文 + 耗时/token）、AskUserQuestion（选择题卡片）、Bash（后台/超时/沙箱表面，只读命令豁免审批）、SendUserMessage（旧 Brief，主动消息+附件）、Config（读/写配置，写需审批）、EnterPlanMode / ExitPlanMode（计划审批卡片）、EnterWorktree / ExitWorktree、Edit（字面串替换 + diff/拒绝 diff/新建预览）、Read（行范围/图片/notebook）、Write（高亮预览）、Glob、Grep（content/files/count 三模式 + 计数摘要）、LSP、ListMcpResources / ReadMcpResource / mcp 动态工具 / mcp authenticate（OAuth）、NotebookEdit、PowerShell、RemoteTrigger、CronCreate/Update/Delete/List、SendMessage（代理间消息，需批准）、Skill、StructuredOutput、TaskCreate/Get/List/Update/Output/Stop（后台任务六件套，**非子代理**）、TeamCreate/TeamDelete、TodoWrite、ToolSearch、WebFetch（预批准域名白名单）、WebSearch。
 
-**Stub（本副本无实现）**：WebBrowser、Monitor、TerminalCapture、REPL、Workflow、PushNotification、SendUserFile、SubscribePR、SuggestBackgroundPR、ReviewArtifact、VerifyPlanExecution、CtxInspect、ListPeers、Sleep、Snip、OverflowTest、tungsten（显式 deny）、DiscoverSkills（仅 prompt stub）。**无 computer-use 工具目录**。
+**Stub（本副本无实现）**：WebBrowser、Monitor、TerminalCapture、REPL、Workflow、PushNotification、SendUserFile、SubscribePR、SuggestBackgroundPR、ReviewArtifact、VerifyPlanExecution、CtxInspect、ListPeers、Sleep、Snip、OverflowTest、tungsten（显式 deny）、DiscoverSkills（仅 prompt stub）。**Computer Use 不是 stub**：`src/vendor/computer-use-mcp/`（12 文件约 6.5k 行 TS，20 工具）+ `src/utils/computerUse/`（宿主层约 2.2k 行）+ `runtime/mac_helper.py`/`win_helper.py`（Python 约 1.5k 行）+ 桌面 UI；属 Codex/Claude Code computer-use-mcp 的 vendor 副本，仓内无 LICENSE，不可复制。详见 [参考仓 CU 盘点](requirements/computer-use-research/reference-implementation.md)。
 
-**注记**：① Edit＝old_string 字面且唯一；多匹配报错提示加上下文或 replace_all；有容错回退；空 old_string 仅创建语义合法；old==new 拒绝。② Bash＝timeout 上限 + run_in_background；阻塞超预算自动转后台；用户 Ctrl+B 手动转后台；后台输出写任务文件 + 完成通知；sleep 类阻塞命令被拦截并引导后台。③ 子代理 UI 与后台任务六件套是两套表面。④ browser/CU 在本副本为 stub/缺失 → SP012/SP013 无本地实现可参考（见 §5.2）。⑤ ToolSearch＝关键词或 `select:<名>` 取回完整 schema；延迟工具仅暴露名字、取回前不可调用；MCP 工具默认全部延迟（alwaysLoad 例外）。
+**注记**：① Edit＝old_string 字面且唯一；多匹配报错提示加上下文或 replace_all；有容错回退；空 old_string 仅创建语义合法；old==new 拒绝。② Bash＝timeout 上限 + run_in_background；阻塞超预算自动转后台；用户 Ctrl+B 手动转后台；后台输出写任务文件 + 完成通知；sleep 类阻塞命令被拦截并引导后台。③ 子代理 UI 与后台任务六件套是两套表面。④ browser 为 stub；CU 有 vendor 实现（见 §5.2 修正与 CU 盘点），但不可复制。⑤ ToolSearch＝关键词或 `select:<名>` 取回完整 schema；延迟工具仅暴露名字、取回前不可调用；MCP 工具默认全部延迟（alwaysLoad 例外）。
 
 ### 3.4 会话·持久化·无头面（已回填，来源：audit-session5）
 
@@ -194,7 +194,7 @@ r8 当前实施范围按 [迭代路线图](iteration-plan.md) 的 16 个 SP 执�
 ### SP013 Computer Use
 - 现定义：computer-permissions、screen-actions、desktop-control-recovery。
 - 清单对应：CAP-L2-16。
-- 参考事实/补充任务（已回填，**证据修正**）：参考副本**无 computer-use 工具目录** → 无本地实现可参考；授权门/急停/多屏 DPI 行为规格以公开描述 + 高级能力计划为准，Windows 公开 API 自写辅助进程。验收门槛不降。
+- 参考事实/补充任务（已回填，**证据修正**）：参考副本**有 Codex 风格 vendor CU**（`src/vendor/computer-use-mcp/` 20 工具 + `src/utils/computerUse/` 宿主层 + `runtime/{mac,win}_helper.py` 的 pyautogui/mss），macOS/Windows，默认启用；但仓内无 LICENSE、来源为泄露源码 fork、上游 npm 包 404，**不可复制**。只可读行为机制（tier/sub-gates/denied/request_access/batch/锁），详见 [CU 盘点](requirements/computer-use-research/reference-implementation.md)；本仓仍按 UIA 优先 + SendInput 自写，授权门/急停/多屏 DPI 自测。验收门槛不降。
 - 周旋点：Windows 公开 API（UIAutomation/ SendInput 类）自写辅助进程；急停 SLO 自测。
 
 ### SP014 定时任务
@@ -240,7 +240,7 @@ r8 当前实施范围按 [迭代路线图](iteration-plan.md) 的 16 个 SP 执�
 | v1 行 | 修正 | 影响 |
 | --- | --- | --- |
 | CAP-L2-15 浏览器操作 | 基线证据改为「公开描述 + stub 目录名（WebBrowserTool 为 no-op）」 | SP012 无本地实现可参考；全自写 + 公开来源；门槛不降 |
-| CAP-L2-16 Computer Use | 基线证据改为「公开描述；本副本无工具目录」 | SP013 同上 |
+| CAP-L2-16 Computer Use | 基线证据改为「本副本有 vendor CU 副本（不可复用）」 | SP013 读机制、代码全自写；行为对照见 [CU 盘点](requirements/computer-use-research/reference-implementation.md) |
 | CAP-L2-06 长任务/后台监控 | 证据修正为 Bash run_in_background + TaskOutput/TaskStop（真实）；Monitor/TerminalCapture 为 stub | SP004 以真实表面为准 |
 | CAP-L2-22 PR 集成 / CAP-L2-23 系统集成 | SubscribePR/SuggestBackgroundPR/PushNotification/SendUserFile 均为 stub → 证据降为「公开描述」 | 维持可选；开轮如升格需重新取证 |
 | CAP-L3-11 Hook 体系 | 「28 事件」修正为 27 可持久化事件 + 1 不可持久化 function hook | 事件清单以 §3.3 为准 |

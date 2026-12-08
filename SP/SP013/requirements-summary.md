@@ -32,7 +32,7 @@
 ## 验收与交接
 
 - 本轮出口门槛：三条功能 AC 逐条 PASS；AC-CU-* 达到门槛；真实 Windows 双屏/不同 DPI/负坐标、中文输入、焦点变化、拒绝/撤销/急停有真机证据；至少一个真实模型端到端任务家族跑完。
-- 参考对照：参考副本无 computer-use 目录（recovery build 的 stub，[排查 §4](../../docs/reference-tui-replication-audit.md)）；本轮无可参考的本地 CU 实现，行为规格以需求、Windows 公开 API 与真实任务为准，代码全自写。
+- 参考对照：参考副本**有** Codex 风格 vendor CU（[盘点](../../docs/requirements/computer-use-research/reference-implementation.md)：pyautogui/mss，macOS/Windows，20 工具），但仓内无 LICENSE、来源为泄露源码 fork、不可复制；仅作行为对照，代码全自写。
 - 未完成/延期项：macOS/Linux、后台虚拟桌面、多 agent 并行、开源 grounding 本地化——均不在本轮，后续另立。
 - 下一轮输入：SP015 以本轮的授权/动作/审计/恢复契约做团队→浏览器→桌面→定时组合；SP016 按能力清单 v1.4 验收。
 - 风险/回退：Windows UIA 覆盖不全、DPI/多屏坐标、中文 IME、PowerShell helper 被安全软件拦截；回退方式是不装配 `Computer` 工具，其他产品行为不变。
