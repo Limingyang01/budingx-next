@@ -42,7 +42,7 @@ T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T11 → T
 
 ## 4. 验证命令（预期）
 
-以下为恢复实施后的 PowerShell 命令。T10 运行前将 `$evalProfile` 设为固定的视觉模型配置名。
+以下为 PowerShell 验证命令。T10 当前探针使用专用 E2E 模型配置，输出按实际请求记账。完整 30 项与 10 次故障注入仍须使用冻结的任务、初始夹具和独立断言。
 
 ```powershell
 npm run test:checks            # 模块边界
@@ -50,7 +50,7 @@ npm run build                  # tsc + 资源复制
 node --test src/computer/test/*.test.mjs
 $env:BUDINGX_COMPUTER_E2E='1'
 node --test src/computer/test/e2e/*.test.mjs
-node scripts/eval/computer-use.mjs --model $evalProfile --tasks 30
+node --env-file=.env.e2e.local scripts/eval/computer-use.mjs --live --vision-fixture
 npm run merge:gate             # 交付前
 ```
 
