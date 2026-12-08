@@ -1,6 +1,6 @@
 # SP013 · Computer Use
 
-状态：ACTIVE（功能分支实施，前台基础动作通过，真实模型验收待完成）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
+状态：ACTIVE（T10 分项评测，故障检出低于门槛）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
 
 ## 本轮目标与边界
 
@@ -19,6 +19,8 @@
 | desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、释放键鼠后回执、证据缺失暂停复核、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](desktop-control-recovery/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UIA 挂起急停 5/5、隔离浮层与本机前台复测通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 
 设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3）。[验收报告](test-report.md)。
+
+T10 的 30 项任务与 10 次故障注入逐项见[评测 STATUS](effect-evaluation/STATUS.md)。本批次任务 3 PASS、2 FAIL、25 UNVERIFIED；故障注入执行 10/10，按分类并停止的判据通过 5/10。应用授权面板后续以 `/computer-permissions` 为入口，单独安排。
 
 ## 效果硬门槛（本轮出口的一部分）
 

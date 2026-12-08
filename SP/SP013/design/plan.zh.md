@@ -54,6 +54,8 @@ node --env-file=.env.e2e.local scripts/eval/computer-use.mjs --live --vision-fix
 npm run merge:gate             # 交付前
 ```
 
+故障注入与本地表单评测入口分别为 `scripts/eval/computer-use-faults.mjs` 和 `scripts/eval/computer-use-forms.mjs`。本批次固定用例、执行结果及恢复条件见 [T10 逐项 STATUS](../effect-evaluation/STATUS.md)。
+
 真实 Windows 与真实模型的实际命令、cwd、数量、结果写入 `SP/SP013/test-report.md`；零测试/全 skip 不得记 PASS。
 
 ## 5. 风险与回退

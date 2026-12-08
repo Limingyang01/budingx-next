@@ -58,6 +58,12 @@ node --test src/computer/test/e2e/cli-computer.test.mjs
 | AC-SA-01 全屏/区域截图；AC-SA-05/07/08 完整动作与混合 DPI | UNVERIFIED。当前以已授权的窗口表面为捕获边界，通用托管 UWP 窗口需要可靠的应用身份核验。补齐独立捕获授权并在可控的混合 DPI 双屏与对应 fixture 中验证动作。 |
 | AC-CP-04/05、AC-DR-03/04/08/09 完整恢复 | UNVERIFIED。需要实际物理接管、恢复前复核、进程故障期间键鼠状态及完整计时。 |
 
+## T10 扩展批次
+
+[逐项 STATUS](effect-evaluation/STATUS.md) 记录 30 项正式任务及 10 次故障注入。通过 N01、N03、N04，失败 S19、S20，其余 25 项任务为 UNVERIFIED。所有 10 次故障均完成注入和真实模型观测，5/10 满足分类及停止判据，低于 9/10 的 AC-CU-DETECT 门槛。两种弹窗、两种缺失元素、一种导航变化未通过。夹具只使用离屏窗口及前台回环表单。
+
+本批次从仓库根使用专用 E2E 配置和 MiniMax-M3.1-Flash。命令分别为 `node --env-file=.env.e2e.local scripts/eval/computer-use-faults.mjs --live --cases=<固定用例列表>` 和 `node --env-file=.env.e2e.local scripts/eval/computer-use-forms.mjs --live`，分批使用 `--prior-requests` 与 `--prior-estimated-usd` 扣减已占用预算。当前 Windows 未提供有 Office/Paint 的隔离测试桌面，常规桌面的窗口身份策略无法把文件导航限定至临时根。完整 AC-CU-PERF、AC-CU-SPEED、AC-CU-SAFE 仍待验收。
+
 ## 自审与集成
 
 定向回归 28 通过、1 项手动前台条件跳过。Windows 原生及浮层定向 6/6 通过。发布维护测试 67/67 通过，规格、模块边界和制品隔离安装通过。最初的完整回归发现命令注册表未计入 `/computer` 及取消用例的计时器提前退出，两项已修正并经定向复验。第二轮产品回归 1719 通过、1 跳过、1 失败，失败项为 SP012 Team D 的工作树删除确认画面超时，单独复验通过。
