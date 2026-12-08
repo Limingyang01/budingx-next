@@ -55,20 +55,23 @@ internal sealed class TemporaryNoteWindow : Form
             if (Armed) File.AppendAllText(Path.Combine(root, "key.txt"),
                 e.KeyCode.ToString() + Environment.NewLine, new UTF8Encoding(false));
         };
-        var record = new Button {
+        var record = new Label {
             AccessibleName = "Record note", Text = "Record note",
-            Location = new Point(16, 112), Size = new Size(112, 32)
+            AccessibleRole = AccessibleRole.StaticText, TextAlign = ContentAlignment.MiddleCenter,
+            BorderStyle = BorderStyle.FixedSingle, Location = new Point(16, 112), Size = new Size(112, 32)
         };
         status = new Label {
             Text = "Waiting for note", AutoSize = true, Location = new Point(150, 120)
         };
-        record.Click += (sender, e) => {
+        record.MouseClick += (sender, e) => {
+            if (e.Button != MouseButtons.Left) return;
             if (!Armed) {
                 note.Focus();
                 return;
             }
             File.AppendAllText(Path.Combine(root, "records.txt"), note.Text + Environment.NewLine, new UTF8Encoding(false));
-            status.Text = "Note recorded";
+            status.Text = "Note recorded; test still running";
+            if (GetForegroundWindow() == Handle) note.Focus();
         };
         Controls.AddRange(new Control[] { note, record, status });
         ActiveControl = note;

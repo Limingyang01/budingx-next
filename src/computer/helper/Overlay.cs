@@ -165,8 +165,7 @@ namespace Budingx
             var width = Math.Max(1, Math.Min(Pixels(264), workArea.Width - margin * 2));
             var card = new Rectangle(workArea.Left + (workArea.Width - width) / 2,
                 workArea.Top + margin, width, Pixels(46));
-            var label = (frame.state == "paused") ? "\u5df2\u6682\u505c" :
-                (frame.state == "acting") ? "\u6b63\u5728\u64cd\u4f5c" : "\u6b63\u5728\u89c2\u5bdf";
+            var label = paused ? "\u5df2\u6682\u505c" : "budingx \u6b63\u5728\u64cd\u4f5c\u4f60\u7684\u7535\u8111";
             var stopWidth = Math.Min(Pixels(60), Math.Max(1, card.Width / 3));
             var stopBounds = new Rectangle(card.Right - stopWidth - Pixels(8), card.Top + Pixels(8), stopWidth, Pixels(30));
             status.Place(card, dpi, frame.app, label, stopBounds.Left - card.Left);

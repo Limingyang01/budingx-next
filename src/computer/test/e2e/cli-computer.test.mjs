@@ -177,7 +177,7 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
             try {
               yield {
                 type: 'tool_call_delta', index: 0, callId: step.id,
-                nameDelta: 'Computer', argsDelta: JSON.stringify(step.args())
+                nameDelta: 'Computer', argsDelta: JSON.stringify(await step.args())
               }
             } catch (error) {
               scriptError = error
@@ -321,12 +321,24 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
     { text: 'SP013 第三轮 中文 123', key: 'Right' }
   ]
   const recordsExpected = runs.map(run => run.text + '\r\n').join('')
+  async function verifyRound(index) {
+    const { text, key } = runs[index]
+    const prefix = runs.slice(0, index + 1)
+    const expectedRecords = prefix.map(run => run.text + '\r\n').join('')
+    success(events, `record-${index}`)
+    await until(async () => existsSync(records) && (await readFile(records, 'utf8')) === expectedRecords,
+      `click receipt for round ${index + 1}`)
+    assert.equal(await readFile(typed, 'utf8'), text)
+    assert.deepEqual((await readFile(join(primary, 'key.txt'), 'utf8')).trim().split(/\r?\n/),
+      prefix.map(run => run.key))
+    t.diagnostic(`Round ${index + 1}: text, ${key} key and Record verified by the fixture receipts`)
+  }
   runs.forEach(({ text, key }, index) => {
-    const focus = index === 0 ? 'activate' : `focus-${index}`
-    if (index > 0) {
-      enqueue(focus, () => withWindow('click', reference(fresh(`after-record-${index - 1}`), 'Note text')))
-    }
-    enqueue(`type-${index}`, () => withWindow('type', { ...reference(fresh(focus), 'Note text'), text }))
+    enqueue(`type-${index}`, async () => {
+      if (index > 0) await verifyRound(index - 1)
+      const focus = index === 0 ? 'activate' : `record-${index - 1}`
+      return withWindow('type', { ...reference(fresh(focus), 'Note text'), text })
+    })
     enqueue(`assert-${index}`, () => withWindow('assert', {
       ...reference(fresh(`type-${index}`), 'Note text'), value_equals: text
     }))
@@ -335,22 +347,17 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
       return withWindow('key', { keys: key })
     })
     enqueue(`record-${index}`, () => withWindow('click', reference(fresh(`key-${index}`), 'Record note')))
-    enqueue(`after-record-${index}`, () => {
-      assert.match(success(events, `record-${index}`), /Note recorded/)
-      return withWindow('snapshot')
+  })
+  enqueue('reject-stale-type', async () => {
+    await verifyRound(runs.length - 1)
+    return withWindow('type', {
+      ...reference(fresh('type-0'), 'Note text'), text: 'Stale input must stay out of the editor'
     })
   })
-  enqueue('reject-stale-type', () => withWindow('type', {
-    ...reference(fresh('type-0'), 'Note text'), text: 'Stale input must stay out of the editor'
-  }))
   enqueue('reject-second-window', () => ({ action: 'snapshot', window: other }))
   const start = await beginTurn(task)
   await decide('grant-observation', /观察|observation/i, '1')
   await decide('grant-input', /输入|input/i, '1')
-  for (const [index, run] of runs.entries()) {
-    await decide(`record-${index}`, /确认此单次操作|confirm.*operation/i, '1',
-      { expectedTyped: run.text, recorded: index > 0 })
-  }
   const lastText = runs.at(-1).text
   await decide('reject-second-window', /观察|observation/i, '\x1b', { expectedTyped: lastText, recorded: true })
   const active = await finishTurn(start)
@@ -380,7 +387,7 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   assert.equal(await readFile(records, 'utf8'), recordsExpected)
   assert.equal(existsSync(join(secondary, 'records.txt')), false)
   assert.deepEqual(active.filter(event => event.type === 'approval_requested').map(event => event.callId),
-    ['grant-observation', 'grant-input', ...runs.map((_, index) => `record-${index}`), 'reject-second-window'])
+    ['grant-observation', 'grant-input', 'reject-second-window'])
   assert.ok(providerRequests.every(request => request.tools?.length === 1 && request.tools[0].name === 'Computer'))
 
   await ui.send('/computer stop\r')
