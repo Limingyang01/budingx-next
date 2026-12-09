@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { createComputerToolHost } from '../../src/tui/dist/computer/tools.js'
+import { defaultComputerConfig, saveComputerConfig } from '../../src/tui/dist/computer/config.js'
 import { COMPUTER_ERROR, ComputerError } from '../../src/tui/dist/computer/errors.js'
 import { WindowsComputerDriver } from '../../src/tui/dist/computer/windows-driver.js'
 import { Session } from '../../src/tui/dist/core/session.js'
@@ -84,12 +85,38 @@ async function waitForFile(root, file, child, timeout) {
     }
     await delay(75)
   }
-  throw Error(file === 'focused.txt' ? 'FIXTURE_FOCUS_TIMEOUT' : 'FIXTURE_READY_FAILED')
+  throw Error(file.endsWith('focused.txt') ? 'FIXTURE_FOCUS_TIMEOUT' : 'FIXTURE_READY_FAILED')
 }
 
 function isWithin(outer, inner) {
   return inner.width > 0 && inner.height > 0 && inner.left >= outer.left && inner.top >= outer.top &&
     inner.left + inner.width <= outer.left + outer.width && inner.top + inner.height <= outer.top + outer.height
+}
+
+function isSubmitControl(task, field) {
+  return field.controlType.toLowerCase() === 'text' && task.button === field.name &&
+    !field.patterns?.some(pattern => /^(invoke|selectionitem|toggle)$/i.test(pattern))
+}
+
+async function submissionEvents(root, task) {
+  try {
+    return (await readFile(join(root, task.path.slice(1) + '-submit-events.txt'), 'utf8')).trim().split(/\r?\n/).filter(Boolean)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return []
+  }
+}
+
+async function awaitSubmission(root, task) {
+  const deadline = performance.now() + 4500
+  while (performance.now() < deadline) {
+    const events = await submissionEvents(root, task)
+    if (events.includes('post-accepted')) return
+    if (events.includes('blocked-focus')) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+    if (events.some(event => event.startsWith('post-'))) throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
+    await delay(50)
+  }
+  throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
 }
 
 function inspectOperation(task, snapshot, operation) {
@@ -100,7 +127,7 @@ function inspectOperation(task, snapshot, operation) {
   if (hits.length !== 1 || !field.isEnabled || field.isPassword ||
     !isWithin(snapshot.window.bounds, field.bounds)) throw denied()
   const edit = field.controlType.toLowerCase() === 'edit' && task.edits.includes(field.name)
-  const commit = field.controlType.toLowerCase() === 'button' && task.button === field.name
+  const commit = isSubmitControl(task, field)
   if (operation.kind === 'type' && edit && operation.submit === undefined && operation.text === task.after[names.indexOf(field.name)])
     return { operation: 'type', control: field.name }
   if (operation.kind === 'click' && operation.button === 'left' && operation.count === 1 && (edit || commit))
@@ -108,7 +135,7 @@ function inspectOperation(task, snapshot, operation) {
   throw denied()
 }
 
-function scopedDriver(native, task, fixture, actions, readActiveField = async () => undefined) {
+function scopedDriver(native, task, fixture, actions, readActiveField = async () => undefined, waitForSubmission = async () => {}) {
   const matches = window => window?.pid === fixture.pid && window?.hwnd === fixture.hwnd &&
     window.path?.toLowerCase() === fixture.executable.toLowerCase() && window.title === title
   let latest
@@ -128,7 +155,9 @@ function scopedDriver(native, task, fixture, actions, readActiveField = async ()
       const active = await readActiveField()
       const elements = snapshot.elements.filter(field =>
         (field.controlType.toLowerCase() === 'edit' && names.includes(field.name)) ||
-        (field.controlType.toLowerCase() === 'button' && field.name === task.button))
+        isSubmitControl(task, field) ||
+        (actions.some(action => action.control === task.button) &&
+          field.controlType.toLowerCase() === 'text' && field.name === 'Record saved'))
         .map(field => ({ ...field, focused: active === field.name }))
       latest = { ...snapshot, elements }
       return latest
@@ -139,6 +168,7 @@ function scopedDriver(native, task, fixture, actions, readActiveField = async ()
       if (actions.some(item => item.control === task.button)) throw denied()
       await native.perform(window, operation)
       actions.push(action)
+      if (action.control === task.button) await waitForSubmission()
     },
     stop: () => native.stop(),
     close: () => native.close()
@@ -174,16 +204,30 @@ function boundedTool(tool, hwnd) {
   }
 }
 
-function verify(task, records, actions, before) {
+function verify(task, records, actions, before, submitEvents = [], submitApproved = false) {
   return {
     submissionCount: records.length,
     initialValuesMatched: isDeepStrictEqual(before, task.before),
     recordedValuesMatched: records.length === 1 && isDeepStrictEqual(records[0], task.after),
+    submissionEvidenceMatched: submitApproved && isDeepStrictEqual(submitEvents, ['mouse-click', 'post-accepted']),
     untouchedFieldsMatched: records.length === 1 && task.before.every((value, index) =>
       task.edits.includes(names[index]) || records[0]?.[index] === value),
     inputEvidenceMatched: task.edits.every(control => actions.some(action =>
       action.operation === 'type' && action.control === control)) &&
       actions.filter(action => action.control === task.button).length === 1
+  }
+}
+
+function reportRequest(request, checks) {
+  if (checks.submissionCount !== 1 || !checks.recordedValuesMatched ||
+      !checks.untouchedFieldsMatched || !checks.inputEvidenceMatched || !checks.submissionEvidenceMatched) {
+    return request
+  }
+  return {
+    ...request,
+    tools: undefined,
+    messages: [...request.messages, { role: 'user',
+      content: 'The independent local test service accepted exactly one submission with the expected values. Report completion now.' }]
   }
 }
 
@@ -197,18 +241,23 @@ async function runTask({ root, fixture, task, service, budget, adapter, config }
       if (error.code !== 'ENOENT') throw error
       return undefined
     }
-  })
+  }, () => awaitSubmission(root, task))
   const started = performance.now()
   let session
   let timer
   let unsubscribe
+  let stopReason
   const approvals = []
   const toolErrors = []
+  const recentFocusFailures = []
   const beforeRequests = budget.summary().requestsUsed
   const statusOffset = config.statuses.length
   const host = createComputerToolHost({ home: root, getMode: () => 'full_access',
     checkPolicy: path => !path || path.toLowerCase() === fixture.executable.toLowerCase(),
-    driver: () => driver, onStop: () => session?.interrupt('user') })
+    driver: () => driver, onStop: (_owner, reason) => {
+      stopReason = reason ?? 'stop-or-overlay-closed'
+      session?.interrupt('user')
+    } })
   try {
     const [window] = await driver.windows()
     if (!window?.foreground) throw Error('FIXTURE_FOCUS_LOST')
@@ -217,8 +266,20 @@ async function runTask({ root, fixture, task, service, budget, adapter, config }
     if (!isDeepStrictEqual(before, task.before)) throw Error('FIXTURE_INITIAL_VALUES')
     if (initial.elements.length !== 4) throw Error('FIXTURE_CONTROL_INVENTORY')
     budget.startTask(Math.min(18, config.maxRequests - beforeRequests), { maxOutputTokens: config.maxTokens })
+    const provider = budget.meter(adapter)
     session = new Session({
-      provider: budget.meter(adapter),
+      provider: {
+        async *stream(request) {
+          if (!actions.some(action => action.control === task.button)) {
+            yield* provider.stream(request)
+            return
+          }
+          const submitEvents = await submissionEvents(root, task)
+          const submitApproved = approvals.filter(kind => kind === '确认此单次操作 click').length === 1
+          const checks = verify(task, service.records.get(task.path), actions, before, submitEvents, submitApproved)
+          yield* provider.stream(reportRequest(request, checks))
+        }
+      },
       resolveReasoningEffort: () => 'low',
       resolveSnapshot: () => ({ model: config.model, modelId: 'sp013-live-form-fixture', baseUrlHost: 'configured',
         capabilities: { tools: true, vision: false } }),
@@ -229,14 +290,19 @@ async function runTask({ root, fixture, task, service, budget, adapter, config }
         const [kind, , path, control] = request.preview ?? []
         const allowed = request.name === 'Computer' && path?.toLowerCase() === fixture.executable.toLowerCase() &&
           (kind === '允许本次任务观察该窗口' || kind === '允许本次任务输入该窗口' ||
-            (kind === '确认此单次操作 click' && control === task.button))
+            (kind === '确认此单次操作 click' && control === task.button && service.records.get(task.path).length === 0))
         approvals.push(allowed ? kind : 'denied')
         return { outcome: allowed ? 'allow' : 'deny', via: 'user' }
       } }
     })
     const result = await new Promise(resolve => {
       unsubscribe = session.on(event => {
-        if (event.type === 'tool_result' && event.isError) toolErrors.push(event.errorCode)
+        if (event.type === 'tool_result' && event.isError) {
+          toolErrors.push(event.errorCode)
+          if (event.errorCode === COMPUTER_ERROR.FOCUS_CHANGED) {
+            recentFocusFailures.push(event.content?.includes('请先切到已授权的目标窗口') ? 'foreground-preflight' : 'native-focus-guard')
+          }
+        }
         if (event.type === 'turn_finalized') resolve(event)
       })
       timer = setTimeout(() => session.interrupt('user'), 145_000)
@@ -246,19 +312,21 @@ async function runTask({ root, fixture, task, service, budget, adapter, config }
         'For a requested Edit with focused=true, call type now using its label and generation. ' +
         'Click an Edit only when it is not focused. After a successful click, type the entire replacement in that control; do not click it again. ' +
         'Use the label and generation from the snapshot. A reply saying only that access was granted means retry that call once. ' +
-        'After entering the requested values, click the ' + task.button + ' button exactly once and finish. ' +
+        'After entering the requested values, click the Text control named ' + task.button + ' exactly once and finish. ' +
         'Make one tool call at a time. Stop if the window loses focus.', { computerTask: true })
     })
     const statuses = config.statuses.slice(statusOffset)
     const httpCount = budget.summary().requestsUsed - beforeRequests
-    const checks = verify(task, service.records.get(task.path), actions, before)
+    const submitEvents = await submissionEvents(root, task)
+    const submitApproved = approvals.filter(kind => kind === '确认此单次操作 click').length === 1
+    const checks = verify(task, service.records.get(task.path), actions, before, submitEvents, submitApproved)
     const budgetDenied = budget.taskBudgetExceeded()
     const passed = result.outcome === 'completed' && !budgetDenied && httpCount > 0 && statuses.length === httpCount &&
       statuses.every(code => code === 200) && checks.submissionCount === 1 && checks.initialValuesMatched &&
-      checks.recordedValuesMatched && checks.untouchedFieldsMatched && checks.inputEvidenceMatched
+      checks.recordedValuesMatched && checks.untouchedFieldsMatched && checks.inputEvidenceMatched && checks.submissionEvidenceMatched
     return { task: task.id, passed, checks, records: service.records.get(task.path), outcome: result.outcome,
       errorCode: result.error?.code, requests: httpCount, statuses, elapsedMs: Math.round(performance.now() - started),
-      approvals, actions, toolErrors, budgetDenied }
+      approvals, actions, submitEvents, toolErrors, recentFocusFailures, budgetDenied, stopReason }
   } finally {
     clearTimeout(timer)
     unsubscribe?.()
@@ -286,7 +354,7 @@ function configuration() {
   return { apiKey, model, base, maxRequests, maxTokens, maxCost, price, statuses: [] }
 }
 
-async function selfTest(service) {
+async function selfTest(service, root, executable, env) {
   const [entry, task] = tasks
   const window = { bounds: { left: 0, top: 0, width: 100, height: 100 } }
   const field = { label: 'A', controlType: 'Edit', name: 'Delivery note', bounds: { ...window.bounds }, isEnabled: true }
@@ -300,6 +368,11 @@ async function selfTest(service) {
   assert.throws(() => inspectOperation(task, snapshot, { kind: 'click', at: { x: 1, y: 2 } }), rejection)
   assert.throws(() => inspectOperation(task, { ...snapshot, elements: [{ ...field, name: 'Item count' }] }, type), rejection)
   assert.throws(() => inspectOperation(task, { ...snapshot, elements: [{ ...field, bounds: { ...field.bounds, left: 10 } }] }, type), rejection)
+  const submit = { ...field, controlType: 'Text', name: task.button, patterns: [] }
+  const click = { kind: 'click', at: type.at, button: 'left', count: 1 }
+  assert.equal(inspectOperation(task, { ...snapshot, elements: [submit] }, click).control, task.button)
+  assert.throws(() => inspectOperation(task, { ...snapshot, elements: [{ ...submit, patterns: ['Invoke'] }] }, click), rejection)
+  assert.throws(() => inspectOperation(task, { ...snapshot, elements: [{ ...submit, controlType: 'Button' }] }, click), rejection)
   const fixture = { pid: 1, hwnd: '2', executable: 'C:\\isolated\\fixture.exe' }
   const target = { pid: 1, hwnd: '2', path: fixture.executable, title, foreground: true }
   const otherTargets = [{ ...target, pid: 3 }, { ...target, hwnd: '4' }, { ...target, path: 'C:\\other.exe' }]
@@ -310,12 +383,25 @@ async function selfTest(service) {
     headers: { 'X-Fixture-Capability': service.capability }, body: JSON.stringify(entry.after), ...patch })
   assert.equal((await send({ headers: {} })).status, 404)
   assert.equal(service.records.get(entry.path).length, 0)
-  assert.equal((await send()).status, 204)
+  await promisify(execFile)(executable, [root, service.base, service.capability, '--self-test-post'], {
+    windowsHide: true, env, timeout: 6000
+  })
   assert.deepEqual(service.records.get(entry.path), [entry.after])
   assert.equal((await send()).status, 204)
   assert.equal(verify(entry, service.records.get(entry.path), [], entry.before).recordedValuesMatched, false)
   const checks = verify(task, [['Moss Ledger', '28', 'Evening slot']], [], task.before)
   assert.equal(checks.untouchedFieldsMatched, false)
+  const revisionActions = [{ operation: 'type', control: 'Delivery note' }, { operation: 'click', control: task.button }]
+  assert.equal(verify(task, [task.after], revisionActions, task.before).submissionEvidenceMatched, false)
+  const confirmed = verify(task, [task.after], revisionActions, task.before, ['mouse-click', 'post-accepted'], true)
+  assert.equal(confirmed.submissionEvidenceMatched, true)
+  const request = { tools: [{ name: 'Computer' }], messages: [] }
+  assert.equal(reportRequest(request, { ...confirmed, submissionCount: 0 }), request)
+  assert.equal(reportRequest(request, { ...confirmed, submissionCount: 2 }), request)
+  assert.equal(reportRequest(request, { ...confirmed, recordedValuesMatched: false }), request)
+  const reporting = reportRequest(request, confirmed)
+  assert.equal(reporting.tools, undefined)
+  assert.match(reporting.messages[0].content, /accepted exactly one submission/)
   console.log(JSON.stringify({ probe: 'sp013-forms-self-test', passed: true }))
 }
 
@@ -323,6 +409,8 @@ async function main() {
   const check = process.argv.includes('--self-test')
   const live = process.argv.includes('--live')
   if (process.platform !== 'win32' || check === live) throw Error('WINDOWS_FORMS_MODE_REQUIRED')
+  const selected = option('task')
+  assert(selected === undefined || tasks.some(task => task.id === selected), 'UNKNOWN_FORM_TASK')
   const config = live ? configuration() : undefined
   const root = await mkdtemp(join(tmpdir(), 'budingx-sp013-forms-'))
   let service
@@ -331,7 +419,10 @@ async function main() {
   try {
     const { executable, env } = await compile(root)
     service = await receiver()
-    if (check) return await selfTest(service)
+    if (check) return await selfTest(service, root, executable, env)
+    const computerConfig = defaultComputerConfig()
+    computerConfig.highImpactPatterns.push('Save revision')
+    saveComputerConfig(computerConfig, {}, root)
     const budget = createLiveBudget(root, config, false)
     const adapter = createOpenAiProvider({ baseUrl: config.base.href.replace(/\/$/, ''), apiKey: config.apiKey,
       limits: { maxAttempts: 1, connectTimeoutMs: 15000, idleStreamTimeoutMs: 20000 },
@@ -352,10 +443,17 @@ async function main() {
     assert.equal(await waitForFile(root, 'focused.txt', child, 180000), hwnd)
     const fixture = { executable, pid: child.pid, hwnd }
     let allPassed = true
-    for (const task of tasks) {
+    for (const task of tasks.filter(task => !selected || selected === task.id)) {
       if (task.id === 'S20') {
         await writeFile(join(root, 'revision.txt'), '')
         assert.equal(await waitForFile(root, 'revision-ready.txt', child, 10000), hwnd)
+        try {
+          assert.equal(await waitForFile(root, 'revision-focused.txt', child, 5500), hwnd)
+        } catch (error) {
+          if (error.message !== 'FIXTURE_FOCUS_TIMEOUT') throw error
+          console.error('S20 已加载。请在 180 秒内点击同一窗口的 Delivery note 输入框一次，然后保持窗口在前台。')
+          assert.equal(await waitForFile(root, 'revision-focused.txt', child, 180000), hwnd)
+        }
       }
       try {
         const result = await runTask({ root, fixture, task, service, budget, adapter, config })

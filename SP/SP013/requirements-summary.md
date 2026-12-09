@@ -1,6 +1,6 @@
 # SP013 · Computer Use
 
-状态：ACTIVE（T10 分项评测，故障检出低于门槛）｜更新：2026-12-08｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
+状态：ACTIVE（T10 失败项定向复跑 7/7，剩余 25 项待隔离环境）｜更新：2026-12-09｜分支：`feature/SP013/computer-use`｜基线：master `41bbd47`（0.12.3 已发布）
 
 ## 本轮目标与边界
 
@@ -20,7 +20,7 @@
 
 设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3）。[验收报告](test-report.md)。
 
-T10 的 30 项任务与 10 次故障注入逐项见[评测 STATUS](effect-evaluation/STATUS.md)。本批次任务 3 PASS、2 FAIL、25 UNVERIFIED；故障注入执行 10/10，按分类并停止的判据通过 5/10。应用授权面板后续以 `/computer-permissions` 为入口，单独安排。
+T10 的 30 项任务与 10 次故障注入逐项见[评测 STATUS](effect-evaluation/STATUS.md)。原批次任务 3 PASS、2 FAIL、25 UNVERIFIED，故障注入 5/10。12 月 9 日定向复跑 S19、S20 和五项故障全部通过，保留原批次分数和其余 25 项状态。应用授权面板后续以 `/computer-permissions` 为入口，单独安排。
 
 ## 效果硬门槛（本轮出口的一部分）
 
