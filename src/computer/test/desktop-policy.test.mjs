@@ -47,9 +47,11 @@ async function setup(t) {
   }
   const host = createComputerToolHost({
     home, getMode: () => screen.mode, checkPolicy: path => !(screen.denyPath && path === target.path),
+    authorization: 'task',
     platform: 'win32', driver: () => driver,
     overlay: () => ({ show: async () => {}, close: async () => {} })
   })
+  await host.permissions.setEnabled(true)
   const context = {
     sessionId: 'owner', turnId: 'turn', computerTask: true, permissionMode: 'full_access', signal: controller.signal
   }

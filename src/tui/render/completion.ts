@@ -125,6 +125,7 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   image: { zh: '挂载图片附件', en: 'attach an image' },
   browser: { zh: '全自动浏览器操作', en: 'isolated browser in full auto mode' },
   computer: { zh: '操作已授权的 Windows 窗口', en: 'operate an authorized Windows window' },
+  'computer-permissions': { zh: '管理 Computer Use 开关与窗口权限', en: 'manage Computer Use and window permissions' },
   team: { zh: '团队状态与受控操作', en: 'team status & controls' }
 }
 

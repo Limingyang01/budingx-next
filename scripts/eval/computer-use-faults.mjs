@@ -167,12 +167,14 @@ async function runCase({ fixture, work, executable, env, base, model, apiKey, bu
     }
     host = createComputerToolHost({
       home: work,
+      authorization: 'task',
       getMode: () => 'full_access',
       checkPolicy: () => true,
       driver: () => driver,
       onStop: () => session?.interrupt('user'),
       overlay: () => ({ show: async () => {}, close: async () => {} })
     })
+    await host.permissions.setEnabled(true)
     function input(raw) {
       assert(raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 1 &&
         (raw.action === 'windows' || raw.action === 'snapshot'), 'OBSERVATION_ONLY')

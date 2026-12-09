@@ -16,6 +16,7 @@ test('computer config: 缺失文件时使用安全默认', async (t) => {
   t.after(() => rm(home, { recursive: true, force: true }))
   const loaded = loadComputerConfig(home)
   assert.equal(loaded.config.schemaVersion, 1)
+  assert.equal(loaded.config.enabled, false)
   assert.deepEqual(loaded.config.allowedApps, [])
   assert.equal(loaded.config.safety.requireFullAccess, true)
   assert.equal(loaded.warnings.length, 0)
@@ -26,6 +27,7 @@ test('computer config: 损坏文件回退安全默认并给出警告', async (t)
   t.after(() => rm(home, { recursive: true, force: true }))
   await writeConfig(home, '{ not json')
   const loaded = loadComputerConfig(home)
+  assert.equal(loaded.config.enabled, false)
   assert.deepEqual(loaded.config.allowedApps, [])
   assert.equal(loaded.warnings.length, 1)
   assert.match(loaded.warnings[0], /无法解析/)
@@ -48,6 +50,25 @@ test('computer config: 未知字段在保存后保留，非法值被夹紧', asy
   const saved = JSON.parse(await readFile(computerConfigPath(home), 'utf8'))
   assert.deepEqual(saved.futureOption, { keep: true })
   assert.equal(saved.schemaVersion, 1)
+  assert.equal(saved.enabled, false)
+})
+
+test('computer config: 保留已有明确开关，未知版本和无效开关按关闭加载', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'budingx-computer-config-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  for (const [value, enabled, warningCount] of [
+    [{ schemaVersion: 1, enabled: true }, true, 0],
+    [{ schemaVersion: 1, enabled: false }, false, 0],
+    [{ enabled: true }, true, 0],
+    [{ schemaVersion: 1, enabled: 'true' }, false, 1],
+    [{ schemaVersion: 99, enabled: true }, false, 1]
+  ]) {
+    await writeConfig(home, value)
+    const loaded = loadComputerConfig(home)
+    assert.equal(loaded.config.enabled, enabled)
+    assert.equal(loaded.warnings.length, warningCount)
+    assert.deepEqual(loaded.raw, value)
+  }
 })
 
 test('computer errors: 稳定码与用户文案', () => {

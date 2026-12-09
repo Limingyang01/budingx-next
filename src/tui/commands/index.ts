@@ -35,7 +35,13 @@ export function registerBuiltinCommands(registry: CommandRegistry): CommandRegis
           ? await context.computer(task)
           : 'Computer Use 需要 Windows 交互会话' }
       }
-      if (!context.computer || !context.computerSupported)
+      if (!context.computer || context.computerPermissions?.platformSupported === false)
+        return { kind: 'text', value: 'Computer Use 需要 Windows 交互会话' }
+      if (context.computerPermissions && !context.computerPermissions.enabled)
+        return { kind: 'text', value: context.lang === 'en'
+          ? 'Computer Use is off. Enable it in /computer-permissions.'
+          : 'Computer Use 已关闭，请在 /computer-permissions 开启' }
+      if (!context.computerSupported)
         return { kind: 'text', value: 'Computer Use 需要 Windows 交互会话' }
       if (context.permission?.policy.getMode() !== 'full_access')
         return { kind: 'text', value: 'Computer Use 需要完全权限' }
@@ -44,6 +50,15 @@ export function registerBuiltinCommands(registry: CommandRegistry): CommandRegis
       return { kind: 'text', value: '', outcome: {
         handled: true, prompt: { text: task, options: { computerTask: true } }
       } }
+    }
+  })
+  registry.register({
+    name: 'computer-permissions', kind: 'local-jsx', summary: '管理 Computer Use 开关、应用清单与窗口权限',
+    async run(_args, context) {
+      return context.interactive
+        ? { kind: 'text', value: '', outcome: { handled: true, openComputerPermissions: true } }
+        : { kind: 'text', value: context.lang === 'en' ? 'Open /computer-permissions in the interactive terminal.'
+          : '请在交互终端打开 /computer-permissions' }
     }
   })
   registry.register({

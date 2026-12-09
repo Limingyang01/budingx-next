@@ -1,6 +1,7 @@
 import { createTeamDeletion } from '../team/delete.js'
 import { createBrowserHost } from '../browser/tools.js'
 import { createComputerToolHost } from '../computer/tools.js'
+import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
 import { BrowserError } from '../browser/errors.js'
 import { randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
@@ -123,6 +124,7 @@ export type AgentRuntime = {
   browser(args: string): Promise<string>
   computer(args: string): Promise<string>
   computerSupported: boolean
+  computerPermissions: ComputerPermissionsPanelController
   session: Session
   workspace: Workspace
   policy: BudingPermissionPolicy
@@ -418,6 +420,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   const computerHost = createComputerToolHost({
     home: options.home,
+    owner: () => session.id,
     getMode: () => policy.getMode(),
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') }
@@ -427,7 +430,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     ...workspaceTools.tools,
     ...execTools,
     browserHost.tool,
-    ...(computerHost.supported ? [computerHost.tool] : []),
+    ...(computerHost.permissions.platformSupported ? [computerHost.tool] : []),
     createWebSearchTool(process.env.BUDINGX_TAVILY_API_KEY),
     createWebFetchTool(
       process.env.BUDINGX_WEB_FETCH_ALLOW_PRIVATE === '1' ? { allowPrivateHosts: true } : {}
@@ -1181,7 +1184,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       try { return await computerHost.command(session.id, args) }
       catch (error) { return error instanceof Error ? error.message : 'Computer Use 操作失败' }
     },
-    computerSupported: computerHost.supported,
+    get computerSupported() { return computerHost.supported },
+    computerPermissions: computerHost.permissions,
     session, workspace, policy, setPermissionMode, permissionStore, denials, warnings, taskPanel, skillCatalog,
     teams: teamSurface,
     get checkpoint() { return workspaceTools.checkpoint },

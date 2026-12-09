@@ -5,10 +5,12 @@ import type { PermissionMode } from '../core/permissions.js'
 import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
-import { loadComputerConfig } from './config.js'
+import { loadComputerConfig, saveComputerConfig } from './config.js'
+import { listComputerApplications, type ComputerApplication } from './application-inventory.js'
 import type { ComputerDriver, DesktopAction, DesktopElement, DesktopSnapshot, DesktopWindow, Screenshot } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
+import type { ComputerPermissionsPanelController, ComputerWindowGrant } from './permissions.js'
 import { cleanDisplayText, computerParameters, parseComputerInput, type Input } from './task-input.js'
 import { ComputerJournal } from './task-journal.js'
 import { WindowsComputerDriver } from './windows-driver.js'
@@ -47,9 +49,13 @@ type Options = {
   getMode(): PermissionMode
   checkPolicy(path?: string): boolean
   onStop?(owner: string, reason?: 'takeover'): void
+  owner?(): string
   platform?: NodeJS.Platform
   driver?: () => ComputerDriver
   overlay?: typeof createComputerOverlay
+  inventory?: () => Promise<ComputerApplication[]>
+  /** The isolated evaluation hosts can explicitly exercise the legacy task-approval flow. */
+  authorization?: 'panel' | 'task'
 }
 
 const observe = new Set(['snapshot', 'screenshot', 'assert'])
@@ -71,17 +77,122 @@ function sameControl(left: DesktopElement, right: DesktopElement): boolean {
 }
 
 export function createComputerToolHost(options: Options) {
-  const { config, warnings } = loadComputerConfig(options.home)
-  const supported = config.enabled && (options.platform ?? process.platform) === 'win32'
+  const { config, warnings, raw } = loadComputerConfig(options.home)
+  const platformSupported = (options.platform ?? process.platform) === 'win32'
+  const panelAuthorization = options.authorization !== 'task'
+  const panelGrants = new Map<string, { owner?: string; scopes: Set<ComputerWindowGrant> }>()
+  let enabledRevision = raw.enabledRevision
   const denyPatterns = config.deniedApps.map(value => value.toLowerCase())
   let task: Task | undefined
   let lastTakeoverOwner: string | undefined
 
-  function permitted(target: DesktopWindow): DesktopWindow {
+  function supported(): boolean {
+    if (!platformSupported) return false
+    const latest = loadComputerConfig(options.home)
+    if (latest.config.enabled !== config.enabled || latest.raw.enabledRevision !== enabledRevision) {
+      config.enabled = latest.config.enabled
+      enabledRevision = latest.raw.enabledRevision
+      panelGrants.clear()
+      if (task) void interruptActive().catch(() => undefined)
+    }
+    return config.enabled
+  }
+
+  function listed(target: DesktopWindow): DesktopWindow {
     if (denyPatterns.includes(target.app.toLowerCase()) || denyPatterns.includes(target.path.toLowerCase()) ||
-      deniedTarget.test(target.title) || !options.checkPolicy(target.path))
+      deniedTarget.test(target.title))
       throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
     return target
+  }
+
+  function permitted(target: DesktopWindow): DesktopWindow {
+    listed(target)
+    if (!options.checkPolicy(target.path)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+    return target
+  }
+
+  function scopes(target: DesktopWindow, owner?: string) {
+    const granted = panelGrants.get(targetId(target))
+    return granted && (granted.owner === undefined || granted.owner === owner) ? granted.scopes : undefined
+  }
+
+  async function availableWindows(): Promise<DesktopWindow[]> {
+    const driver = options.driver?.() ?? new WindowsComputerDriver(config.helper)
+    try {
+      const windows = (await driver.windows()).filter(window => {
+        try { listed(window); return true } catch { return false }
+      })
+      const present = new Set(windows.map(targetId))
+      for (const id of panelGrants.keys()) if (!present.has(id)) panelGrants.delete(id)
+      return windows
+    } finally {
+      await driver.close()
+    }
+  }
+
+  async function interruptActive() {
+    const current = task
+    const closing = close()
+    if (current) options.onStop?.(current.owner)
+    await closing
+  }
+
+  const permissions: ComputerPermissionsPanelController = {
+    platformSupported,
+    get enabled() { return supported() },
+    async setEnabled(enabled) {
+      if (!platformSupported) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+      if (supported() === enabled) return
+      const latest = loadComputerConfig(options.home)
+      const revision = randomUUID()
+      saveComputerConfig({ ...latest.config, enabled }, { ...latest.raw, enabledRevision: revision }, options.home)
+      config.enabled = enabled
+      enabledRevision = revision
+      panelGrants.clear()
+      if (!enabled) await interruptActive()
+    },
+    async list() {
+      if (!supported()) return { applications: [], windows: [] }
+      const [applications, windows] = await Promise.all([
+        (options.inventory ?? listComputerApplications)(),
+        availableWindows()
+      ])
+      if (!supported()) return { applications: [], windows: [] }
+      const named = new Set(applications.map(app => app.name.toLowerCase()))
+      const running = new Map<string, { id: string; name: string }>()
+      for (const window of windows) {
+        const key = window.app.toLowerCase()
+        if (!named.has(key)) running.set(key, { id: 'running:' + key, name: window.app })
+      }
+      const owner = options.owner?.()
+      return {
+        applications: [...applications, ...running.values()].sort((a, b) => a.name.localeCompare(b.name)),
+        windows: windows.map(window => ({
+          id: targetId(window), hwnd: window.hwnd, app: window.app,
+          title: cleanDisplayText(window.title), foreground: window.foreground,
+          observe: Boolean(scopes(window, owner)?.has('observe')),
+          input: Boolean(scopes(window, owner)?.has('input'))
+        }))
+      }
+    },
+    async setGrant(windowId, permission, allowed) {
+      if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+      const owner = options.owner?.()
+      if (allowed) {
+        const target = (await availableWindows()).find(window => targetId(window) === windowId)
+        if (!supported() || owner !== options.owner?.()) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+        if (!target) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        const existing = scopes(target, owner) ?? new Set<ComputerWindowGrant>()
+        existing.add(permission)
+        panelGrants.set(windowId, { owner, scopes: existing })
+      } else {
+        const existing = panelGrants.get(windowId)
+        if (!existing || existing.owner !== owner || !existing.scopes.delete(permission)) return
+        if (!existing.scopes.size) panelGrants.delete(windowId)
+        if (task && [...task.windows.values()].some(window => targetId(window) === windowId))
+          await interruptActive()
+      }
+    }
   }
 
   async function close(owner?: string, turn?: string) {
@@ -148,7 +259,7 @@ export function createComputerToolHost(options: Options) {
   function live(current: Task) {
     if (current.stopped || current.signal.aborted || task !== current)
       throw new ComputerError(COMPUTER_ERROR.STOPPED)
-    if (options.getMode() !== 'full_access' || !options.checkPolicy())
+    if (!supported() || options.getMode() !== 'full_access' || !options.checkPolicy())
       throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     if (current.steps > 60 || Date.now() - current.started > 8 * 60_000)
       throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
@@ -179,6 +290,12 @@ export function createComputerToolHost(options: Options) {
   }
 
   function missing(current: Task, input: Input, target: DesktopWindow): Scope | undefined {
+    if (panelAuthorization) {
+      const capabilities = scopes(target, current.owner)
+      if (!capabilities?.has('observe')) return '观察'
+      if (effects.has(input.action) && !capabilities.has('input')) return '输入'
+      return undefined
+    }
     const capabilities = current.grants.get(targetId(target))
     if (!capabilities?.has('观察')) return '观察'
     if (effects.has(input.action) && !capabilities.has('输入')) return '输入'
@@ -296,7 +413,8 @@ export function createComputerToolHost(options: Options) {
   }
 
   async function execute(raw: unknown, ctx: ToolContext, approvedTarget?: string): Promise<ToolResult> {
-    if (!supported) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+    if (!platformSupported) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+    if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE, '请先通过 /computer-permissions 开启')
     if (!ctx.computerTask || ctx.permissionMode !== 'full_access')
       throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     const input = parseComputerInput(raw)
@@ -314,13 +432,14 @@ export function createComputerToolHost(options: Options) {
       const windows = await current.driver.windows()
       live(current)
       const allowed = windows.filter(item => {
-        try { permitted(item); return true } catch { return false }
+        try { permitted(item); return !panelAuthorization || scopes(item, current.owner)?.has('observe') } catch { return false }
       })
       current.windows = new Map(allowed.map(item => [item.hwnd, item]))
       return JSON.stringify(allowed.map(({ hwnd, app, foreground }) => ({ hwnd, app, foreground })))
     }
     if (input.action === 'displays') return JSON.stringify(await current.driver.displays())
     if (input.action === 'launch') {
+      if (panelAuthorization) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '请在授权面板选择已打开的窗口')
       if (typeof input.app !== 'string' || !ctx.userApproved || approvedTarget !== 'launch:' + input.app || current.uncertain)
         throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
       const step = current.steps
@@ -343,6 +462,8 @@ export function createComputerToolHost(options: Options) {
     const identity = targetId(target)
     const needed = missing(current, input, target)
     if (needed) {
+      if (panelAuthorization)
+        throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED, '请在 /computer-permissions 授予' + needed + '权限')
       if (!ctx.userApproved || approvedTarget !== identity)
         throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
       grant(current, target, needed)
@@ -432,17 +553,19 @@ export function createComputerToolHost(options: Options) {
   }
 
   function status(owner?: string): string {
-    if (!supported) return 'Computer Use 需要 Windows 或已被配置禁用'
+    if (!platformSupported) return 'Computer Use 需要 Windows 交互会话'
+    if (!supported()) return 'Computer Use 已关闭。使用 /computer-permissions 手动开启并授权窗口。'
     if (owner && lastTakeoverOwner === owner)
       return '检测到用户接管，Computer Use 已停止。再次使用 /computer 可开始新任务。'
     if (!task || task.owner !== owner)
       return 'Computer Use 空闲。用法 /computer <任务描述>，/computer stop 停止。'
-    const scopes = [...task.windows.values()].flatMap(window => {
-      const grants = task?.grants.get(targetId(window))
-      return grants?.size ? [cleanDisplayText(window.app, 60) + ' ' + [...grants].join('、')] : []
+    const summaries = [...task.windows.values()].flatMap(window => {
+      const grants = panelAuthorization ? scopes(window, owner) : task?.grants.get(targetId(window))
+      return grants?.size ? [cleanDisplayText(window.app, 60) + ' ' +
+        [...grants].map(scope => scope === 'observe' ? '观察' : scope === 'input' ? '输入' : scope).join('、')] : []
     })
     return `Computer Use ${task.uncertain ? '已暂停' : '运行中'}，已执行 ${task.steps} 步。` +
-      (scopes.length ? ' 已授权 ' + scopes.join(' · ') : '')
+      (summaries.length ? ' 已授权 ' + summaries.join(' · ') : '')
   }
 
   const tool: ToolHandler = {
@@ -472,19 +595,24 @@ export function createComputerToolHost(options: Options) {
       try { return { action: parseComputerInput(raw).action } } catch { return {} }
     },
     preflight(raw, owner) {
-      if (!supported) return COMPUTER_ERROR.UNSUPPORTED
+      if (!platformSupported) return COMPUTER_ERROR.UNSUPPORTED
+      if (!supported()) return '请先通过 /computer-permissions 开启 Computer Use'
       if (!owner.computerTask || owner.permissionMode !== 'full_access' || options.getMode() !== 'full_access')
         return '请在完全权限模式使用 /computer'
-      try { parseComputerInput(raw) } catch { return COMPUTER_ERROR.TARGET_DENIED }
+      try {
+        const input = parseComputerInput(raw)
+        if (panelAuthorization && input.action === 'launch') return '请在授权面板选择已打开的窗口'
+      } catch { return COMPUTER_ERROR.TARGET_DENIED }
       return undefined
     },
     mandatoryApproval(raw, owner) {
       const input = parseComputerInput(raw)
-      if (input.action === 'launch') return true
+      if (input.action === 'launch') return !panelAuthorization
       if (!task || task.owner !== owner.sessionId || (!observe.has(input.action) && !effects.has(input.action))) return false
       try {
         const target = lookup(task, input)
-        return Boolean(missing(task, input, target) || highImpact(task, input, target))
+        const needed = missing(task, input, target)
+        return needed ? !panelAuthorization : highImpact(task, input, target)
       } catch {
         return false
       }
@@ -504,6 +632,7 @@ export function createComputerToolHost(options: Options) {
         return { preview: [], execute: ctx => execute(input, ctx) }
       const target = lookup(task, input)
       const scope = missing(task, input, target)
+      if (panelAuthorization && scope) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
       const candidate = element(task, target, input)
       const beforeApproval = task.overlayShown ? task.overlay.show({
         bounds: target.bounds, app: cleanDisplayText(target.app), hwnd: target.hwnd, state: 'paused'
@@ -528,11 +657,17 @@ export function createComputerToolHost(options: Options) {
     const [verb, window, scope] = input.trim().split(/\s+/)
     const command = verb.toLowerCase()
     if (command === 'stop' || command === 'revoke') {
+      if (command === 'revoke') {
+        for (const [id, granted] of panelGrants) {
+          if (granted.owner === undefined || granted.owner === owner) panelGrants.delete(id)
+        }
+      }
       await close(owner)
       options.onStop?.(owner)
       return command === 'stop' ? '已停止 Computer Use' : '已撤销当前 Computer Use 授权'
     }
     if (command === 'allow') {
+      if (panelAuthorization) return '请使用 /computer-permissions 选择窗口并授权观察或输入。'
       if (!task || task.owner !== owner || (scope !== 'observe' && scope !== 'input'))
         return '用法 /computer allow <窗口句柄> observe|input，作用于当前任务'
       live(task)
@@ -542,5 +677,5 @@ export function createComputerToolHost(options: Options) {
     }
     return status(owner)
   }
-  return { supported, tool, close, command, warnings }
+  return { get supported() { return supported() }, permissions, tool, close, command, warnings }
 }

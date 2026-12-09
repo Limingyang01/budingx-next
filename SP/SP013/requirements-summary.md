@@ -14,13 +14,13 @@
 
 | 功能/优化目录 | 来源 / 身份 | 验收目标 | 责任范围 | 阶段 | 需求 / 设计 / 计划 / STATUS | 验证 | 集成状态 | 下一步 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08 口径 | 能力探测、观察与输入独立授权、撤销、急停、审计（AC-CP-01～10） | 新增 `src/computer/`（policy、session、config）＋ TUI `/computer` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](computer-permissions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | 权限定向与急停通过；完整权限 UNVERIFIED | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
+| computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08～09 口径 | 默认关闭、应用与窗口清单、观察与输入独立授权、撤销、急停、审计（AC-CP-01～10） | `src/computer/` ＋ TUI `/computer-permissions` 和 `/computer` | 已实施，验收中 | [需求](computer-permissions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | 权限面板定向测试及急停通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 | screen-actions | 同上；CAP-L2-16 | 窗口与区域的物理像素换算、截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `src/computer/helper/` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](screen-actions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](screen-actions/STATUS.md) | 原生窗口截图/UIA、三轮前台输入/按键/点击通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 | desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、释放键鼠后回执、证据缺失暂停复核、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](desktop-control-recovery/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UIA 挂起急停 5/5、隔离浮层与本机前台复测通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 
 设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3）。[验收报告](test-report.md)。
 
-T10 的 30 项任务与 10 次故障注入逐项见[评测 STATUS](effect-evaluation/STATUS.md)。原批次任务 3 PASS、2 FAIL、25 UNVERIFIED，故障注入 5/10。12 月 9 日定向复跑 S19、S20 和五项故障全部通过，保留原批次分数和其余 25 项状态。应用授权面板后续以 `/computer-permissions` 为入口，单独安排。
+T10 的 30 项任务与 10 次故障注入逐项见[评测 STATUS](effect-evaluation/STATUS.md)。原批次任务 3 PASS、2 FAIL、25 UNVERIFIED，故障注入 5/10。12 月 9 日定向复跑 S19、S20 和五项故障全部通过，保留原批次分数和其余 25 项状态。用户于同日确认新增 `/computer-permissions` 和 Codex 窗口补测，见[权限 STATUS](computer-permissions/STATUS.md)。
 
 ## 效果硬门槛（本轮出口的一部分）
 

@@ -253,12 +253,14 @@ async function runTask({ root, fixture, task, service, budget, adapter, config }
   const beforeRequests = budget.summary().requestsUsed
   const statusOffset = config.statuses.length
   const host = createComputerToolHost({ home: root, getMode: () => 'full_access',
+    authorization: 'task',
     checkPolicy: path => !path || path.toLowerCase() === fixture.executable.toLowerCase(),
     driver: () => driver, onStop: (_owner, reason) => {
       stopReason = reason ?? 'stop-or-overlay-closed'
       session?.interrupt('user')
     } })
   try {
+    await host.permissions.setEnabled(true)
     const [window] = await driver.windows()
     if (!window?.foreground) throw Error('FIXTURE_FOCUS_LOST')
     const initial = await driver.snapshot(window)

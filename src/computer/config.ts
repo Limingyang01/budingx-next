@@ -36,7 +36,7 @@ const DEFAULT_HIGH_IMPACT = [
 export function defaultComputerConfig(): ComputerConfig {
   return {
     schemaVersion: 1,
-    enabled: true,
+    enabled: false,
     allowedApps: [],
     deniedApps: [],
     highImpactPatterns: [...DEFAULT_HIGH_IMPACT],

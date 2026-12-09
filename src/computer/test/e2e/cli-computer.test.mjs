@@ -124,6 +124,8 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   process.env.BUDINGX_PROMPT_SUGGESTIONS = '0'
   delete process.env.BUDINGX_TAVILY_API_KEY
   const home = await mkdtemp(join(tmpdir(), 'budingx computer TUI '))
+  await mkdir(join(home, '.budingx'))
+  await writeFile(join(home, '.budingx', 'computer.json'), JSON.stringify({ schemaVersion: 1, enabled: true }))
   const events = []
   const steps = []
   const providerRequests = []
@@ -233,65 +235,48 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
     assert.equal(steps.length, 0, 'The fixture provider did not execute every planned action')
     return events.slice(offset)
   }
-  const decide = async (id, capability, key, { expectedTyped, recorded = false } = {}) => {
-    const approval = await until(() => {
-      if (scriptError) throw scriptError
-      const request = events.find(event => event.type === 'approval_requested' && event.callId === id)
-      if (request) return request
-      const prematureResult = events.find(event => event.type === 'tool_result' && event.callId === id)
-      assert.equal(prematureResult, undefined, id + ' returned a result before its approval card')
-    }, id + ' approval')
-    assert.equal(approval.name, 'Computer')
-    assert.match([approval.summary, ...(approval.preview ?? [])].join(' '), capability)
-    await ui.waitFor(frame => /需要审批|Approval needed/.test(frame) && frame.includes('Computer'))
-    assert.equal(ui.gateway.pendingRequests.filter(request => request.requestId === approval.requestId).length, 1)
-    if (expectedTyped === undefined) {
-      assert.equal(existsSync(typed), false, 'input reached the window before user approval')
-    } else {
-      assert.equal(await readFile(typed, 'utf8'), expectedTyped)
-    }
-    assert.equal(existsSync(records), recorded, 'unexpected click receipt before approval ' + id)
-    assert.equal(existsSync(join(secondary, 'typed.txt')), false)
-    if (id === 'grant-input' || id === 'background-input-grant') await writeFile(join(primary, 'armed.txt'), '')
-    await ui.send(key)
-    const resolved = await until(() => events.find(
-      event => event.type === 'approval_resolved' && event.requestId === approval.requestId
-    ), id + ' decision')
-    assert.equal(resolved.via, 'user')
-    assert.equal(resolved.outcome, key === '1' ? 'allow' : 'deny')
-  }
-
   enqueue('list-before-denial', () => ({ action: 'windows' }))
   enqueue('deny-observation', () => withWindow('screenshot'))
   const deniedStart = await beginTurn('Inspect the temporary note window.')
-  await decide('deny-observation', /观察|observation/i, '\x1b')
-  const denied = toolResult(await finishTurn(deniedStart), 'deny-observation')
+  const deniedTurn = await finishTurn(deniedStart)
+  assert.deepEqual(JSON.parse(success(deniedTurn, 'list-before-denial')), [])
+  const denied = toolResult(deniedTurn, 'deny-observation')
   assert.equal(denied.isError, true)
   assert.doesNotMatch(denied.content, /data:image|iVBORw0KGgo/)
   assert.ok(providerRequests.length > 1, 'denied tool result did not return to the provider')
   assert.deepEqual(providerRequests.flatMap(modelImages), [])
 
-  let initial
-  const observed = () => initial ??= JSON.parse(success(events, 'snapshot'))
-  const edit = () => reference(observed(), 'Note text')
+  const panel = runtime.computerPermissions
+  const inventory = await panel.list()
+  const selected = inventory.windows.find(window => window.hwnd === hwnd)
+  assert.ok(selected, 'fixture missing from local authorization panel')
+  await panel.setGrant(selected.id, 'observe', true)
   const fresh = id => JSON.parse(success(events, id))
+  enqueue('observe-list', () => ({ action: 'windows' }))
+  enqueue('observe-snapshot', () => withWindow('snapshot'))
+  enqueue('deny-input', () => withWindow('type', { ...reference(fresh('observe-snapshot'), 'Note text'), text: note }))
+  const observing = await beginTurn('Observe the only granted synthetic note.')
+  const observingEvents = await finishTurn(observing)
+  assert.deepEqual(JSON.parse(success(observingEvents, 'observe-list')).map(window => window.hwnd), [hwnd])
+  assert.equal(toolResult(observingEvents, 'deny-input').errorCode, 'BUDINGX_COMPUTER_003')
+  assert.equal(existsSync(typed), false)
+  await panel.setGrant(selected.id, 'input', true)
+  await writeFile(join(primary, 'armed.txt'), '')
+
+  const observed = () => fresh('snapshot')
+  const edit = () => reference(observed(), 'Note text')
   enqueue('list-windows', () => ({ action: 'windows' }))
-  enqueue('grant-observation', () => {
+  enqueue('snapshot', () => {
     const ownWindow = fresh('list-windows').find(window => window.hwnd === hwnd)
     assert.ok(ownWindow, 'Own fixture missing from window list')
     assert.equal(ownWindow.foreground, !observeOnly, 'Unexpected foreground state for the temporary note')
     return withWindow('snapshot')
   })
-  enqueue('snapshot', () => withWindow('snapshot'))
   enqueue('screenshot', () => withWindow('screenshot'))
   if (observeOnly) {
-    enqueue('background-input-grant', () => withWindow('type', { ...edit(), text: note }))
     enqueue('background-input-rejected', () => withWindow('type', { ...edit(), text: note }))
     enqueue('other-window-denied', () => ({ action: 'snapshot', window: other }))
     const offset = await beginTurn('Inspect the temporary note window without changing it.')
-    await decide('grant-observation', /观察|observation/i, '1')
-    await decide('background-input-grant', /输入|input/i, '1')
-    await decide('other-window-denied', /观察|observation/i, '\x1b')
     const active = await finishTurn(offset)
     assert.equal(observed().window.hwnd, hwnd)
     assert.equal(observed().window.title, title)
@@ -313,7 +298,6 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
     verified = true
     return
   }
-  enqueue('grant-input', () => withWindow('type', { ...edit(), text: note }))
   enqueue('activate', () => withWindow('activate'))
   const runs = [
     { text: note, key: 'End' },
@@ -356,16 +340,11 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   })
   enqueue('reject-second-window', () => ({ action: 'snapshot', window: other }))
   const start = await beginTurn(task)
-  await decide('grant-observation', /观察|observation/i, '1')
-  await decide('grant-input', /输入|input/i, '1')
   const lastText = runs.at(-1).text
-  await decide('reject-second-window', /观察|observation/i, '\x1b', { expectedTyped: lastText, recorded: true })
   const active = await finishTurn(start)
   assert.ok(fresh('list-windows').some(window => window.hwnd === hwnd && /budingx-cu-note-fixture/i.test(window.app)))
   assert.equal(observed().window.hwnd, hwnd)
   assert.equal(observed().window.title, title)
-  assert.match(success(active, 'grant-observation'), /已授权|granted/i)
-  assert.match(success(active, 'grant-input'), /已授权|granted/i)
   success(active, 'screenshot')
   for (const index of runs.keys()) {
     for (const kind of ['type', 'key', 'record']) success(active, `${kind}-${index}`)
@@ -387,7 +366,7 @@ test(observeOnly ? 'offscreen CLI observes a real Windows window only after cons
   assert.equal(await readFile(records, 'utf8'), recordsExpected)
   assert.equal(existsSync(join(secondary, 'records.txt')), false)
   assert.deepEqual(active.filter(event => event.type === 'approval_requested').map(event => event.callId),
-    ['grant-observation', 'grant-input', 'reject-second-window'])
+    [])
   assert.ok(providerRequests.every(request => request.tools?.length === 1 && request.tools[0].name === 'Computer'))
 
   await ui.send('/computer stop\r')

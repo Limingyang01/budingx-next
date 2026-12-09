@@ -129,11 +129,13 @@ async function main() {
     const driver = scopedDriver(native, root, child.pid, hwnd)
     host = createComputerToolHost({
       home: root,
+      authorization: 'task',
       getMode: () => 'full_access',
       checkPolicy: () => true,
       driver: () => driver,
       overlay: () => ({ show: async () => {}, close: async () => {} })
     })
+    await host.permissions.setEnabled(true)
     const budget = createLiveBudget(root, { maxRequests, maxCost, price }, false)
     budget.startTask(maxRequests, { maxOutputTokens: maxTokens })
     const images = new Set()

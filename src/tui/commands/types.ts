@@ -13,6 +13,7 @@ import type { discoverModelMetadata, discoverModels, probe } from '../../provide
 import type { BudingPermissionPolicy, PermissionRule } from '../../workspace/policy.js'
 import type { ChangeRecord, UndoOutcome } from '../../workspace/checkpoint.js'
 import type { Workspace } from '../../workspace/paths.js'
+import type { ComputerPermissionsPanelController } from '../../computer/permissions.js'
 
 export type CommandOutcome = {
   handled: boolean
@@ -22,6 +23,7 @@ export type CommandOutcome = {
   openModels?: boolean
   openEffort?: boolean
   openRules?: boolean
+  openComputerPermissions?: boolean
   openResume?: boolean
   openRewind?: boolean
   openContext?: boolean
@@ -65,6 +67,7 @@ export type CommandContext = {
   browser?: (args: string) => Promise<string>
   computer?: (args: string) => Promise<string>
   computerSupported?: boolean
+  computerPermissions?: ComputerPermissionsPanelController
   session: Session
   configStore: ConfigStore
   credentialStore: CredentialStore

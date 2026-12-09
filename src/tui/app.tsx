@@ -57,6 +57,7 @@ import { TranscriptMessage } from './render/transcript.js'
 import { cacheHitLabel } from './render/footer.js'
 import { workspacePromptOptions } from './runtime.js'
 import { ModelManager } from './model-manager.js'
+import { ComputerPermissionsPanel } from './computer-permissions-panel.js'
 import { RulesManager } from './rules-manager.js'
 import { ResumePicker, RewindPicker, ContextGrid, ExportPicker } from './panels.js'
 import { mcpLines } from './commands/builtin-extended.js'
@@ -143,6 +144,7 @@ export const COMMAND_NAMES = [
   'team',
   'browser',
   'computer',
+  'computer-permissions',
   'mcp',
   'skills',
   'reload-skills',
@@ -594,7 +596,8 @@ export function App({
   const [cursorPosition, setPosition] = useState<{ x: number; y: number } | undefined>(
     undefined
   )
-  const composerHidden = Boolean(commandOverlay || commandConfirm || sideEntry)
+  const [computerPermissionsOpen, setComputerPermissionsOpen] = useState(false)
+  const composerHidden = Boolean(commandOverlay || commandConfirm || sideEntry || computerPermissionsOpen)
   setCursorPosition(composerHidden || transcriptMode || search || foldedPaste ? undefined : cursorPosition)
   const commands = useRef<string[]>([])
   const [commandCount, setCommandCount] = useState(0)
@@ -753,6 +756,7 @@ export function App({
         ...context,
         session,
         interactive: true,
+        get computerSupported() { return commandContext.computerSupported },
         // 命令级确认：复用页脚 y/n 交互，不经过模型工具审批通道。
         confirm: (request) =>
           new Promise<boolean>((resolve) => {
@@ -780,6 +784,10 @@ export function App({
         await new Promise<void>((resolve) => {
           managerDone.current = resolve
         })
+      } else if (result.openComputerPermissions) {
+        setPosition(undefined)
+        setComputerPermissionsOpen(true)
+        await new Promise<void>((resolve) => { managerDone.current = resolve })
       } else if (result.openExport) {
         exportOptions.current = result.exportOptions
         setPosition(undefined)
@@ -886,7 +894,7 @@ export function App({
     [context, skillsRevision]
   )
   const completion = useMemo(() => {
-    if (dialog || frame.approval || overlayDismissed || modelManagerOpen || rulesManagerOpen || resumeOpen || exportOpen || rewindOpen || contextOpen || agentsOpen || statusOpen || statsOpen || doctorOpen) return null
+    if (dialog || frame.approval || overlayDismissed || modelManagerOpen || rulesManagerOpen || computerPermissionsOpen || resumeOpen || exportOpen || rewindOpen || contextOpen || agentsOpen || statusOpen || statsOpen || doctorOpen) return null
     const lineText = editor.lines[editor.cursor.line] ?? ''
     const token = activeToken(lineText, editor.cursor.col, commandList)
     if (!token) return null
@@ -912,6 +920,7 @@ export function App({
     frame.approval,
     overlayDismissed,
     modelManagerOpen,
+    computerPermissionsOpen,
     editor,
     permissionHandles
   ])
@@ -1233,7 +1242,7 @@ export function App({
     }
     // 0.5.4 /rewind 快捷键 Esc+Esc：空闲且无覆盖层时双击 Esc 打开回滚面板。
     if (key.escape && !session.isBusy && editor.isEmpty && !dialog && !frame.approval &&
-      !modelManagerOpen && !rulesManagerOpen && !resumeOpen && !exportOpen && !rewindOpen && !contextOpen && !agentsOpen && !statusOpen && !statsOpen && !doctorOpen && !transcriptMode && !search) {
+      !modelManagerOpen && !rulesManagerOpen && !computerPermissionsOpen && !resumeOpen && !exportOpen && !rewindOpen && !contextOpen && !agentsOpen && !statusOpen && !statsOpen && !doctorOpen && !transcriptMode && !search) {
       const now = Date.now()
       if (now - lastEscRef.current < 500) {
         lastEscRef.current = 0
@@ -1885,7 +1894,7 @@ export function App({
       scrollSide(lines)
       return
     }
-    if (!modelManagerOpen && !rulesManagerOpen && !resumeOpen && !exportOpen && !rewindOpen && !contextOpen && !agentsOpen && !statusOpen && !statsOpen && !doctorOpen && !dialog) scrollHistory(lines)
+    if (!modelManagerOpen && !rulesManagerOpen && !computerPermissionsOpen && !resumeOpen && !exportOpen && !rewindOpen && !contextOpen && !agentsOpen && !statusOpen && !statsOpen && !doctorOpen && !dialog) scrollHistory(lines)
   })
   const config = commandContext.getConfig()
   const footerHint = setupHint(config, strategy)
@@ -1920,6 +1929,15 @@ export function App({
       close={() => {
         const complete = managerDone.current
         setTeamOpen(false)
+        managerDone.current = undefined
+        complete?.()
+      }} />
+  }
+  if (computerPermissionsOpen) {
+    return <ComputerPermissionsPanel controller={commandContext.computerPermissions} input={managerInput} lang={zh ? 'zh' : 'en'}
+      close={() => {
+        const complete = managerDone.current
+        setComputerPermissionsOpen(false)
         managerDone.current = undefined
         complete?.()
       }} />
