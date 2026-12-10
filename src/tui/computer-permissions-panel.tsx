@@ -108,7 +108,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
               ? displayName(`${item.app} / ${item.title}`) : displayName(item.name)}</Text>
           </Box>
           {'title' in item && <Box flexShrink={0}>
-            <Text dimColor={!active}>{item.foreground ? pick('前台', 'Active') : pick('后台', 'Background')}
+            <Text dimColor={!active}>{item.minimized ? pick('已最小化', 'Minimized') : item.foreground ? pick('前台', 'Active') : pick('后台', 'Background')}
               {'  '}{pick('观察', 'Observe')} {toggleLabel(item.observe)}{'  '}{pick('输入', 'Input')} {toggleLabel(item.input)}</Text>
           </Box>}
         </Box>

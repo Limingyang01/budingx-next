@@ -1,17 +1,30 @@
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 internal sealed class PasswordWindow : Form
 {
-    private PasswordWindow()
+    private readonly bool startMinimized;
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+    private PasswordWindow(bool startMinimized)
     {
+        this.startMinimized = startMinimized;
         Text = "SP013 synthetic private fields";
         ClientSize = new Size(480, 280);
         BackColor = Color.CornflowerBlue;
-        ShowInTaskbar = false;
+        ShowInTaskbar = startMinimized;
         StartPosition = FormStartPosition.Manual;
-        Location = new Point(SystemInformation.VirtualScreen.Left - 2000, SystemInformation.VirtualScreen.Top);
+        if (startMinimized)
+        {
+            var area = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            WindowState = FormWindowState.Minimized;
+        }
+        else Location = new Point(SystemInformation.VirtualScreen.Left - 2000, SystemInformation.VirtualScreen.Top);
         Controls.Add(new TextBox {
             Name = "TestNote", Text = "synthetic public value", AccessibleName = "Test note",
             Location = new Point(16, 24), Width = 240
@@ -27,14 +40,21 @@ internal sealed class PasswordWindow : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        foreach (var display in Screen.AllScreens)
-            if (Bounds.IntersectsWith(display.Bounds)) throw new InvalidOperationException("The test window must remain offscreen");
+        if (startMinimized)
+        {
+            if (!IsIconic(Handle)) throw new InvalidOperationException("The test window must start minimized");
+        }
+        else
+        {
+            foreach (var display in Screen.AllScreens)
+                if (Bounds.IntersectsWith(display.Bounds)) throw new InvalidOperationException("The test window must remain offscreen");
+        }
         Console.WriteLine(Handle.ToInt64());
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
-        Application.Run(new PasswordWindow());
+        Application.Run(new PasswordWindow(args.Length == 1 && args[0] == "--minimized"));
     }
 }

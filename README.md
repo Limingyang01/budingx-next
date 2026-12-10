@@ -1,5 +1,7 @@
 # budingx-next
 
+**源码候选 0.13.0 已准备，待维护者发布。** 新增 Windows Computer Use，默认关闭，通过 `/computer-permissions` 启用并授权窗口，再以 `/computer` 执行任务。正式效果评测仍有待验收项，详见 [0.13.0 发行说明](release-notes/v0.13.0.md)。
+
 **0.12.3 已发布到 npm `latest`。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
 
 **0.12.2 此前已发布。** 此版本加入底部缓存命中率和三桶用量。[0.12.2 发行说明与发布回执](release-notes/v0.12.2.md)

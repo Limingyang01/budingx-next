@@ -113,6 +113,10 @@ export class WindowsComputerDriver implements ComputerDriver {
 
   constructor(private readonly options: Options = {}) {}
 
+  async prepare(): Promise<void> {
+    await this.call('ping', {})
+  }
+
   get diagnostics() {
     return { controlPid: this.control?.pid, workerPid: this.worker?.pid, helperHash: this.helperHash }
   }
@@ -123,6 +127,10 @@ export class WindowsComputerDriver implements ComputerDriver {
 
   windows(): Promise<DesktopWindow[]> {
     return this.call('windows', {})
+  }
+
+  inspectWindow(target: DesktopWindow): Promise<DesktopWindow> {
+    return this.call('inspectWindow', target)
   }
 
   async screenshot(target: FixtureWindow, maxEdge = 1280): Promise<Screenshot> {

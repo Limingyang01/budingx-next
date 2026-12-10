@@ -53,6 +53,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
         ,([Budingx.WindowsDesktop]::Windows())
       }
+      'inspectWindow' {
+        if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
+        $target = ConvertTo-Json -InputObject $params -Compress -Depth 6
+        [Budingx.WindowsDesktop]::InspectWindow($target)
+      }
       'screenshot' {
         if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
         $target = ConvertTo-Json -InputObject $params -Compress -Depth 6

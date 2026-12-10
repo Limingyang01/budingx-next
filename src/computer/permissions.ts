@@ -6,6 +6,7 @@ export type ComputerPermissionWindow = {
   app: string
   title: string
   foreground: boolean
+  minimized?: boolean
   observe: boolean
   input: boolean
 }

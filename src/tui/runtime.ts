@@ -1,6 +1,8 @@
 import { createTeamDeletion } from '../team/delete.js'
 import { createBrowserHost } from '../browser/tools.js'
 import { createComputerToolHost } from '../computer/tools.js'
+import { createComputerOverlay } from '../computer/overlay.js'
+import { ACCENT } from './render/header.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
 import { BrowserError } from '../browser/errors.js'
 import { randomUUID } from 'node:crypto'
@@ -419,6 +421,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
   })
   const computerHost = createComputerToolHost({
+    overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
     home: options.home,
     owner: () => session.id,
     getMode: () => policy.getMode(),

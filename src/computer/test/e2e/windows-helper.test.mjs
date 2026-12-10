@@ -14,9 +14,10 @@ import { WindowsComputerDriver } from '../../../tui/dist/computer/windows-driver
 import { decodePng } from '../../../tui/dist/imaging/png.js'
 
 const live = process.platform === 'win32' && process.env.BUDINGX_COMPUTER_E2E === '1'
+const minimizeLive = process.platform === 'win32' && process.env.BUDINGX_COMPUTER_MINIMIZED_E2E === '1'
 const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
-async function passwordFixture(t) {
+async function passwordFixture(t, args = []) {
   const root = await mkdtemp(join(tmpdir(), 'budingx computer t3 '))
   let closeFixture
   t.after(async () => {
@@ -30,7 +31,7 @@ async function passwordFixture(t) {
     env: { ...process.env, BUDINGX_TEST_FIXTURE: fileURLToPath(new URL('../fixtures/password-window.cs', import.meta.url)),
       BUDINGX_TEST_EXE: path }
   })
-  const child = spawn(path, [], { windowsHide: true })
+  const child = spawn(path, args, { windowsHide: true })
   const closed = once(child, 'close')
   const lines = createInterface({ input: child.stdout })
   closeFixture = async () => {
@@ -178,6 +179,20 @@ test('native discovery, isolated capture and UIA redact a synthetic password and
   assert.match(target.processStartedAt, /^\d+$/)
   assert.equal(target.app, 'PasswordWindow.exe')
   assert.equal(target.foreground, false)
+  const durations = { discovery: [], inspect: [] }
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const start = performance.now()
+    const found = (await driver.windows()).find(window => window.hwnd === target.hwnd)
+    const inspectedAt = performance.now()
+    const inspected = await driver.inspectWindow(target)
+    durations.discovery.push(inspectedAt - start)
+    durations.inspect.push(performance.now() - inspectedAt)
+    assert.deepEqual(inspected, found)
+  }
+  await assert.rejects(driver.inspectWindow({ ...target, processStartedAt: 'stale' }), { code: 'BUDINGX_COMPUTER_004' })
+  const median = values => values.toSorted((left, right) => left - right)[Math.floor(values.length / 2)].toFixed(2)
+  t.diagnostic('12 paired warm lookups: list p50 ' + median(durations.discovery) +
+    ' ms, single-window p50 ' + median(durations.inspect) + ' ms')
   const snapshot = await driver.snapshot(target)
   const note = snapshot.elements.find(element => element.name === 'Test note')
   const password = snapshot.elements.find(element => element.isPassword)
@@ -203,4 +218,80 @@ test('native discovery, isolated capture and UIA redact a synthetic password and
   await assert.rejects(driver.perform(target, { kind: 'click', at: { x: 0, y: 0 } }), { code: 'BUDINGX_COMPUTER_006' })
   await assert.rejects(driver.perform(target, { kind: 'activate' }), { code: 'BUDINGX_COMPUTER_006' })
   await assert.rejects(driver.launch('cmd /c echo synthetic'), { code: 'BUDINGX_COMPUTER_004' })
+})
+
+test('native helper lists a minimized taskbar fixture and verifies the outcome of restoring it', {
+  skip: !minimizeLive, timeout: 30_000
+}, async t => {
+  const driver = new WindowsComputerDriver()
+  t.after(() => driver.close())
+  const fixture = await passwordFixture(t, ['--minimized'])
+  const target = (await driver.windows()).find(item => item.hwnd === fixture.hwnd && item.pid === fixture.pid)
+  assert.ok(target, 'the minimized fixture must be discoverable by its verified identity')
+  assert.equal(target.minimized, true)
+  assert.equal(target.foreground, false)
+  assert.equal((await driver.inspectWindow(target)).minimized, true)
+  await assert.rejects(driver.inspectWindow({ ...target, processStartedAt: '0' }), { code: 'BUDINGX_COMPUTER_004' })
+  await assert.rejects(driver.perform({ ...target, pid: target.pid + 1 }, { kind: 'activate' }), { code: 'BUDINGX_COMPUTER_004' })
+  await assert.rejects(driver.snapshot(target), { code: 'BUDINGX_COMPUTER_006' })
+  await assert.rejects(driver.screenshot(target), { code: 'BUDINGX_COMPUTER_006' })
+  await assert.rejects(driver.perform(target, { kind: 'key', keys: 'End' }), { code: 'BUDINGX_COMPUTER_006' })
+  assert.equal((await driver.inspectWindow(target)).minimized, true)
+  let activated = false
+  try {
+    await driver.perform(target, { kind: 'activate' })
+    activated = true
+  } catch (error) {
+    assert.equal(error.code, 'BUDINGX_COMPUTER_006')
+  }
+  const afterward = await driver.inspectWindow(target)
+  assert.equal(afterward.minimized, false, 'the fixture must be restored even if Windows refuses foreground')
+  assert.equal(afterward.foreground, activated)
+  if (activated) {
+    const snapshot = await driver.snapshot(afterward)
+    assert.ok(snapshot.elements.some(item => item.name === 'Test note'))
+  }
+  t.diagnostic(activated ? 'Windows allowed foreground activation' : 'Windows refused foreground activation and the helper reported it')
+})
+
+test('typing after restore follows the focused editor even when another element covers its center', {
+  skip: !minimizeLive, timeout: 25_000
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'budingx-focus-regression-'))
+  const path = join(root, 'FocusFixture.exe')
+  const source = fileURLToPath(new URL('../fixtures/temporary-note-window.cs', import.meta.url))
+  const csc = join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')
+  let child, closed
+  const driver = new WindowsComputerDriver()
+  t.after(async () => {
+    await driver.close()
+    child?.kill()
+    await closed
+    await rm(root, { recursive: true, force: true })
+  })
+  await promisify(execFile)(csc, ['/nologo', '/target:winexe', '/reference:System.Windows.Forms.dll',
+    '/reference:System.Drawing.dll', '/out:' + path, source], { windowsHide: true })
+  await writeFile(join(root, 'armed.txt'), '')
+  child = spawn(path, [root, 'A', 'minimized-covered'])
+  closed = once(child, 'close')
+  const ready = join(root, 'ready.txt')
+  for (let attempt = 0; attempt < 40 && !existsSync(ready); attempt++) await delay(75)
+  const hwnd = await readFile(ready, 'utf8')
+  let window = (await driver.windows()).find(row => row.hwnd === hwnd && row.pid === child.pid)
+  assert.ok(window?.minimized)
+  await driver.perform(window, { kind: 'activate' })
+  window = await driver.inspectWindow(window)
+  assert.equal(window.foreground, true)
+  const snapshot = await driver.snapshot(window)
+  const editor = snapshot.elements.find(element => element.name === 'Note text')
+  assert.equal(editor?.focused, true)
+  const cover = snapshot.elements.find(element => element.name === 'Non-editable cover')
+  assert.ok(cover, 'the test cover must be observable')
+  const at = { label: editor.label, generation: snapshot.generation }
+  await assert.rejects(driver.perform(window, { kind: 'click', at }), { code: 'BUDINGX_COMPUTER_006' })
+  await assert.rejects(driver.perform(window, { kind: 'type', at: { ...at, label: cover.label }, text: 'Denied target' }),
+    { code: 'BUDINGX_COMPUTER_006' })
+  const text = 'SP013 focused editor'
+  await driver.perform(window, { kind: 'type', at, text })
+  assert.equal(await readFile(join(root, 'typed.txt'), 'utf8'), text)
 })

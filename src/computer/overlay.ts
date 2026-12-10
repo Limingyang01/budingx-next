@@ -11,6 +11,7 @@ const maxReplySize = 1024
 export type ComputerOverlayState = 'observing' | 'acting' | 'paused'
 type OverlayUpdate = { bounds: Rectangle; state: ComputerOverlayState; app: string; hwnd?: string }
 export type ComputerOverlay = {
+  prepare?(): Promise<void>
   show(update: OverlayUpdate): Promise<void>
   close(): Promise<void>
 }
@@ -53,18 +54,28 @@ class OverlayProcess {
     output.unref?.()
   }
 
-  show(update: OverlayUpdate): Promise<void> {
+  prepare(): Promise<void> {
+    return this.request({ prepare: true })
+  }
+
+  show(update: Omit<OverlayUpdate, 'app'> & { accent?: string }): Promise<void> {
     if (this.failure) return Promise.reject(this.failure)
     if (this.notified) return Promise.reject(new ComputerError(COMPUTER_ERROR.STOPPED))
     if (update.state === 'paused') this.takeoverEnabled = false
     else if (!this.state || this.state === 'paused') this.takeoverEnabled = true
     this.state = update.state
-    const id = ++this.nextId
     const watchInput = this.onTakeover ? true : undefined
+    return this.request({ ...update, watchInput })
+  }
+
+  private request(update: object): Promise<void> {
+    if (this.failure) return Promise.reject(this.failure)
+    if (this.notified) return Promise.reject(new ComputerError(COMPUTER_ERROR.STOPPED))
+    const id = ++this.nextId
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => this.fail(COMPUTER_ERROR.ACTION_TIMEOUT), 15_000)
       this.pending.set(id, { timer, resolve, reject })
-      this.child.stdin.write(JSON.stringify({ id, ...update, watchInput }) + '\n')
+      this.child.stdin.write(JSON.stringify({ id, ...update }) + '\n')
     })
   }
 
@@ -146,24 +157,32 @@ class OverlayProcess {
   }
 }
 
-export function createComputerOverlay(onStop: () => void, onTakeover?: () => void): ComputerOverlay {
+export function createComputerOverlay(onStop: () => void, onTakeover?: () => void, accent?: string): ComputerOverlay {
   let surface: OverlayProcess | undefined
   let closing: Promise<void> | undefined
   let generation = 0
+  const themeAccent = /^#[0-9a-f]{6}$/i.test(accent ?? '') ? accent : undefined
   return {
-    async show({ bounds: { left, top, width, height }, state, app, hwnd }) {
+    async prepare() {
+      if (process.platform !== 'win32') throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+      const generationAtEntry = generation
+      if (closing) await closing
+      if (generation !== generationAtEntry) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+      surface ??= new OverlayProcess(onStop, onTakeover)
+      await surface.prepare()
+    },
+    async show({ bounds: { left, top, width, height }, state, hwnd }) {
       if (process.platform !== 'win32') throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
       if (![left, top, width, height, left + width, top + height].every(value => Number.isInteger(value) &&
         value >= -0x80000000 && value <= 0x7fffffff) || width <= 0 || height <= 0 ||
         !['observing', 'acting', 'paused'].includes(state) || (hwnd !== undefined && !/^\d{1,18}$/.test(hwnd))) {
         throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
       }
-      const label = Array.from(app.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()).slice(0, 80).join('')
       const generationAtEntry = generation
       if (closing) await closing
       if (generation !== generationAtEntry) throw new ComputerError(COMPUTER_ERROR.STOPPED)
       surface ??= new OverlayProcess(onStop, onTakeover)
-      return surface.show({ bounds: { left, top, width, height }, state, app: label, hwnd })
+      return surface.show({ bounds: { left, top, width, height }, state, hwnd, accent: themeAccent })
     },
     close() {
       generation++

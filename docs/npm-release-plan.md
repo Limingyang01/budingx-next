@@ -1,6 +1,6 @@
 # TUI 的 npm 打包与一键发布计划
 
-0.12.3 为 SP012 同轮补丁，已通过 GitHub OIDC 发布。[发行说明](../release-notes/v0.12.3.md)
+0.13.0 为 SP013 首次 minor 发布候选，状态 prepared，待维护者触发 Actions。npm latest 仍为 0.12.3。[候选说明](../release-notes/v0.13.0.md) · [0.12.3 回执](../release-notes/v0.12.3.md)
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 

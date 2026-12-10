@@ -10,8 +10,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $result = [ordered]@{ chatActive = $false; postedCount = 0 }
 $composerIds = @('prompt-textarea')
-$sendLabels = @('Send', 'Send message', 'Send prompt') +
-    @(([string][char]0x53D1 + [char]0x9001), ([string][char]0x53D1 + [char]0x9001 + [char]0x6D88 + [char]0x606F))
+$sendLabels = @('Send', 'Send message', 'Send prompt', 'Steer') +
+    @(([string][char]0x53D1 + [char]0x9001), ([string][char]0x53D1 + [char]0x9001 + [char]0x6D88 + [char]0x606F),
+      ([string][char]0x5F15 + [char]0x5BFC))
 
 function Property-Is($Property, $Value) {
     return [Windows.Automation.PropertyCondition]::new($Property, $Value)
@@ -45,10 +46,49 @@ function Public-Bounds($Rect) {
     if ($width -gt 0 -and $height -gt 0) { return @{ left = $left; top = $top; width = $width; height = $height } }
 }
 
+function Test-CenterHit($Element, $Bounds, $Container) {
+    $x = $Bounds.left + [Math]::Floor($Bounds.width / 2)
+    $y = $Bounds.top + [Math]::Floor($Bounds.height / 2)
+    $hit = $automation::FromPoint([Windows.Point]::new($x, $y))
+    for ($i = 0; $i -lt 8 -and $hit; $i++) {
+        if ($hit.Equals($Element)) { return $true }
+        if ($hit.Equals($Container)) { break }
+        $hit = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+    }
+    return $false
+}
+
+function Send-Point($Button, $Bounds, $Document) {
+    foreach ($fraction in @(0.5, 0.75, 0.25)) {
+        $x = $Bounds.left + [int][Math]::Floor($Bounds.width * $fraction)
+        $y = $Bounds.top + [int][Math]::Floor($Bounds.height * $fraction)
+        $pointBounds = @{left = $x; top = $y; width = 1; height = 1}
+        if (Test-CenterHit $Button $pointBounds $Document) { return @{x = $x; y = $y} }
+    }
+}
+
+function Find-ChatLink($Root, $RootBounds) {
+    $rows = Find-By $Root $control::ListItem $automation::NameProperty @($Title)
+    if ($rows.Count -ne 1) { return }
+    $rowBounds = Visible-Bounds $rows[0] $RootBounds
+    if (-not $rowBounds -or $rowBounds.Right -gt ($RootBounds.Left + 0.35 * $RootBounds.Width)) { return }
+    $buttons = Find-By $rows[0] $control::Button $automation::NameProperty @($Title)
+    if ($buttons.Count -ne 1 -or -not $buttons[0].Current.IsEnabled) { return }
+    $buttonBounds = Visible-Bounds $buttons[0] $rowBounds
+    if (-not $buttonBounds) { return }
+    $bounds = Public-Bounds $buttonBounds
+    if ($bounds -and (Test-CenterHit $buttons[0] $bounds $rows[0])) { return @{ bounds = $bounds } }
+}
+
 function Composer-Candidate($Element, $DocumentBounds) {
     $rect = Visible-Bounds $Element $DocumentBounds
-    if ($rect -and $Element.Current.IsEnabled -and -not $Element.Current.IsPassword -and
+    if ($rect -and $Element.Current.IsEnabled -and $Element.Current.IsKeyboardFocusable -and -not $Element.Current.IsPassword -and
         $rect.Top -ge ($DocumentBounds.Top + 0.60 * $DocumentBounds.Height)) { return $rect }
+}
+
+function Is-ProseMirror($Element) {
+    return $Element.Current.FrameworkId -ceq 'Chrome' -and
+        ($Element.Current.ClassName -csplit '\s+') -ccontains 'ProseMirror'
 }
 
 function Draft-State($Editor) {
@@ -57,9 +97,13 @@ function Draft-State($Editor) {
         if ($pattern.Current.IsReadOnly) { return 'unknown' }
         $value = $pattern.Current.Value
     } elseif ($Editor.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
-        $value = $pattern.DocumentRange.GetText([Math]::Max(1, $Expected.Length + 1))
+        $value = $pattern.DocumentRange.GetText($Expected.Length + 2)
     } else { return 'unknown' }
     if ($null -eq $value) { return 'unknown' }
+    # Chromium's ProseMirror accessibility value includes one final paragraph newline.
+    if ((Is-ProseMirror $Editor) -and $value.EndsWith("`n")) {
+        $value = $value.Substring(0, $value.Length - 1)
+    }
     if ($value -ceq '') { return 'empty' }
     if ($Expected -and $value -ceq $Expected) { return 'expected' }
     return 'other'
@@ -127,7 +171,13 @@ namespace Sp013Probe {
     if (-not $rootBounds) { throw 'WINDOW_UNAVAILABLE' }
 
     $docs = Find-By $root $control::Document $automation::NameProperty @($Title)
-    if ($docs.Count -eq 0) { throw 'CHAT_DOCUMENT_NOT_FOUND' }
+    if ($docs.Count -eq 0) {
+        if ($Expected -or [Sp013Probe.Window]::GetForegroundWindow() -ne $window) { throw 'CHAT_DOCUMENT_NOT_FOUND' }
+        $link = Find-ChatLink $root $rootBounds
+        if (-not $link) { throw 'CHAT_DOCUMENT_NOT_FOUND' }
+        $result.chatLink = $link
+        return
+    }
     if ($docs.Count -ne 1) { throw 'CHAT_DOCUMENT_AMBIGUOUS' }
     $document = $docs[0]
     $documentBounds = Visible-Bounds $document $rootBounds
@@ -137,25 +187,20 @@ namespace Sp013Probe {
     $editor = $null
     $editorRect = $null
     $editors = Find-By $document $control::Edit $automation::AutomationIdProperty $composerIds
-    if ($editors.Count -eq 0) { $editors = Find-By $document $control::Edit $automation::HasKeyboardFocusProperty @($true) }
+    if ($editors.Count -eq 0) {
+        $editCondition = Property-Is $automation::ControlTypeProperty $control::Edit
+        $editors = @($document.FindAll([Windows.Automation.TreeScope]::Descendants, $editCondition) |
+            Where-Object { (Is-ProseMirror $_) -and (Composer-Candidate $_ $documentBounds) })
+    }
     if ($editors.Count -eq 1) {
         $editorRect = Composer-Candidate $editors[0] $documentBounds
         if ($editorRect) {
             $editor = $editors[0]
             $bounds = Public-Bounds $editorRect
             if ($bounds) {
-                $x = $bounds.left + [Math]::Floor($bounds.width / 2)
-                $y = $bounds.top + [Math]::Floor($bounds.height / 2)
-                $hit = $automation::FromPoint([Windows.Point]::new($x, $y))
-                $clickable = $false
-                for ($i = 0; $i -lt 8 -and $hit; $i++) {
-                    if ($hit.Equals($editor)) { $clickable = $true; break }
-                    if ($hit.Equals($document)) { break }
-                    $hit = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
-                }
                 $result.composer = @{
                     bounds = $bounds
-                    clickable = $clickable
+                    clickable = (Test-CenterHit $editor $bounds $document)
                     focused = ($editor.Current.HasKeyboardFocus -and [Sp013Probe.Window]::GetForegroundWindow() -eq $window)
                     draftState = (Draft-State $editor)
                 }
@@ -173,18 +218,12 @@ namespace Sp013Probe {
                 $rect.Left -ge ($editorRect.Left + 0.50 * $editorRect.Width) -and $rect.Right -le ($editorRect.Right + 112)) {
                 $bounds = Public-Bounds $rect
                 if (-not $bounds) { continue }
-                $x = $bounds.left + [Math]::Floor($bounds.width / 2)
-                $y = $bounds.top + [Math]::Floor($bounds.height / 2)
-                $hit = $automation::FromPoint([Windows.Point]::new($x, $y))
-                for ($i = 0; $i -lt 8 -and $hit; $i++) {
-                    if ($hit.Equals($button)) { $matches += $bounds; break }
-                    if ($hit.Equals($document)) { break }
-                    $hit = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
-                }
+                $point = Send-Point $button $bounds $document
+                if ($point) { $matches += @{ bounds = $bounds; point = $point } }
             }
         }
         if ($matches.Count -eq 1) {
-            $result.send = @{ bounds = $matches[0] }
+            $result.send = $matches[0]
         }
     }
 

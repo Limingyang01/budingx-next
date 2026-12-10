@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Automation;
 using System.Windows.Forms;
@@ -20,6 +21,14 @@ namespace Budingx
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Point { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowPlacement
+        {
+            public int Size, Flags, Show;
+            public Point Minimum, Maximum;
+            public Rect Normal;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct GuiThreadInfo
@@ -56,6 +65,10 @@ namespace Budingx
         private static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")]
         private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowPlacement(IntPtr window, ref WindowPlacement placement);
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr window, int command);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -225,17 +238,39 @@ namespace Budingx
             public uint Pid, Thread;
             public string Path, App, Started, Title;
             public Rectangle Bounds;
+            public bool Minimized;
             public object Serialize(string layout)
             {
                 return new { hwnd = Handle.ToInt64().ToString(CultureInfo.InvariantCulture), pid = Pid,
                     app = App, path = Path, processStartedAt = Started, title = Title,
-                    bounds = WindowsDesktop.Bounds(Bounds), foreground = Handle == GetForegroundWindow(), desktopLayout = layout };
+                    bounds = WindowsDesktop.Bounds(Bounds), foreground = !Minimized && Handle == GetForegroundWindow(),
+                    minimized = Minimized, desktopLayout = layout };
             }
+        }
+
+        private static bool ReadBounds(IntPtr window, bool minimized, out Rect bounds)
+        {
+            if (!minimized) return GetWindowRect(window, out bounds);
+            var placement = new WindowPlacement { Size = Marshal.SizeOf(typeof(WindowPlacement)) };
+            var valid = GetWindowPlacement(window, ref placement);
+            bounds = placement.Normal;
+            if (!valid) return false;
+            // For normal top-level windows, placement uses desktop work-area coordinates.
+            if ((GetWindowLong(window, -20) & 0x80) == 0)
+            {
+                var screen = Screen.FromHandle(window);
+                int x = screen.WorkingArea.Left - screen.Bounds.Left, y = screen.WorkingArea.Top - screen.Bounds.Top;
+                bounds.Left += x;
+                bounds.Right += x;
+                bounds.Top += y;
+                bounds.Bottom += y;
+            }
+            return true;
         }
 
         private static Window ReadWindow(IntPtr window)
         {
-            if (window == IntPtr.Zero || GetAncestor(window, 2) != window || !IsWindowVisible(window) || IsIconic(window) ||
+            if (window == IntPtr.Zero || GetAncestor(window, 2) != window || !IsWindowVisible(window) ||
                 ExcludedClasses.Contains(ClassName(window)) ||
                 GetProp(window, "Budingx.SP013.Overlay") != IntPtr.Zero) return null;
             int cloaked;
@@ -258,11 +293,13 @@ namespace Budingx
                     GetWindowText(window, title, title.Capacity);
                     Rect bounds;
                     uint actualPid;
-                    if (GetWindowThreadProcessId(window, out actualPid) != thread || actualPid != pid ||
-                        !GetWindowRect(window, out bounds) || bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top)
+                    bool minimized = IsIconic(window);
+                    if (!ReadBounds(window, minimized, out bounds) || bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top ||
+                        GetWindowThreadProcessId(window, out actualPid) != thread || actualPid != pid || IsIconic(window) != minimized)
                         return null;
                     return new Window { Handle = window, Pid = pid, Thread = thread, Path = path, App = app,
-                        Title = title.ToString(), Started = start, Bounds = Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom) };
+                        Title = title.ToString(), Started = start, Minimized = minimized,
+                        Bounds = Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom) };
                 }
             }
             catch (ArgumentException) { return null; }
@@ -282,6 +319,14 @@ namespace Budingx
                 return result.Count < 150;
             }, IntPtr.Zero);
             return result.ToArray();
+        }
+
+        public static object InspectWindow(string targetJson)
+        {
+            Initialize();
+            var window = Target(Parse(targetJson), false, false, true);
+            if (window.Title.Length == 0) throw Error(Denied);
+            return window.Serialize(DesktopLayout());
         }
 
         private static Dictionary<string, object> Parse(string json)
@@ -316,7 +361,7 @@ namespace Budingx
                 IntField(bounds, "width", 0), IntField(bounds, "height", 0));
         }
 
-        private static Window Target(Dictionary<string, object> target, bool foreground, bool sameBounds)
+        private static Window Target(Dictionary<string, object> target, bool foreground, bool sameBounds, bool allowMinimized = false)
         {
             DefaultDesktop();
             long hwnd;
@@ -326,8 +371,9 @@ namespace Budingx
             if (window == null || window.Pid != IntField(target, "pid", 0) ||
                 window.Started != StringField(target, "processStartedAt") ||
                 !String.Equals(window.Path, StringField(target, "path"), StringComparison.OrdinalIgnoreCase)) throw Error(Denied);
-            if ((foreground && GetForegroundWindow() != window.Handle) ||
-                (sameBounds && (window.Bounds != TargetBounds(target) || DesktopLayout() != StringField(target, "desktopLayout"))))
+            if ((window.Minimized && !allowMinimized) || (foreground && GetForegroundWindow() != window.Handle) ||
+                (sameBounds && (window.Minimized != Object.Equals(Field(target, "minimized"), true) ||
+                    window.Bounds != TargetBounds(target) || DesktopLayout() != StringField(target, "desktopLayout"))))
                 throw Error(FocusChanged);
             return window;
         }
@@ -419,13 +465,17 @@ namespace Budingx
                         patterns.Add(pattern.ProgrammaticName.Split('.')[0].Replace("PatternIdentifiers", ""));
                         if (pattern == ValuePattern.Pattern) value = Clip(((ValuePattern)instance).Current.Value);
                     }
+                    var controlType = element.Current.ControlType;
                     var properties = new Dictionary<string, object> {
                         { "label", label }, { "name", password ? "" : Clip(element.Current.Name) },
-                        { "controlType", element.Current.ControlType.ProgrammaticName.Split('.')[1] },
+                        { "controlType", controlType.ProgrammaticName.Split('.')[1] },
                         { "automationId", password ? "" : Clip(element.Current.AutomationId) },
                         { "bounds", Bounds(bounds) }, { "isEnabled", !password && element.Current.IsEnabled },
                         { "isPassword", password }, { "patterns", patterns.ToArray() }
                     };
+                    if (!password && (controlType == ControlType.Edit || controlType == ControlType.Document) &&
+                        GetForegroundWindow() == window.Handle && element.Current.HasKeyboardFocus)
+                        properties.Add("focused", true);
                     if (value != null) properties.Add("value", value);
                     nodes.Add(properties);
                     nextLabels.Add(label, new Label { Element = element, Bounds = bounds });
@@ -632,6 +682,20 @@ namespace Budingx
             }
         }
 
+        private static Label ResolveLabel(Window window, AutomationElement root, Dictionary<string, object> position)
+        {
+            Label observed;
+            var label = StringField(position, "label");
+            if (label == null || labelGeneration != IntField(position, "generation", 0) || labelWindow == null ||
+                labelWindow.Handle != window.Handle || labelWindow.Pid != window.Pid || labelWindow.Started != window.Started ||
+                labelWindow.Bounds != window.Bounds || labelLayout != DesktopLayout() ||
+                !labels.TryGetValue(label, out observed)) throw Error(Stale);
+            var element = observed.Element;
+            if (!Within(element, root, true) || !element.Current.IsEnabled || element.Current.IsOffscreen ||
+                ElementBounds(element) != observed.Bounds) throw Error(Stale);
+            return observed;
+        }
+
         private static Endpoint Resolve(Window window, AutomationElement root, object raw)
         {
             var position = raw as Dictionary<string, object>;
@@ -641,14 +705,8 @@ namespace Budingx
             Point point;
             if (label != null)
             {
-                Label observed;
-                if (labelGeneration != IntField(position, "generation", 0) || labelWindow == null ||
-                    labelWindow.Handle != window.Handle || labelWindow.Pid != window.Pid || labelWindow.Started != window.Started ||
-                    labelWindow.Bounds != window.Bounds || labelLayout != DesktopLayout() ||
-                    !labels.TryGetValue(label, out observed)) throw Error(Stale);
+                var observed = ResolveLabel(window, root, position);
                 element = observed.Element;
-                if (!Within(element, root, true) || !element.Current.IsEnabled || element.Current.IsOffscreen ||
-                    ElementBounds(element) != observed.Bounds) throw Error(Stale);
                 var visible = Rectangle.Intersect(observed.Bounds, window.Bounds);
                 if (visible.Width < 1 || visible.Height < 1) throw Error(Stale);
                 point = new Point { X = visible.Left + visible.Width / 2, Y = visible.Top + visible.Height / 2 };
@@ -669,6 +727,14 @@ namespace Budingx
         {
             object instance;
             return element != null && element.TryGetCurrentPattern(pattern, out instance) ? instance : null;
+        }
+
+        private static void VerifyEditorFocus(Window window, string editorId)
+        {
+            if (String.IsNullOrEmpty(editorId)) throw Error(FocusChanged);
+            var focused = AutomationElement.FocusedElement;
+            if (!Within(focused, AutomationElement.FromHandle(window.Handle), true) ||
+                String.Join(",", focused.GetRuntimeId()) != editorId) throw Error(FocusChanged);
         }
 
         private static void VerifyEffect(Dictionary<string, object> target, Window window, IntPtr focus, uint tick,
@@ -711,6 +777,75 @@ namespace Budingx
             return true;
         }
 
+        private static bool WaitForState(Func<bool> ready, int limitMs)
+        {
+            var timer = Stopwatch.StartNew();
+            while (!ready())
+            {
+                if (timer.ElapsedMilliseconds >= limitMs) return false;
+                Thread.Sleep(15);
+            }
+            return true;
+        }
+
+        private static bool RestoredBounds(IntPtr handle, out Rect bounds)
+        {
+            bounds = new Rect();
+            return !IsIconic(handle) && GetWindowRect(handle, out bounds) &&
+                OnDisplay(Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+        }
+
+        private static void WaitForForeground(IntPtr handle, uint inputTick)
+        {
+            var timer = Stopwatch.StartNew();
+            long stableSince = -1;
+            Rect previous = new Rect();
+            while (timer.ElapsedMilliseconds < 1800)
+            {
+                if (InputTick() != inputTick) throw Error(FocusChanged);
+                Rect bounds;
+                if (GetForegroundWindow() == handle && RestoredBounds(handle, out bounds))
+                {
+                    var now = timer.ElapsedMilliseconds;
+                    if (stableSince < 0 || !bounds.Equals(previous))
+                    {
+                        previous = bounds;
+                        stableSince = now;
+                    }
+                    else if (now - stableSince >= 100) return;
+                }
+                else stableSince = -1;
+                Thread.Sleep(20);
+            }
+            throw Error(FocusChanged);
+        }
+
+        private static void Activate(Dictionary<string, object> target)
+        {
+            var candidate = Target(target, false, true, true);
+            if (!candidate.Minimized && !OnDisplay(candidate.Bounds)) throw Error(FocusChanged);
+            uint inputTick = InputTick();
+            var handle = candidate.Handle;
+            if (candidate.Minimized)
+            {
+                // Ask Windows to restore the same window; do not simulate keys or override foreground restrictions.
+                labels.Clear();
+                Rect restored;
+                if (!ShowWindowAsync(handle, 9) ||
+                    !WaitForState(() => RestoredBounds(handle, out restored), 1200)) throw Error(FocusChanged);
+                candidate = Target(target, false, false);
+                if (!OnDisplay(candidate.Bounds) || DesktopLayout() != StringField(target, "desktopLayout")) throw Error(FocusChanged);
+            }
+            if (handle != GetForegroundWindow())
+            {
+                if (InputTick() != inputTick) throw Error(FocusChanged);
+                SetForegroundWindow(handle);
+            }
+            WaitForForeground(handle, InputTick());
+            var active = Target(target, true, !Object.Equals(Field(target, "minimized"), true));
+            if (!OnDisplay(active.Bounds) || DesktopLayout() != StringField(target, "desktopLayout")) throw Error(FocusChanged);
+        }
+
         public static object PrepareAction(string targetJson, string actionJson)
         {
             Initialize();
@@ -719,11 +854,7 @@ namespace Budingx
             string kind = StringField(action, "kind");
             if (kind == "activate")
             {
-                var candidate = Target(target, false, true);
-                if (!OnDisplay(candidate.Bounds)) throw Error(FocusChanged);
-                if (candidate.Handle != GetForegroundWindow() &&
-                    (!SetForegroundWindow(candidate.Handle) || candidate.Handle != GetForegroundWindow())) throw Error(FocusChanged);
-                Target(target, true, true);
+                Activate(target);
                 return new { dispatched = true };
             }
             var window = Target(target, true, true);
@@ -731,7 +862,7 @@ namespace Budingx
             uint tick = InputTick();
             var root = AutomationElement.FromHandle(window.Handle);
             Endpoint first = null, second = null;
-            string button = null, text = null, keys = null;
+            string button = null, text = null, keys = null, editorId = null;
             int count = 0, wheel = 0;
             bool horizontal = false, submit = false;
             try
@@ -779,14 +910,16 @@ namespace Budingx
                         if (text == null || text.Length > 2000 || (text.Length == 0 && !submit)) throw Error(Limit);
                         if (Field(action, "at") != null)
                         {
-                            first = Resolve(window, root, Field(action, "at"));
-                            if (first.Element == null || first.Element != focused) throw Error(FocusChanged);
+                            var editor = ResolveLabel(window, root, Field(action, "at") as Dictionary<string, object>);
+                            if (editor.Element != focused) throw Error(FocusChanged);
                         }
+                        editorId = String.Join(",", focused.GetRuntimeId());
                         var value = Pattern(focused, ValuePattern.Pattern) as ValuePattern;
                         if (!focused.Current.IsEnabled || (value != null && value.Current.IsReadOnly)) throw Error(Stale);
                         if (value != null)
                         {
-                            VerifyEffect(target, window, focus, tick, first, null);
+                            VerifyEffect(target, window, focus, tick, null, null);
+                            VerifyEditorFocus(window, editorId);
                             value.SetValue(text);
                             if (!submit) return new { dispatched = true };
                             text = "";
@@ -805,7 +938,7 @@ namespace Budingx
             return new { kind = kind, focus = focus.ToInt64().ToString(CultureInfo.InvariantCulture),
                 tick = tick.ToString(CultureInfo.InvariantCulture), first = first == null ? null : first.Serialize(),
                 second = second == null ? null : second.Serialize(), button = button, count = count, text = text,
-                keys = keys, submit = submit, wheel = wheel, horizontal = horizontal };
+                keys = keys, editorId = editorId, submit = submit, wheel = wheel, horizontal = horizontal };
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1043,6 +1176,7 @@ namespace Budingx
                 default: throw Error(Stale);
             }
             VerifyEffect(target, window, new IntPtr(focus), tick, first, second);
+            if (kind == "type") VerifyEditorFocus(window, StringField(action, "editorId"));
             if (heldReleases.Count != 0 || inputs.Count == 0) throw Error(FocusChanged);
             var inserted = Send(inputs);
             if (inserted != inputs.Count)

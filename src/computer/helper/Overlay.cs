@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -10,14 +11,9 @@ namespace Budingx
 {
     public sealed class ComputerOverlay : IDisposable
     {
-        private static readonly Color[] Active = {
-            Color.FromArgb(111, 176, 252), Color.FromArgb(158, 119, 250),
-            Color.FromArgb(241, 138, 178), Color.FromArgb(102, 209, 194)
-        };
-        private static readonly Color[] Paused = {
-            Color.FromArgb(128, 152, 177), Color.FromArgb(149, 141, 172),
-            Color.FromArgb(169, 147, 162), Color.FromArgb(120, 156, 158)
-        };
+        private static readonly Color DefaultAccent = Color.FromArgb(175, 135, 255);
+        private static readonly Color SelectionAccent = Color.FromArgb(86, 182, 194);
+        private static readonly Color Shade = Color.FromArgb(13, 15, 28);
 
         private readonly Edge[] edges = { new Edge(false), new Edge(true), new Edge(false), new Edge(true) };
         private readonly StatusCard status = new StatusCard();
@@ -29,29 +25,22 @@ namespace Budingx
         private Rectangle screen, workArea;
         private int dpi;
         private ActivityHooks activity;
+        private bool watchTakeover;
         private bool takeoverSent;
+        private int takeoverGeneration;
+        private bool stopQueued;
 
         private ComputerOverlay()
         {
-            stop.BackColor = Color.FromArgb(70, 48, 62);
-            button.Text = "\u505c\u6b62";
-            button.AccessibleName = "\u505c\u6b62 Computer Use";
+            button.Text = "Esc \u505c\u6b62";
+            button.AccessibleName = "\u505c\u6b62 Computer Use (Esc)";
             button.Cursor = Cursors.Hand;
             button.Dock = DockStyle.Fill;
             button.TabStop = false;
             button.UseVisualStyleBackColor = false;
-            button.ForeColor = Color.FromArgb(255, 213, 224);
-            button.BackColor = stop.BackColor;
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = 0;
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(99, 59, 79);
-            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(117, 70, 91);
-            button.Click += delegate
-            {
-                button.Enabled = false;
-                Console.WriteLine("{\"event\":\"stop\"}");
-                Application.ExitThread();
-            };
+            button.Click += delegate { QueueStop(); };
             stop.Controls.Add(button);
             monitorTimer.Tick += delegate { Layout(false); };
         }
@@ -85,7 +74,7 @@ namespace Budingx
                     var update = json.Deserialize<OverlayFrame>(line);
                     dispatcher.BeginInvoke(new Action(() =>
                     {
-                        overlay.Apply(update);
+                        if (!update.prepare) overlay.Apply(update);
                         Console.WriteLine("{\"id\":" + update.id + "}");
                     }));
                 }
@@ -106,34 +95,66 @@ namespace Budingx
             target = Int64.TryParse(update.hwnd, out hwnd) ? new IntPtr(hwnd) : IntPtr.Zero;
             frame = update;
             Layout(true);
-            if (update.watchInput && update.state != "paused")
+            if (activity == null) activity = new ActivityHooks(ReportActivity, StopOnEscape);
+            var nextWatch = update.watchInput && update.state != "paused";
+            if (watchTakeover != nextWatch)
             {
-                if (activity == null) activity = new ActivityHooks(ReportActivity);
+                watchTakeover = nextWatch;
+                takeoverSent = false;
+                takeoverGeneration++;
+                activity.WatchMouse(nextWatch);
             }
-            else StopWatchingActivity();
             monitorTimer.Start();
+        }
+
+        private bool StopOnEscape()
+        {
+            if (target != IntPtr.Zero && target != GetForegroundWindow()) return false;
+            QueueStop();
+            return true;
+        }
+
+        private void QueueStop()
+        {
+            if (stopQueued) return;
+            stopQueued = true;
+            status.BeginInvoke(new Action(() =>
+            {
+                button.Enabled = false;
+                Console.WriteLine("{\"event\":\"stop\"}");
+                Application.ExitThread();
+            }));
         }
 
         private void ReportActivity()
         {
-            if (activity == null || takeoverSent) return;
+            if (!watchTakeover || takeoverSent || stopQueued) return;
             takeoverSent = true;
-            var source = activity;
+            var generation = takeoverGeneration;
             status.BeginInvoke(new Action(() =>
             {
-                if (source == activity) Console.WriteLine("{\"event\":\"takeover\"}");
+                if (generation == takeoverGeneration && !stopQueued) Console.WriteLine("{\"event\":\"takeover\"}");
             }));
         }
 
-        private void StopWatchingActivity()
+        private int Pixels(int dip) { return (dip * dpi + 48) / 96; }
+
+        private static Color ParseAccent(string hex)
         {
-            var previous = activity;
-            activity = null;
-            takeoverSent = false;
-            if (previous != null) previous.Dispose();
+            int rgb;
+            if (hex == null || hex.Length != 7 || hex[0] != '#' ||
+                !Int32.TryParse(hex.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rgb))
+                return DefaultAccent;
+            return Color.FromArgb(unchecked((int)0xff000000) | rgb);
         }
 
-        private int Pixels(int dip) { return (dip * dpi + 48) / 96; }
+        private static Color Mix(Color from, Color to, double fraction)
+        {
+            return Color.FromArgb(
+                (int)Math.Round(from.R + (to.R - from.R) * fraction),
+                (int)Math.Round(from.G + (to.G - from.G) * fraction),
+                (int)Math.Round(from.B + (to.B - from.B) * fraction));
+        }
 
         private void Layout(bool update)
         {
@@ -154,28 +175,36 @@ namespace Budingx
             dpi = (int)x;
 
             bool paused = frame.state == "paused";
-            var palette = paused ? Paused : Active;
-            var thickness = Pixels(paused ? 2 : 3);
-            edges[0].Place(new Rectangle(screen.Left, screen.Top, screen.Width, thickness), palette[0], palette[1]);
-            edges[1].Place(new Rectangle(screen.Right - thickness, screen.Top, thickness, screen.Height), palette[1], palette[2]);
-            edges[2].Place(new Rectangle(screen.Left, screen.Bottom - thickness, screen.Width, thickness), palette[3], palette[2]);
-            edges[3].Place(new Rectangle(screen.Left, screen.Top, thickness, screen.Height), palette[0], palette[3]);
+            var accent = ParseAccent(frame.accent);
+            var edgeAccent = paused ? Mix(accent, Color.SlateGray, 0.72) : accent;
+            var upperLeft = Mix(edgeAccent, Color.White, paused ? 0.13 : 0.40);
+            var lowerRight = Mix(edgeAccent, Shade, paused ? 0.18 : 0.28);
+            var lowerLeft = Mix(edgeAccent, SelectionAccent, paused ? 0.18 : 0.69);
+            var thickness = Pixels(paused ? 2 : 5);
+            edges[0].Place(new Rectangle(screen.Left, screen.Top, screen.Width, thickness), upperLeft, edgeAccent);
+            edges[1].Place(new Rectangle(screen.Right - thickness, screen.Top, thickness, screen.Height), edgeAccent, lowerRight);
+            edges[2].Place(new Rectangle(screen.Left, screen.Bottom - thickness, screen.Width, thickness), lowerLeft, lowerRight);
+            edges[3].Place(new Rectangle(screen.Left, screen.Top, thickness, screen.Height), upperLeft, lowerLeft);
 
             var margin = Pixels(12);
-            var width = Math.Max(1, Math.Min(Pixels(264), workArea.Width - margin * 2));
+            var width = Math.Max(1, Math.Min(Pixels(278), workArea.Width - margin * 2));
             var card = new Rectangle(workArea.Left + (workArea.Width - width) / 2,
-                workArea.Top + margin, width, Pixels(46));
-            var label = paused ? "\u5df2\u6682\u505c" : "budingx \u6b63\u5728\u64cd\u4f5c\u4f60\u7684\u7535\u8111";
-            var stopWidth = Math.Min(Pixels(60), Math.Max(1, card.Width / 3));
-            var stopBounds = new Rectangle(card.Right - stopWidth - Pixels(8), card.Top + Pixels(8), stopWidth, Pixels(30));
-            status.Place(card, dpi, frame.app, label, stopBounds.Left - card.Left);
-            stop.RoundAndPlace(stopBounds, Pixels(8));
+                workArea.Top + margin, width, Pixels(34));
+            var stopWidth = Math.Min(Pixels(68), Math.Max(1, card.Width / 3));
+            var stopBounds = new Rectangle(card.Right - stopWidth - Pixels(6), card.Top + Pixels(5), stopWidth, Pixels(24));
+            status.Place(card, dpi, paused, accent, stopBounds.Left - card.Left);
+            stop.BackColor = Mix(Shade, accent, 0.44);
+            button.BackColor = stop.BackColor;
+            button.ForeColor = Mix(accent, Color.White, 0.76);
+            button.FlatAppearance.MouseOverBackColor = Mix(Shade, accent, 0.55);
+            button.FlatAppearance.MouseDownBackColor = Mix(Shade, accent, 0.61);
+            stop.RoundAndPlace(stopBounds, Pixels(6));
         }
 
         public void Dispose()
         {
             monitorTimer.Dispose();
-            StopWatchingActivity();
+            if (activity != null) activity.Dispose();
             stop.Dispose();
             status.Dispose();
             foreach (var edge in edges) edge.Dispose();
@@ -184,29 +213,46 @@ namespace Budingx
         private sealed class ActivityHooks : IDisposable
         {
             private readonly Action signal;
+            private readonly Func<bool> stopOnEscape;
             private readonly HookProcedure keyboardCallback, mouseCallback;
-            private readonly IntPtr keyboard, mouse;
+            private readonly IntPtr module, keyboard;
+            private IntPtr mouse;
 
-            public ActivityHooks(Action signal)
+            public ActivityHooks(Action signal, Func<bool> stopOnEscape)
             {
                 this.signal = signal;
+                this.stopOnEscape = stopOnEscape;
                 keyboardCallback = KeyboardActivity;
                 mouseCallback = MouseActivity;
-                var module = GetModuleHandle(null);
+                module = GetModuleHandle(null);
                 keyboard = SetWindowsHookEx(13, keyboardCallback, module, 0); // WH_KEYBOARD_LL
-                mouse = SetWindowsHookEx(14, mouseCallback, module, 0); // WH_MOUSE_LL
-                if (keyboard == IntPtr.Zero || mouse == IntPtr.Zero)
+                if (keyboard == IntPtr.Zero)
+                    throw new InvalidOperationException("Physical keyboard detection is unavailable");
+            }
+
+            public void WatchMouse(bool active)
+            {
+                if (active)
                 {
-                    Dispose();
-                    throw new InvalidOperationException("Physical-input detection is unavailable");
+                    mouse = SetWindowsHookEx(14, mouseCallback, module, 0); // WH_MOUSE_LL
+                    if (mouse == IntPtr.Zero)
+                        throw new InvalidOperationException("Physical mouse detection is unavailable");
+                }
+                else if (mouse != IntPtr.Zero)
+                {
+                    UnhookWindowsHookEx(mouse);
+                    mouse = IntPtr.Zero;
                 }
             }
 
             private IntPtr KeyboardActivity(int code, IntPtr message, IntPtr data)
             {
+                // Only a physical WM_KEYDOWN for VK_ESCAPE can be consumed.
+                bool physical = code == 0 && (Marshal.ReadInt32(data, 8) & 0x10) == 0; // LLKHF_INJECTED
+                if (physical && message == new IntPtr(0x0100) && Marshal.ReadInt32(data) == 0x1b && stopOnEscape())
+                    return new IntPtr(1);
                 var next = CallNextHookEx(IntPtr.Zero, code, message, data);
-                // KBDLLHOOKSTRUCT.flags at offset 8, LLKHF_INJECTED at bit 4.
-                if (code == 0 && (Marshal.ReadInt32(data, 8) & 0x10) == 0) signal();
+                if (physical) signal();
                 return next;
             }
 
@@ -220,8 +266,8 @@ namespace Budingx
 
             public void Dispose()
             {
-                if (keyboard != IntPtr.Zero) UnhookWindowsHookEx(keyboard);
-                if (mouse != IntPtr.Zero) UnhookWindowsHookEx(mouse);
+                UnhookWindowsHookEx(keyboard);
+                WatchMouse(false);
             }
 
             private delegate IntPtr HookProcedure(int code, IntPtr message, IntPtr data);
@@ -338,46 +384,50 @@ namespace Budingx
 
         private sealed class StatusCard : Surface
         {
-            private string app, state;
             private int dpi, labelEnd;
+            private Color dotColor;
 
-            public StatusCard() : base(true) { BackColor = Color.FromArgb(30, 35, 51); }
+            public StatusCard() : base(true) { }
 
-            public void Place(Rectangle bounds, int screenDpi, string appName, string label, int textEnd)
+            public void Place(Rectangle bounds, int screenDpi, bool paused, Color accent, int textEnd)
             {
                 dpi = screenDpi;
-                app = appName;
-                state = label;
+                BackColor = Mix(Shade, accent, paused ? 0.23 : 0.33);
+                dotColor = paused ? Mix(accent, Color.LightSlateGray, 0.74) : Mix(accent, Color.White, 0.33);
+                Text = paused ? "budingx \u5df2\u6682\u505c" : "budingx \u6b63\u5728\u64cd\u4f5c\u4f60\u7684\u7535\u8111";
+                AccessibleName = Text;
                 labelEnd = textEnd;
-                RoundAndPlace(bounds, Pixels(12));
+                RoundAndPlace(bounds, Pixels(10));
             }
 
             private int Pixels(int dip) { return (dip * dpi + 48) / 96; }
 
             protected override void OnPaint(PaintEventArgs args)
             {
-                var left = Pixels(14);
+                var dot = Pixels(6);
+                var left = Pixels(26);
                 var width = Math.Max(1, labelEnd - left - Pixels(6));
                 var flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
                     TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
-                using (var title = new Font("Segoe UI", Pixels(13), FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var caption = new Font("Segoe UI", Pixels(11), FontStyle.Regular, GraphicsUnit.Pixel))
+                using (var indicator = new SolidBrush(dotColor))
                 {
-                    TextRenderer.DrawText(args.Graphics, app, title, new Rectangle(left, Pixels(6), width, Pixels(18)),
-                        Color.FromArgb(242, 245, 253), flags);
-                    TextRenderer.DrawText(args.Graphics, state, caption, new Rectangle(left, Pixels(24), width, Pixels(15)),
-                        Color.FromArgb(176, 191, 218), flags);
+                    args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    args.Graphics.FillEllipse(indicator, Pixels(12), (ClientSize.Height - dot) / 2, dot, dot);
                 }
+                using (var title = new Font("Segoe UI", Pixels(13), FontStyle.Regular, GraphicsUnit.Pixel))
+                    TextRenderer.DrawText(args.Graphics, Text, title, new Rectangle(left, 0, width, ClientSize.Height),
+                        Color.FromArgb(232, 243, 248), flags);
             }
         }
 
         public sealed class OverlayFrame
         {
+            public bool prepare { get; set; }
             public int id { get; set; }
             public FrameBounds bounds { get; set; }
             public string state { get; set; }
-            public string app { get; set; }
             public string hwnd { get; set; }
+            public string accent { get; set; }
             public bool watchInput { get; set; }
         }
 
@@ -406,6 +456,7 @@ namespace Budingx
 
         [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref Rect rectangle, uint flags);
         [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);

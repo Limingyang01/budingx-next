@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -18,6 +18,7 @@ import { createOpenAiProvider } from '../../src/tui/dist/provider/openai.js'
 const enabled = process.platform === 'win32' && process.env.BUDINGX_COMPUTER_CODEX_LIVE === '1'
 const probePath = fileURLToPath(new URL('./sp013-fixtures/codex-composer-probe.ps1', import.meta.url))
 const permittedActions = ['windows', 'activate', 'snapshot', 'type', 'click']
+const chatLabel = 'authorized-chat'
 const editorLabel = 'composer'
 const sendLabel = 'send'
 const BOOT_TIMEOUT = 10000
@@ -28,10 +29,12 @@ function greetingAllowed(text, nonce) {
   ).test(text)
 }
 
-function toolSurface(tool, hwnd, nonce) {
+function toolSurface(tool, hwnd, nonce, state) {
   return {
     ...tool,
-    summary: 'Use windows, activate the authorized window if needed, then snapshot. Click the empty composer if it is not focused, type the greeting and click verified Send once. Snapshot may show a posted receipt.',
+    summary: state?.resuming
+      ? 'Use windows and snapshot to locate the verified Send button in the authorized chat. Click it once. Do not enter text.'
+      : 'Use windows, then snapshot. Open the authorized chat if its sidebar entry appears. Focus the empty composer, type the greeting and click verified Send once.',
     parameters: {
       type: 'object', additionalProperties: false, required: ['action'],
       properties: {
@@ -46,7 +49,15 @@ function toolSurface(tool, hwnd, nonce) {
         key => !['action', 'window', 'label', 'generation', 'text'].includes(key)
       ) || (input.window !== undefined && input.window !== hwnd) ||
           (action === 'type' && (input.label !== editorLabel || !greetingAllowed(input.text, nonce))) ||
-          (action === 'click' && ![editorLabel, sendLabel].includes(input.label))) return COMPUTER_ERROR.TARGET_DENIED
+          (action === 'click' && ![chatLabel, editorLabel, sendLabel].includes(input.label))) return COMPUTER_ERROR.TARGET_DENIED
+      if (state) {
+        const validGeneration = state.observation && state.observation.generation === input.generation &&
+          state.observation.elements.some(element => element.label === input.label)
+        state.actions.push({ action, label: [chatLabel, editorLabel, sendLabel].find(label => label === input.label),
+          generation: Number.isSafeInteger(input.generation) ? input.generation : undefined, current: state.observation?.generation })
+        if ((action === 'click' || action === 'type') && !validGeneration)
+          return 'Use the matching label and generation from the most recent snapshot.'
+      }
       return tool.preflight?.(input, owner)
     }
   }
@@ -56,6 +67,9 @@ function configuration() {
   const env = process.env
   const hwnd = env.BUDINGX_COMPUTER_CODEX_HWND
   const title = env.BUDINGX_COMPUTER_CODEX_TITLE?.trim()
+  const draft = env.BUDINGX_COMPUTER_CODEX_VERIFIED_DRAFT
+  const draftNonce = draft?.match(/PONG-([0-9A-F]{12})[.!]?$/)?.[1]
+  assert(draft === undefined || (draftNonce && greetingAllowed(draft, draftNonce)), 'VERIFIED_TEST_DRAFT_REQUIRED')
   assert(/^\d{1,16}$/.test(hwnd ?? '') && Number(hwnd) > 0 &&
     title && title.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(title), 'EXACT_CODEX_WINDOW_AND_TITLE_REQUIRED')
   const control = resolve(env.BUDINGX_COMPUTER_CODEX_CONTROL ?? '.')
@@ -78,7 +92,7 @@ function configuration() {
   // The adapter gets the credential in memory. Desktop fixture subprocesses do not inherit it.
   delete env.BUDINGX_API_KEY
   for (const name of ['BUDINGX_LANGFUSE_PUBLIC_KEY', 'BUDINGX_LANGFUSE_SECRET_KEY', 'BUDINGX_TAVILY_API_KEY']) delete env[name]
-  return { hwnd, title, control, base, apiKey, model, maxRequests, maxCost, price, maxOutputTokens }
+  return { hwnd, title, draft, draftNonce, control, base, apiKey, model, maxRequests, maxCost, price, maxOutputTokens }
 }
 
 async function until(check, timeout, message) {
@@ -105,7 +119,7 @@ async function probe(target, title, expected = '') {
   } catch {
     throw Error('SCOPED_CODEX_PROBE_FAILED')
   }
-  assert(result.chatActive === true && Number.isInteger(result.postedCount),
+  assert((result.chatActive === true || (!expected && result.chatLink?.bounds)) && Number.isInteger(result.postedCount),
     /^CHAT_DOCUMENT_\w+$/.test(result.error ?? '') ? result.error : 'AUTHORIZED_CHAT_NOT_READY')
   return result
 }
@@ -117,8 +131,11 @@ function sameTarget(left, right) {
 
 function deny() { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED) }
 
+function center({ left, top, width, height }) {
+  return { x: left + Math.floor(width / 2), y: top + Math.floor(height / 2) }
+}
+
 function scopeDriver(native, pinned, title, nonce, state) {
-  let observation
   let generation = 0
   async function windows() {
     const candidates = (await native.windows()).filter(window => sameTarget(window, pinned))
@@ -131,15 +148,23 @@ function scopeDriver(native, pinned, title, nonce, state) {
     return { label, name, controlType, bounds, automationId: label, patterns: [], isEnabled: true, isPassword: false }
   }
   async function snapshot(window) {
-    requireTarget(window.foreground ? window : (await windows()).find(row => row.hwnd === window.hwnd) ?? window)
+    if (!sameTarget(window, pinned)) deny()
     let current
     try {
-      current = await probe(pinned, title, state.typedText)
+      current = await until(async () => {
+        if (!(await windows()).some(row => row.foreground)) return
+        const observed = await probe(pinned, title, state.typedText)
+        if (state.resuming && !state.sendAttempted &&
+            !(observed.send && observed.composer?.focused && observed.composer.draftState === 'expected')) return
+        return observed
+      }, 4000, 'AUTHORIZED_CODEX_SNAPSHOT_NOT_READY')
     } catch (error) {
       state.probeFailure = error.message
       throw error
     }
     const elements = []
+    if (current.chatLink && !state.openAttempted && !state.typeAttempted)
+      elements.push(publicControl(chatLabel, 'Open authorized Codex chat', 'ListItem', current.chatLink.bounds))
     if (current.composer?.focused || (current.composer?.clickable && current.composer.draftState === 'empty')) {
       elements.push({ ...publicControl(editorLabel, 'Message composer', 'Edit', current.composer.bounds), focused: current.composer.focused,
         value: current.composer.draftState === 'expected' ? 'Verified test greeting' : '' })
@@ -147,8 +172,8 @@ function scopeDriver(native, pinned, title, nonce, state) {
     if (current.send && current.composer?.draftState === 'expected' && !state.sendAttempted)
       elements.push(publicControl(sendLabel, 'Send', 'Button', current.send.bounds))
     if (state.posted) elements.push(publicControl('receipt', 'Test greeting posted once', 'Text', window.bounds))
-    observation = { window, generation: ++generation, elements }
-    return observation
+    state.observation = { window, generation: ++generation, elements }
+    return state.observation
   }
   return {
     windows, snapshot,
@@ -168,21 +193,36 @@ function scopeDriver(native, pinned, title, nonce, state) {
         }
       }
       requireTarget(target)
-      const element = observation?.generation === action.at?.generation &&
-        observation.elements.find(row => row.label === action.at.label)
+      const element = state.observation?.generation === action.at?.generation &&
+        state.observation.elements.find(row => row.label === action.at.label)
       if (!element) deny()
       const current = await probe(pinned, title, state.typedText)
+      if (action.kind === 'click' && element.label === chatLabel) {
+        if (state.openAttempted || state.typeAttempted || action.button !== 'left' || action.count !== 1 ||
+            current.chatActive || !current.chatLink || current.postedCount !== 0) deny()
+        state.openAttempted = true
+        await native.perform(target, { kind: 'click', button: 'left', count: 1, at: center(current.chatLink.bounds) })
+        await until(async () => {
+          try {
+            return (await probe(pinned, title)).chatActive
+          } catch (error) {
+            if (error.message !== 'CHAT_DOCUMENT_NOT_FOUND') throw error
+          }
+        }, 7000, 'AUTHORIZED_CODEX_CHAT_DID_NOT_OPEN')
+        state.chatOpened = true
+        return
+      }
       if (action.kind === 'click' && element.label === editorLabel) {
         if (state.focusAttempted || state.typeAttempted || action.button !== 'left' || action.count !== 1 ||
             !current.composer?.clickable || current.composer.draftState !== 'empty' || current.postedCount !== 0) deny()
         state.focusAttempted = true
-        const { left, top, width, height } = current.composer.bounds
         await native.perform(target, { kind: 'click', button: 'left', count: 1,
-          at: { x: left + Math.floor(width / 2), y: top + Math.floor(height / 2) } })
+          at: center(current.composer.bounds) })
         await until(async () => {
           const result = await probe(pinned, title)
           return result.composer?.focused && result.composer.draftState === 'empty'
         }, 5000, 'CODEX_COMPOSER_NOT_FOCUSED')
+        state.focusVerified = true
         return
       }
       if (action.kind === 'type') {
@@ -202,10 +242,8 @@ function scopeDriver(native, pinned, title, nonce, state) {
       if (action.kind !== 'click' || element.label !== sendLabel || action.button !== 'left' || action.count !== 1 ||
           !state.draftVerified || !state.approved() || state.sendAttempted || current.postedCount !== 0 ||
           !current.composer?.focused || current.composer.draftState !== 'expected' || !current.send) deny()
-      const { left, top, width, height } = current.send.bounds
       state.sendAttempted = true
-      await native.perform(target, { kind: 'click', button: 'left', count: 1,
-        at: { x: left + Math.floor(width / 2), y: top + Math.floor(height / 2) } })
+      await native.perform(target, { kind: 'click', button: 'left', count: 1, at: current.send.point })
       await until(async () => {
         const result = await probe(pinned, title, state.typedText)
         assert(result.postedCount <= 1, 'CODEX_DUPLICATE_POST_DETECTED')
@@ -218,22 +256,6 @@ function scopeDriver(native, pinned, title, nonce, state) {
 
 async function writeReceipt(path, receipt) {
   await writeFile(path, JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 })
-}
-
-async function awaitApproval(control, request) {
-  await writeReceipt(join(control, 'approval-request.json'), request)
-  return until(async () => {
-    let receipt
-    try {
-      receipt = JSON.parse(await readFile(join(control, 'approval-response.json'), 'utf8'))
-    } catch (error) {
-      if (error.code === 'ENOENT') return
-      throw Error('INVALID_APPROVAL_RECEIPT')
-    }
-    assert(Object.entries(request).every(([key, value]) => receipt[key] === value) &&
-      ['allow', 'deny'].includes(receipt.decision), 'APPROVAL_RECEIPT_DOES_NOT_MATCH')
-    return receipt.decision
-  }, 90000, 'SEND_APPROVAL_TIMED_OUT')
 }
 
 test('Codex live scope rejects arbitrary text, coordinates, launch and other HWNDs', () => {
@@ -250,11 +272,21 @@ test('Codex live scope rejects arbitrary text, coordinates, launch and other HWN
   ]) assert.equal(tool.preflight(input), COMPUTER_ERROR.TARGET_DENIED)
 })
 
+test('Codex live scope requires the latest observation to click the authorized sidebar row or send', () => {
+  const state = { actions: [], observation: { generation: 2, elements: [{ label: chatLabel }] } }
+  const tool = toolSurface({}, '11', 'EABF01234567', state)
+  const click = { action: 'click', window: '11', label: chatLabel, generation: 2 }
+  assert.equal(tool.preflight(click), undefined)
+  assert.match(tool.preflight({ ...click, generation: 1 }), /most recent snapshot/)
+  assert.match(tool.preflight({ ...click, label: sendLabel }), /most recent snapshot/)
+  assert.equal(tool.preflight({ ...click, label: 'unrelated-chat' }), COMPUTER_ERROR.TARGET_DENIED)
+})
+
 test('real model uses Ink /computer to post one greeting in the authorized Codex chat', {
   skip: !enabled, timeout: 400_000
 }, async t => {
   const config = configuration()
-  const nonce = randomBytes(6).toString('hex').toUpperCase()
+  const nonce = config.draftNonce ?? randomBytes(6).toString('hex').toUpperCase()
   await mkdir(config.control, { mode: 0o700 })
   const home = await mkdtemp(join(tmpdir(), 'budingx-sp013-codex-live-'))
   const budget = createLiveBudget(config.control, config, false)
@@ -263,17 +295,19 @@ test('real model uses Ink /computer to post one greeting in the authorized Codex
   const outcomes = []
   const statuses = []
   const state = {
-    approved: () => outcomes.some(event => event.type === 'approval_resolved' &&
-      event.requestId === activeApproval && event.outcome === 'allow' && event.via === 'user')
+    actions: [],
+    resuming: Boolean(config.draft),
+    typedText: config.draft,
+    draftVerified: Boolean(config.draft),
+    approved: () => state.panelGranted === true
   }
-  let activeApproval
   let host
   let session
   let uiRoot
   let final
   try {
-    await writeReceipt(join(config.control, 'waiting-for-focus.json'), {
-      state: 'waiting-for-exact-chat', window: config.hwnd
+    await writeReceipt(join(config.control, 'waiting-for-window.json'), {
+      state: 'waiting-for-authorized-foreground-window', window: config.hwnd
     })
     let initialIdentity
     const pinned = await until(async () => {
@@ -283,8 +317,19 @@ test('real model uses Ink /computer to post one greeting in the authorized Codex
         candidate.processStartedAt && Number.isSafeInteger(candidate.pid), 'AUTHORIZED_CODEX_HWND_IDENTITY_REQUIRED')
       initialIdentity ??= candidate
       assert(sameTarget(candidate, initialIdentity), 'AUTHORIZED_CODEX_HWND_IDENTITY_CHANGED')
-      return candidate
-    }, 10000, 'AUTHORIZED_CODEX_WINDOW_UNAVAILABLE')
+      if (!candidate.foreground) return
+      state.foregroundSeen = true
+      try {
+        const current = await probe(candidate, config.title, config.draft)
+        if (config.draft) {
+          if (current.composer?.draftState === 'expected' && current.composer.focused &&
+              current.send && current.postedCount === 0) return candidate
+        } else if (current.chatLink || (current.composer?.draftState === 'empty' &&
+            (current.composer.focused || current.composer.clickable))) return candidate
+      } catch (error) {
+        if (error.message !== 'CHAT_DOCUMENT_NOT_FOUND') throw error
+      }
+    }, 90000, 'AUTHORIZED_CODEX_WINDOW_OR_CHAT_NOT_READY')
     await native.close()
     await writeReceipt(join(config.control, 'ready.json'), {
       state: 'authorized-window-verified', window: pinned.hwnd
@@ -294,7 +339,10 @@ test('real model uses Ink /computer to post one greeting in the authorized Codex
       driver: () => scopeDriver(new WindowsComputerDriver(), pinned, config.title, nonce, state),
       inventory: async () => [],
       checkPolicy: path => !path || path.toLowerCase() === pinned.path.toLowerCase(),
-      onStop: () => session?.interrupt('user')
+      onStop: (_owner, reason) => {
+        state.stopReason = reason ?? 'stop'
+        session?.interrupt('user')
+      }
     })
     const metered = budget.meter(createOpenAiProvider({
       baseUrl: config.base.href.replace(/\/$/, ''), apiKey: config.apiKey,
@@ -322,7 +370,7 @@ test('real model uses Ink /computer to post one greeting in the authorized Codex
       sessionFactory({ gateway, root }) {
         uiRoot = root
         session = new Session({
-          provider: metered, approval: gateway, tools: [toolSurface(host.tool, pinned.hwnd, nonce)],
+          provider: metered, approval: gateway, tools: [toolSurface(host.tool, pinned.hwnd, nonce, state)],
           permissionPolicy: policy, maxIterations: config.maxRequests,
           resolveReasoningEffort: () => 'low',
           resolveSnapshot: () => ({ modelId: 'sp013-codex-live', model: config.model,
@@ -337,46 +385,45 @@ test('real model uses Ink /computer to post one greeting in the authorized Codex
     await ui.send('/computer-permissions\r')
     await ui.waitFor(frame => panelTitle.test(frame) && /关闭 \(OFF\)|Disabled \(OFF\)/.test(frame))
     await ui.send(' ')
-    await ui.waitFor(frame => /Authorized Codex chat[^\n]*(?:观察 关|Observe off)[^\n]*(?:输入 关|Input off)/.test(frame),
-      20_000)
-    await ui.send('o')
-    await ui.waitFor(frame => /Authorized Codex chat[^\n]*(?:观察 开|Observe on)[^\n]*(?:输入 关|Input off)/.test(frame),
-      30_000)
-    await ui.send('i')
-    await ui.waitFor(frame => /Authorized Codex chat[^\n]*(?:观察 开|Observe on)[^\n]*(?:输入 开|Input on)/.test(frame),
-      30_000)
+    await until(async () => {
+      const frame = ui.last()
+      const row = frame.split('\n').find(line => line.includes('Authorized Codex chat'))
+      if (/Updating…|正在更新…/.test(frame)) return
+      if (!row) {
+        if (/Enabled \(ON\)|开启 \(ON\)/.test(frame)) await ui.send('r')
+        return
+      }
+      if (/观察 关|Observe off/.test(row)) {
+        await ui.send('o')
+        return
+      }
+      if (/输入 关|Input off/.test(row)) {
+        await ui.send('i')
+        return
+      }
+      return /观察 开|Observe on/.test(row) && /输入 开|Input on/.test(row)
+    }, 30000, 'AUTHORIZED_PANEL_GRANTS_NOT_READY')
     const { windows } = await host.permissions.list()
     assert(windows.length === 1 && windows[0].hwnd === pinned.hwnd &&
       windows[0].observe && windows[0].input, 'EXACT_PANEL_WINDOW_GRANTS_REQUIRED')
     state.panelGranted = true
     await ui.send('\x1b')
     await ui.waitFor(frame => !panelTitle.test(frame))
-    const task = 'Post one short English test greeting in the authorized Codex chat. ' +
+    const task = config.draft
+      ? 'Send the single verified test greeting already present in the authorized Codex chat. ' +
+        'Call windows, snapshot, then click the Send button once using its latest label and generation. ' +
+        'When the posted receipt appears, say Done and stop. Do not enter new text.'
+      : 'Post one short English test greeting in the authorized Codex chat. ' +
       'Choose Hi!, Hello!, or Hey! then say Please reply only with PONG-' + nonce + '. ' +
-      'Find the authorized window. Activate if it is in the background. Snapshot and click the Message composer if needed, ' +
-      'then take a fresh snapshot, type and click Send once after it appears. ' +
-      'The local reviewer will confirm the send. Use the latest label and generation. Stop once the posted receipt appears.'
+      'Find the authorized window and take a snapshot. Activate only if foreground is false. Click Open authorized Codex chat if present. ' +
+      'Click the Message composer if it is not focused. Use the latest snapshot to type and click Send once when it appears. ' +
+      'Use the latest label and generation. Stop once the posted receipt appears.'
     await ui.send('/computer ' + task + '\r')
-    const approval = await until(() => {
-      assert(!outcomes.some(event => event.type === 'turn_finalized'), 'MODEL_FINISHED_BEFORE_SEND_APPROVAL')
-      return outcomes.find(event => event.type === 'approval_requested')
-    }, 60000, 'MODEL_DID_NOT_REQUEST_SEND')
-    assert(approval.name === 'Computer' && approval.preview?.[0] === '确认此单次操作 click' &&
-      approval.preview.includes('Send') && state.draftVerified, 'INCORRECT_SEND_APPROVAL')
-    activeApproval = approval.requestId
-    await ui.waitFor(frame => /需要审批|Approval needed/.test(frame) && frame.includes('Computer') && frame.includes('Send'))
-    const fresh = await probe(pinned, config.title, state.typedText)
-    assert(fresh.composer?.focused && fresh.composer.draftState === 'expected' && fresh.send &&
-      fresh.postedCount === 0, 'DRAFT_CHANGED_BEFORE_APPROVAL')
-    const decision = await awaitApproval(config.control, {
-      requestId: activeApproval, window: pinned.hwnd, challenge: randomUUID(),
-      greetingSha256: createHash('sha256').update(state.typedText).digest('hex')
-    })
-    await ui.send(decision === 'allow' ? '1' : '\x1b')
-    assert(decision === 'allow', 'SEND_DECLINED')
-    final = await until(() => outcomes.find(event => event.type === 'turn_finalized'), 55000, 'MODEL_TURN_DID_NOT_FINISH')
+    final = await until(() => {
+      assert(!outcomes.some(event => event.type === 'approval_requested'), 'UNEXPECTED_SEND_APPROVAL')
+      return outcomes.find(event => event.type === 'turn_finalized')
+    }, 90000, 'MODEL_TURN_DID_NOT_FINISH')
     assert(final.outcome === 'completed' && state.posted && state.approved(), 'CODEX_LIVE_POST_UNVERIFIED')
-    assert.equal(outcomes.filter(event => event.type === 'approval_requested').length, 1)
     assert(statuses.length > 0 && statuses.every(status => status === 200) && !budget.taskBudgetExceeded(), 'LIVE_MODEL_REQUESTS_FAILED')
     const independent = await probe(pinned, config.title, state.typedText)
     assert(independent.postedCount === 1 && independent.composer?.draftState !== 'expected', 'INDEPENDENT_POST_COUNT_FAILED')
@@ -390,9 +437,16 @@ test('real model uses Ink /computer to post one greeting in the authorized Codex
       budget.settleCancelledRequest()
       await writeReceipt(join(config.control, 'receipt.json'), {
         finalized: final?.outcome ?? null, panelGranted: Boolean(state.panelGranted), activated: Boolean(state.activated),
-        activationFailure: state.activationFailure, probeFailure: state.probeFailure, typeAttempted: Boolean(state.typeAttempted),
+        openAttempted: Boolean(state.openAttempted), chatOpened: Boolean(state.chatOpened),
+        activationFailure: state.activationFailure, probeFailure: state.probeFailure,
+        focusAttempted: Boolean(state.focusAttempted), focusVerified: Boolean(state.focusVerified), typeAttempted: Boolean(state.typeAttempted),
+        resumedDraft: Boolean(config.draft),
         draftVerified: Boolean(state.draftVerified), sendAttempted: Boolean(state.sendAttempted),
         observedOnePost: Boolean(state.posted), approvals: outcomes.filter(event => event.type === 'approval_requested').length,
+        foregroundSeen: Boolean(state.foregroundSeen),
+        stopReason: state.stopReason, actions: state.actions,
+        toolErrors: outcomes.filter(event => event.type === 'tool_result' && event.isError)
+          .map(event => ({ code: event.errorCode, detail: event.content.match(/\b(?:CHAT_DOCUMENT_\w+|CODEX_[A-Z_]+|BUDINGX_COMPUTER_\d+)\b/)?.[0] })),
         statuses, budget: budget.summary()
       })
       await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

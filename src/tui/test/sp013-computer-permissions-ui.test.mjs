@@ -9,7 +9,7 @@ test('/computer-permissions opens read-only, lists on opt-in, and edits separate
   const operations = []
   const windows = [
     { id: 'first', app: 'Fixture editor', title: 'Primary document', foreground: true, observe: false, input: false },
-    { id: 'second', app: 'Fixture editor', title: 'Secondary document', foreground: false, observe: false, input: false }
+    { id: 'second', app: 'Fixture editor', title: 'Secondary document', foreground: false, minimized: true, observe: false, input: false }
   ]
   const controller = {
     platformSupported: true,
@@ -40,6 +40,7 @@ test('/computer-permissions opens read-only, lists on opt-in, and edits separate
   assert.doesNotMatch(tty.last(), /Fixture editor/)
   await tty.send(' ')
   await tty.waitFor(frame => frame.includes('开启 (ON)') && frame.includes('Secondary document'))
+  assert.match(tty.last(), /Secondary document[^\n]*已最小化/)
   await tty.send('\x1b[B')
   await tty.waitFor(frame => frame.includes('> Fixture editor / Secondary document'))
   const beforeRefresh = reads

@@ -10,6 +10,7 @@ export type DesktopWindow = FixtureWindow & {
   title: string
   bounds: Rectangle
   foreground: boolean
+  minimized?: boolean
   desktopLayout?: string
 }
 
@@ -23,6 +24,7 @@ export type DesktopElement = {
   bounds: Rectangle
   isEnabled: boolean
   isPassword: boolean
+  focused?: boolean
   patterns: string[]
   value?: string
 }
@@ -68,8 +70,10 @@ export type StopReceipt = {
 }
 
 export interface ComputerDriver {
+  prepare?(): Promise<void>
   displays(): Promise<Display[]>
   windows(): Promise<DesktopWindow[]>
+  inspectWindow?(target: DesktopWindow): Promise<DesktopWindow | undefined>
   screenshot(target: DesktopWindow, maxEdge?: number): Promise<Screenshot>
   snapshot(target: DesktopWindow, maxNodes?: number): Promise<DesktopSnapshot>
   perform(target: DesktopWindow, action: DesktopAction): Promise<void>

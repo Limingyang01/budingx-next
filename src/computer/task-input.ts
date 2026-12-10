@@ -5,7 +5,7 @@ const actions = new Set([
   'drag', 'activate', 'launch', 'assert', 'stop'
 ])
 const fields = new Set([
-  'action', 'window', 'label', 'generation', 'frame', 'x', 'y', 'button', 'count', 'text',
+  'action', 'window', 'target', 'label', 'generation', 'frame', 'x', 'y', 'button', 'count', 'text',
   'keys', 'direction', 'amount', 'from', 'to', 'app', 'maxNodes', 'value_equals', 'text_contains', 'label_exists', 'window_title'
 ])
 export type Input = Record<string, unknown> & { action: string }
@@ -28,14 +28,15 @@ export const computerParameters = {
   properties: {
     action: { type: 'string', enum: [...actions] },
     window: { type: 'string', description: 'HWND from windows' },
-    label: { type: 'string', description: 'Label from the latest snapshot' },
-    generation: { type: 'integer' },
+    target: { type: 'string', description: 'Copy target from the latest returned element. It includes its snapshot generation. For click/type/scroll use target instead of label plus generation.' },
+    label: { type: 'string', description: 'Label from the latest snapshot; optional for typing into its uniquely focused editor' },
+    generation: { type: 'integer', description: 'Numeric generation of the latest snapshot; required for a label or focused typing' },
     frame: { type: 'string', description: 'Frame from screenshot, required for image coordinates' },
     x: { type: 'integer' },
     y: { type: 'integer' },
     button: { type: 'string', enum: ['left', 'right'] },
     count: { type: 'integer', enum: [1, 2] },
-    text: { type: 'string', maxLength: 2000 },
+    text: { type: 'string', maxLength: 2000, description: 'Required for type. Exact characters to enter in the editor.' },
     keys: { type: 'string' },
     direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
     amount: { type: 'integer' },

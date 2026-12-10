@@ -9,6 +9,8 @@ internal sealed class TemporaryNoteWindow : Form
 {
     private readonly string root;
     private readonly bool primary;
+    private readonly bool requestForeground;
+    private readonly bool startMinimized;
     private readonly TextBox note;
     private readonly Label status;
     private readonly Timer focusTimer;
@@ -27,10 +29,14 @@ internal sealed class TemporaryNoteWindow : Form
     [DllImport("user32.dll")]
     private static extern bool GetLastInputInfo(ref LastInputInfo info);
 
-    private TemporaryNoteWindow(string root, string slot, bool offscreen)
+    private TemporaryNoteWindow(string root, string slot, string startMode)
     {
         this.root = root;
         primary = slot == "A";
+        bool offscreen = startMode == "offscreen";
+        requestForeground = primary && startMode == "foreground";
+        bool coverEditorCenter = startMode == "minimized-covered";
+        startMinimized = primary && (startMode == "minimized" || coverEditorCenter);
         Text = "SP013 Temporary Note " + slot;
         ClientSize = new Size(420, 170);
         var area = Screen.PrimaryScreen.WorkingArea;
@@ -41,8 +47,9 @@ internal sealed class TemporaryNoteWindow : Form
         ShowInTaskbar = primary && !offscreen;
         TopMost = primary && !offscreen;
         MaximizeBox = false;
-        MinimizeBox = false;
+        MinimizeBox = startMinimized;
         FormBorderStyle = FormBorderStyle.FixedDialog;
+        if (startMinimized) WindowState = FormWindowState.Minimized;
 
         note = new TextBox {
             AccessibleName = "Note text", Location = new Point(16, 30), Width = 388
@@ -74,6 +81,16 @@ internal sealed class TemporaryNoteWindow : Form
             if (GetForegroundWindow() == Handle) note.Focus();
         };
         Controls.AddRange(new Control[] { note, record, status });
+        if (coverEditorCenter)
+        {
+            var cover = new Panel {
+                AccessibleName = "Non-editable cover",
+                Bounds = new Rectangle(note.Left + note.Width / 2 - 16, note.Top - 2, 32, note.Height + 4),
+                BackColor = Color.CornflowerBlue
+            };
+            Controls.Add(cover);
+            cover.BringToFront();
+        }
         ActiveControl = note;
         if (primary)
         {
@@ -82,11 +99,16 @@ internal sealed class TemporaryNoteWindow : Form
         }
     }
 
-    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override bool ShowWithoutActivation { get { return !requestForeground; } }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (requestForeground)
+        {
+            Activate();
+            if (GetForegroundWindow() == Handle) note.Focus();
+        }
         if (focusTimer != null) focusTimer.Start();
         Write("ready.txt", Handle.ToInt64().ToString());
     }
@@ -103,7 +125,8 @@ internal sealed class TemporaryNoteWindow : Form
         bool wasForeground = File.Exists(focus);
         var last = new LastInputInfo { Size = (uint)Marshal.SizeOf(typeof(LastInputInfo)) };
         bool quiet = GetLastInputInfo(ref last) && unchecked((uint)Environment.TickCount - last.Time) >= 2000;
-        bool isForeground = clickedEditor && GetForegroundWindow() == Handle && note.Focused && quiet;
+        bool isForeground = (clickedEditor || requestForeground || startMinimized) &&
+            GetForegroundWindow() == Handle && note.Focused && quiet;
         if (isForeground && !wasForeground) Write("focused.txt", Handle.ToInt64().ToString());
         if (!isForeground && wasForeground) File.Delete(focus);
     }
@@ -119,6 +142,6 @@ internal sealed class TemporaryNoteWindow : Form
     private static void Main(string[] args)
     {
         Application.EnableVisualStyles();
-        Application.Run(new TemporaryNoteWindow(args[0], args[1], args.Length == 3 && args[2] == "offscreen"));
+        Application.Run(new TemporaryNoteWindow(args[0], args[1], args.Length == 3 ? args[2] : ""));
     }
 }

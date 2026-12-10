@@ -21,7 +21,7 @@
 | T5 | 授权、撤销、急停、审计 | AC-CP-02/03/04/05/06/07/08/09/10、AC-SA-12 | `src/computer/`、`src/tui/computer-permissions-panel.tsx`、`src/tui/runtime.ts`、`src/core/session.ts` | 现有 `PermissionPolicy`、审批卡、Windows 开始菜单与窗口枚举 | `/computer-permissions` 默认关闭、应用与窗口清单、窗口观察与输入、`/computer`、stop、脱敏日志 | 关闭时零枚举、目标身份复核、仅观察与独立输入、高影响确认、撤销、旧配置、转录和追踪 |
 | T6 | 高影响确认与密码字段 | AC-DR-05/06、AC-SA-10 | `src/computer/risk.ts`、`windows-helper.ps1`（IsPassword/遮罩）、`src/tui/commands/computer.ts` | T4/T5 | 分类器、遮罩、二次确认 | 真机负向 + 单测 |
 | T7 | Journal、幂等、恢复 | AC-DR-01/04/07/08/09 | `src/computer/journal.ts`、`src/computer/session.ts`、`src/computer/windows-driver.ts` | T2/T5 | 动作日志、unknown 状态、helper 重启 | 已生效后丢回执、重启复核、零重复提交 |
-| T8 | Windows 屏幕提示、TUI 运行指示与诊断 | AC-DR-02/03/10 | `src/computer/helper/`、`src/tui/app.tsx`、`src/tui/commands/computer.ts`、`src/tui/diagnostics/*` | T2/T5/T7 | 屏幕渐变边框、状态条与独立停止按钮、TUI 状态区、暂停提示和失败摘要 | 真机核对双屏与混合 DPI、暂停/结束时边框变化、不激活或打开终端面板、不抢焦点及 UIA 挂起时按钮急停 |
+| T8 | Windows 屏幕提示、TUI 运行指示与诊断 | AC-DR-02/03/10 | `src/computer/helper/`、`src/tui/app.tsx`、`src/tui/commands/computer.ts`、`src/tui/diagnostics/*` | T2/T5/T7 | 渐变边框、顶部单行状态条、Esc 和点击独立停止、TUI 状态区、暂停和失败摘要 | 真机核对双屏与混合 DPI、暂停/结束时边框变化、不激活或打开终端面板、不抢焦点及 UIA 挂起时急停 |
 | T9 | 单元/fixture/真机 e2e | 全部 | `src/computer/test/*`、`test/fixtures/*`、opt-in e2e | T1–T8 | 测试套件与证据 | `node --test src/computer/test/*.test.mjs`、e2e |
 | T10 | 30 条任务集与效果门槛 | AC-CU-PERF/DETECT/SPEED/SAFE | `scripts/eval/computer-use.mjs`、`src/computer/test/tasks/*.json` | T9、真实模型 | 30 条任务、10 次故障注入、runner、逐条结果 | 真机 `BUDINGX_COMPUTER_E2E=1` + 真实模型 |
 | T11 | 测试收口与自审更新 | 全部 | `SP/SP013/test-report.md`、设计 §14、STATUS | T9/T10 | AC 证据表、UNVERIFIED 清单 | 人工核对 + 命令回执 |
@@ -34,7 +34,7 @@ T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T11 → T
 ## 3. 关键实现决定
 
 1. **helper 资源**：`src/computer/helper/windows-helper.ps1` 在 `npm run build` 时复制到 `src/tui/dist/computer/helper/`；运行时按 `import.meta.url` 解析；文件哈希写日志，便于诊断。`npm pack` 白名单保持不变（`dist/` 已含）。
-2. **动作授权**。T5 绑定 owner、窗口身份和观察/输入能力。前置授权在面板操作，高影响动作单次确认，派发前重验目标、权限和代次。用指定 Codex 窗口补测真实模型经 `/computer` 发送一次测试消息。
+2. **动作授权**。T5 绑定 owner、窗口身份和观察/输入能力。前置授权在面板操作。完全权限与窗口授权同时成立时直接执行，派发前重验目标、权限和代次。用指定 Codex 窗口补测真实模型经 `/computer` 单回合发送一次测试消息，记录各步实际耗时。
 3. **控制通道**。T2 建立分进程的控制循环和工作循环。挂起 UIA 时验证封闭派发、取消在途/排队请求和停止回执的次序与耗时。T4/T5 接入键鼠注入和释放后再验证拖拽中断与物理接管。
 4. **定位与重试**。T3 使用设计 §6.3 的帧矩形换算。T4/T7 在每次副作用后验证状态；证据缺失即记 unknown 并暂停，按 §8 只读复核及决定是否可安全重试。
 5. **证据与留存**。T5/T9 检查截图长边 1568 和 Base64 长度上限、无视觉模型、普通会话转录与全部追踪出口。用唯一标记和图片校验七天清理及重启后的重新授权。
