@@ -122,6 +122,10 @@ test('MiniMax China and Qwen Token Plan presets prefill their own endpoint and u
   const discovery = []
   const ui = await mountTty(t, {
     commandOverrides: {
+      async discoverModelMetadata(url, key) {
+        assert.deepEqual(discovery.at(-1), { url, key })
+        return []
+      },
       async discoverModels(url, key) {
         discovery.push({ url, key })
         if (url.includes('token-plan')) throw new Error('HTTP 404')
