@@ -60,7 +60,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、0.11.2 已发布**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | **0.12.1 已发布至 npm `latest`** |
-| SP013 | Computer Use            | Windows 前台窗口、独立授权、屏幕提示与急停                                                                 | 功能分支验证中 |
+| SP013 | Computer Use            | Windows 前台窗口、独立授权、屏幕提示与急停                                                                 | 0.13.0 已发布，正式评测继续 |
 | SP014 | 定时任务                | schedule-management、durable-scheduler、scheduled-agent-run                                                | 规划中 |
 | SP015 | 当前范围全能力集成与交付 | tui-capability-integration、advanced-distribution、full-upgrade                                            | 规划中；2026-11-24 补排已细化 tui-capability-integration（直接 Shell 输入、统一设置面板与组合验收，PLANNED，见[需求](SP/SP015/tui-capability-integration/requirements.md)） |
 | SP016 | 当前范围完整替代验收    | full-agent-parity、long-running-reliability、final-release-evidence                                        | 规划中 |

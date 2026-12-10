@@ -33,4 +33,6 @@ SP012 同轮补丁 **0.12.1** 已登记为 `published`。[正式发布回执](..
 
 SP012 同轮补丁 **0.12.2** 已登记为 `published`。[正式发布回执](../release-notes/v0.12.2.md#正式发布回执)
 
-**0.12.3** 已登记为 `published`，npm `latest` 指向 0.12.3。[正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
+**0.12.3** 已登记为 `published`，此前 npm `latest` 指向 0.12.3。[正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
+
+**0.13.0** 已登记为 `published`，当前 npm `latest` 为 0.13.0。**0.13.1** 是同轮能力说明补丁，状态为 prepared。后续应先处理该候选，避免重复 bump。[0.13.0 回执](../release-notes/v0.13.0.md#正式发布回执) · [0.13.1 候选](../release-notes/v0.13.1.md)
