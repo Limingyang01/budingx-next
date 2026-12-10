@@ -30,6 +30,47 @@ function turn(session, text) {
     session.submit(text)
   })
 }
+
+test('Computer Use capability metadata follows the runtime toggle in ordinary chat', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-capability-runtime-'))
+  const cwd = join(home, 'project')
+  mkdirSync(cwd)
+  const requests = []
+  const configStore = new ConfigStore(join(home, 'config.json'))
+  const profile = createProfile({ label: 'fixture', baseUrl: 'https://fixture.invalid/v1', model: 'fixture', tools: true })
+  configStore.save({ version: 1, models: [profile], defaultModelId: profile.id })
+  const runtime = createAgentRuntime({
+    home, cwd, configStore, mode: 'full_access',
+    getConfig: () => ({ profileId: profile.id, baseUrl: profile.baseUrl, model: profile.model,
+      apiKey: '', timeoutMs: 1000, source: 'file' }),
+    approval: { request: async () => assert.fail('capability questions do not request execution approval') },
+    provider: { async *stream(request) {
+      requests.push(request)
+      yield { type: 'text_delta', text: 'fixture' }
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } }
+  })
+  t.after(() => {
+    runtime.session.dispose()
+    rmSync(home, { recursive: true, force: true })
+  })
+  await turn(runtime.session, '能操作电脑吗')
+  const system = () => requests.at(-1).messages.filter(message => message.role === 'system')
+    .map(message => message.content).join('\n')
+  if (process.platform === 'win32') {
+    assert.match(system(), /当前已关闭/)
+    await runtime.computerPermissions.setEnabled(true)
+    await turn(runtime.session, '已经开启了，再问一次')
+    assert.match(system(), /当前已开启/)
+    await runtime.computerPermissions.setEnabled(false)
+    await turn(runtime.session, '关闭后呢')
+    assert.match(system(), /当前已关闭/)
+  } else assert.match(system(), /当前宿主不支持/)
+  for (const request of requests) {
+    assert.equal(request.tools.some(tool => tool.name === 'Computer'), false)
+    assert.doesNotMatch(JSON.stringify(request), /DesktopWindow|hwnd|windowTitle/)
+  }
+})
 test('G04/G05 两端点切换模型和凭据，当前回合快照不变', async (t) => {
   const requests = []
   let release

@@ -1,14 +1,14 @@
 # budingx 产品说明书
 
-> **npm 已发布版本**：0.12.3（`latest`）。[npm 版本页](https://www.npmjs.com/package/budingx/v/0.12.3)
-> **源码版本**：0.13.0（SP013 Windows Computer Use，prepared）。[发行说明](release-notes/v0.13.0.md)
+> **npm 已发布版本**：0.13.0（`latest`）。[npm 版本页](https://www.npmjs.com/package/budingx/v/0.13.0)
+> **源码版本**：0.13.1（SP013 桌面能力说明补丁，prepared）。[发行说明](release-notes/v0.13.1.md)
 > **上一版本**：0.11.2（SP011 团队与终端补丁），npm 已发布。此前的 0.11.1 修复团队管理、成员唤醒和停止传播。 [0.11.2 发行说明](release-notes/v0.11.2.md) · [0.11.1 发行说明](release-notes/v0.11.1.md)。
 > **更早版本**：0.10.1（SP010 补丁）更新了子代理完成信息、token 显示、手动压缩反馈与 Markdown 表格。0.10.0 交付 SP010 中期编码效果检查。 [0.10.1 发行说明](release-notes/v0.10.1.md) · [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.57（同步 SP013 发布候选）
+> **说明书版本**：v1.58（同步 0.13.1 能力说明）
 > **更新日期**：2026-12-10
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -557,6 +557,8 @@ Computer Use 默认关闭。在 Windows 10/11 本机 TUI 输入 `/computer-permi
 任务首次调用 Computer 时会并行准备 Windows 助手和隐藏浮层进程，减少恢复后等待。准备完成后，再在获授权目标上显示操作提示并读取界面。准备中的取消或失败会关闭这些进程。
 
 返回的控件带有可直接复制的 `target` 引用。模型使用该引用时不必另外填写控件标签和快照代次。引用只适用于最近一次观察，界面重新观察或动作返回新快照后，需要使用新的引用。
+
+普通聊天也会收到当前宿主的 Computer Use 能力和开关说明。询问「能否操作电脑」时，助手会说明 Budingx 的实际能力和启用入口。开启或关闭后继续追问会使用最新状态。桌面执行仍通过 `/computer <任务>` 进入专用回合，询问能力本身不会触发桌面操作。
 
 Computer Use 使用单独的临时对话。已获授权的窗口截图和 UIA 内容可发送给当前模型。普通会话转录、输入历史与外部追踪不保存这些内容。截图证据在用户私有 `~/.budingx/computer/sessions/`，保留期默认七天，动作审计保存结果、输入长度和哈希。已知无视觉能力的模型可以使用 UIA 快照。
 

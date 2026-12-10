@@ -2,6 +2,47 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
 
+test('ordinary chat describes installed Computer Use and refreshes its toggle without exposing desktop tools', async () => {
+  let capability = { supported: true, enabled: false }
+  const requests = []
+  const session = new Session({
+    provider: { async *stream(request) {
+      requests.push(request)
+      yield { type: 'text_delta', text: 'fixture' }
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } },
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture',
+      capabilities: { tools: true } }),
+    resolveComputerCapability: () => capability,
+    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer',
+      execute: async () => assert.fail('ordinary chat cannot dispatch desktop actions') }]
+  })
+  const submit = () => new Promise(resolve => {
+    const off = session.on(event => { if (event.type === 'turn_finalized') { off(); resolve() } })
+    session.submit('我们不是有 computer use 的能力吗？')
+  })
+  try {
+    await submit()
+    const context = () => requests.at(-1).messages.filter(message => message.role === 'system')
+      .map(message => message.content).join('\n')
+    const first = context()
+    assert.match(first, /budingx.*Computer Use/)
+    assert.match(first, /已关闭/)
+    assert.match(first, /\/computer-permissions/)
+    capability = { supported: true, enabled: true }
+    await submit()
+    const enabled = context()
+    assert.match(enabled, /已开启/)
+    assert.match(enabled, /\/computer <任务>/)
+    assert.doesNotMatch(enabled, /当前.*已关闭/)
+    capability = { supported: false, enabled: false }
+    await submit()
+    assert.match(context(), /当前宿主.*不支持/)
+    for (const request of requests) assert.equal(request.tools?.some(tool => tool.name === 'Computer') ?? false, false)
+  } finally { session.dispose() }
+})
+
 test('private Computer turn only offers Computer and keeps desktop data out of history', { timeout: 5000 }, async () => {
   const marker = 'desktop-private-fixture-marker'
   const requests = []

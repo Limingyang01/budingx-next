@@ -155,6 +155,8 @@ export type SessionOptions = {
    * 每次请求重新读取，因此文件改动在下一回合生效。
    */
   resolveSystemContext?: () => string | { key: string; text: string } | undefined
+  /** Host capability metadata only. Reading it must not enumerate or operate desktop windows. */
+  resolveComputerCapability?: () => { supported: boolean; enabled: boolean }
   resolveLocalInstructions?: (target: { path: string; kind?: string }) => { key: string; content: string } | undefined
   /** SP006 §9：hooks 宿主端口；未注入时所有 hook 事件为空操作。 */
   hooks?: SessionHooks
@@ -1863,6 +1865,24 @@ export class Session {
           '用户询问底层模型时，按本次请求配置的模型 ID 回答：' + snapshot.model +
           '。根据本轮实际提供的工具说明能力，使用用户的语言回答。'
       }]
+    }
+    const computerCapability = this.options.resolveComputerCapability?.()
+    if (computerCapability) {
+      request.messages.push({ role: 'system', content:
+        'budingx 已实现 Windows Computer Use，以下为宿主提供的当前状态，优先于历史回答。' +
+        (computerCapability.supported
+          ? (computerCapability.enabled
+              ? '当前已开启。用户已在面板授权目标时，引导输入 /computer <任务> 执行。'
+              : '当前已关闭。引导使用 /computer-permissions 手动开启并授予目标窗口观察和输入权限，再用 /computer <任务>。') +
+            '执行还要求完全权限、支持工具调用的模型和解锁的 Windows 桌面。' +
+            '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；Windows 仍可能拒绝置前。'
+          : '当前宿主不支持 Windows 桌面操作，运行宿主需要 Windows 交互桌面。') +
+        '普通聊天不暴露 Computer 执行工具，桌面工具仅在 /computer 专用回合提供；不能据此断言产品没有桌面能力。' +
+        '当前权限档位为 ' + (this.options.permissionPolicy?.getMode() ?? '由宿主决定') + '。完全权限下，已授予观察及输入的窗口可直接执行任务范围内的动作，包括发送，不重复审批；禁止目标和显式拒绝规则继续生效。' +
+        '询问能力时根据这些事实回答，说明 budingx 的入口，不把底层模型厂商或其他 Agent 当作当前产品。' +
+        '能力询问只需解释入口，不主动举发送消息或删除数据的任务例子。' +
+        '能力说明不能证明某个应用已获授权，也不能把用户的能力询问当作操作授权。'
+      })
     }
     const systemContextRaw = this.options.resolveSystemContext?.()
     const s2 = typeof systemContextRaw === 'string'

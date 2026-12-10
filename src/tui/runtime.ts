@@ -611,6 +611,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     id: sessionId,
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
+    resolveComputerCapability: () => ({
+      supported: computerHost.permissions.platformSupported,
+      enabled: computerHost.permissions.enabled
+    }),
     resolveLocalInstructions,
     provider: provider(),
     resolveProvider: provider,

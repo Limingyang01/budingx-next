@@ -1,8 +1,8 @@
 # 文档导航
 
-源码候选 0.13.0 已准备，SP013 仍保留待验收项。[发行说明](../release-notes/v0.13.0.md) · [SP013 进度](../SP/SP013/requirements-summary.md)
+源码候选 0.13.1 已准备，0.13.0 已发布。SP013 仍保留待验收项。[0.13.1 发行说明](../release-notes/v0.13.1.md) · [SP013 进度](../SP/SP013/requirements-summary.md)
 
-0.12.3 已发布到 npm `latest`，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
+0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 
 0.12.2 此前已发布，包含通用大模型提示词缓存、CLI 命中率和三桶用量。[发行说明与发布回执](../release-notes/v0.12.2.md)
 
