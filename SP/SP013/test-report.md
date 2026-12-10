@@ -96,6 +96,10 @@ Windows 合成窗口 CLI 复跑在观察窗口后检测到宿主用户接管并�
 
 首轮交叉验证门禁为 RED，产品测试 1728 通过、2 跳过、1 失败。完整日志复跑定位到模型管理预设用例遗漏元数据请求的替身，测试因此调用真实端点并超时。补齐元数据 fixture，同时断言该请求仍使用与列表请求相同的端点和已输入密钥，定向复验通过。原始门禁报告保留在 `artifacts/merge-gate/feature-SP013-computer-use-2026-12-10T07-34-32-324Z.md`。
 
+实现提交 `aef30d59899c63dfd549dc6ed6d73da39402d9d1` 的最终交叉验证门禁为 GREEN。固定目标为 master `41bbd47`，outgoing 为 19 个提交、89 个文件。完整 npm test、规格、技能入口、版本一致性、tarball 隔离安装及升级均退出 0。报告为 `artifacts/merge-gate/feature-SP013-computer-use-2026-12-10T07-48-32-182Z.md`。以同一 SHA 在既有 master 工作树快进合入，远端 master 与功能分支的 SHA 均已核对。
+
+`npm run publish -- --dry-run --expected-version 0.13.0 --tag latest` 退出 0。该预演的产品测试 1729 通过、0 失败、2 跳过，实际 tarball 隔离安装后的版本为 0.13.0，本地 HTTP smoke 取得 1 次请求。报告为 `artifacts/release/0.13.0-1796889216993/report.json`，状态 `dry-run-complete`。没有上传 npm，后续提交仅补充交付记录，制品源码仍对应 `aef30d5`。
+
 2026-12-09 对 S19、S20、F01、F02、F05、F06、F07 完成定位及隔离复跑，7/7 通过。表单以应用 `mouse-click`、`post-accepted` 和独立回环记录核验，S19 18 次请求，S20 7 次请求。故障评测将授权准备回执移出模型上下文，并送入实际前后快照及所属窗信息，保持分类和停止判据。原批次分数保留，未使用定向结果替代整批效果门槛。详见[逐项 STATUS](effect-evaluation/STATUS.md#2026-12-09-失败项定位与定向复跑)。
 
 定向回归 28 通过、1 项手动前台条件跳过。Windows 原生及浮层定向 6/6 通过。发布维护测试 67/67 通过，规格、模块边界和制品隔离安装通过。最初的完整回归发现命令注册表未计入 `/computer` 及取消用例的计时器提前退出，两项已修正并经定向复验。第二轮产品回归 1719 通过、1 跳过、1 失败，失败项为 SP012 Team D 的工作树删除确认画面超时，单独复验通过。
