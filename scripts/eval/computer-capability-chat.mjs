@@ -55,7 +55,10 @@ async function ask(question, expected) {
   const result = await new Promise(resolve => {
     const off = runtime.session.on(event => {
       events.push(event)
-      if (event.type === 'turn_finalized') { off(); resolve(event) }
+      if (event.type === 'turn_finalized') {
+        off()
+        resolve(event)
+      }
     })
     runtime.session.submit(question + ' 只回答能力和使用入口，不调用工具，不执行任何操作。')
   })

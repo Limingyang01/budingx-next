@@ -19,7 +19,12 @@ test('ordinary chat describes installed Computer Use and refreshes its toggle wi
       execute: async () => assert.fail('ordinary chat cannot dispatch desktop actions') }]
   })
   const submit = () => new Promise(resolve => {
-    const off = session.on(event => { if (event.type === 'turn_finalized') { off(); resolve() } })
+    const off = session.on(event => {
+      if (event.type === 'turn_finalized') {
+        off()
+        resolve()
+      }
+    })
     session.submit('我们不是有 computer use 的能力吗？')
   })
   try {
