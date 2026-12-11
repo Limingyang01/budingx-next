@@ -521,3 +521,42 @@ test('Python scope shim restricts tree roots, capture and point ownership withou
   const { stdout } = await promisify(execFile)('python', ['-I', '-B', fixture, shim], { windowsHide: true })
   assert.match(stdout, /authorization\/capture\/input checks passed/)
 })
+
+test('prepare waits for background provisioning and connects only once ready', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'budingx-mcp-provision-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  let resolveReady
+  const provisioning = { state: 'provisioning', phase: undefined, error: undefined,
+    subscribe: () => () => {}, start() {}, cancel() {},
+    ensureReady: () => new Promise(resolve => { resolveReady = resolve }) }
+  const connected = []
+  const host = createWindowsMcpToolHost({ home, permissions: { enabled: true, isAppEnabled: () => true },
+    getMode: () => 'full_access', checkPolicy: () => true, provisioning,
+    connect: async () => { connected.push(1); return { tools: [{ name: 'Type' }, { name: 'Screenshot' }],
+      callTool: async () => ({}), close: async () => {} } },
+    nativeDriver: () => ({ windows: async () => [], stop: async () => {}, close: async () => {} }),
+    overlay: () => ({ prepare: async () => {}, show: async () => {}, close: async () => {} }) })
+  const preparing = host.prepare()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(connected.length, 0, 'must not connect before provisioning is ready')
+  provisioning.state = 'ready'
+  resolveReady({ command: 'fixture', args: [], env: {} })
+  await preparing
+  assert.equal(connected.length, 1)
+  await host.close()
+})
+
+test('provisioning failure rejects prepare with the provisioning reason instead of hanging', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'budingx-mcp-provision-fail-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const provisioning = { state: 'failed', phase: undefined, error: '官方 uv 下载失败（GitHub: timeout）',
+    subscribe: () => () => {}, start() {}, cancel() {},
+    ensureReady: async () => { throw new Error('官方 uv 下载失败（GitHub: timeout）') } }
+  const host = createWindowsMcpToolHost({ home, permissions: { enabled: true, isAppEnabled: () => true },
+    getMode: () => 'full_access', checkPolicy: () => true, provisioning,
+    connect: async () => { throw new Error('must not connect on failed provisioning') },
+    nativeDriver: () => ({ windows: async () => [], stop: async () => {}, close: async () => {} }),
+    overlay: () => ({ prepare: async () => {}, show: async () => {}, close: async () => {} }) })
+  await assert.rejects(host.prepare(), /官方 uv 下载失败/)
+  await host.close()
+})

@@ -10,6 +10,7 @@ import type { ComputerDriver, DesktopWindow, Rectangle } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController } from './permissions.js'
+import type { ProvisioningController } from './provisioning.js'
 import { ComputerJournal } from './task-journal.js'
 import { cleanDisplayText } from './task-input.js'
 import { WindowsComputerDriver } from './windows-driver.js'
@@ -32,6 +33,8 @@ type Options = {
   overlay?: typeof createComputerOverlay
   nativeDriver?: () => NativeDriver
   connect?: (signal?: AbortSignal) => Promise<WindowsMcpConnection>
+  /** 0.13.3：供给门控；未注入视为已就绪（headless/serve 兼容）。 */
+  provisioning?: ProvisioningController
 }
 type Task = {
   owner: string
@@ -78,7 +81,8 @@ export function createWindowsMcpToolHost(options: Options) {
   const tools: ToolHandler[] = []
 
   function supported() {
-    return options.permissions.enabled && options.getMode() === 'full_access' && options.checkPolicy()
+    return options.permissions.enabled && options.getMode() === 'full_access' && options.checkPolicy() &&
+      (options.provisioning?.state ?? 'ready') === 'ready'
   }
   function live(task: Task) {
     if (active !== task || task.closing || task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
@@ -103,6 +107,10 @@ export function createWindowsMcpToolHost(options: Options) {
     const preparationSignal = AbortSignal.any([preparationAbort.signal, ...(signal ? [signal] : [])])
     preparingSignal = preparationSignal
     preparing = (async () => {
+      // 0.13.3：先校验权限意图，再等待后台供给（进度经订阅流向面板/准备态），最后才连接上游。
+      if (!options.permissions.enabled || options.getMode() !== 'full_access' || !options.checkPolicy())
+        throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+      if (options.provisioning) await options.provisioning.ensureReady(preparationSignal)
       if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
       let connected: WindowsMcpConnection
       if (!options.connect) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 连接器未配置')

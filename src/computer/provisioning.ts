@@ -2,6 +2,8 @@
 // 能力门控到 ready。安装本身仍由 mcp-runtime 的受管供给链完成（SHA-256 钉死、隔离 env、安装锁）。
 import { ensureWindowsMcpRuntime, type ProvisionPhase, type WindowsMcpRuntime } from './mcp-runtime.js'
 
+export type { ProvisionPhase } from './mcp-runtime.js'
+
 export type ProvisionState = 'idle' | 'provisioning' | 'ready' | 'failed'
 export type ProvisionEvent = { state: ProvisionState; phase?: ProvisionPhase; text?: string; error?: string }
 export type ProvisioningController = {

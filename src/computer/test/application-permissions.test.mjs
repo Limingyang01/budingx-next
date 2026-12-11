@@ -194,3 +194,31 @@ test('concurrent CLI application updates serialize their read-modify-write and n
   assert.equal(grants.find(app => app.path.toLowerCase() === appA.toLowerCase()).enabled, true)
   assert.equal(grants.find(app => app.path.toLowerCase() === appB.toLowerCase()).enabled, false)
 })
+
+test('enabling Computer Use starts background provisioning immediately and exposes its state', async t => {
+  const f = await fixture(t)
+  let starts = 0, cancels = 0, subscriptions = 0
+  const provisioning = {
+    state: 'idle', phase: undefined, error: undefined,
+    subscribe() { subscriptions++; return () => {} },
+    start() { starts++ }, cancel() { cancels++ },
+    ensureReady: async () => ({ command: 'fixture', args: [], env: {} })
+  }
+  const host = createComputerToolHost({ home: f.home, platform: 'win32', getMode: () => 'full_access', checkPolicy: () => true,
+    inventory: async () => [], driver: () => ({ windows: async () => [], stop: async () => {}, close: async () => {} }),
+    overlay: () => ({ show: async () => {}, close: async () => {} }), provisioning })
+  t.after(() => host.close())
+  assert.equal(host.permissions.provisioningState, 'idle')
+  const unsubscribe = host.permissions.subscribeProvisioning(() => {})
+  assert.equal(subscriptions, 1)
+  unsubscribe()
+  await host.permissions.setEnabled(true)
+  assert.equal(starts, 1, 'enable must trigger provisioning without waiting for install')
+  provisioning.state = 'provisioning'
+  assert.equal(host.permissions.provisioningState, 'provisioning')
+  assert.equal(host.permissions.enabled, true, 'intent semantics preserved during provisioning')
+  host.permissions.startProvisioning()
+  assert.equal(starts, 2)
+  await host.permissions.setEnabled(false)
+  assert.equal(cancels, 1, 'disable must cancel in-flight provisioning')
+})

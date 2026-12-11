@@ -12,6 +12,7 @@ import type { ComputerDriver, DesktopAction, DesktopElement, DesktopSnapshot, De
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController, ComputerWindowGrant } from './permissions.js'
+import type { ProvisioningController } from './provisioning.js'
 import { cleanDisplayText, computerParameters, parseComputerInput, type Input } from './task-input.js'
 import { ComputerJournal } from './task-journal.js'
 import { WindowsComputerDriver } from './windows-driver.js'
@@ -57,6 +58,8 @@ type Options = {
   inventory?: () => Promise<ComputerApplication[]>
   /** The isolated evaluation hosts can explicitly exercise the legacy task-approval flow. */
   authorization?: 'panel' | 'task'
+  /** 0.13.3：开启即后台预装运行时；未注入时视为已就绪（headless/serve 兼容）。 */
+  provisioning?: ProvisioningController
 }
 
 const observe = new Set(['snapshot', 'screenshot', 'assert'])
@@ -192,6 +195,9 @@ export function createComputerToolHost(options: Options) {
       config.enabled = enabled
       enabledRevision = revision
       panelGrants.clear()
+      // 0.13.3：开启即后台预装；关闭取消在飞安装。不等待安装完成。
+      if (enabled) options.provisioning?.start()
+      else options.provisioning?.cancel()
       if (!enabled) await interruptActive()
     },
     async list() {
@@ -239,7 +245,12 @@ export function createComputerToolHost(options: Options) {
         if (task && [...task.windows.values()].some(window => targetId(window) === windowId))
           await interruptActive()
       }
-    }
+    },
+    get provisioningState() { return options.provisioning?.state ?? 'ready' },
+    get provisioningPhase() { return options.provisioning?.phase },
+    get provisioningError() { return options.provisioning?.error },
+    subscribeProvisioning(listener) { return options.provisioning?.subscribe(listener) ?? (() => {}) },
+    startProvisioning() { options.provisioning?.start() }
   }
 
   async function close(owner?: string, turn?: string) {
