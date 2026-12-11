@@ -12,9 +12,9 @@
 - [x] 计划 v1（design/plan.zh.md）
 - [x] 实施 T1–T6（提交 a6d33b7 / 13cf7f9 / 18a6ba4 / 878f57c / 5e273a6）
 - [x] 测试收口 T7：全量 1835 项 1833 PASS / 0 FAIL / 2 既有跳过；边界 PASS；live 供给+handshake PASS（[test-report.md](test-report.md)）
-- [ ] 交付 T8（记录/门禁/合入/推送/版本准备）
+- [x] 交付 T8：记录、门禁 GREEN、合入 master、推送；0.13.3 prepared + 干净副本 dry-run PASS
 
-停点：无。下一步：merge:gate → 合入 master → 推送 → 0.13.3 版本准备。
+停点：无。下一步：维护者在 GitHub 手动触发发布（branch=master，version=0.13.3，tag=latest）。
 
 ## 任务证据
 
@@ -36,4 +36,6 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 预演：`git merge-tree --write-tree 86e4187 75f5e48` 退出 0 无冲突；outgoing 6 commits / 26 files。
 - 合入：master 被旧 codex worktree 占用，经用户 2026-12-11 16:3x 明确授权在该干净 worktree 内 `merge --ff-only`（86e4187..75f5e48）；本仓未接管其他 checkout。
 - 推送：`git push origin master` 成功；远端 master = `75f5e4812b2d409bce6c74eca28de56ccd1634d3`；`merge-base --is-ancestor 75f5e48 origin/master` OK。
-- 版本准备：0.13.3 patch（进行中，见下回填）。
+- 版本准备：0.13.2 回执收尾（registry integrity sha512-5EdV66SJ…、provenance SLSA v1、run 48732897512 三作业 success、隔离安装+HTTP smoke PASS；CI artifact 未下载记缺口）→ `npm run version:prepare -- patch --iteration SP013` 生成 0.13.3；发行说明与入口文档同步（提交 6399559）。
+- 发布 dry-run：干净副本 `git clone`@6399559 + `npm ci --ignore-scripts`（exit 0）+ `CI=true npm run publish -- --dry-run --expected-version 0.13.3 --tag latest`（exit 0）：state `dry-run-complete`、tarball 243 files、integrity `sha512-oLmLnavTN4kcRuWog7t3H/5tdRJgQLjKK6U0l8fNuFg9NCjD5pW7iOqlkeV+lLskKdWr/CwFTX4ulYoDw+NMng==`、安装后 CLI 0.13.3 + 本地 HTTP 流 smoke PASS、externalProvider UNVERIFIED（无真实 Provider 凭据）。临时副本已删除。
+- 最终状态：master 含全部实现与版本准备（见远端 SHA 回填于本轮交接）；0.13.3 prepared，未发布。

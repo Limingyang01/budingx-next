@@ -37,7 +37,19 @@ RED 证据：T1/T2 首跑 3 失败（模块缺失 + 阶段断言）；T3 首跑 
 `node artifacts/sp0133-live-provision.mjs`（脚本与日志本地忽略：artifacts/quality-runs/sp0133-provisioning/live-provision.log）：
 真实受管供给从中断缓存续装 **256.2s 完成**，7 阶段 running/done 事件齐全；真实上游 MCP handshake 成功，工具面 `ControlStatus,Snapshot,Screenshot,Click,Type,Scroll,Move,Shortcut,WaitFor,BudingxActivate`；只读、无桌面输入。**PASS**。
 
-## UNVERIFIED 与恢复条件
+## 发布前准备验证（0.13.3）
+
+- 0.13.2 回执：registry 0.13.2 integrity/provenance（SLSA v1，builder github-hosted，workflow publish-tui.yml ref master）、run 48732897512（Verify ubuntu/windows + Publish 均 success）、隔离安装 + CLI 版本 + 本地 HTTP 流 smoke PASS；CI artifact 未下载，按公开证据登记并标注缺口。
+- 干净副本（`git clone`@6399559，仓库外）：`npm ci --ignore-scripts --no-audit --no-fund` exit 0；`CI=true npm run publish -- --dry-run --expected-version 0.13.3 --tag latest` exit 0 —— state `dry-run-complete`、tarball 243 files、integrity `sha512-oLmLnavTN4kcRuWog7t3H/5tdRJgQLjKK6U0l8fNuFg9NCjD5pW7iOqlkeV+lLskKdWr/CwFTX4ulYoDw+NMng==`、安装后 CLI 0.13.3 与本地 HTTP 流 smoke PASS；externalProvider UNVERIFIED（无真实 Provider 凭据，恢复条件：维护者用真实 Provider 凭据跑一轮识别/回合）。临时副本已清理。
+
+## 证据缺口汇总
+
+| 项 | 状态 | 恢复条件 |
+| --- | --- | --- |
+| 真实 Provider 发布 smoke | UNVERIFIED | 维护者以真实凭据执行 dry-run 或发布后独立安装实跑 |
+| 0.13.3 registry 回执 | 待发布 | 维护者触发工作流后按 buding-npm-release 收尾 |
+
+## 实现侧 UNVERIFIED 与恢复条件
 
 | 项 | 恢复条件 |
 | --- | --- |
