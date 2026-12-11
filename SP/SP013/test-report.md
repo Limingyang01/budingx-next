@@ -14,9 +14,11 @@
 | 工具参数预检、有限重试、未知结果防重放 | PASS | 同名冗余action兼容，错名/未知key派发前拒绝；错误熔断和跨链保护，MCP34条定向回归 |
 | 应用单开关持久授权与撤权 | PASS | 进程/CLI重启、同名不同路径、原子备份、跨CLI并发及真实Ink面板；含相关配置35条定向回归 |
 | 重复缓存过程提示 | PASS | 2条reducer/真实Ink回归，保留Core诊断、用量和真实异常 |
-| 全量合并门禁、干净快照CI发布预演 | 待运行 | 同一实现提交的实际结果通过后回填，未把定向检查当全量GREEN |
+| 全量合并门禁、干净快照CI发布预演 | PASS | 实现d36b767的串行门禁GREEN，独立干净快照CI预演dry-run-complete；产品单测1815通过/2跳过，安装0.13.2与HTTP请求1次通过 |
 
 原始安全证据在`artifacts/SP013-0.13.2-runtime/cli-simple-7uf24F/`与`mcp-stop-75ms-report.json`。最终CLI的临时fixture PID40956已核验退出；6次实际MCP调用均returned，原样观察器没有代输入/点击或更改结果。当前npm latest仍0.13.1，0.13.2只有prepared候选，未上传npm。
+
+实现已按门禁GREEN快进合入并推送master d36b767，远端同名功能分支与master当次均核对一致；本次只回填交付文档。门禁报告`artifacts/merge-gate/feature-SP013-0.13.2-computer-reliability-2026-12-11T06-43-12-148Z.md`，完整日志与初轮并行波动、跳过原因、独立CI制品integrity均见[发布回执](desktop-reliability/STATUS.md#发布准备与集成回执)。实际npm发布由维护者触发。
 
 ### 范围与恢复条件
 

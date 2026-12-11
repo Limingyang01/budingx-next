@@ -6,7 +6,7 @@
 - [x] 设计 v0.4 / 计划 v0.4 自审；应用单开关取代双范围授权，执行层采用 Windows-MCP
 - [x] 实施收口（真实CLI与依赖已验证；旧异常保留边界如下）
 - [x] 用户收缩范围后的单轮真实模型简验、原生回执与UIA挂起急停
-- [ ] 说明书、发布准备和自审/集成门禁
+- [x] 说明书、发布准备、自审和集成门禁；实现已合入并推送master，npm由维护者发布
 - 实际用户应用：禁止操作，不读取其聊天或授权配置。
 - 旧 SP013 正式评测未完成项继续保留，不因补丁完成而宣称整体完成。
 
@@ -57,7 +57,7 @@
 | UIA worker挂起故障注入 | PASS | 最小化恢复、实际Snapshot后仅本次fixture Tree读取挂起；独立急停至MCP退出75ms，迟到输入0，MCP与fixture均退出 |
 | 原生rich / 自绘poor执行层 | PASS | 独立临时实例、真实Windows-MCP，精确文本、submit1/attempt1；均为0模型调用，不冒充CLI模型验收 |
 | 定向回归与跨审 | PASS | 当前MCP34、会话续接26+既有隐私4、运行时12、UI提示2、配置及共享冲突相关35；分批执行不重复相加为全仓数量 |
-| 正式合并门禁 / CI模式发布dry-run | 待运行 | 必须同一实现提交通过后才合入master，未据定向检查声明GREEN |
+| 正式合并门禁 / CI模式发布dry-run | PASS | 同一实现d36b767：门禁GREEN、干净快照CI预演dry-run-complete；制品0.13.2隔离安装及HTTP请求1次通过 |
 
 最终模型证据：`artifacts/SP013-0.13.2-runtime/cli-simple-7uf24F/`（results、model-requests、receipt、journal、mcp-call-events、cleanup-and-observer）。原生急停报告`mcp-stop-75ms-report.json`。临时原样观察器只读记录MCP结果，6次实际调用全部returned，没有代输入/点击、改参数/结果或人工设置焦点。fixture PID40956已确认不存在；CLI正常退出执行清理。本轮没有独立记录MCP PID，不编造额外进程核验。
 
@@ -74,3 +74,14 @@
 ### 恢复条件
 
 旧SP013正式25项、任意真实应用（含微信/Codex）和完整多屏/DPI效果继续保留UNVERIFIED；需用户明确授权的测试目标、隔离环境和相应预算后另测。本轮只保证所记录的临时窗单轮简验，维护者发布后自行复验日常应用。历史负坐标模型点击若再现，必须先保留首个原始异常/安全参数/控制状态，再定因，不根据猜测修改安全检查。
+
+## 发布准备与集成回执
+
+- 实现提交：`d36b7670d1cdceaf8a464b9f304dec4307ce0024`。自审记录见[review](review.md)。门禁固定目标为master `d5c9666`，outgoing1提交/62文件，无禁止路径。
+- 串行交叉验证GREEN：`artifacts/merge-gate/feature-SP013-0.13.2-computer-reliability-2026-12-11T06-43-12-148Z.{json,md}`。cp-v1清单、完整npm test、spec/skills/version、pack-smoke及upgrade全部退出0。
+- 完整npm test中产品单测1815通过、0未通过、2跳过；跳过为显式未开启的独立桌面Overlay原生用例及Windows上不适用的POSIX临时权限用例。UIA挂起75ms和真实CLI简验另有实际证据，不拿skip作通过。
+- 初次并行根门禁为RED（产品1813通过、2未通过、2跳过），原工具只保存尾部，具体用例名未留存；原报告`06-31-10-543Z`保留。相同SHA的独立干净CI快照全过；随后仅加不改命令/结果的日志观察器串行复核GREEN，完整输出`artifacts/0132-gate-npm-test-full.log`。未降低断言/阈值，未对未复现波动编造根因。
+- 干净本地clone实际锁定安装`npm ci --ignore-scripts --no-audit --no-fund`成功；`CI=true`发布预演通过。报告在`%TEMP%/budingx-0132-release-check-7nbXiJ/source/artifacts/release/0.13.2-1796970726169/report.json`，摘要及全日志在`artifacts/0132-release-validation/`。state=dry-run-complete、sourceCommit=d36b767、242文件、安装版本0.13.2/HTTP smoke1次，未上传。外部模型由前述9次真实请求单独证明。
+- 制品integrity：`sha512-5EdV66SJaliMHXqiKoQSg0L25+637Z2wbNUR9XpnKY1CcV/FYN5t7mbR4xJEmsyGZePZhIfD8yl2a2Uq0vhXCw==`。Python桥接与上游MIT许可证都在白名单中，ZIP/wheel/cache/日志未入提交或制品。
+- 门禁通过后，既有master工作树已快进至实现d36b767并推送；当次`git ls-remote`核验master与功能分支均为完整实现SHA。此后仅回填交付文档，不修改实现或已验证制品；最终回执提交SHA以Git和交付消息为准。
+- 当前官方npm latest仍0.13.1；0.13.2 ledger=prepared。维护者工作流：master / version=0.13.2 / tag=latest；dry_run=false为正式发布，true仅验证。实际GitHub Windows/Linux发布作业及npm回执待用户触发后核验。

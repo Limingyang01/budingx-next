@@ -1,6 +1,6 @@
 # budingx-next
 
-**0.13.2 候选已实现并完成真实CLI单轮简验，最终发布门禁中（SP013）。** 复用Windows-MCP执行层、修复桌面任务续接、持久应用开关与工具重试，移除缓存过程提示。npm latest仍为0.13.1。[0.13.2 发行说明](release-notes/v0.13.2.md) · [修复状态](SP/SP013/desktop-reliability/STATUS.md)
+**0.13.2 已完成发布前准备并合入master，待维护者发布（SP013）。** 真实CLI单轮闭环、75ms UIA挂起急停、合并门禁及CI发布dry-run通过。复用Windows-MCP，应用单开关持久授权、任务续接及重复提示修复已交付。npm latest仍0.13.1。[发行说明](release-notes/v0.13.2.md) · [验收与集成回执](SP/SP013/desktop-reliability/STATUS.md)
 
 **0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
 

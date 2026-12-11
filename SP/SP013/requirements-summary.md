@@ -1,8 +1,8 @@
 # SP013 · Computer Use
 
-0.13.2 修复已实现并通过真实CLI单轮简验：最小化恢复、精确输入、一次提交；UIA worker挂起急停75ms。最终门禁与发布预演中，用户自行发布。见[可靠性状态](desktop-reliability/STATUS.md)。npm latest仍0.13.1；旧正式评测未完成项保持原状。
+0.13.2已完成真实CLI单轮闭环、75ms UIA挂起急停、合并门禁GREEN与干净快照CI发布dry-run，并合入推送master，等待用户发布。见[验收与集成回执](desktop-reliability/STATUS.md)。npm latest仍0.13.1；旧正式评测未完成项保持原状。
 
-状态：ACTIVE（0.13.2 修复实施/验证中，正式评测继续）｜更新：2026-12-11｜分支：`feature/SP013/0.13.2-computer-reliability`｜修复基线：master `d5c9666`（0.13.1 已发布）
+状态：ACTIVE（0.13.2已准备并集成，旧正式评测继续）｜更新：2026-12-11｜分支：`feature/SP013/0.13.2-computer-reliability`｜修复基线：master `d5c9666`（0.13.1已发布）
 
 ## 本轮目标与边界
 

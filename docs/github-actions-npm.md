@@ -1,6 +1,6 @@
 # GitHub Actions + npm Trusted Publishing
 
-**候选 0.13.2 实施与验证中，尚未发布。** 待门禁及交接通过后，维护者选择工作流 `master`、`version=0.13.2`、`tag=latest`；先 `dry_run=true` 验证，再由维护者触发实际发布。[0.13.2 发行说明](../release-notes/v0.13.2.md)
+**候选0.13.2已准备并合入master，尚未发布。** 本地合并门禁及干净快照CI发布dry-run通过。维护者选择工作流 `master`、`version=0.13.2`、`tag=latest`；`dry_run=true`仅验证，正式发布取消勾选，即`dry_run=false`。[发行说明](../release-notes/v0.13.2.md) · [回执](../SP/SP013/desktop-reliability/STATUS.md)
 
 **0.12.3 此前已发布。** 源码 `2e4e017` 通过 Windows、Ubuntu 和 OIDC 发布作业。[GitHub Actions #52](https://github.com/Limingyang01/budingx-next/actions/runs/47807245990) · [正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
 

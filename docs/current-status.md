@@ -1,4 +1,4 @@
-**0.13.2 候选已完成真实CLI单轮简验，最终发布门禁中。** Windows-MCP执行层、持久应用单开关、私有任务续接及重复提示修复已实现。真实模型恢复/输入/一次提交通过，UIA worker挂起急停75ms；范围及剩余项见[STATUS](../SP/SP013/desktop-reliability/STATUS.md)。**0.13.1 已发布并独立核验**，npm latest仍为0.13.1。
+**0.13.2 已准备并合入master，待维护者发布。** 真实模型独立恢复/输入/一次提交通过，UIA worker挂起急停75ms；完整合并门禁GREEN、干净快照CI发布dry-run通过，产品单测1815通过/2跳过。范围及未覆盖项见[STATUS](../SP/SP013/desktop-reliability/STATUS.md)。npm latest仍为已核验的0.13.1。
 
 **0.12.3 此前已发布。** 修复工具回合缓存前缀和 CLI 用量显示。MiniMax-M3.1-Flash 对照中，两次工具续请求的加权命中率为 9.38% → 86.46%，6 次页脚命中率均与供应商用量一致。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 

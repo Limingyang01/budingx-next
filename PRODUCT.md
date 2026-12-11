@@ -1,7 +1,7 @@
 # budingx 产品说明书
 
 > **npm 已发布版本**：0.13.1（`latest`），已核验官方安装、签名与 provenance。[npm](https://www.npmjs.com/package/budingx/v/0.13.1)
-> **源码版本**：0.13.2（SP013 可靠性修复，prepared，实施验证中）。[发行说明](release-notes/v0.13.2.md)
+> **源码版本**：0.13.2（SP013 可靠性修复，prepared，发布前准备与master集成已完成）。[发行说明](release-notes/v0.13.2.md)
 > **上一版本**：0.11.2（SP011 团队与终端补丁），npm 已发布。此前的 0.11.1 修复团队管理、成员唤醒和停止传播。 [0.11.2 发行说明](release-notes/v0.11.2.md) · [0.11.1 发行说明](release-notes/v0.11.1.md)。
 > **更早版本**：0.10.1（SP010 补丁）更新了子代理完成信息、token 显示、手动压缩反馈与 Markdown 表格。0.10.0 交付 SP010 中期编码效果检查。 [0.10.1 发行说明](release-notes/v0.10.1.md) · [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
@@ -60,7 +60,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、0.11.2 已发布**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | **0.12.1 已发布至 npm `latest`** |
-| SP013 | Computer Use            | Windows-MCP 执行层、持久应用单开关、私有任务续接、屏幕提示与急停                                           | 0.13.1 已发布，0.13.2 修复验证中；正式评测继续 |
+| SP013 | Computer Use            | Windows-MCP 执行层、持久应用单开关、私有任务续接、屏幕提示与急停                                           | 0.13.2 prepared待发布；正式评测继续 |
 | SP014 | 定时任务                | schedule-management、durable-scheduler、scheduled-agent-run                                                | 规划中 |
 | SP015 | 当前范围全能力集成与交付 | tui-capability-integration、advanced-distribution、full-upgrade                                            | 规划中；2026-11-24 补排已细化 tui-capability-integration（直接 Shell 输入、统一设置面板与组合验收，PLANNED，见[需求](SP/SP015/tui-capability-integration/requirements.md)） |
 | SP016 | 当前范围完整替代验收    | full-agent-parity、long-running-reliability、final-release-evidence                                        | 规划中 |
@@ -544,7 +544,7 @@ Anthropic 协议默认在会话稳定段末尾、最后一个工具、最后一�
 
 页脚显示最近一次模型请求的缓存读取占比。模型上报的账单输入包含未缓存输入、缓存读取和缓存写入。最新请求缺少缓存计数时隐藏百分比，明确上报零命中时显示 `0.00%`。OpenAI 兼容接口同时识别 DeepSeek 的缓存计数，并保留流中分批上报的用量。`/cost` 和 `/status` 的会话命中率按有缓存计数的请求输入量加权。`/stats` 的输入量和总量包含缓存读取和写入。缓存命中率还会随新工具输出的体量与服务端缓存策略波动。[验证记录](SP/SP012/prompt-cache-hit-rate/STATUS.md#0123-复核与优化)
 
-### SP013 · Windows Computer Use（0.13.2 修复中）
+### SP013 · Windows Computer Use（0.13.2）
 
 Computer Use 默认关闭。输入 `/computer-permissions` 打开面板，空格切换总开关，Enter 切换所选应用。按 Tab 在应用/窗口列表之间切换，↑/↓ 选择，R 刷新，Esc 关闭。每个应用只有开启/关闭两种状态，开启即允许观察、点击、键盘输入和发送等应用操作；全自动模式不重复逐步审批。授权按实际可执行文件路径保存到 `~/.budingx/computer.json`，CLI 和应用重启后保留。关闭总开关暂停执行但保留应用选择；关闭应用或 `/computer revoke` 撤销授权。窗口每次重新核验，不持久化旧 HWND。
 
@@ -595,7 +595,7 @@ Computer Use 默认关闭。输入 `/computer-permissions` 打开面板，空格
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
-| 0.13.2 | 2026-12-11 | 复用 Windows-MCP、桌面任务续接、持久应用单开关、工具错误熔断及隐藏缓存过程提示。 | prepared，实施验证中 |
+| 0.13.2 | 2026-12-11 | 复用 Windows-MCP、桌面任务续接、持久应用单开关、工具错误熔断及隐藏缓存过程提示。 | prepared，验证及集成完成待发布 |
 | 0.13.1 | 2026-12-11 | 普通聊天说明实际 Computer Use 能力与当前开关。 | 已核验发布 |
 | 0.13.0 | 2026-12-10 | Windows Computer Use 初始交付；正式评测仍有未完成项。 | 已发布 |
 | 0.12.3 | 2026-12-07 | 工具回合与摘要请求前缀复用、兼容端点缓存字段和 CLI 显示修复。[发行说明](release-notes/v0.12.3.md) | 已发布 |
