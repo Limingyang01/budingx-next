@@ -161,6 +161,7 @@ export const COMMAND_NAMES = [
 const STATUS_ZH: Record<string, string> = {
   requesting: '正在思考…',
   streaming: '正在思考…',
+  preparing: '正在准备桌面执行环境…',
   awaiting_approval: '等待审批',
   tool_running: '工具执行中…',
   cancelling: '取消中…'
@@ -168,6 +169,7 @@ const STATUS_ZH: Record<string, string> = {
 const STATUS_EN: Record<string, string> = {
   requesting: 'Thinking…',
   streaming: 'Thinking…',
+  preparing: 'Preparing desktop runtime…',
   awaiting_approval: 'Awaiting approval',
   tool_running: 'Running tool…',
   cancelling: 'Cancelling…'

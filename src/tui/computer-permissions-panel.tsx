@@ -20,6 +20,16 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
   const pick = (zh: string, en: string) => lang === 'zh' ? zh : en
   const supported = controller?.platformSupported === true
   const [enabled, setEnabled] = useState(supported && controller?.enabled === true)
+  const [provision, setProvision] = useState<{
+    state: string
+    phase?: { index: number; total: number; label: string; status: string }
+    error?: string
+  }>(() => ({
+    state: controller?.provisioningState ?? 'ready',
+    phase: controller?.provisioningPhase,
+    error: controller?.provisioningError
+  }))
+  const ready = provision.state === 'ready'
   const [inventory, setInventory] = useState<Inventory>()
   const [view, setView] = useState<View>('applications')
   const [selected, setSelected] = useState<Partial<Record<View, string>>>({})
@@ -62,7 +72,20 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     return () => { pending.current = undefined }
   }, [controller, update])
 
-  const items = enabled ? inventory?.[view] ?? [] : []
+  // 0.13.3：订阅供给进度；ready 后拉取清单，failed 保留原因供重试。
+  useEffect(() => {
+    if (!controller?.subscribeProvisioning) return
+    return controller.subscribeProvisioning(event => {
+      setProvision(previous => ({
+        state: event.state,
+        phase: event.phase ?? previous.phase,
+        error: event.state === 'failed' ? event.error ?? previous.error : undefined
+      }))
+      if (event.state === 'ready') void update()
+    })
+  }, [controller, update])
+
+  const items = enabled && ready ? inventory?.[view] ?? [] : []
   const index = Math.max(0, items.findIndex(item => item.id === selected[view]))
   const selectedItem = items[index]
   const visible = Math.max(1, Math.min(10, rows - 14))
@@ -72,10 +95,17 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
   usePanelInput(input, (text, key) => {
     if (key.escape) return close()
     if (!controller?.platformSupported || pending.current || key.ctrl || key.meta) return
-    if (text === ' ') return void update(() => controller.setEnabled(!controller.enabled))
+    if (text === ' ') {
+      // 0.13.3：准备期间忽略开关，避免误操作打断安装。
+      if (provision.state === 'provisioning') return
+      return void update(() => controller.setEnabled(!controller.enabled))
+    }
     if (!enabled || !controller.enabled) return
     if (key.tab) return setView(view === 'windows' ? 'applications' : 'windows')
-    if (text === 'r') return void update()
+    if (text === 'r') {
+      if (provision.state === 'failed') return void controller.startProvisioning?.()
+      return void update()
+    }
     if (key.upArrow || key.downArrow) {
       const next = items[index + (key.upArrow ? -1 : 1)]
       if (next) setSelected(value => ({ ...value, [view]: next.id }))
@@ -84,16 +114,36 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     if (selectedItem?.path && key.return) {
       void update(() => controller.setAppEnabled(selectedItem.path!, !selectedItem.enabled))
     }
-  }, [controller, close, enabled, index, items, update, view, selectedItem])
+  }, [controller, close, enabled, index, items, update, view, selectedItem, provision.state])
+
+  const doneSteps = provision.phase
+    ? (provision.phase.status === 'done' ? provision.phase.index : provision.phase.index - 1)
+    : 0
+  const bar = provision.phase
+    ? '█'.repeat(Math.max(0, Math.min(doneSteps, provision.phase.total))) +
+      '░'.repeat(Math.max(0, provision.phase.total - Math.max(0, Math.min(doneSteps, provision.phase.total))))
+    : ''
 
   return <Box flexDirection="column" borderStyle="round" borderColor="gray">
     <Text bold>{pick('Computer Use 权限', 'Computer Use permissions')}</Text>
-    <Text>{enabled ? pick('开启 (ON)', 'Enabled (ON)') : pick('关闭 (OFF)', 'Disabled (OFF)')}</Text>
+    <Text>{enabled ? (ready ? pick('开启 (ON)', 'Enabled (ON)')
+      : provision.state === 'provisioning' ? pick('准备中 (PREPARING)', 'Preparing (PREPARING)')
+      : pick('未就绪 (NOT READY)', 'Not ready (NOT READY)')) : pick('关闭 (OFF)', 'Disabled (OFF)')}</Text>
     {!supported && <Text dimColor>{pick('需要 Windows 交互会话', 'Requires an interactive Windows session')}</Text>}
     {supported && !enabled && !loading && <Text dimColor>{pick('开启后才读取应用及窗口清单。', 'Enable Computer Use to list applications and windows.')}</Text>}
+    {supported && enabled && provision.state === 'provisioning' && <>
+      <Text color="magenta">{provision.phase
+        ? `${pick('准备中', 'Preparing')} [${bar}] ${provision.phase.index}/${provision.phase.total} ${provision.phase.label}`
+        : pick('正在准备桌面执行环境…', 'Preparing desktop runtime…')}</Text>
+      <Text dimColor>{pick('准备期间请勿操作桌面或重复开关，完成后自动开启。', 'Do not operate the desktop or toggle the switch while preparing; it enables automatically when ready.')}</Text>
+    </>}
+    {supported && enabled && provision.state === 'failed' && <>
+      <Text color="yellow">{pick('准备失败：', 'Preparation failed: ')}{provision.error ?? pick('未知原因', 'unknown reason')}</Text>
+      <Text dimColor>{pick('按 r 重试准备；准备成功前能力保持关闭。', 'Press r to retry; capability stays off until preparation succeeds.')}</Text>
+    </>}
     {loading && <Text dimColor>{pick('正在更新…', 'Updating…')}</Text>}
     {failed && <Text color="yellow">{pick('更新失败。请重试或按 r 刷新。', 'Update failed. Retry or press r to refresh.')}</Text>}
-    {enabled && <>
+    {enabled && ready && <>
       <Text>{view === 'windows' ? pick('[窗口]  应用清单', '[Windows]  Applications') : pick('窗口  [应用清单]', 'Windows  [Applications]')}</Text>
       <Text dimColor>{pick('应用开启后允许观察、输入、点击和发送，重启后保留，直到手动关闭。', 'Enabled apps allow observation, input, clicks and sending until manually disabled, including after restart.')}</Text>
       {!loading && !failed && items.length === 0 && <Text dimColor>{view === 'windows'
@@ -113,7 +163,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
       })}
       {items.length > visible && <Text dimColor>{index + 1} / {items.length}</Text>}
     </>}
-    <Text dimColor>{supported && pick('Space 开关  ', 'Space toggle  ')}{enabled && pick('Tab 切换  ↑↓ 选择  r 刷新  ', 'Tab switch  Up/Down select  r refresh  ')}
+    <Text dimColor>{supported && pick('Space 开关  ', 'Space toggle  ')}{enabled && ready && pick('Tab 切换  ↑↓ 选择  r 刷新  ', 'Tab switch  Up/Down select  r refresh  ')}
       {pick('Esc 关闭', 'Esc close')}</Text>
     {enabled && selectedItem?.path && <>
       <Text dimColor wrap="truncate-end">{displayName(selectedItem.path)}</Text>
