@@ -1,5 +1,6 @@
 // 0.13.3：Computer Use 运行时供给状态机。开启权限即后台预装，进度事件供面板与回合准备态消费；
 // 能力门控到 ready。安装本身仍由 mcp-runtime 的受管供给链完成（SHA-256 钉死、隔离 env、安装锁）。
+import { homedir } from 'node:os'
 import { ensureWindowsMcpRuntime, type ProvisionPhase, type WindowsMcpRuntime } from './mcp-runtime.js'
 
 export type { ProvisionPhase } from './mcp-runtime.js'
@@ -30,7 +31,7 @@ export type ProvisioningController = {
 }
 export type ProvisioningOptions = {
   home?: string
-  ensureRuntime?: (home: string | undefined, options: {
+  ensureRuntime?: (home: string, options: {
     signal?: AbortSignal
     onProgress?: (text: string) => void
     onPhase?: (phase: ProvisionPhase) => void
@@ -38,11 +39,9 @@ export type ProvisioningOptions = {
 }
 
 export function createProvisioningController(options: ProvisioningOptions = {}): ProvisioningController {
-  const home = options.home
-  const ensure = options.ensureRuntime ?? ((target: string | undefined, opts) => {
-    if (!target) throw new Error('Windows-MCP 供给缺少 home 配置')
-    return ensureWindowsMcpRuntime(target, opts)
-  })
+  // 与其他存储模块一致：生产装配不显式传 home 时解析当前用户 home，而不是把缺失当成配置错误。
+  const home = options.home ?? homedir()
+  const ensure = options.ensureRuntime ?? ((target: string, opts) => ensureWindowsMcpRuntime(target, opts))
   const listeners = new Set<(event: ProvisionEvent) => void>()
   let state: ProvisionState = 'idle'
   let phase: ProvisionPhase | undefined

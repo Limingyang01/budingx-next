@@ -56,3 +56,10 @@ RED 证据：T1/T2 首跑 3 失败（模块缺失 + 阶段断言）；T3 首跑 
 | 修复后真实模型 /computer 桌面回合（原记事本任务） | 用户在已就绪环境重跑 `/computer 使用记事本新建txt…`；预期不再出现静默「正在思考」 |
 | 真实终端观感（进度条字符/配色） | tty pixel 策略已断言文本；人工目视复核可选 |
 | 首次全新安装（无缓存）全链路耗时 | 本机为续装；全新机器首装耗时以 10 分钟预算为上限，面板全程可见 |
+
+## 0.13.4 热修验证（供给 home 兜底与免配置自动安装）
+
+- 全量单测 **1837 项：1835 PASS / 0 FAIL / 2 既有 POSIX 跳过**；模块边界 PASS；`version:check` OK（published 0.13.3 / source 0.13.4）。
+- 新增 RED→GREEN：`provisioning.test.mjs`「默认 home 解析」（首跑因「缺少 home 配置」失败）；`application-permissions.test.mjs`「重复开启重试」；面板 tty 用例扩展「失败态 Space 重试且不关闭意图」。
+- computer 套件 + 面板 tty：89 PASS / 1 跳过（90 项）。
+- 0.13.4 干净副本 dry-run：见 STATUS 回填。

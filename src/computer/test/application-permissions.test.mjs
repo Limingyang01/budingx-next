@@ -222,3 +222,22 @@ test('enabling Computer Use starts background provisioning immediately and expos
   await host.permissions.setEnabled(false)
   assert.equal(cancels, 1, 'disable must cancel in-flight provisioning')
 })
+
+test('turning the switch on again retries provisioning instead of returning early', async t => {
+  const f = await fixture(t)
+  let starts = 0
+  const provisioning = {
+    state: 'idle', phase: undefined, error: undefined,
+    subscribe: () => () => {}, start() { starts++ }, cancel() {},
+    ensureReady: async () => ({ command: 'fixture', args: [], env: {} })
+  }
+  const host = createComputerToolHost({ home: f.home, platform: 'win32', getMode: () => 'full_access', checkPolicy: () => true,
+    inventory: async () => [], driver: () => ({ windows: async () => [], stop: async () => {}, close: async () => {} }),
+    overlay: () => ({ show: async () => {}, close: async () => {} }), provisioning })
+  t.after(() => host.close())
+  await host.permissions.setEnabled(true)
+  assert.equal(starts, 1)
+  provisioning.state = 'failed'
+  await host.permissions.setEnabled(true)
+  assert.equal(starts, 2, 're-enabling a failed switch must restart provisioning')
+})

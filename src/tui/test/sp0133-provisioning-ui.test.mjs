@@ -53,9 +53,15 @@ test('panel shows provisioning progress and warning, gates ON until ready, and o
   state = 'failed'
   error = '官方 uv 下载失败（GitHub: timeout）'
   emit({ state: 'failed', error })
-  await tty.waitFor(frame => frame.includes('准备失败：') && frame.includes('官方 uv 下载失败') && frame.includes('按 r 重试准备'))
+  await tty.waitFor(frame => frame.includes('准备失败：') && frame.includes('官方 uv 下载失败') && frame.includes('按 r 或 Space 重试准备'))
   await tty.send('r')
   await tty.waitFor(() => starts === 1)
+  state = 'failed'
+  emit({ state: 'failed', error })
+  await tty.waitFor(frame => frame.includes('准备失败：'))
+  await tty.send(' ')
+  await tty.waitFor(() => starts === 2)
+  assert.equal(enabled, true, 'Space retries instead of disabling when preparation failed')
   state = 'ready'
   phase = undefined
   emit({ state: 'ready' })

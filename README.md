@@ -1,6 +1,6 @@
 # budingx-next
 
-**0.13.3 已完成发布前准备并合入master，待维护者发布（SP013）。** Computer Use 开启即后台预装运行时，面板显示阶段进度条/loading 与警示，能力门控到供给成功；/computer 回合准备态不再静默「正在思考」。全量单测1833通过/0失败、合并门禁GREEN、live 供给+handshake 通过。0.13.2 已核验发布（npm latest=0.13.2）。[发行说明](release-notes/v0.13.3.md) · [验证报告](SP/SP013/runtime-provisioning-ux/test-report.md)
+**0.13.4 分支候选已准备（待用户测试通过后合入 master，SP013）。** 修复生产装配「Windows-MCP 供给缺少 home 配置」：开启 Computer Use 即自动后台下载安装私有运行时，装完自动处于开启状态，无需任何手动配置；重复开启或失败后按 Space/R 自动重试。0.13.3 已核验发布（npm latest=0.13.3）。[发行说明](release-notes/v0.13.4.md) · [验证报告](SP/SP013/runtime-provisioning-ux/test-report.md)
 
 **0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
 

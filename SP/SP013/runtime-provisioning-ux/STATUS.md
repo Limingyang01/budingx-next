@@ -40,3 +40,12 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 发布 dry-run：干净副本 `git clone`@6399559 + `npm ci --ignore-scripts`（exit 0）+ `CI=true npm run publish -- --dry-run --expected-version 0.13.3 --tag latest`（exit 0）：state `dry-run-complete`、tarball 243 files、integrity `sha512-oLmLnavTN4kcRuWog7t3H/5tdRJgQLjKK6U0l8fNuFg9NCjD5pW7iOqlkeV+lLskKdWr/CwFTX4ulYoDw+NMng==`、安装后 CLI 0.13.3 + 本地 HTTP 流 smoke PASS、externalProvider UNVERIFIED（无真实 Provider 凭据）。临时副本已删除。
 - 首次发布尝试（run 48751648856，源 `8bfc1c9`）：publish 作业在 npm 上传阶段返回 `TLOG_CREATE_ENTRY_ERROR (500) unexpected result from transparency log`，命中 npm 官方事件「Delays in package publish with provenance」（09:05 UTC 起，09:21 UTC 仍在修复）；`release:resolve -- --version 0.13.3` 确认 `not-published`，未产生半成品版本、版本号未被占用。处置：待事件恢复后以相同参数重跑（branch=master，version=0.13.3，tag=latest，dry_run=false），成功后按 buding-npm-release 收尾。
 - 最终状态：实现+版本准备均已合入并推送 master——源提交 `beeee75`（`git merge --ff-only 75f5e48..beeee75`），远端 master = `beeee75f8282543c7e3e273cebbf7b1f0c6bd620`；门禁复跑 GREEN（含 version:check 0.13.3，2026-12-11T09:02:10Z）。0.13.3 prepared，未发布，待维护者触发工作流。
+
+## 0.13.4 热修（功能分支，待用户测试）
+
+- 用户现场报告（2026-12-11 20:40）：面板显示「准备失败：Windows-MCP 供给缺少 home 配置」，无法自动安装。
+- 根因：`createProvisioningController` 的默认 ensure 在 runtime 装配未传 `home`（生产 `options.home` 为 undefined）时直接报错；其他存储模块均有 `homedir()` 默认，仅该新控制器漏了兜底。
+- 修复：默认解析当前用户 home；`setEnabled(true)` 在意图已开启（如上次失败）时仍调用 `start()` 重试；面板 Space 在失败态改为触发重试而不是关闭意图，提示改为「按 r 或 Space 重试准备」。
+- 行为目标（用户 2026-12-11 指示）：打开/开启即自动下载安装，安装完成自动处于开启状态，无需手动配置。
+- RED→GREEN：provisioning「默认 home」与 application-permissions「重复开启重试」各 1 例首跑失败后通过；面板 tty 用例扩展 Space 重试断言。
+- 版本：0.13.3 已发布（回执 run 48756867426，已登记 ledger）；本热修进入 0.13.4（prepared，功能分支 `feature/SP013/0.13.4-provisioning-hotfix`，**不自动合入，待用户测试通过**）。

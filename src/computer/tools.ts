@@ -189,7 +189,11 @@ export function createComputerToolHost(options: Options) {
     },
     async setEnabled(enabled) {
       if (!platformSupported) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
-      if (supported() === enabled) return
+      if (supported() === enabled) {
+        // 0.13.3：重复开启（例如上次供给失败或被杀）应重试后台安装，而不是直接返回。
+        if (enabled) options.provisioning?.start()
+        return
+      }
       const revision = randomUUID()
       await updateComputerConfig((config, raw) => { config.enabled = enabled; raw.enabledRevision = revision }, options.home)
       config.enabled = enabled

@@ -96,8 +96,9 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     if (key.escape) return close()
     if (!controller?.platformSupported || pending.current || key.ctrl || key.meta) return
     if (text === ' ') {
-      // 0.13.3：准备期间忽略开关，避免误操作打断安装。
+      // 0.13.3：准备期间忽略开关；准备失败时按 Space 直接重试安装，而不是关掉意图。
       if (provision.state === 'provisioning') return
+      if (provision.state === 'failed') { void controller.startProvisioning?.(); return }
       return void update(() => controller.setEnabled(!controller.enabled))
     }
     if (!enabled || !controller.enabled) return
@@ -139,7 +140,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     </>}
     {supported && enabled && provision.state === 'failed' && <>
       <Text color="yellow">{pick('准备失败：', 'Preparation failed: ')}{provision.error ?? pick('未知原因', 'unknown reason')}</Text>
-      <Text dimColor>{pick('按 r 重试准备；准备成功前能力保持关闭。', 'Press r to retry; capability stays off until preparation succeeds.')}</Text>
+      <Text dimColor>{pick('按 r 或 Space 重试准备；准备成功前能力保持关闭，成功后自动开启。', 'Press r or Space to retry; capability stays off until preparation succeeds, then enables automatically.')}</Text>
     </>}
     {loading && <Text dimColor>{pick('正在更新…', 'Updating…')}</Text>}
     {failed && <Text color="yellow">{pick('更新失败。请重试或按 r 刷新。', 'Update failed. Retry or press r to refresh.')}</Text>}

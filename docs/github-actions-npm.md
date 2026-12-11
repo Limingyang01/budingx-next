@@ -1,6 +1,6 @@
 # GitHub Actions + npm Trusted Publishing
 
-**候选0.13.3已准备并合入master，尚未发布。** 本地合并门禁及干净快照CI发布dry-run通过。维护者选择工作流 `master`、`version=0.13.3`、`tag=latest`；`dry_run=true`仅验证，正式发布取消勾选，即`dry_run=false`。0.13.2已发布（run 48732897512）。[发行说明](../release-notes/v0.13.3.md) · [验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)
+**候选0.13.4已准备（功能分支，待用户测试通过后合入master），尚未发布。** 维护者选择工作流 `master`、`version=0.13.4`、`tag=latest`；`dry_run=true`仅验证，正式发布取消勾选，即`dry_run=false`。0.13.3已发布（run 48756867426）。[发行说明](../release-notes/v0.13.4.md) · [验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)
 
 **0.12.3 此前已发布。** 源码 `2e4e017` 通过 Windows、Ubuntu 和 OIDC 发布作业。[GitHub Actions #52](https://github.com/Limingyang01/budingx-next/actions/runs/47807245990) · [正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
 

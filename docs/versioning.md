@@ -35,4 +35,4 @@ SP012 同轮补丁 **0.12.2** 已登记为 `published`。[正式发布回执](..
 
 **0.12.3** 已登记为 `published`，此前 npm `latest` 指向 0.12.3。[正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
 
-**0.13.2** 已登记published且为官方latest；**0.13.3** 为SP013供给预装与进度可见patch候选，发布前验证和master集成已完成，待维护者触发实际发布。不要重复bump同一候选。[0.13.3说明](../release-notes/v0.13.3.md)
+**0.13.3** 已登记published且为官方latest；**0.13.4** 为SP013供给home兜底与免配置patch候选（功能分支，待用户测试通过后合入）。不要重复bump同一候选。[0.13.4说明](../release-notes/v0.13.4.md)

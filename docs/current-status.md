@@ -1,4 +1,6 @@
-**0.13.3 已准备并合入master，待维护者发布。** Computer Use 开启即后台预装运行时、面板阶段进度条/loading/警示、能力门控到供给成功、/computer 回合独立准备态不再静默思考；全量单测1835项1833通过/0失败/2既有跳过、合并门禁GREEN、live 真实供给256s完成+上游MCP handshake通过。范围及未覆盖项见[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)与[验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)。npm latest为已核验的0.13.2（run 48732897512，provenance与隔离安装已核验）。
+**0.13.4 分支候选已准备（待用户测试通过后合入 master，SP013）。** 修复生产装配供给控制器缺少 home 导致「准备失败：Windows-MCP 供给缺少 home 配置」；开启 Computer Use 即自动后台下载安装，装完自动开启，重复开启/失败后按 Space 或 R 自动重试，无需手动配置。范围与证据见[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)与[验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)。npm latest为已核验的0.13.3（run 48756867426，provenance与隔离安装已核验）。
+
+**0.13.3 已发布。** Computer Use 开启即后台预装运行时、面板阶段进度条/loading/警示、能力门控到供给成功、/computer 回合独立准备态不再静默思考；全量单测1835项1833通过/0失败/2既有跳过、合并门禁GREEN、live 真实供给256s完成+上游MCP handshake通过。[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)
 
 **0.13.2 此前已发布。** 真实模型独立恢复/输入/一次提交通过，UIA worker挂起急停75ms；完整合并门禁GREEN、干净快照CI发布dry-run通过，产品单测1815通过/2跳过。范围及未覆盖项见[STATUS](../SP/SP013/desktop-reliability/STATUS.md)。
 

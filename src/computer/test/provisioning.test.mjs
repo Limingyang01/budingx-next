@@ -132,3 +132,16 @@ test('ensureReady on idle starts provisioning; on failed it throws without reins
   assert.equal(subject.state, 'failed')
   await assert.rejects(subject.ensureReady(), /受管运行时目录不完整/)
 })
+
+test('default runtime provisioning resolves the user home instead of failing on missing configuration', async () => {
+  const os = await import('node:os')
+  const { homedir } = os
+  let received
+  const subject = createProvisioningController({
+    ensureRuntime: async (home) => { received = home; return runtime }
+  })
+  subject.start()
+  await subject.ensureReady()
+  assert.equal(subject.state, 'ready')
+  assert.equal(received, homedir(), 'default provisioning must target the current user home')
+})
