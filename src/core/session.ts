@@ -156,11 +156,17 @@ export type SessionOptions = {
    */
   resolveSystemContext?: () => string | { key: string; text: string } | undefined
   /** Host capability metadata only. Reading it must not enumerate or operate desktop windows. */
-  resolveComputerCapability?: () => { supported: boolean; enabled: boolean }
+  resolveComputerCapability?: () => {
+    supported: boolean
+    enabled: boolean
+    /** 0.13.3：开关意图（config.enabled）；执行能力另受供给 ready 门控。 */
+    intentEnabled?: boolean
+    provisioningState?: 'idle' | 'provisioning' | 'ready' | 'failed'
+  }
   /** Prepare the private desktop executor only after an explicit desktop task or its continuation. */
   prepareComputerTools?(signal: AbortSignal, context: {
     sessionId: string; turnId: string; taskId: string; continuation: boolean
-  }): Promise<readonly ToolHandler[]>
+  }, report?: (text: string) => void): Promise<readonly ToolHandler[]>
   resolveLocalInstructions?: (target: { path: string; kind?: string }) => { key: string; content: string } | undefined
   /** SP006 §9：hooks 宿主端口；未注入时所有 hook 事件为空操作。 */
   hooks?: SessionHooks
@@ -253,11 +259,12 @@ function percentileOf(sorted: number[], percentile: number): number {
 }
 
 const ALLOWED_TRANSITIONS: Record<SessionState, SessionState[]> = {
-  idle: ['requesting', 'cancelling'],
-  requesting: ['streaming', 'tool_running', 'awaiting_approval', 'cancelling', 'idle'],
+  idle: ['requesting', 'cancelling', 'preparing'],
+  requesting: ['streaming', 'tool_running', 'awaiting_approval', 'cancelling', 'idle', 'preparing'],
   streaming: ['tool_running', 'awaiting_approval', 'requesting', 'cancelling', 'idle'],
   tool_running: ['requesting', 'awaiting_approval', 'cancelling', 'idle'],
   awaiting_approval: ['tool_running', 'requesting', 'cancelling', 'idle'],
+  preparing: ['requesting', 'cancelling', 'idle'],
   cancelling: ['idle']
 }
 
@@ -1458,21 +1465,23 @@ export class Session {
       ...(queued?.notification ? { notification: true } : {}),
       ...(queued?.notice ? { display: queued.notice } : {})
     })
-    this.setState('requesting')
-    const userMessage = this.userMessage(userText, options)
     const computerCapability = turn.computerTask ? this.options.resolveComputerCapability?.() : undefined
     const computerUnavailable = turn.computerTask && (this.options.permissionPolicy?.getMode() !== 'full_access' ||
       this.planMode.active || !snapshot.capabilities.tools || computerCapability?.supported === false ||
-      computerCapability?.enabled === false)
+      (computerCapability?.intentEnabled ?? computerCapability?.enabled) === false)
+    // 0.13.3：需要等待供给的桌面回合直接进入准备态，不先闪一帧模型请求态。
+    this.setState(turn.computerTask && !computerUnavailable && this.options.prepareComputerTools ? 'preparing' : 'requesting')
+    const userMessage = this.userMessage(userText, options)
     if (turn.computerTask && !computerUnavailable && this.options.prepareComputerTools) {
       try {
         const prepared = await this.options.prepareComputerTools(turn.controller.signal, {
           sessionId: this.id, turnId: turn.id, taskId: turn.computerTaskId, continuation: Boolean(followup)
-        })
+        }, text => this.emit({ type: 'notice', level: 'info', code: 'computer_provisioning', text }))
         if (turn.finalized || turn.controller.signal.aborted) return
         this.tools.splice(0, this.tools.length,
           ...this.tools.filter(tool => !tool.computerTaskOnly && tool.name !== 'Computer'), ...prepared)
         turn.frozenToolNames = new Set(this.tools.map(tool => tool.name))
+        this.setState('requesting')
       } catch (cause) {
         if (turn.finalized) return
         this.finalize(turn, turn.controller.signal.aborted ? 'cancelled' : 'error', {

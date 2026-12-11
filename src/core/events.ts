@@ -11,6 +11,8 @@ export type SessionState =
   | 'awaiting_approval'
   | 'tool_running'
   | 'cancelling'
+  // 0.13.3：桌面运行时供给等待态，与模型请求态区分，避免静默「正在思考」。
+  | 'preparing'
 
 export type TurnOutcome =
   | 'completed'
@@ -58,6 +60,8 @@ export type NoticeCode =
   /** SP012 0.12.2：缓存前缀变更归因 / 前缀未变仍未命中（TTL 或服务端回收）。 */
   | 'cache_prefix_changed'
   | 'cache_stale'
+  /** 0.13.3：桌面运行时供给进度（准备态下只留最新一条，回合结束收起）。 */
+  | 'computer_provisioning'
 
 export type ErrorClass =
   | 'auth'

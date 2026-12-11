@@ -72,10 +72,11 @@ const TRANSIENT_NOTICE_CODES = new Set([
   'stream_fallback',
   'late_event_dropped',
   'queue_recycled',
-  'approval_dismissed'
+  'approval_dismissed',
+  'computer_provisioning'
 ])
 /** 只保留最新一条的提示：重试/回退这类「attempt N/M」状态不应逐条堆叠（0.5.4）。 */
-const LATEST_WINS_NOTICE_CODES = new Set(['api_retry', 'stream_fallback', 'late_event_dropped'])
+const LATEST_WINS_NOTICE_CODES = new Set(['api_retry', 'stream_fallback', 'late_event_dropped', 'computer_provisioning'])
 
 function appendNotification(frame: Frame, text: string): void {
   frame.transcript = [...frame.transcript, { kind: 'meta', text }]
