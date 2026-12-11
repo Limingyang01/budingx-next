@@ -162,4 +162,10 @@ with tempfile.TemporaryDirectory(prefix="budingx-mcp-scope-") as directory:
     visual_state["parent"] = 999
     assert not visual.set_active(True), "an unrelated marked overlay must not authorize control"
 
+    # 0.13.4：短文本必须走 IME 安全的剪贴板粘贴路径（中文 SendKeys 会串字）。
+    class TextDesktop(Desktop):
+        _LONG_TEXT_PASTE_THRESHOLD = 20
+    bridge.install_scope(TextDesktop, controller, scope, uia)
+    assert TextDesktop._LONG_TEXT_PASTE_THRESHOLD == 0, "short text must paste through the clipboard"
+
 print("scope fixture: authorization/capture/input checks passed; no desktop APIs imported")

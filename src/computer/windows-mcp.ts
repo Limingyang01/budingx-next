@@ -341,17 +341,28 @@ export function createWindowsMcpToolHost(options: Options) {
     if (name === 'Move' && (input.drag === true || input.drag === 'true') && input.from_loc == null)
       invalid('拖动必须提供窗口内 from_loc')
     if (captures.has(name)) {
-      if (input.region != null || input.display != null || input.save_path != null) invalid('截图范围和保存位置由宿主管理')
+      if (input.region != null || input.display != null || input.save_path != null)
+        throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '截图范围由宿主固定为授权窗口；不要传 region/display/save_path')
       input.region = [window.bounds.left, window.bounds.top, window.bounds.left + window.bounds.width, window.bounds.top + window.bounds.height]
     }
   }
   function makeTool(descriptor: WindowsMcpToolDescriptor): ToolHandler {
     const name = descriptor.name
+    // 0.13.4：截图范围由宿主固定，不向上游模型暴露 region/display/save_path，避免反复传参失败。
+    const rawSchema = descriptor.inputSchema as {
+      type?: string; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: unknown
+    } | undefined
+    let parameters = descriptor.inputSchema as Record<string, unknown>
+    if (captures.has(name) && rawSchema?.properties) {
+      const properties = { ...rawSchema.properties }
+      for (const key of ['region', 'display', 'save_path']) delete properties[key]
+      parameters = { ...rawSchema, properties, required: (rawSchema.required ?? []).filter(key => key in properties) }
+    }
     return {
       name: 'Computer' + name, summary: descriptor.description +
-        (name === 'Type' ? '\nType 会自行点击 loc/label 定位后输入，不必先额外调用 Click。loc 可传屏幕坐标，也可传最新截图内的图片坐标（宿主按截图几何自动换算）。' :
+        (name === 'Type' ? '\nType 会自行点击 loc/label 定位后输入，不必先额外调用 Click。loc 可传屏幕坐标，也可传最新截图内的图片坐标（宿主按截图几何自动换算）。宿主用剪贴板粘贴写入，兼容中文输入法。字段已有内容时传 clear: true 覆盖，不要反复追加同一段文本；需要提交时传 press_enter: true。' :
           ['Click', 'Move', 'Scroll'].includes(name) ? '\nloc 可传屏幕坐标，也可传最新截图内的图片坐标（自动换算），或使用最新 Snapshot 的 label。' : ''),
-      parameters: descriptor.inputSchema as Record<string, unknown>, coordinatorOnly: true, computerTaskOnly: true,
+      parameters, coordinatorOnly: true, computerTaskOnly: true,
       capability: () => 'execute', describe: () => 'Computer ' + name, redactInput: () => ({ action: name }),
       preflight(raw) {
         try { toolInput(descriptor, raw) } catch (error) {

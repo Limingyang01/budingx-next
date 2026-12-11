@@ -67,3 +67,4 @@ RED 证据：T1/T2 首跑 3 失败（模块缺失 + 阶段断言）；T3 首跑 
 - 0.13.4 普通聊天引导：系统提示断言 `/computer <原任务>` 与「不要用 Shell」；临时移除提示行时该用例 1 失败（RED），恢复后 runtime 套件 8/8（GREEN）。
 - 0.13.4 同应用弹层：`windows-mcp-scope.py` 新增同 exe 覆盖放行（RED：旧 shim `capture obscured by another window`）→ 通过；`windows-mcp-boundary.py` 8/8 OK（外来窗口仍拒绝）；`node --test src/computer/test/windows-mcp.test.mjs` 通过。
 - 0.13.4 wincu 对齐：`windows-mcp.test.mjs` 37/37（新增图片坐标换算与观察解锁；旧「观察不解锁」用例按新语义更新）；`windows-mcp-scope.py` 增加同应用弹层落点/前台放行；`windows-mcp-boundary.py` 8/8 OK（外来窗口、凭据窗口仍拒绝）。
+- 0.13.4 中文输入：journal sha 与「你好，我是budingx」一致，证明上游短文本 SendKeys 经 IME 串字；强制剪贴板粘贴后，scope fixture 阈值断言 RED→GREEN；截图参数从 schema 移除并有断言。

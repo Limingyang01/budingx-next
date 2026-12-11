@@ -268,6 +268,11 @@ class WindowScope:
 
 def install_scope(desktop_class, controller, scope, uia):
     """Wrap upstream public methods; retain upstream Tree and DesktopState objects."""
+    # 0.13.4：上游 <20 字符的文本走逐键 SendKeys，中文经活动输入法会被串字/吞字
+    # （实测「你好，我是budingx」变「你好，，是budingx」）。强制所有纯文本走上游
+    # 自带的剪贴板粘贴路径（保存并恢复剪贴板），与 wincu 的输入方式一致。
+    if hasattr(desktop_class, "_LONG_TEXT_PASTE_THRESHOLD"):
+        desktop_class._LONG_TEXT_PASTE_THRESHOLD = 0
     original_state = desktop_class.get_state
     original_controls = desktop_class.get_controls_handles
     original_checkpoint = controller.checkpoint_current

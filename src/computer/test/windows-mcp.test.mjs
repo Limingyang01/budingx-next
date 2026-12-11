@@ -109,7 +109,11 @@ test('missing text, injected trusted scope and out-of-window points fail before 
 })
 
 test('capture forces selected region, strips save_path/display escape, and delivers upstream PNG', async t => {
-  const { invoke, calls } = await setup(t)
+  const { host, invoke, calls } = await setup(t)
+  const shot = host.tools.find(tool => tool.name === 'ComputerScreenshot')
+  assert.equal('region' in (shot.parameters.properties ?? {}), false, 'capture scope must not be advertised')
+  assert.equal('display' in (shot.parameters.properties ?? {}), false)
+  assert.equal('save_path' in (shot.parameters.properties ?? {}), false)
   await invoke('Computer', { action: 'windows' })
   const result = await invoke('ComputerScreenshot')
   const [, args] = calls.find(call => call[0] === 'Screenshot')

@@ -72,3 +72,10 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
   2. 恢复语义：任何成功的 Snapshot/Screenshot 重新建立已知状态（清除 uncertain/pendingEffect），取代「未知输入即熔断」；旧调用仍不重放。
   3. 同应用弹层：shim 的遮挡、点击落点、前台校验放行同一可执行文件的窗口；凭据标题与外来窗口保持拒绝。
 - RED→GREEN：新增 windows-mcp 用例（图片坐标换算 + 观察解锁）首跑失败→通过；两个旧用例按新语义更新（观察后可继续；续接回合观察后允许新动作）；scope fixture 增加同应用落点/前台放行；boundary fixture 8/8 保持。
+
+## 0.13.4 中文输入与截图参数修复（用户现场 21:54 报告，功能分支）
+
+- 现象：模型反复输入同一句仍显示错字（「你好，，是budingx」），并反复传 region 截图失败。
+- 取证：computer journal 记录的 Type 输入长度 12、SHA-256 `0752ad013b7f`，与「你好，我是budingx」完全一致——工具边界文本正确；上游对 <20 字符文本逐键 SendKeys，中文经活动 IME 串字。
+- 修复：shim 将上游 `_LONG_TEXT_PASTE_THRESHOLD` 置 0，纯文本全走剪贴板粘贴（保存/恢复剪贴板）；Type 摘要提示 clear/press_enter；截图 schema 移除 region/display/save_path，误传返回 CAPTURE_FAILED。
+- RED→GREEN：scope fixture 新增阈值断言（旧 shim 失败）→ 通过；capture 用例新增 schema 断言；boundary 8/8；windows-mcp 37/37。
