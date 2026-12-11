@@ -63,3 +63,4 @@ RED 证据：T1/T2 首跑 3 失败（模块缺失 + 阶段断言）；T3 首跑 
 - 新增 RED→GREEN：`provisioning.test.mjs`「默认 home 解析」（首跑因「缺少 home 配置」失败）；`application-permissions.test.mjs`「重复开启重试」；面板 tty 用例扩展「失败态 Space 重试且不关闭意图」。
 - computer 套件 + 面板 tty：89 PASS / 1 跳过（90 项）。
 - 0.13.4 干净副本 dry-run：见 STATUS 回填。
+- 0.13.4 干净副本 dry-run：`npm ci --ignore-scripts` exit 0；`CI=true npm run publish -- --dry-run --expected-version 0.13.4 --tag latest` exit 0，state `dry-run-complete`（临时副本已清理；tarball integrity 以 CI 发布阶段为准）。

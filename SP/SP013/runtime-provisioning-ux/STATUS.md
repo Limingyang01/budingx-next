@@ -49,3 +49,4 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 行为目标（用户 2026-12-11 指示）：打开/开启即自动下载安装，安装完成自动处于开启状态，无需手动配置。
 - RED→GREEN：provisioning「默认 home」与 application-permissions「重复开启重试」各 1 例首跑失败后通过；面板 tty 用例扩展 Space 重试断言。
 - 版本：0.13.3 已发布（回执 run 48756867426，已登记 ledger）；本热修进入 0.13.4（prepared，功能分支 `feature/SP013/0.13.4-provisioning-hotfix`，**不自动合入，待用户测试通过**）。
+- 0.13.4 干净副本 dry-run（`git clone`@6228ef8 + `npm ci --ignore-scripts` + `CI=true npm run publish -- --dry-run --expected-version 0.13.4 --tag latest`）：CI 安装 exit 0、dry-run exit 0、日志 `Dry run passed; no publication`（tarball 与 integrity 由 CI 发布时复核）。
