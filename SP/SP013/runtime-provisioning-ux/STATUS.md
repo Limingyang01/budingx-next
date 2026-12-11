@@ -38,4 +38,4 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 推送：`git push origin master` 成功；远端 master = `75f5e4812b2d409bce6c74eca28de56ccd1634d3`；`merge-base --is-ancestor 75f5e48 origin/master` OK。
 - 版本准备：0.13.2 回执收尾（registry integrity sha512-5EdV66SJ…、provenance SLSA v1、run 48732897512 三作业 success、隔离安装+HTTP smoke PASS；CI artifact 未下载记缺口）→ `npm run version:prepare -- patch --iteration SP013` 生成 0.13.3；发行说明与入口文档同步（提交 6399559）。
 - 发布 dry-run：干净副本 `git clone`@6399559 + `npm ci --ignore-scripts`（exit 0）+ `CI=true npm run publish -- --dry-run --expected-version 0.13.3 --tag latest`（exit 0）：state `dry-run-complete`、tarball 243 files、integrity `sha512-oLmLnavTN4kcRuWog7t3H/5tdRJgQLjKK6U0l8fNuFg9NCjD5pW7iOqlkeV+lLskKdWr/CwFTX4ulYoDw+NMng==`、安装后 CLI 0.13.3 + 本地 HTTP 流 smoke PASS、externalProvider UNVERIFIED（无真实 Provider 凭据）。临时副本已删除。
-- 最终状态：master 含全部实现与版本准备（见远端 SHA 回填于本轮交接）；0.13.3 prepared，未发布。
+- 最终状态：实现+版本准备均已合入并推送 master——源提交 `beeee75`（`git merge --ff-only 75f5e48..beeee75`），远端 master = `beeee75f8282543c7e3e273cebbf7b1f0c6bd620`；门禁复跑 GREEN（含 version:check 0.13.3，2026-12-11T09:02:10Z）。0.13.3 prepared，未发布，待维护者触发工作流。
