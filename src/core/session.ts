@@ -1948,7 +1948,11 @@ export class Session {
         (computerCapability.supported
           ? (computerCapability.enabled
               ? '当前已开启。用户已在面板授权目标时，引导输入 /computer <任务> 执行。'
-              : '当前已关闭。引导使用 /computer-permissions 手动开启并授予目标窗口观察和输入权限，再用 /computer <任务>。') +
+              : computerCapability.intentEnabled && computerCapability.provisioningState === 'provisioning'
+                ? '正在准备桌面执行环境：后台安装运行时，完成后自动可用。引导用户查看 /computer-permissions 面板进度，准备期间不要操作桌面或重复开关。'
+                : computerCapability.intentEnabled && computerCapability.provisioningState === 'failed'
+                  ? '桌面执行环境准备失败。引导用户在 /computer-permissions 面板按 r 重试准备；准备成功前能力不可用。'
+                  : '当前已关闭。引导使用 /computer-permissions 手动开启并授予目标窗口观察和输入权限，再用 /computer <任务>。') +
             '执行还要求完全权限、支持工具调用的模型和解锁的 Windows 桌面。' +
             '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；Windows 仍可能拒绝置前。'
           : '当前宿主不支持 Windows 桌面操作，运行宿主需要 Windows 交互桌面。') +

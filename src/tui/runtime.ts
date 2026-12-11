@@ -2,6 +2,7 @@ import { createTeamDeletion } from '../team/delete.js'
 import { createBrowserHost } from '../browser/tools.js'
 import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
+import { createProvisioningController, formatProvisionEvent, type ProvisioningController } from '../computer/provisioning.js'
 import { createWindowsMcpConnector } from './computer-mcp.js'
 import { createComputerOverlay } from '../computer/overlay.js'
 import { ACCENT } from './render/header.js'
@@ -316,6 +317,8 @@ export type AgentRuntimeOptions = {
   mcp?: Pick<ConnectedMcp, 'tools'> & NonNullable<AgentRuntime['mcp']>
   /** SP006 §9：hooks 运行器；未提供时不触发任何 hook。 */
   hooks?: SessionHooks
+  /** 0.13.3：测试缝注入供给控制器；生产默认按 home 创建真实受管供给。 */
+  computerProvisioning?: ProvisioningController
 }
 
 /**
@@ -422,21 +425,24 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return file.real
     }
   })
+  const computerProvisioning = options.computerProvisioning ?? createProvisioningController({ home: options.home })
   const computerPermissionsHost = createComputerToolHost({
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
     home: options.home,
     owner: () => session.id,
     getMode: () => policy.getMode(),
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
-    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') }
+    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') },
+    provisioning: computerProvisioning
   })
   const windowsMcpHost = createWindowsMcpToolHost({
     permissions: computerPermissionsHost.permissions, home: options.home,
-    connect: createWindowsMcpConnector(options.home),
+    connect: createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
     owner: () => session.id, getMode: () => policy.getMode(),
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
-    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') }
+    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') },
+    provisioning: computerProvisioning
   })
   const computerHost = {
     get supported() { return computerPermissionsHost.supported },
@@ -456,6 +462,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
   }
   warnings.push(...computerHost.warnings)
+  // 0.13.3：启动时开关意图已开启则后台续做供给，重启后首回合不再静默安装。
+  if (computerPermissionsHost.permissions.platformSupported && computerPermissionsHost.permissions.enabled)
+    computerProvisioning.start()
   const tools: ToolHandler[] = [
     ...workspaceTools.tools,
     ...execTools,
@@ -640,11 +649,18 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     resolveSystemContext: resolveProjectContext,
     resolveComputerCapability: () => ({
       supported: computerHost.permissions.platformSupported,
-      enabled: computerHost.permissions.enabled
+      enabled: computerHost.permissions.enabled && computerProvisioning.state === 'ready',
+      intentEnabled: computerHost.permissions.enabled,
+      provisioningState: computerProvisioning.state
     }),
-    prepareComputerTools: async (signal, context) => {
-      await windowsMcpHost.prepare(signal, context)
-      return windowsMcpHost.tools
+    prepareComputerTools: async (signal, context, report) => {
+      const unsubscribe = report ? computerProvisioning.subscribe(event => report(formatProvisionEvent(event))) : undefined
+      try {
+        await windowsMcpHost.prepare(signal, context)
+        return windowsMcpHost.tools
+      } finally {
+        unsubscribe?.()
+      }
     },
     resolveLocalInstructions,
     provider: provider(),

@@ -6,6 +6,16 @@ export type { ProvisionPhase } from './mcp-runtime.js'
 
 export type ProvisionState = 'idle' | 'provisioning' | 'ready' | 'failed'
 export type ProvisionEvent = { state: ProvisionState; phase?: ProvisionPhase; text?: string; error?: string }
+
+/** 面板进度区与回合准备态共用的进度文案；阶段级进度，不伪造百分比。 */
+export function formatProvisionEvent(event: ProvisionEvent): string {
+  if (event.phase) return `[${event.phase.index}/${event.phase.total}] ${event.phase.label}${event.phase.status === 'done' ? ' 完成' : '…'}`
+  if (event.text) return event.text
+  if (event.state === 'provisioning') return '正在准备桌面执行环境…'
+  if (event.state === 'failed') return `桌面执行环境准备失败：${event.error ?? '未知原因'}`
+  if (event.state === 'ready') return '桌面执行环境已就绪'
+  return '桌面执行环境准备已取消'
+}
 export type ProvisioningController = {
   readonly state: ProvisionState
   readonly phase?: ProvisionPhase

@@ -41,6 +41,9 @@ test('Computer Use capability metadata follows the runtime toggle in ordinary ch
   configStore.save({ version: 1, models: [profile], defaultModelId: profile.id })
   const runtime = createAgentRuntime({
     home, cwd, configStore, mode: 'full_access',
+    computerProvisioning: { state: 'ready', phase: undefined, error: undefined,
+      subscribe: () => () => {}, start() {}, cancel() {},
+      ensureReady: async () => ({ command: 'fixture', args: [], env: {} }) },
     getConfig: () => ({ profileId: profile.id, baseUrl: profile.baseUrl, model: profile.model,
       apiKey: '', timeoutMs: 1000, source: 'file' }),
     approval: { request: async () => assert.fail('capability questions do not request execution approval') },
@@ -362,4 +365,86 @@ test('PC-11 restores explicit interactive permission choices and preserves store
   assert.equal(invalid.setPermissionMode('workspace_edit'), false)
   assert.equal(invalid.policy.getMode(), 'workspace_edit')
   assert.equal(readFileSync(file, 'utf8'), '{malformed')
+})
+
+test('startup resumes provisioning when the computer switch intent is already enabled', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-provision-startup-'))
+  const cwd = join(home, 'project')
+  mkdirSync(cwd)
+  mkdirSync(join(home, '.budingx'), { recursive: true })
+  writeFileSync(join(home, '.budingx', 'computer.json'), JSON.stringify({ schemaVersion: 1, enabled: true,
+    enabledRevision: 'fixture', applicationPermissions: [] }))
+  const configStore = new ConfigStore(join(home, 'config.json'))
+  const profile = createProfile({ label: 'fixture', baseUrl: 'https://fixture.invalid/v1', model: 'fixture', tools: true })
+  configStore.save({ version: 1, models: [profile], defaultModelId: profile.id })
+  let starts = 0
+  const runtime = createAgentRuntime({
+    home, cwd, configStore, mode: 'full_access',
+    computerProvisioning: { state: 'idle', phase: undefined, error: undefined,
+      subscribe: () => () => {}, start() { starts++ }, cancel() {},
+      ensureReady: async () => ({ command: 'fixture', args: [], env: {} }) },
+    getConfig: () => ({ profileId: profile.id, baseUrl: profile.baseUrl, model: profile.model,
+      apiKey: '', timeoutMs: 1000, source: 'file' }),
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    provider: { async *stream() {
+      yield { type: 'text_delta', text: 'fixture' }
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } }
+  })
+  t.after(() => { runtime.session.dispose(); rmSync(home, { recursive: true, force: true }) })
+  if (process.platform === 'win32') assert.equal(starts, 1, 'enabled intent must resume provisioning at startup')
+  else assert.equal(starts, 0)
+})
+
+test('computer turn during provisioning shows preparing progress notices and cancels cleanly', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-provision-turn-'))
+  const cwd = join(home, 'project')
+  mkdirSync(cwd)
+  mkdirSync(join(home, '.budingx'), { recursive: true })
+  writeFileSync(join(home, '.budingx', 'computer.json'), JSON.stringify({ schemaVersion: 1, enabled: true,
+    enabledRevision: 'fixture', applicationPermissions: [] }))
+  const configStore = new ConfigStore(join(home, 'config.json'))
+  const profile = createProfile({ label: 'fixture', baseUrl: 'https://fixture.invalid/v1', model: 'fixture', tools: true })
+  configStore.save({ version: 1, models: [profile], defaultModelId: profile.id })
+  const listeners = new Set()
+  let release
+  const provisioning = {
+    state: 'provisioning', phase: undefined, error: undefined,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    start() {}, cancel() {},
+    ensureReady: (signal) => new Promise((resolve, reject) => {
+      release = resolve
+      signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true })
+    })
+  }
+  const runtime = createAgentRuntime({
+    home, cwd, configStore, mode: 'full_access', computerProvisioning: provisioning,
+    getConfig: () => ({ profileId: profile.id, baseUrl: profile.baseUrl, model: profile.model,
+      apiKey: '', timeoutMs: 1000, source: 'file' }),
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    provider: { async *stream() {
+      yield { type: 'text_delta', text: 'fixture' }
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } }
+  })
+  t.after(() => { runtime.session.dispose(); rmSync(home, { recursive: true, force: true }) })
+  if (process.platform !== 'win32') return
+  const events = []
+  runtime.session.on(event => events.push(event))
+  const done = new Promise(resolve => {
+    const off = runtime.session.on(event => { if (event.type === 'turn_finalized') { off(); resolve(event) } })
+    runtime.session.submit('用记事本写入测试文本', { computerTask: true })
+  })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.ok(events.some(event => event.type === 'status' && event.state === 'preparing'))
+  for (const listener of [...listeners]) listener({ state: 'provisioning',
+    phase: { id: 'python-install', index: 4, total: 7, label: '安装受管 Python 3.14.2', status: 'running' } })
+  const notice = events.find(event => event.type === 'notice' && event.code === 'computer_provisioning')
+  assert.ok(notice, 'provisioning progress must reach the turn as a notice')
+  assert.match(notice.text, /4\/7/)
+  runtime.session.interrupt('user')
+  const outcome = await done
+  assert.equal(outcome.outcome, 'cancelled')
+  assert.equal(listeners.size, 0, 'prepare subscription must be released after the turn')
+  void release
 })
