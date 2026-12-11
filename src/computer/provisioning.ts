@@ -1,0 +1,127 @@
+// 0.13.3：Computer Use 运行时供给状态机。开启权限即后台预装，进度事件供面板与回合准备态消费；
+// 能力门控到 ready。安装本身仍由 mcp-runtime 的受管供给链完成（SHA-256 钉死、隔离 env、安装锁）。
+import { ensureWindowsMcpRuntime, type ProvisionPhase, type WindowsMcpRuntime } from './mcp-runtime.js'
+
+export type ProvisionState = 'idle' | 'provisioning' | 'ready' | 'failed'
+export type ProvisionEvent = { state: ProvisionState; phase?: ProvisionPhase; text?: string; error?: string }
+export type ProvisioningController = {
+  readonly state: ProvisionState
+  readonly phase?: ProvisionPhase
+  readonly error?: string
+  subscribe(listener: (event: ProvisionEvent) => void): () => void
+  /** 幂等启动；provisioning 中重复调用无效果；failed 后调用即重试。 */
+  start(): void
+  /** 取消在飞安装；状态回 idle，旧结算不得覆盖新状态。 */
+  cancel(): void
+  /** ready 返回缓存；provisioning 等待同一在飞安装；failed 抛错；idle 先 start。signal 只拒绝等待者。 */
+  ensureReady(signal?: AbortSignal): Promise<WindowsMcpRuntime>
+}
+export type ProvisioningOptions = {
+  home?: string
+  ensureRuntime?: (home: string | undefined, options: {
+    signal?: AbortSignal
+    onProgress?: (text: string) => void
+    onPhase?: (phase: ProvisionPhase) => void
+  }) => Promise<WindowsMcpRuntime>
+}
+
+export function createProvisioningController(options: ProvisioningOptions = {}): ProvisioningController {
+  const home = options.home
+  const ensure = options.ensureRuntime ?? ((target: string | undefined, opts) => {
+    if (!target) throw new Error('Windows-MCP 供给缺少 home 配置')
+    return ensureWindowsMcpRuntime(target, opts)
+  })
+  const listeners = new Set<(event: ProvisionEvent) => void>()
+  let state: ProvisionState = 'idle'
+  let phase: ProvisionPhase | undefined
+  let error: string | undefined
+  let cached: WindowsMcpRuntime | undefined
+  let flight: Promise<WindowsMcpRuntime> | undefined
+  let abort: AbortController | undefined
+  let generation = 0
+
+  function emit(event: ProvisionEvent) {
+    for (const listener of [...listeners]) listener(event)
+  }
+  function start() {
+    if (state === 'provisioning' || state === 'ready') return
+    const current = ++generation
+    abort = new AbortController()
+    state = 'provisioning'
+    phase = undefined
+    error = undefined
+    emit({ state })
+    const signal = abort.signal
+    let pending: Promise<WindowsMcpRuntime>
+    try {
+      pending = ensure(home, {
+        signal,
+        onProgress: text => { if (generation === current && state === 'provisioning') emit({ state, text }) },
+        onPhase: next => {
+          if (generation !== current || state !== 'provisioning') return
+          phase = next
+          emit({ state, phase: next })
+        }
+      })
+    } catch (cause) {
+      pending = Promise.reject(cause)
+    }
+    flight = pending.then(runtime => {
+      if (generation !== current) return runtime
+      cached = runtime
+      state = 'ready'
+      emit({ state })
+      return runtime
+    }, cause => {
+      if (generation !== current) throw cause
+      state = signal.aborted ? 'idle' : 'failed'
+      error = state === 'failed' ? (cause instanceof Error ? cause.message : String(cause)) : undefined
+      emit({ state, error })
+      throw cause
+    })
+    // 在飞安装的拒绝由 ensureReady 的等待者消费；无等待者时不留未处理拒绝。
+    flight.catch(() => undefined)
+  }
+  function cancel() {
+    if (state !== 'provisioning') return
+    generation += 1
+    abort?.abort(new Error('provisioning cancelled'))
+    abort = undefined
+    flight = undefined
+    state = 'idle'
+    phase = undefined
+    error = undefined
+    emit({ state })
+  }
+  async function ensureReady(signal?: AbortSignal): Promise<WindowsMcpRuntime> {
+    signal?.throwIfAborted()
+    if (state === 'ready' && cached) return cached
+    if (state === 'failed') throw new Error(error ?? 'Windows-MCP 运行时准备失败')
+    if (state === 'idle') start()
+    const pending = flight
+    if (!pending) throw new Error(error ?? 'Windows-MCP 运行时准备失败')
+    return await new Promise<WindowsMcpRuntime>((resolve, reject) => {
+      const onAbort = () => reject(signal?.reason ?? new Error('provisioning wait aborted'))
+      signal?.addEventListener('abort', onAbort, { once: true })
+      pending.then(value => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve(value)
+      }, cause => {
+        signal?.removeEventListener('abort', onAbort)
+        reject(cause)
+      })
+    })
+  }
+  return {
+    get state() { return state },
+    get phase() { return phase },
+    get error() { return error },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    start,
+    cancel,
+    ensureReady
+  }
+}

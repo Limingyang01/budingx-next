@@ -235,3 +235,41 @@ test('offline runtime reuse recreates private temporary and configuration direct
   const reused = await ensureWindowsMcpRuntime(f.home, { ...f.options, download: async () => { throw new Error('offline') } })
   for (const key of ['TEMP', 'APPDATA', 'USERPROFILE', 'UV_CACHE_DIR']) await access(reused.env[key])
 })
+
+test('structured phase events cover every install step monotonically and skip proxy when configured', async (t) => {
+  const f = await fixture(t)
+  const phases = []
+  await ensureWindowsMcpRuntime(f.home, { ...f.options, onPhase: (phase) => phases.push(phase) })
+  const ids = ['proxy', 'uv-download', 'uv-extract', 'python-install', 'venv', 'mcp-install', 'verify']
+  assert.deepEqual(phases.map((phase) => phase.id + ':' + phase.status),
+    ids.flatMap((id) => [id + ':running', id + ':done']))
+  assert.ok(phases.every((phase, offset) => phase.index === Math.floor(offset / 2) + 1 && phase.total === ids.length))
+  assert.ok(phases.every((phase) => typeof phase.label === 'string' && phase.label.length > 0))
+  const configured = await fixture(t, {
+    environment: { SystemRoot: 'C:\\\\Windows', HTTPS_PROXY: 'http://fixture-network.invalid:3128' }
+  })
+  const skipped = []
+  await ensureWindowsMcpRuntime(configured.home, { ...configured.options, onPhase: (phase) => skipped.push(phase) })
+  assert.deepEqual(skipped[0], { id: 'proxy', index: 1, total: ids.length, label: skipped[0].label, status: 'done' })
+  assert.ok(!skipped.some((phase) => phase.id === 'proxy' && phase.status === 'running'))
+})
+
+test('installed fast path emits no phase events and mid-install failure stops the phase sequence', async (t) => {
+  const f = await fixture(t)
+  await ensureWindowsMcpRuntime(f.home, f.options)
+  const reused = []
+  await ensureWindowsMcpRuntime(f.home, { ...f.options, onPhase: (phase) => reused.push(phase) })
+  assert.deepEqual(reused, [])
+  const broken = await fixture(t, {
+    execute: async (command, args, invocation) => {
+      if (args.includes('windows-mcp==0.9.1')) throw new Error('fixture pip failure')
+      return f.options.execute(command, args, invocation)
+    }
+  })
+  const partial = []
+  await assert.rejects(ensureWindowsMcpRuntime(broken.home, { ...broken.options, onPhase: (phase) => partial.push(phase) }),
+    /fixture pip failure/)
+  assert.ok(partial.some((phase) => phase.id === 'mcp-install' && phase.status === 'running'))
+  assert.ok(!partial.some((phase) => phase.id === 'verify'))
+  assert.ok(!partial.some((phase) => phase.id === 'mcp-install' && phase.status === 'done'))
+})

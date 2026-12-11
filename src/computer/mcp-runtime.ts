@@ -7,6 +7,17 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export type WindowsMcpRuntime = { command: string; args: string[]; env: Record<string, string> }
+export type ProvisionPhase = { id: string; index: number; total: number; label: string; status: 'running' | 'done' }
+// 0.13.3：固定阶段表，供面板进度条与回合准备态使用；条件跳过的阶段补 done 保证单调。
+export const RUNTIME_PHASES: readonly { id: string; label: string }[] = [
+  { id: 'proxy', label: '读取系统网络路由' },
+  { id: 'uv-download', label: '下载官方 uv' },
+  { id: 'uv-extract', label: '解压已校验 uv' },
+  { id: 'python-install', label: '安装受管 Python 3.14.2' },
+  { id: 'venv', label: '创建私有 venv' },
+  { id: 'mcp-install', label: '安装 Windows-MCP 0.9.1' },
+  { id: 'verify', label: '校验 Python 与 Windows-MCP 版本' }
+]
 export type RuntimeInvocation = {
   cwd: string; env: Record<string, string>; windowsHide: true; signal?: AbortSignal
   phase?: string; onProgress?: (text: string) => void
@@ -17,6 +28,7 @@ export type WindowsMcpRuntimeOptions = {
   environment?: NodeJS.ProcessEnv
   signal?: AbortSignal
   onProgress?: (text: string) => void
+  onPhase?: (phase: ProvisionPhase) => void
   download?: (url: string, signal?: AbortSignal) => Promise<Uint8Array>
   execute?: (command: string, args: string[], options: RuntimeInvocation) => Promise<{ stdout: string; stderr: string }>
 }
@@ -207,15 +219,29 @@ export async function ensureWindowsMcpRuntime(home: string, options: WindowsMcpR
     }
     const installEnv = { ...env }
     const invocation: RuntimeInvocation = { cwd: root, env: installEnv, windowsHide: true, signal: options.signal }
+    const phase = (id: string, status: 'running' | 'done') => {
+      const index = RUNTIME_PHASES.findIndex(item => item.id === id)
+      options.onPhase?.({ id, index: index + 1, total: RUNTIME_PHASES.length, label: RUNTIME_PHASES[index].label, status })
+    }
+    const step = async <T>(id: string, fn: () => Promise<T>): Promise<T> => {
+      phase(id, 'running')
+      const value = await fn()
+      phase(id, 'done')
+      return value
+    }
     if (!Object.keys(installEnv).some((key) => /^(https?|all)_proxy$/i.test(key))) {
-      const network = await run(join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
-        '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-        "$ErrorActionPreference = 'Stop'; $result = @{}; $proxy = [System.Net.WebRequest]::DefaultWebProxy; foreach ($scheme in @('http', 'https')) { $uri = [Uri]($scheme + '://pypi.org/'); if ($proxy -and -not $proxy.IsBypassed($uri)) { $p = $proxy.GetProxy($uri); $result[$scheme] = ([UriBuilder]::new($p.Scheme, $p.Host, $p.Port)).Uri.AbsoluteUri } }; $result | ConvertTo-Json -Compress"
-      ], { ...invocation, phase: '读取 Windows 系统网络路由', env: { ...installEnv, BUDINGX_RUNTIME_PROXY_DISCOVERY: '1' } })
-      const proxies = JSON.parse(network.stdout.trim() || '{}') as { http?: string; https?: string }
-      if (proxies.http) installEnv.HTTP_PROXY = proxies.http
-      if (proxies.https) installEnv.HTTPS_PROXY = proxies.https
-      options.onProgress?.(`[网络] Windows 系统代理${proxies.http || proxies.https ? '已启用' : '未启用'}（不记录地址）`)
+      await step('proxy', async () => {
+        const network = await run(join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
+          '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+          "$ErrorActionPreference = 'Stop'; $result = @{}; $proxy = [System.Net.WebRequest]::DefaultWebProxy; foreach ($scheme in @('http', 'https')) { $uri = [Uri]($scheme + '://pypi.org/'); if ($proxy -and -not $proxy.IsBypassed($uri)) { $p = $proxy.GetProxy($uri); $result[$scheme] = ([UriBuilder]::new($p.Scheme, $p.Host, $p.Port)).Uri.AbsoluteUri } }; $result | ConvertTo-Json -Compress"
+        ], { ...invocation, phase: '读取 Windows 系统网络路由', env: { ...installEnv, BUDINGX_RUNTIME_PROXY_DISCOVERY: '1' } })
+        const proxies = JSON.parse(network.stdout.trim() || '{}') as { http?: string; https?: string }
+        if (proxies.http) installEnv.HTTP_PROXY = proxies.http
+        if (proxies.https) installEnv.HTTPS_PROXY = proxies.https
+        options.onProgress?.(`[网络] Windows 系统代理${proxies.http || proxies.https ? '已启用' : '未启用'}（不记录地址）`)
+      })
+    } else {
+      phase('proxy', 'done')
     }
     let archiveName = `uv-${target}-pc-windows-msvc.zip`
     let uvRelative = 'uv.exe'
@@ -225,26 +251,26 @@ export async function ensureWindowsMcpRuntime(home: string, options: WindowsMcpR
       signal?.throwIfAborted()
       return bytes
     }
-    let archive: Uint8Array
-    let expected: string
-    try {
-      const [bytes, checksum] = await Promise.all([
-        get(`${RELEASE}/${archiveName}`, options.signal), get(`${RELEASE}/${archiveName}.sha256`, options.signal)
-      ])
-      archive = bytes
-      expected = Buffer.from(checksum).toString('utf8').trim().split(/\s+/)[0]
-    } catch (error) {
-      options.signal?.throwIfAborted()
-      const wheel = UV_WHEELS[arch as keyof typeof UV_WHEELS]
-      archiveName = wheel.name
-      uvRelative = join(`uv-${UV_VERSION}.data`, 'scripts', 'uv.exe')
+    const downloaded = await step('uv-download', async () => {
       try {
-        archive = await get(wheel.url, options.signal)
-      } catch (backupError) {
-        throw new Error(`官方 uv 下载失败（GitHub: ${error instanceof Error ? error.message : String(error)}；PyPI: ${backupError instanceof Error ? backupError.message : String(backupError)}）`)
+        const [bytes, checksum] = await Promise.all([
+          get(`${RELEASE}/${archiveName}`, options.signal), get(`${RELEASE}/${archiveName}.sha256`, options.signal)
+        ])
+        return { archive: bytes, expected: Buffer.from(checksum).toString('utf8').trim().split(/\s+/)[0] }
+      } catch (error) {
+        options.signal?.throwIfAborted()
+        const wheel = UV_WHEELS[arch as keyof typeof UV_WHEELS]
+        archiveName = wheel.name
+        uvRelative = join(`uv-${UV_VERSION}.data`, 'scripts', 'uv.exe')
+        try {
+          return { archive: await get(wheel.url, options.signal), expected: wheel.sha256 }
+        } catch (backupError) {
+          throw new Error(`官方 uv 下载失败（GitHub: ${error instanceof Error ? error.message : String(error)}；PyPI: ${backupError instanceof Error ? backupError.message : String(backupError)}）`)
+        }
       }
-      expected = wheel.sha256
-    }
+    })
+    const archive = downloaded.archive
+    const expected = downloaded.expected
     options.signal?.throwIfAborted()
     const actual = createHash('sha256').update(archive).digest('hex')
     if (!/^[a-fA-F0-9]{64}$/.test(expected) || actual !== expected.toLowerCase()) {
@@ -253,21 +279,21 @@ export async function ensureWindowsMcpRuntime(home: string, options: WindowsMcpR
     const archivePath = join(stage, archiveName)
     await writeFile(archivePath, archive)
     const uvDir = join(stage, 'uv')
-    await run(join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
+    await step('uv-extract', () => run(join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
       "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:BUDINGX_UV_ARCHIVE, $env:BUDINGX_UV_DESTINATION)"
-    ], { ...invocation, phase: '解压已校验 uv', env: { ...installEnv, BUDINGX_UV_ARCHIVE: archivePath, BUDINGX_UV_DESTINATION: uvDir } })
+    ], { ...invocation, phase: '解压已校验 uv', env: { ...installEnv, BUDINGX_UV_ARCHIVE: archivePath, BUDINGX_UV_DESTINATION: uvDir } }))
     const uv = join(uvDir, uvRelative)
     await access(uv)
-    await run(uv, ['--no-config', 'python', 'install', PYTHON_VERSION, '--no-bin', '--no-registry'], { ...invocation, phase: '安装受管 Python 3.14.2' })
+    await step('python-install', () => run(uv, ['--no-config', 'python', 'install', PYTHON_VERSION, '--no-bin', '--no-registry'], { ...invocation, phase: '安装受管 Python 3.14.2' }))
     const venv = join(stage, 'venv')
-    await run(uv, ['--no-config', 'venv', '--python', PYTHON_VERSION, '--relocatable', venv], { ...invocation, phase: '创建私有 venv' })
+    await step('venv', () => run(uv, ['--no-config', 'venv', '--python', PYTHON_VERSION, '--relocatable', venv], { ...invocation, phase: '创建私有 venv' }))
     const stagedPython = join(venv, 'Scripts', 'python.exe')
-    await run(uv, [
+    await step('mcp-install', () => run(uv, [
       '--no-config', 'pip', 'install', '--python', stagedPython,
       '--index-url', 'https://pypi.org/simple', '--only-binary', ':all:', `windows-mcp==${MCP_VERSION}`
-    ], { ...invocation, phase: '安装 Windows-MCP 0.9.1' })
-    await run(stagedPython, ['-I', '-c', VERIFY_PACKAGE], { ...invocation, phase: '校验 Python 与 Windows-MCP 版本' })
+    ], { ...invocation, phase: '安装 Windows-MCP 0.9.1' }))
+    await step('verify', () => run(stagedPython, ['-I', '-c', VERIFY_PACKAGE], { ...invocation, phase: '校验 Python 与 Windows-MCP 版本' }))
     await rm(archivePath)
     await writeFile(join(stage, 'ready.json'), JSON.stringify({ uv: UV_VERSION, python: PYTHON_VERSION, windowsMcp: MCP_VERSION, uvSha256: actual }))
     options.signal?.throwIfAborted()
