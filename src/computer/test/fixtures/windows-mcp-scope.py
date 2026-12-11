@@ -88,6 +88,13 @@ with tempfile.TemporaryDirectory(prefix="budingx-mcp-scope-") as directory:
     state["cover"] = True
     rejected(lambda: scope.verify(capture=True), "obscured")
     state["cover"] = False
+    # 0.13.4：同应用弹层（如微信搜索下拉）可点击、可前台；外来窗口仍拒绝。
+    state["hit"] = 789
+    assert scope.verify(point=(130, 110)) == window
+    state["foreground"] = 789
+    assert scope.verify(point=(130, 110)) == window
+    state["foreground"] = 123
+    state["hit"] = 123
     # A second top-level window of the same authorized executable must not block capture.
     state["same_app"] = True
     assert scope.verify(capture=True) == window

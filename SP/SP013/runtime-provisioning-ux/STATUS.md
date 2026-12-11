@@ -63,3 +63,12 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 根因：shim 的 `verify_uncovered` 只信任本进程 UI 与 overlay，未区分「同一已授权可执行文件的其他顶层窗口」；应用级授权应覆盖同应用弹层。
 - 修复：新增 `same_app_window`——同路径 exe 的窗口重叠放行（凭据类标题仍拒绝），外来窗口仍按 Z 序遮挡拒绝。
 - RED→GREEN：scope fixture 新增「同应用窗口覆盖允许」用例（旧 shim 报 obscured 失败）→ 通过；boundary fixture「外来窗口伪造 overlay 仍拒绝」保持 8/8 OK。
+
+## 0.13.4 对齐 wincu 的坐标/恢复/弹层语义（用户 2026-12-11「直接参考 wincu」授权）
+
+- 现象（用户实测）：/computer 微信任务中模型用截图图片坐标点击（忘加窗口原点 x=200）→「坐标必须位于窗口内」；一次点击被弹层判定遮挡后任务被 `BUDINGX_COMPUTER_010` 永久锁死，后续点击全拒，只能反复搜索。
+- 对齐 wincu：
+  1. 图片坐标：最新截图（PNG 宽高 + 捕获窗口几何）记录到任务；loc 落在窗口外但落在截图范围内时按比例换算为屏幕坐标；屏幕坐标仍有效。
+  2. 恢复语义：任何成功的 Snapshot/Screenshot 重新建立已知状态（清除 uncertain/pendingEffect），取代「未知输入即熔断」；旧调用仍不重放。
+  3. 同应用弹层：shim 的遮挡、点击落点、前台校验放行同一可执行文件的窗口；凭据标题与外来窗口保持拒绝。
+- RED→GREEN：新增 windows-mcp 用例（图片坐标换算 + 观察解锁）首跑失败→通过；两个旧用例按新语义更新（观察后可继续；续接回合观察后允许新动作）；scope fixture 增加同应用落点/前台放行；boundary fixture 8/8 保持。

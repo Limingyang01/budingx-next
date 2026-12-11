@@ -55,6 +55,7 @@ type Task = {
   boundTarget?: DesktopWindow
   needsObservation?: boolean
   observedBounds?: Rectangle
+  capture?: { width: number; height: number; bounds: Rectangle }
   journal: ComputerJournal
   dispatched: Set<string>
   closing?: Promise<void>
@@ -303,7 +304,8 @@ export function createWindowsMcpToolHost(options: Options) {
       invalid(name + ' 必须提供 loc 或最新 Snapshot 中的 label')
     return input
   }
-  function validate(name: string, input: Record<string, unknown>, descriptor: WindowsMcpToolDescriptor, window: DesktopWindow) {
+  function validate(name: string, input: Record<string, unknown>, descriptor: WindowsMcpToolDescriptor, window: DesktopWindow,
+    capture?: { width: number; height: number; bounds: Rectangle }) {
     const schema = descriptor.inputSchema as { required?: string[]; properties?: Record<string, unknown> } | undefined
     for (const field of schema?.required ?? []) if (!(field in input) || input[field] === undefined || input[field] === null)
       invalid(name + ' 缺少必填参数 ' + field)
@@ -318,9 +320,21 @@ export function createWindowsMcpToolHost(options: Options) {
       if (typeof point === 'string') { try { point = JSON.parse(point) } catch { invalid(key + ' 必须为坐标数组') } }
       if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isInteger)) invalid(key + ' 必须为两个整数')
       const [x, y] = point as number[]
-      if (x < window.bounds.left || y < window.bounds.top || x >= window.bounds.left + window.bounds.width || y >= window.bounds.top + window.bounds.height)
-        invalid('坐标必须位于已授权目标窗口内')
-      input[key] = point
+      if (x >= window.bounds.left && y >= window.bounds.top &&
+          x < window.bounds.left + window.bounds.width && y < window.bounds.top + window.bounds.height) {
+        input[key] = point
+        continue
+      }
+      // 0.13.4：也接受最新截图内的图片坐标（含缩放），按截图窗口几何换算为屏幕坐标。
+      if (capture && sameBounds(capture.bounds, window.bounds) &&
+          x >= 0 && y >= 0 && x < capture.width && y < capture.height) {
+        input[key] = [
+          window.bounds.left + Math.round(x * window.bounds.width / capture.width),
+          window.bounds.top + Math.round(y * window.bounds.height / capture.height)
+        ]
+        continue
+      }
+      invalid('坐标必须位于已授权目标窗口内，或最新截图内的图片坐标')
     }
     if (['Click', 'Type', 'Move', 'Scroll'].includes(name) && input.loc == null && input.label == null)
       invalid(name + ' 必须提供 loc 或最新 Snapshot 中的 label')
@@ -335,8 +349,8 @@ export function createWindowsMcpToolHost(options: Options) {
     const name = descriptor.name
     return {
       name: 'Computer' + name, summary: descriptor.description +
-        (name === 'Type' ? '\nType 会自行点击 loc/label 定位后输入，不必先额外调用 Click。loc 使用虚拟桌面屏幕坐标；按截图返回的 origin/scale 换算，不能直接使用窗口内图像像素。' :
-          ['Click', 'Move', 'Scroll'].includes(name) ? '\nloc 是虚拟桌面屏幕坐标；请按截图返回的 origin/scale 换算，或使用最新 Snapshot 的 label。' : ''),
+        (name === 'Type' ? '\nType 会自行点击 loc/label 定位后输入，不必先额外调用 Click。loc 可传屏幕坐标，也可传最新截图内的图片坐标（宿主按截图几何自动换算）。' :
+          ['Click', 'Move', 'Scroll'].includes(name) ? '\nloc 可传屏幕坐标，也可传最新截图内的图片坐标（自动换算），或使用最新 Snapshot 的 label。' : ''),
       parameters: descriptor.inputSchema as Record<string, unknown>, coordinatorOnly: true, computerTaskOnly: true,
       capability: () => 'execute', describe: () => 'Computer ' + name, redactInput: () => ({ action: name }),
       preflight(raw) {
@@ -349,7 +363,8 @@ export function createWindowsMcpToolHost(options: Options) {
       async execute(raw, ctx) {
         const input = toolInput(descriptor, raw)
         const task = await begin(ctx)
-        if (!reads.has(name) && task.uncertain) throw new ComputerError(COMPUTER_ERROR.STOPPED, '上一个输入结果未知，请停止并核对')
+        if (!reads.has(name) && task.uncertain)
+          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '上一个输入结果未知：请先用 Snapshot 或 Screenshot 重新观察确认，再继续操作')
         if (!reads.has(name) && task.needsObservation)
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标焦点已变化，请重新 windows/select 并用 Screenshot 或 Snapshot 观察')
         const window = await target(task)
@@ -359,7 +374,7 @@ export function createWindowsMcpToolHost(options: Options) {
           task.needsObservation = true
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '窗口位置或大小已变化，请重新截图/快照')
         }
-        validate(name, input, descriptor, window)
+        validate(name, input, descriptor, window, task.capture)
         if (captures.has(name) && ctx.vision === false && (name === 'Screenshot' || input.use_vision === true))
           throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '当前模型不支持截图')
         await prepare(task.signal)
@@ -394,6 +409,14 @@ export function createWindowsMcpToolHost(options: Options) {
             task.observedBounds = { ...window.bounds }
           }
           const normalized = windowsMcpResult(result)
+          const captured = typeof normalized === 'string' ? undefined : normalized.images
+          if (captures.has(name) && captured?.length) {
+            // 0.13.4：记录最新截图几何，供 Click/Type/Move/Scroll 的图片坐标换算；
+            // 一次新观察也重新建立已知状态，解除「上一个输入结果未知」的安全锁。
+            task.capture = { width: captured[0].width, height: captured[0].height, bounds: { ...window.bounds } }
+            task.uncertain = false
+            task.pendingEffect = false
+          }
           if (captures.has(name) && ctx.vision === false && typeof normalized !== 'string' && normalized.images?.length)
             throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '模型不支持返回图片')
           task.journal.write(task.steps, name, 'observed')
@@ -419,7 +442,7 @@ export function createWindowsMcpToolHost(options: Options) {
     }
   }
   tools.push({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
-    summary: '只有一个已授权窗口时可直接 activate 恢复，随后 Screenshot/Snapshot 观察，无需先 windows/select。多个窗口才用 windows 查看并 select 指定 window。Type 自行点击定位并输入，不必先 Click 编辑器；loc 是虚拟桌面屏幕坐标，按截图 origin/scale 换算。stop 立即停止。',
+    summary: '只有一个已授权窗口时可直接 activate 恢复，随后 Screenshot/Snapshot 观察，无需先 windows/select。多个窗口才用 windows 查看并 select 指定 window。Type 自行点击定位并输入，不必先 Click 编辑器；loc 可传屏幕坐标或最新截图内的图片坐标（自动换算）。stop 立即停止。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }
     }, required: ['action'] },

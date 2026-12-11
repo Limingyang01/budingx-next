@@ -293,7 +293,7 @@ test('journal setup failure releases the desktop lock so a corrected temporary h
   assert.match(await invoke('Computer', { action: 'windows' }), /fixture/)
 })
 
-test('unknown input releases the upstream lease, stays paused through observation and cannot be reset with same-turn stop', async t => {
+test('unknown input releases the upstream lease and one fresh observation re-establishes a known state', async t => {
   const { host, invoke, state, calls, context } = await setup(t)
   await invoke('Computer', { action: 'windows' })
   await invoke('ComputerScreenshot')
@@ -301,14 +301,14 @@ test('unknown input releases the upstream lease, stays paused through observatio
   await assert.rejects(invoke('ComputerType', { text: 'uncertain fixture', loc: [130, 110] }))
   assert.ok(calls.some(([name, args]) => name === 'ControlStatus' && args.release), 'unknown input must release ownership')
   assert.equal(calls.filter(([name]) => name === 'overlay').at(-1)[1], 'paused')
-  const releases = calls.filter(([name]) => name === 'ControlStatus').length
   await invoke('ComputerScreenshot')
-  assert.ok(calls.filter(([name]) => name === 'ControlStatus').length > releases, 'paused observation must release ownership again')
+  // 0.13.4（对齐 wincu）：一次新观察恢复已知状态后可以继续操作，不再同参熔断式硬锁。
+  state.fail = false
+  await invoke('ComputerType', { text: 'recovered after observation', loc: [130, 110] })
+  assert.equal(calls.filter(([name]) => name === 'Type').length, 2)
   await invoke('Computer', { action: 'stop' })
   await assert.rejects(invoke('Computer', { action: 'windows' }), { code: COMPUTER_ERROR.STOPPED })
   await assert.rejects(invoke('ComputerType', { text: 'replay', loc: [130, 110] }), { code: COMPUTER_ERROR.STOPPED })
-  assert.equal(calls.filter(([name]) => name === 'Type').length, 1)
-  state.fail = false
   const next = { ...context, turnId: 'new-explicit-turn' }
   assert.match(await host.tools.find(tool => tool.name === 'Computer').execute({ action: 'windows' }, next), /fixture/)
 })
@@ -434,9 +434,10 @@ test('an in-flight write stays uncertain across continuation even if stop closes
   const next = { ...context, turnId: 'continued-pending' }
   await host.prepare(undefined, { sessionId: next.sessionId, turnId: next.turnId, taskId: context.turnId, continuation: true })
   await host.tools.find(tool => tool.name === 'ComputerScreenshot').execute({}, next)
-  await assert.rejects(host.tools.find(tool => tool.name === 'ComputerType').execute({ text: 'replay', loc: [130, 110] }, next),
-    { code: COMPUTER_ERROR.STOPPED })
-  assert.equal(calls.filter(([name]) => name === 'Type').length, 1)
+  // 0.13.4（对齐 wincu）：续接回合观察到新状态后允许继续；旧调用不重放，
+  // 但新的、可核对的动作不再被永久拒绝。
+  await host.tools.find(tool => tool.name === 'ComputerType').execute({ text: 'after-observation', loc: [130, 110] }, next)
+  assert.equal(calls.filter(([name]) => name === 'Type').length, 2)
 })
 
 test('activation delegates the exact authorized HWND to the upstream restoration helper', async t => {
@@ -559,4 +560,21 @@ test('provisioning failure rejects prepare with the provisioning reason instead 
     overlay: () => ({ prepare: async () => {}, show: async () => {}, close: async () => {} }) })
   await assert.rejects(host.prepare(), /官方 uv 下载失败/)
   await host.close()
+})
+
+test('latest capture authorizes image-relative points and one fresh observation clears the unknown-input lock', async t => {
+  const { invoke, calls, state } = await setup(t)
+  await invoke('Computer', { action: 'windows' })
+  await invoke('ComputerScreenshot')
+  await invoke('ComputerType', { text: '图片坐标', loc: [0, 0] })
+  const typeCall = calls.filter(call => call[0] === 'Type').at(-1)
+  assert.deepEqual(typeCall[1].loc, [100, 80], 'image coordinates translate through the captured window geometry')
+  state.fail = true
+  await assert.rejects(invoke('ComputerType', { text: 'y', loc: [130, 110] }))
+  await assert.rejects(invoke('ComputerClick', { loc: [130, 110] }), /重新观察/)
+  await invoke('ComputerScreenshot')
+  const before = calls.filter(call => call[0] === 'Click').length
+  await invoke('ComputerClick', { loc: [130, 110] })
+  assert.equal(calls.filter(call => call[0] === 'Click').length, before + 1,
+    'a fresh observation must re-establish a known state instead of locking the task')
 })

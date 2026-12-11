@@ -195,7 +195,7 @@ class WindowScope:
         # psutil returns a double; allow only its conversion rounding envelope.
         if abs(process.create_time() - started) > 0.00002:
             deny("process identity changed")
-        if not identity_only and self.gui.GetForegroundWindow() != hwnd:
+        if not identity_only and self.gui.GetForegroundWindow() != hwnd and not self.same_app_window(self.gui.GetForegroundWindow(), target):
             deny("foreground window changed")
         rect = self.rect(target)
         if not identity_only and tuple(self.gui.GetWindowRect(hwnd)) != rect:
@@ -213,7 +213,9 @@ class WindowScope:
             if not (rect[0] <= x < rect[2] and rect[1] <= y < rect[3]):
                 deny("point outside authorized window")
             hit = self.gui.WindowFromPoint((x, y))
-            if not hit or self.gui.GetAncestor(hit, 2) != hwnd:
+            root = self.gui.GetAncestor(hit, 2) if hit else 0
+            if (not hit or (root != hwnd and not self.same_app_window(hit, target)
+                            and not (root and self.same_app_window(root, target)))):
                 deny("point covered by another window")
         if not identity_only and self.protected(point):
             deny("password control")
