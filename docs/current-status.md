@@ -1,4 +1,6 @@
-**0.13.2 已准备并合入master，待维护者发布。** 真实模型独立恢复/输入/一次提交通过，UIA worker挂起急停75ms；完整合并门禁GREEN、干净快照CI发布dry-run通过，产品单测1815通过/2跳过。范围及未覆盖项见[STATUS](../SP/SP013/desktop-reliability/STATUS.md)。npm latest仍为已核验的0.13.1。
+**0.13.3 已准备并合入master，待维护者发布。** Computer Use 开启即后台预装运行时、面板阶段进度条/loading/警示、能力门控到供给成功、/computer 回合独立准备态不再静默思考；全量单测1835项1833通过/0失败/2既有跳过、合并门禁GREEN、live 真实供给256s完成+上游MCP handshake通过。范围及未覆盖项见[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)与[验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)。npm latest为已核验的0.13.2（run 48732897512，provenance与隔离安装已核验）。
+
+**0.13.2 此前已发布。** 真实模型独立恢复/输入/一次提交通过，UIA worker挂起急停75ms；完整合并门禁GREEN、干净快照CI发布dry-run通过，产品单测1815通过/2跳过。范围及未覆盖项见[STATUS](../SP/SP013/desktop-reliability/STATUS.md)。
 
 **0.12.3 此前已发布。** 修复工具回合缓存前缀和 CLI 用量显示。MiniMax-M3.1-Flash 对照中，两次工具续请求的加权命中率为 9.38% → 86.46%，6 次页脚命中率均与供应商用量一致。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 

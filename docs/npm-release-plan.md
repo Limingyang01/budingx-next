@@ -1,6 +1,6 @@
 # TUI 的 npm 打包与一键发布计划
 
-0.13.1已发布；0.13.2候选已通过真实CLI简验、合并门禁和干净快照CI发布dry-run，已合入master，ledger仍prepared，待维护者触发实际发布。[发行说明](../release-notes/v0.13.2.md) · [回执](../SP/SP013/desktop-reliability/STATUS.md)
+0.13.2已发布（run 48732897512，provenance与隔离安装核验）；0.13.3候选已通过全量单测、合并门禁和干净快照CI发布dry-run，已合入master，ledger prepared，待维护者触发实际发布。[发行说明](../release-notes/v0.13.3.md) · [验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 

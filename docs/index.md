@@ -1,6 +1,6 @@
 # 文档导航
 
-0.13.2 发布前准备及集成完成，待维护者发布，npm latest仍0.13.1。SP013正式评测仍有待验收项。[发行说明](../release-notes/v0.13.2.md) · [验收与集成回执](../SP/SP013/desktop-reliability/STATUS.md)
+0.13.3 发布前准备及集成完成，待维护者发布；npm latest=0.13.2（已核验）。SP013正式评测仍有待验收项。[发行说明](../release-notes/v0.13.3.md) · [验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)
 
 0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 

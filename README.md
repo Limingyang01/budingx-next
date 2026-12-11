@@ -1,6 +1,6 @@
 # budingx-next
 
-**0.13.2 已完成发布前准备并合入master，待维护者发布（SP013）。** 真实CLI单轮闭环、75ms UIA挂起急停、合并门禁及CI发布dry-run通过。复用Windows-MCP，应用单开关持久授权、任务续接及重复提示修复已交付。npm latest仍0.13.1。[发行说明](release-notes/v0.13.2.md) · [验收与集成回执](SP/SP013/desktop-reliability/STATUS.md)
+**0.13.3 已完成发布前准备并合入master，待维护者发布（SP013）。** Computer Use 开启即后台预装运行时，面板显示阶段进度条/loading 与警示，能力门控到供给成功；/computer 回合准备态不再静默「正在思考」。全量单测1833通过/0失败、合并门禁GREEN、live 供给+handshake 通过。0.13.2 已核验发布（npm latest=0.13.2）。[发行说明](release-notes/v0.13.3.md) · [验证报告](SP/SP013/runtime-provisioning-ux/test-report.md)
 
 **0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
 

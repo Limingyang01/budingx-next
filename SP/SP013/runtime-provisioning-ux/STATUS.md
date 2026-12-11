@@ -32,4 +32,8 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 
 ## 集成与发布
 
-（真正执行后回填 merge/push/远端 SHA/版本准备/dry-run）
+- 门禁：`npm run merge:gate` **GREEN**（2026-12-11T08:13:53Z；报告 artifacts/merge-gate/feature-SP013-0.13.3-provisioning-progress-2026-12-11T08-13-53-239Z.md，本地忽略）。
+- 预演：`git merge-tree --write-tree 86e4187 75f5e48` 退出 0 无冲突；outgoing 6 commits / 26 files。
+- 合入：master 被旧 codex worktree 占用，经用户 2026-12-11 16:3x 明确授权在该干净 worktree 内 `merge --ff-only`（86e4187..75f5e48）；本仓未接管其他 checkout。
+- 推送：`git push origin master` 成功；远端 master = `75f5e4812b2d409bce6c74eca28de56ccd1634d3`；`merge-base --is-ancestor 75f5e48 origin/master` OK。
+- 版本准备：0.13.3 patch（进行中，见下回填）。
