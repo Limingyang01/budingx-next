@@ -74,6 +74,8 @@ export interface ComputerDriver {
   displays(): Promise<Display[]>
   windows(): Promise<DesktopWindow[]>
   inspectWindow?(target: DesktopWindow): Promise<DesktopWindow | undefined>
+  /** Bool-only protection probe; never returns password values or a UIA tree. */
+  hasProtectedContent?(target: DesktopWindow): Promise<boolean>
   screenshot(target: DesktopWindow, maxEdge?: number): Promise<Screenshot>
   snapshot(target: DesktopWindow, maxNodes?: number): Promise<DesktopSnapshot>
   perform(target: DesktopWindow, action: DesktopAction): Promise<void>

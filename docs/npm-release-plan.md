@@ -1,6 +1,6 @@
 # TUI 的 npm 打包与一键发布计划
 
-0.13.0 已发布，0.13.1 为 SP013 能力说明补丁候选，状态 prepared，待维护者触发 Actions。[候选说明](../release-notes/v0.13.1.md) · [0.12.3 回执](../release-notes/v0.12.3.md)
+0.13.1 已发布并核验；0.13.2 为 SP013 可靠性修复候选，实施/验证中，尚未发布。[候选说明](../release-notes/v0.13.2.md) · [状态](../SP/SP013/desktop-reliability/STATUS.md)
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 

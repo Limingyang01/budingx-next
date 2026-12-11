@@ -9,7 +9,9 @@ export const computerHelperFiles = Object.freeze([
   'dist/computer/helper/windows-helper.ps1',
   'dist/computer/helper/WindowsDesktop.cs',
   'dist/computer/helper/overlay-helper.ps1',
-  'dist/computer/helper/Overlay.cs'
+  'dist/computer/helper/Overlay.cs',
+  'dist/computer/helper/windows-mcp-shim.py',
+  'dist/computer/helper/WINDOWS-MCP-LICENSE.md'
 ])
 const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...computerHelperFiles])
 const credentialPattern =

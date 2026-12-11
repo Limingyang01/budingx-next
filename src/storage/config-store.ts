@@ -5,6 +5,7 @@ import { ERROR_CODES } from '../core/constants.js'
 import { writeJsonAtomic } from './atomic.js'
 import { backupPath, configPath } from './paths.js'
 import { createPrivateFileExclusive, readPrivateFile } from './private-file.js'
+import { setTimeout as delay } from 'node:timers/promises'
 
 export const CONFIG_VERSION = 1
 
@@ -116,6 +117,30 @@ function releaseConfigLock(lockFile: string): void {
     rmSync(lockFile, { force: true })
   } catch {
     // Releasing a lock must never throw.
+  }
+}
+
+/** Async transaction for other private config files; shares ConfigStore's exclusive/PID lock protocol. */
+export async function withConfigFileLock<T>(file: string, operation: () => T | Promise<T>): Promise<T> {
+  const lockFile = configLockPath(file)
+  const deadline = Date.now() + 5000
+  for (;;) {
+    try {
+      createPrivateFileExclusive(lockFile, `${process.pid}\n${new Date().toISOString()}\n`)
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
+    }
+    if (clearStaleConfigLock(lockFile)) continue
+    if (Date.now() >= deadline) throw new ConfigStoreError(
+      'Configuration is being updated by another process; retry later', ERROR_CODES.storageSessionLocked
+    )
+    await delay(10)
+  }
+  try {
+    return await operation()
+  } finally {
+    releaseConfigLock(lockFile)
   }
 }
 

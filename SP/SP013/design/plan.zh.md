@@ -1,6 +1,17 @@
 # SP013 · Computer Use 实施计划
 
-版本 v0.3｜2026-12-08｜设计：[design.zh.md](design.zh.md)｜分支 `feature/SP013/computer-use`｜基线 master `41bbd47`
+版本 v0.4｜2026-12-11｜设计：[design.zh.md](design.zh.md)｜分支 `feature/SP013/0.13.2-computer-reliability`｜基线 master `d5c9666`
+
+## 0.13.2 修复执行计划（优先于以下历史计划）
+
+- R1 / AC-R01：`src/core/session.ts` 保存有界私有目标/最终答复，识别相邻短续接，换话题及会话边界清理。先运行 `src/core/test/sp013-computer-continuation.test.mjs` 确认原目标丢失，再修复；公开历史、转录、hook 和 trace 不泄露桌面数据。
+- R2 / AC-R02：新增 `src/computer/windows-mcp.ts` 与 Python scope shim，复用现有 stdio MCP client、上游工具 schema 和 text/image；`mcp-runtime.ts` 负责固定版本、隔离依赖准备。将 `src/tui/runtime.ts` 默认产品接线切换为 MCP；不影响内部旧驱动 fixture。先协议 RED/GREEN，再真实依赖启动、临时窗口与真实模型任务。禁止用户应用。
+- R3 / AC-R03：preflight 失败接入既有同参数/同码熔断；缺 text、拒绝、超时和取消的测试分别覆盖。Session 支持桌面工具动态准备并仅暴露 computerTaskOnly 工具，冻结回合工具集合；初始化失败不泄露到普通回合。
+- R4 / AC-R04：`src/tui/render/reducer.ts` 过滤 prefix notice，`sp013-cache-notice.test.mjs` 验证真实 Ink 帧与缓存统计。与 R1/R2 独立，可并行。
+- R5 / AC-R05：`config.ts` 增量字段 applicationPermissions、原子写且保留未知字段；`permissions.ts`/`tools.ts` 提供完整 app 开关；面板只展示 app switch。覆盖配置/CLI/进程重启、不同路径同名拒绝、撤权、总开关不清选择、旧字段不提权。与 R2 新模块通过权限 controller 接口组合。
+- R6：更新 PRODUCT、三个原功能 STATUS、迭代索引和发布文档，记录本轮精确检查数量、耗时及限制。通过自审与 `npm run merge:gate` 后按长期委托集成；版本准备/制品 dry-run 验证，实际 npm 发布由维护者执行。
+
+自审范围：用户 2026-12-11 的三项修复及后续明确决策。R2/R5 实质更新旧选型与权限模型，已同步设计 v0.4；测试只用临时数据，不把依赖或单层测试成功写成完整桌面验收。
 
 ## 0. 约束
 

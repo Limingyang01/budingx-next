@@ -1,6 +1,19 @@
 # SP013 · Computer Use 设计
 
-版本 v0.3｜2026-12-08｜基线 master `41bbd47`｜分支 `feature/SP013/computer-use`
+版本 v0.4｜2026-12-11｜0.13.2 修复基线 master `d5c9666`｜分支 `feature/SP013/0.13.2-computer-reliability`
+
+## 0.13.2 执行修订（优先于下文 v0.3 历史选型）
+
+用户明确要求复用 CursorTouch/Windows-MCP，而非继续扩大自研 Windows 自动化引擎；同时要求连续对话、持久单开关应用授权和移除缓存过程提示。需求及证据见 [可靠性修复](../desktop-reliability/requirements.md)、[STATUS](../desktop-reliability/STATUS.md)。
+
+1. **执行层**：固定 MIT 的 Windows-MCP 0.9.1，复用其 MCP 工具和必填 schema，以及截图/输入/输入核验。Budingx 仅保留任务、权限、目标窗口身份检查、控制提示、停止与审计的胶水。上游文本及图片直接交给现有 Provider 通道，不重新拼自研 UIA/label 体系。旧 driver 仅可作为身份/窗口恢复与停止边界，产品输入不得静默回退到旧引擎。隔离管理 Python 3.14 与依赖，不依赖宿主全局 Python 版本；首次显式启动时准备，普通聊天不下载或启动。
+2. **边界**：Windows-MCP 自身没有应用白名单，region 也不等同 HWND 安全隔离。胶水必须强制当前授权目标、真实窗口/进程身份、前台及区域/点位约束；不把全桌面 State、任意 App/PowerShell/Registry/FileSystem 工具开放给模型。撤权/接管/超时停止专属进程，未知操作不重放。实现和验收不足时如实记 UNVERIFIED，不能以依赖成熟宣称本产品天然稳定。
+3. **会话**：单独保留最近桌面任务目标及最终答复的有界内存续接信息，不保留截图、UIA、工具返回或思考；普通短续接进入私有桌面回合，先观察最新状态，不继承旧控件引用。换话题、clear、resume/身份切换以及模型档位/模型名/端点变更清除，迟到的旧回合不得重新填入已切换会话。执行端仅在明确续接时沿用上次目标身份与未知写状态，不允许旧窗消失后自动选择另一已授权应用重放未知操作；显式新完整任务另起。任务历史不是新权限，完成或未知副作用不得仅凭「继续」自动重做。
+4. **重试**：preflight 参数拒绝进入共享失败计数，同参数3次/同码5次停止；不靠模型自行放弃。继承上游独立动作必填参数，避免 action-only 松散 schema。
+5. **授权**：应用单一开关取代产品面板的观察/输入双选项。启用即完整应用权限，全自动不重复审批；持久化真实 exe 路径，重新绑定当前窗口，不复用 HWND。总开关默认关闭，关闭暂停但不抹掉应用选择，手动撤权立即生效。旧无显式权限字段不得自动升级为完整授权；配置原子写、保留未知字段。内部旧 fixture 可保留 scoped API，不作为产品交互。
+6. **提示与验证**：缓存前缀变化仅作为诊断事件，TUI不渲染黄色通知，命中率和真实异常保留。只用隔离配置及临时测试窗，覆盖 UIA 丰富/贫乏、中文输入提交和读回、最小化、错误/取消/撤权、重启授权。真实模型与固定 Provider 证据分别记，记录无错误完成率和阶段耗时，不操作用户应用。
+
+自审：本修订贯彻用户最新决定，替代下文默认自研驱动、双范围会话级权限与无新增运行时的历史决定；其余既有隔离、停止与隐私约束继续有效。执行计划按同版自主推进，不增加人工审批点。
 
 需求正本：[computer-permissions](../computer-permissions/requirements.md) · [screen-actions](../screen-actions/requirements.md) · [desktop-control-recovery](../desktop-control-recovery/requirements.md)｜迭代汇总：[requirements-summary.md](../requirements-summary.md)｜调研：[Computer Use 开源调研](../../../docs/requirements/computer-use-research/research.md)
 

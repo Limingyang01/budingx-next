@@ -1,6 +1,6 @@
 # GitHub Actions + npm Trusted Publishing
 
-**待发布候选 0.13.1。** 维护者在本页链接的发布工作流选择 `master`，填写 `version=0.13.1`、`tag=latest`。先以 `dry_run=true` 验证，再按维护者决定运行实际发布。补丁说明见 [0.13.1 发行说明](../release-notes/v0.13.1.md)。
+**候选 0.13.2 实施与验证中，尚未发布。** 待门禁及交接通过后，维护者选择工作流 `master`、`version=0.13.2`、`tag=latest`；先 `dry_run=true` 验证，再由维护者触发实际发布。[0.13.2 发行说明](../release-notes/v0.13.2.md)
 
 **0.12.3 此前已发布。** 源码 `2e4e017` 通过 Windows、Ubuntu 和 OIDC 发布作业。[GitHub Actions #52](https://github.com/Limingyang01/budingx-next/actions/runs/47807245990) · [正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
 

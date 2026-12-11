@@ -1,5 +1,29 @@
 # SP013 · Computer Use 验收报告
 
+## 0.13.2 发布前简验（2026-12-11）
+
+基线master `d5c9666`，修复分支`feature/SP013/0.13.2-computer-reliability`。用户最后明确只用`npm start`、E2E真实模型和Windows-MCP操作临时窗，不用外部computer-use或人工切前台；简单验证后由维护者发布自测。当前实现及历史过程见[修复STATUS](desktop-reliability/STATUS.md)，独立复核及范围见[review](desktop-reliability/review.md)。
+
+| 验收项 | 当前结论 | 证据 |
+| --- | --- | --- |
+| 私有桌面目标跨短回复续接、权限/模型/会话边界 | PASS | 26条续接+4条既有隐私回归，独立模拟接线复核；不声称跨进程保存桌面历史 |
+| 真实CLI模型最小化恢复、中文输入、一次提交 | PASS | 7uf24F：真实npm start，9次HTTP200，exit0，精确文本、submit1/attempt1，0工具错误/0unknown，无人工/外部工具补位 |
+| 本轮实际时延 | 已测 | 总43.932s；恢复170ms、初次Snapshot1661ms、Type3476ms、Click767ms；不宣称Codex等效 |
+| UIA读取挂起时独立急停 | PASS | 仅临时HWND的真实worker故障注入，stop至MCP退出75ms，迟到输入0；MCP/fixture退出 |
+| 原生rich及自绘poor输入 | PASS | 独立真实执行器回执，精确文本且提交一次；0模型调用，和CLI证据分开 |
+| 工具参数预检、有限重试、未知结果防重放 | PASS | 同名冗余action兼容，错名/未知key派发前拒绝；错误熔断和跨链保护，MCP34条定向回归 |
+| 应用单开关持久授权与撤权 | PASS | 进程/CLI重启、同名不同路径、原子备份、跨CLI并发及真实Ink面板；含相关配置35条定向回归 |
+| 重复缓存过程提示 | PASS | 2条reducer/真实Ink回归，保留Core诊断、用量和真实异常 |
+| 全量合并门禁、干净快照CI发布预演 | 待运行 | 同一实现提交的实际结果通过后回填，未把定向检查当全量GREEN |
+
+原始安全证据在`artifacts/SP013-0.13.2-runtime/cli-simple-7uf24F/`与`mcp-stop-75ms-report.json`。最终CLI的临时fixture PID40956已核验退出；6次实际MCP调用均returned，原样观察器没有代输入/点击或更改结果。当前npm latest仍0.13.1，0.13.2只有prepared候选，未上传npm。
+
+### 范围与恢复条件
+
+历史各尝试原样保留在STATUS和各独立回执；特别是b0负坐标模型点击没有首个完整异常，不能由后来的通过倒推唯一原因。最新简验只证明该临时窗单轮闭环，不推断长期稳定率。真实微信/Codex应用、旧正式25项、完整多屏/DPI继续UNVERIFIED，需用户明确授权目标/隔离环境和相应预算另测。维护者按最新指令发布后自行验证日常应用。
+
+以下保留0.13.0及此前的历史验收记录，不用其成绩替代0.13.2。
+
 2026-12-08｜分支 `feature/SP013/computer-use`｜Windows 11 Pro build 26100、PowerShell 5.1、Node 22.22。
 
 用户授权按 SDD 继续实施和端到端测试。测试数据限合成窗口和独立临时目录。脚本化测试使用本地模型端口，真实模型探针使用专用 E2E 端点。涉及真实用户文件、支付、登录、删除、安装或发送的用例使用拒绝断言或合成数据。

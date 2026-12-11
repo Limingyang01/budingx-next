@@ -1,6 +1,8 @@
 import { createTeamDeletion } from '../team/delete.js'
 import { createBrowserHost } from '../browser/tools.js'
 import { createComputerToolHost } from '../computer/tools.js'
+import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
+import { createWindowsMcpConnector } from './computer-mcp.js'
 import { createComputerOverlay } from '../computer/overlay.js'
 import { ACCENT } from './render/header.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
@@ -420,7 +422,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return file.real
     }
   })
-  const computerHost = createComputerToolHost({
+  const computerPermissionsHost = createComputerToolHost({
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
     home: options.home,
     owner: () => session.id,
@@ -428,6 +430,31 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') }
   })
+  const windowsMcpHost = createWindowsMcpToolHost({
+    permissions: computerPermissionsHost.permissions, home: options.home,
+    connect: createWindowsMcpConnector(options.home),
+    owner: () => session.id, getMode: () => policy.getMode(),
+    checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
+    overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
+    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') }
+  })
+  const computerHost = {
+    get supported() { return computerPermissionsHost.supported },
+    permissions: computerPermissionsHost.permissions, warnings: computerPermissionsHost.warnings,
+    tool: windowsMcpHost.tools[0],
+    async close(owner?: string, turn?: string) {
+      await Promise.all([computerPermissionsHost.close(owner, turn), windowsMcpHost.close(owner, turn)])
+    },
+    async command(owner: string, args: string) {
+      if (/^revoke\b/i.test(args.trim())) {
+        const result = await computerPermissionsHost.command(owner, args)
+        await windowsMcpHost.close(owner)
+        return result
+      }
+      if (/^allow\b/i.test(args.trim())) return '请在 /computer-permissions 开启应用授权开关。'
+      return windowsMcpHost.command(owner, args)
+    }
+  }
   warnings.push(...computerHost.warnings)
   const tools: ToolHandler[] = [
     ...workspaceTools.tools,
@@ -615,6 +642,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       supported: computerHost.permissions.platformSupported,
       enabled: computerHost.permissions.enabled
     }),
+    prepareComputerTools: async (signal, context) => {
+      await windowsMcpHost.prepare(signal, context)
+      return windowsMcpHost.tools
+    },
     resolveLocalInstructions,
     provider: provider(),
     resolveProvider: provider,

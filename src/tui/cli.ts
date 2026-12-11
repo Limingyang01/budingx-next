@@ -165,47 +165,51 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
   const session = runtime.session
   const input = await readStdin()
   let code = 0
-  for (const rawLine of input.split('\n')) {
-    const text = rawLine.trim()
-    if (!text) continue
-    if (text === '/exit' || text === '/quit') break
-    if (text.startsWith('/')) {
-      const outcome = await runCommand(text, {
-        session,
-        browser: runtime.browser,
-        computer: runtime.computer,
-        get computerSupported() { return runtime.computerSupported },
-        configStore: stores.configStore,
-        credentialStore: stores.credentialStore,
-        getConfig: () => current,
-        setConfig: (next) => {
-          current = next
-        },
-        exit: () => {},
-        permission: permissionContext(runtime)
-      })
-      if (outcome.error) {
+  try {
+    for (const rawLine of input.split('\n')) {
+      const text = rawLine.trim()
+      if (!text) continue
+      if (text === '/exit' || text === '/quit') break
+      if (text.startsWith('/')) {
+        const outcome = await runCommand(text, {
+          session,
+          browser: runtime.browser,
+          computer: runtime.computer,
+          get computerSupported() { return runtime.computerSupported },
+          computerPermissions: runtime.computerPermissions,
+          configStore: stores.configStore,
+          credentialStore: stores.credentialStore,
+          getConfig: () => current,
+          setConfig: (next) => {
+            current = next
+          },
+          exit: () => {},
+          permission: permissionContext(runtime)
+        })
+        if (outcome.error) {
+          code = 1
+          process.stderr.write(`Error: ${outcome.error}\n`)
+        } else if (outcome.prompt?.options?.browserTask || outcome.prompt?.options?.computerTask) {
+          const turnCode = await runTurn(runtime, outcome.prompt.text, outcome.prompt.options)
+          if (turnCode !== 0) code = turnCode
+        } else if (outcome.message) process.stdout.write(`${outcome.message}\n`)
+        continue
+      }
+      if (!current.model.trim()) {
+        process.stderr.write(
+          'Error: Set BUDINGX_MODEL or use /model <name> before sending a prompt\n'
+        )
         code = 1
-        process.stderr.write(`Error: ${outcome.error}\n`)
-      } else if (outcome.prompt?.options?.browserTask) {
-        const turnCode = await runTurn(runtime, outcome.prompt.text, outcome.prompt.options)
-        if (turnCode !== 0) code = turnCode
-      } else if (outcome.message) process.stdout.write(`${outcome.message}\n`)
-      continue
+        break
+      }
+      const turnCode = await runTurn(runtime, text)
+      process.stdout.write('\n')
+      if (turnCode !== 0) code = turnCode
     }
-    if (!current.model.trim()) {
-      process.stderr.write(
-        'Error: Set BUDINGX_MODEL or use /model <name> before sending a prompt\n'
-      )
-      code = 1
-      break
-    }
-    const turnCode = await runTurn(runtime, text)
-    process.stdout.write('\n')
-    if (turnCode !== 0) code = turnCode
+  } finally {
+    session.dispose()
+    await Promise.allSettled([runtime.computer?.('stop'), runtime.shutdownTracing?.()])
   }
-  session.dispose()
-  await runtime.shutdownTracing?.()
   return code
 }
 

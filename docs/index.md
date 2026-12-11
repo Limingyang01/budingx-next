@@ -1,6 +1,6 @@
 # 文档导航
 
-源码候选 0.13.1 已准备，0.13.0 已发布。SP013 仍保留待验收项。[0.13.1 发行说明](../release-notes/v0.13.1.md) · [SP013 进度](../SP/SP013/requirements-summary.md)
+0.13.2 修复开发中，0.13.1 已发布。SP013 正式评测仍有待验收项。[0.13.2 发行说明](../release-notes/v0.13.2.md) · [可靠性修复](../SP/SP013/desktop-reliability/STATUS.md)
 
 0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 

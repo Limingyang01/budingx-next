@@ -28,6 +28,25 @@ function sealTemporary(temporary: string): void {
   restrictToOwner(temporary)
 }
 
+/** A Windows reader/AV handle can briefly deny DELETE sharing after a file is closed. */
+function replaceAtomic(temporary: string, file: string): void {
+  const deadline = performance.now() + 1000
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  for (;;) {
+    try {
+      renameSync(temporary, file)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      const remaining = deadline - performance.now()
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') || remaining <= 0)
+        throw error
+      // Keep the original target in place. Only retry the same atomic replacement.
+      Atomics.wait(wait, 0, 0, Math.min(20, remaining))
+    }
+  }
+}
+
 export function writeJsonAtomic(file: string, value: unknown): void {
   mkdirSync(dirname(file), { recursive: true })
   const temporary = temporaryPath(`${file}.${randomUUID()}`)
@@ -41,7 +60,7 @@ export function writeJsonAtomic(file: string, value: unknown): void {
       closeSync(handle)
     }
     sealTemporary(temporary)
-    renameSync(temporary, file)
+    replaceAtomic(temporary, file)
   } catch (error) {
     rmSync(temporary, { force: true })
     throw error
@@ -64,7 +83,7 @@ export function writeTextAtomic(file: string, content: string): void {
       closeSync(handle)
     }
     sealTemporary(temporary)
-    renameSync(temporary, file)
+    replaceAtomic(temporary, file)
   } catch (error) {
     rmSync(temporary, { force: true })
     throw error

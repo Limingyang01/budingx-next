@@ -58,6 +58,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $target = ConvertTo-Json -InputObject $params -Compress -Depth 6
         [Budingx.WindowsDesktop]::InspectWindow($target)
       }
+      'hasProtectedContent' {
+        if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
+        $target = ConvertTo-Json -InputObject $params -Compress -Depth 6
+        [Budingx.WindowsDesktop]::HasProtectedContent($target)
+      }
       'screenshot' {
         if ($Role -ne 'worker') { throw 'BUDINGX_COMPUTER_009' }
         $target = ConvertTo-Json -InputObject $params -Compress -Depth 6

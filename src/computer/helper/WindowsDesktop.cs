@@ -586,6 +586,16 @@ namespace Budingx
             }, masks);
         }
 
+        public static bool HasProtectedContent(string targetJson)
+        {
+            Initialize();
+            var target = Parse(targetJson);
+            var window = Target(target, false, true);
+            bool protectedContent = PasswordAreas(window).Count != 0;
+            Target(target, false, true);
+            return protectedContent;
+        }
+
         private static object Capture(IntPtr window, Rectangle bounds, int maxEdge, Func<List<Rectangle>> validate,
             List<Rectangle> masks)
         {

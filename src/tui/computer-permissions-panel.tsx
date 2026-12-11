@@ -21,7 +21,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
   const supported = controller?.platformSupported === true
   const [enabled, setEnabled] = useState(supported && controller?.enabled === true)
   const [inventory, setInventory] = useState<Inventory>()
-  const [view, setView] = useState<View>('windows')
+  const [view, setView] = useState<View>('applications')
   const [selected, setSelected] = useState<Partial<Record<View, string>>>({})
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -64,8 +64,8 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
 
   const items = enabled ? inventory?.[view] ?? [] : []
   const index = Math.max(0, items.findIndex(item => item.id === selected[view]))
-  const window = enabled && view === 'windows' ? inventory?.windows[index] : undefined
-  const visible = Math.max(1, Math.min(10, rows - 9))
+  const selectedItem = items[index]
+  const visible = Math.max(1, Math.min(10, rows - 14))
   const first = Math.max(0, index - visible + 1)
   const toggleLabel = (allowed: boolean) => allowed ? pick('开', 'on') : pick('关', 'off')
 
@@ -81,11 +81,10 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
       if (next) setSelected(value => ({ ...value, [view]: next.id }))
       return
     }
-    if (window && (text === 'o' || text === 'i')) {
-      const permission = text === 'o' ? 'observe' : 'input'
-      void update(() => controller.setGrant(window.id, permission, !window[permission]))
+    if (selectedItem?.path && key.return) {
+      void update(() => controller.setAppEnabled(selectedItem.path!, !selectedItem.enabled))
     }
-  }, [controller, close, enabled, index, items, update, view, window])
+  }, [controller, close, enabled, index, items, update, view, selectedItem])
 
   return <Box flexDirection="column" borderStyle="round" borderColor="gray">
     <Text bold>{pick('Computer Use 权限', 'Computer Use permissions')}</Text>
@@ -96,7 +95,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     {failed && <Text color="yellow">{pick('更新失败。请重试或按 r 刷新。', 'Update failed. Retry or press r to refresh.')}</Text>}
     {enabled && <>
       <Text>{view === 'windows' ? pick('[窗口]  应用清单', '[Windows]  Applications') : pick('窗口  [应用清单]', 'Windows  [Applications]')}</Text>
-      {view === 'applications' && <Text dimColor>{pick('在窗口页授权当前可操作窗口。', 'Manage permissions for open windows on the Windows tab.')}</Text>}
+      <Text dimColor>{pick('应用开启后允许观察、输入、点击和发送，重启后保留，直到手动关闭。', 'Enabled apps allow observation, input, clicks and sending until manually disabled, including after restart.')}</Text>
       {!loading && !failed && items.length === 0 && <Text dimColor>{view === 'windows'
         ? pick('当前没有可操作窗口。', 'No operable windows are open.')
         : pick('应用清单为空。', 'No applications found.')}</Text>}
@@ -107,16 +106,18 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
             <Text wrap="truncate-end" inverse={active}>{active ? '> ' : '  '}{'title' in item
               ? displayName(`${item.app} / ${item.title}`) : displayName(item.name)}</Text>
           </Box>
-          {'title' in item && <Box flexShrink={0}>
-            <Text dimColor={!active}>{item.minimized ? pick('已最小化', 'Minimized') : item.foreground ? pick('前台', 'Active') : pick('后台', 'Background')}
-              {'  '}{pick('观察', 'Observe')} {toggleLabel(item.observe)}{'  '}{pick('输入', 'Input')} {toggleLabel(item.input)}</Text>
-          </Box>}
+          <Box flexShrink={0}><Text dimColor={!active}>{'title' in item &&
+            (item.minimized ? pick('已最小化  ', 'Minimized  ') : item.foreground ? pick('前台  ', 'Active  ') : pick('后台  ', 'Background  '))}
+            {item.path ? pick('应用 ', 'App ') + toggleLabel(Boolean(item.enabled)) : pick('先打开应用', 'Open app first')}</Text></Box>
         </Box>
       })}
       {items.length > visible && <Text dimColor>{index + 1} / {items.length}</Text>}
     </>}
     <Text dimColor>{supported && pick('Space 开关  ', 'Space toggle  ')}{enabled && pick('Tab 切换  ↑↓ 选择  r 刷新  ', 'Tab switch  Up/Down select  r refresh  ')}
       {pick('Esc 关闭', 'Esc close')}</Text>
-    {window && <Text dimColor>{pick('o 切换观察许可  i 切换输入许可', 'o toggle observation  i toggle input')}</Text>}
+    {enabled && selectedItem?.path && <>
+      <Text dimColor wrap="truncate-end">{displayName(selectedItem.path)}</Text>
+      <Text dimColor>{pick('Enter 切换应用权限', 'Enter toggle application permission')}</Text>
+    </>}
   </Box>
 }

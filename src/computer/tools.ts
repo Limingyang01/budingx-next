@@ -6,7 +6,7 @@ import type { PermissionMode } from '../core/permissions.js'
 import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
-import { loadComputerConfig, saveComputerConfig } from './config.js'
+import { computerAppPath, loadComputerConfig, updateComputerConfig } from './config.js'
 import { listComputerApplications, type ComputerApplication } from './application-inventory.js'
 import type { ComputerDriver, DesktopAction, DesktopElement, DesktopSnapshot, DesktopWindow, Screenshot } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
@@ -83,13 +83,22 @@ export function createComputerToolHost(options: Options) {
   const panelAuthorization = options.authorization !== 'task'
   const panelGrants = new Map<string, { owner?: string; scopes: Set<ComputerWindowGrant> }>()
   let enabledRevision = raw.enabledRevision
-  const denyPatterns = config.deniedApps.map(value => value.toLowerCase())
+  let applicationRevision = JSON.stringify(config.applicationPermissions)
+  let denyPatterns = config.deniedApps.map(value => value.toLowerCase())
   let task: Task | undefined
   let lastTakeoverOwner: string | undefined
 
   function supported(): boolean {
     if (!platformSupported) return false
     const latest = loadComputerConfig(options.home)
+    denyPatterns = latest.config.deniedApps.map(value => value.toLowerCase())
+    const revision = JSON.stringify(latest.config.applicationPermissions)
+    if (revision !== applicationRevision) {
+      applicationRevision = revision
+      config.applicationPermissions = latest.config.applicationPermissions
+      panelGrants.clear()
+      if (task) void interruptActive().catch(() => undefined)
+    }
     if (latest.config.enabled !== config.enabled || latest.raw.enabledRevision !== enabledRevision) {
       config.enabled = latest.config.enabled
       enabledRevision = latest.raw.enabledRevision
@@ -113,6 +122,9 @@ export function createComputerToolHost(options: Options) {
   }
 
   function scopes(target: DesktopWindow, owner?: string) {
+    const path = computerAppPath(target.path)
+    if (path && config.applicationPermissions.some(app => app.path === path && app.enabled))
+      return new Set<ComputerWindowGrant>(['observe', 'input'])
     const granted = panelGrants.get(targetId(target))
     return granted && (granted.owner === undefined || granted.owner === owner) ? granted.scopes : undefined
   }
@@ -141,12 +153,42 @@ export function createComputerToolHost(options: Options) {
   const permissions: ComputerPermissionsPanelController = {
     platformSupported,
     get enabled() { return supported() },
+    isAppEnabled(value) {
+      if (!supported()) return false
+      const path = computerAppPath(value)
+      if (!path || !options.checkPolicy(value) || denyPatterns.includes(path) ||
+          denyPatterns.includes(path.split('\\').at(-1)!)) return false
+      return config.applicationPermissions.some(app => app.path === path && app.enabled)
+    },
+    async setAppEnabled(value, enabled) {
+      if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+      const path = computerAppPath(value)
+      if (!path) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+      const latest = loadComputerConfig(options.home)
+      const entry = latest.config.applicationPermissions.find(app => app.path === path)
+      // New grants must originate from an observed executable; saved apps can be revoked while closed.
+      if (enabled && !entry) {
+        const target = (await availableWindows()).find(window => computerAppPath(window.path) === path)
+        if (!target) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        permitted(target)
+      }
+      if (!supported()) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+      const current = await updateComputerConfig(config => {
+        if (!config.enabled) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+        const existing = config.applicationPermissions.find(app => app.path === path)
+        if (existing) existing.enabled = enabled
+        else config.applicationPermissions.push({ path, enabled })
+      }, options.home)
+      config.applicationPermissions = current.config.applicationPermissions
+      applicationRevision = JSON.stringify(config.applicationPermissions)
+      panelGrants.clear()
+      if (!enabled) await interruptActive()
+    },
     async setEnabled(enabled) {
       if (!platformSupported) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
       if (supported() === enabled) return
-      const latest = loadComputerConfig(options.home)
       const revision = randomUUID()
-      saveComputerConfig({ ...latest.config, enabled }, { ...latest.raw, enabledRevision: revision }, options.home)
+      await updateComputerConfig((config, raw) => { config.enabled = enabled; raw.enabledRevision = revision }, options.home)
       config.enabled = enabled
       enabledRevision = revision
       panelGrants.clear()
@@ -159,17 +201,21 @@ export function createComputerToolHost(options: Options) {
         availableWindows()
       ])
       if (!supported()) return { applications: [], windows: [] }
-      const named = new Set(applications.map(app => app.name.toLowerCase()))
-      const running = new Map<string, { id: string; name: string }>()
+      const running = new Map<string, { id: string; name: string; path: string; enabled: boolean }>()
+      for (const grant of config.applicationPermissions) running.set(grant.path,
+        { id: grant.path, name: grant.path.split('\\').at(-1)!, path: grant.path, enabled: grant.enabled })
       for (const window of windows) {
-        const key = window.app.toLowerCase()
-        if (!named.has(key)) running.set(key, { id: 'running:' + key, name: window.app })
+        const path = computerAppPath(window.path)
+        if (path) running.set(path, { id: path, name: window.app, path, enabled: permissions.isAppEnabled(path) })
       }
       const owner = options.owner?.()
+      const actionableNames = new Set([...running.values()].map(app => app.name.toLowerCase()))
       return {
-        applications: [...applications, ...running.values()].sort((a, b) => a.name.localeCompare(b.name)),
+        applications: [...applications.filter(app => !actionableNames.has(app.name.toLowerCase())),
+          ...running.values()].sort((a, b) => a.name.localeCompare(b.name)),
         windows: windows.map(window => ({
-          id: targetId(window), hwnd: window.hwnd, app: window.app,
+          id: targetId(window), hwnd: window.hwnd, app: window.app, path: window.path,
+          enabled: permissions.isAppEnabled(window.path),
           title: cleanDisplayText(window.title), foreground: window.foreground, minimized: Boolean(window.minimized),
           observe: Boolean(scopes(window, owner)?.has('observe')),
           input: Boolean(scopes(window, owner)?.has('input'))
@@ -271,6 +317,7 @@ export function createComputerToolHost(options: Options) {
       throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (!supported() || options.getMode() !== 'full_access' || !options.checkPolicy())
       throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+    if (current.stopped) throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (current.steps > 60 || Date.now() - current.started > 8 * 60_000)
       throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
   }
@@ -776,6 +823,11 @@ export function createComputerToolHost(options: Options) {
     const command = verb.toLowerCase()
     if (command === 'stop' || command === 'revoke') {
       if (command === 'revoke') {
+        const latest = await updateComputerConfig(config => {
+          for (const app of config.applicationPermissions) app.enabled = false
+        }, options.home)
+        config.applicationPermissions = latest.config.applicationPermissions
+        applicationRevision = JSON.stringify(config.applicationPermissions)
         for (const [id, granted] of panelGrants) {
           if (granted.owner === undefined || granted.owner === owner) panelGrants.delete(id)
         }

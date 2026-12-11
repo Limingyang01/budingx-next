@@ -1,5 +1,11 @@
 # 第三方开发资产声明
 
+## 0.13.2 Windows 执行层复用
+
+- [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP/tree/v0.9.1)：固定 PyPI `windows-mcp==0.9.1`，Git tag `v0.9.1` 对应 `56c1a83e436abb7dd5c017d8b013c20dc8a6f3d3`，MIT，Copyright (c) 2025 JEOMON GEORGE。通过 MCP 调用其截图、UIA、键鼠及输入核验；Budingx 独立实现 scope middleware，不复制旧参考产品代码。上游许可原文随 `src/computer/helper/WINDOWS-MCP-LICENSE.md` 打包。
+- [Astral uv](https://github.com/astral-sh/uv/tree/0.9.18)：固定 0.9.18，MIT/Apache-2.0 双许可。首次显式启动 Computer Use 时，从官方 GitHub Release 或固定官方 PyPI wheel 下载校验，在用户私有运行时目录使用；不随 npm 包嵌入二进制。Python 3.14 受管运行时及各依赖保留各自安装包内许可。主程序不因接入而取得额外用户数据或用户应用授权。
+- Windows-MCP 的 Python、传递依赖及运行时资源为显式首次准备的依赖，非原本 Node 零额外运行时方案；实际制品、版本及测试证据见 [0.13.2 状态](SP/SP013/desktop-reliability/STATUS.md)。
+
 目前没有迁入旧 Agent 产品代码。下列声明用于本次开发资产迁移，不代表整个项目已经完成许可审计，也不授予旧项目主体代码的新许可。
 
 | 组件 | 来源与版本 | 许可 | 使用范围 |

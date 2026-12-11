@@ -1,9 +1,11 @@
 // SP013 §9：~/.budingx/computer.json 的读写与安全默认。
 // 配置损坏时返回安全默认（无授权）并给出警告，不阻断产品启动；未知字段保留。
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { writePrivateFile } from '../storage/private-file.js'
+import { join, win32 } from 'node:path'
+import { writeJsonAtomic, writeTextAtomic } from '../storage/atomic.js'
+import { ensurePrivateDirectory } from '../storage/private-file.js'
 import { dataRoot } from '../storage/paths.js'
+import { withConfigFileLock } from '../storage/config-store.js'
 
 export type ComputerAppGrant = {
   id: string
@@ -15,6 +17,7 @@ export type ComputerConfig = {
   schemaVersion: 1
   enabled: boolean
   allowedApps: ComputerAppGrant[]
+  applicationPermissions: { path: string; enabled: boolean }[]
   deniedApps: string[]
   highImpactPatterns: string[]
   screenshot: { maxWidth: number; format: 'png'; retentionDays: number }
@@ -38,6 +41,7 @@ export function defaultComputerConfig(): ComputerConfig {
     schemaVersion: 1,
     enabled: false,
     allowedApps: [],
+    applicationPermissions: [],
     deniedApps: [],
     highImpactPatterns: [...DEFAULT_HIGH_IMPACT],
     screenshot: { maxWidth: 1280, format: 'png', retentionDays: 7 },
@@ -52,6 +56,14 @@ export function computerConfigPath(home?: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Stable executable identity; never accept a basename, PID or window handle as an app grant. */
+export function computerAppPath(value: unknown): string | undefined {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Bidi_Control}]/u.test(value)) return undefined
+  const path = win32.normalize(value)
+  if (!/^(?:[a-z]:\\|\\\\[^\\]+\\[^\\]+\\)/i.test(path) || !/\.exe$/i.test(path)) return undefined
+  return path.toLowerCase()
 }
 
 function stringArray(value: unknown, fallback: string[]): string[] | undefined {
@@ -89,6 +101,20 @@ function parseConfig(raw: Record<string, unknown>, warnings: string[]): Computer
         apps.push({ id: item.id.trim(), kind, persisted: item.persisted === true })
       }
       config.allowedApps = apps
+    }
+  }
+
+  if (raw.applicationPermissions !== undefined) {
+    if (!Array.isArray(raw.applicationPermissions)) warnings.push('computer.json applicationPermissions 不是数组，已清空应用授权')
+    else for (const item of raw.applicationPermissions) {
+      const path = isRecord(item) ? computerAppPath(item.path) : undefined
+      if (!path || !isRecord(item) || typeof item.enabled !== 'boolean') {
+        warnings.push('computer.json applicationPermissions 含无效项，已忽略')
+        continue
+      }
+      const existing = config.applicationPermissions.find(app => app.path === path)
+      if (existing) existing.enabled = existing.enabled && item.enabled
+      else config.applicationPermissions.push({ path, enabled: item.enabled })
     }
   }
 
@@ -142,16 +168,43 @@ export function saveComputerConfig(
   raw: Record<string, unknown> = {},
   home?: string
 ): void {
+  if (raw.schemaVersion !== undefined && raw.schemaVersion !== 1)
+    throw new Error('无法覆盖未知版本的 computer.json')
+  const oldApps = Array.isArray(raw.allowedApps) ? raw.allowedApps.filter(isRecord) : []
+  const oldPermissions = Array.isArray(raw.applicationPermissions)
+    ? raw.applicationPermissions.filter(isRecord).filter(item => typeof item.enabled === 'boolean') : []
   const merged = {
     ...raw,
     schemaVersion: 1,
     enabled: config.enabled,
-    allowedApps: config.allowedApps,
+    allowedApps: config.allowedApps.map(app => ({
+      ...oldApps.find(old => old.id === app.id && (old.kind === 'aumid' ? 'aumid' : 'exe') === app.kind), ...app
+    })),
+    applicationPermissions: config.applicationPermissions.map(app => ({
+      ...oldPermissions.find(old => computerAppPath(old.path) === app.path), ...app
+    })),
     deniedApps: config.deniedApps,
     highImpactPatterns: config.highImpactPatterns,
-    screenshot: config.screenshot,
-    helper: config.helper,
-    safety: config.safety
+    screenshot: { ...(isRecord(raw.screenshot) ? raw.screenshot : {}), ...config.screenshot },
+    helper: { ...(isRecord(raw.helper) ? raw.helper : {}), ...config.helper },
+    safety: { ...(isRecord(raw.safety) ? raw.safety : {}), ...config.safety }
   }
-  writePrivateFile(computerConfigPath(home), `${JSON.stringify(merged, null, 2)}\n`)
+  const file = computerConfigPath(home)
+  ensurePrivateDirectory(dataRoot(home))
+  if (existsSync(file) && raw.applicationPermissions === undefined && !existsSync(file + '.bak'))
+    writeTextAtomic(file + '.bak', readFileSync(file, 'utf8'))
+  writeJsonAtomic(file, merged)
+}
+
+/** Re-read only after obtaining the cross-CLI lock so concurrent switches cannot restore stale grants. */
+export async function updateComputerConfig(
+  mutate: (config: ComputerConfig, raw: Record<string, unknown>) => void,
+  home?: string
+): Promise<LoadedComputerConfig> {
+  return withConfigFileLock(computerConfigPath(home), () => {
+    const current = loadComputerConfig(home)
+    mutate(current.config, current.raw)
+    saveComputerConfig(current.config, current.raw, home)
+    return current
+  })
 }

@@ -1,6 +1,6 @@
 # budingx-next
 
-**源码候选 0.13.1 已准备，待维护者发布。** 修复普通聊天误述 Computer Use 能力的问题。npm latest 为 0.13.0。[0.13.1 发行说明](release-notes/v0.13.1.md)
+**0.13.2 候选已实现并完成真实CLI单轮简验，最终发布门禁中（SP013）。** 复用Windows-MCP执行层、修复桌面任务续接、持久应用开关与工具重试，移除缓存过程提示。npm latest仍为0.13.1。[0.13.2 发行说明](release-notes/v0.13.2.md) · [修复状态](SP/SP013/desktop-reliability/STATUS.md)
 
 **0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
 

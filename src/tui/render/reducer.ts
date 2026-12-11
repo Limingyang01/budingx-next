@@ -404,6 +404,7 @@ export function reduceFrame(
       return next
     }
     case 'notice': {
+      if (event.code === 'cache_prefix_changed') return next
       if (event.code === 'queue_recycled') next.queue = []
       // 重试/回退只保留最新一条；@ 引用反馈等每条都独立保留（0.5.4）。
       const kept = LATEST_WINS_NOTICE_CODES.has(event.code)

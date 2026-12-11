@@ -4,6 +4,8 @@ export type ComputerPermissionWindow = {
   id: string
   hwnd: string
   app: string
+  path: string
+  enabled: boolean
   title: string
   foreground: boolean
   minimized?: boolean
@@ -16,8 +18,11 @@ export type ComputerPermissionsPanelController = {
   readonly enabled: boolean
   setEnabled(enabled: boolean): Promise<void>
   list(): Promise<{
-    applications: { id: string; name: string }[]
+    applications: { id: string; name: string; path?: string; enabled?: boolean }[]
     windows: ComputerPermissionWindow[]
   }>
+  setAppEnabled(path: string, enabled: boolean): Promise<void>
+  isAppEnabled(path: string): boolean
+  /** Legacy internal fixture API; the product panel uses the persistent application switch. */
   setGrant(windowId: string, permission: ComputerWindowGrant, allowed: boolean): Promise<void>
 }

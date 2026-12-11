@@ -133,6 +133,10 @@ export class WindowsComputerDriver implements ComputerDriver {
     return this.call('inspectWindow', target)
   }
 
+  hasProtectedContent(target: DesktopWindow): Promise<boolean> {
+    return this.call('hasProtectedContent', target)
+  }
+
   async screenshot(target: FixtureWindow, maxEdge = 1280): Promise<Screenshot> {
     if (!Number.isInteger(maxEdge) || maxEdge < 1 || maxEdge > 1568)
       throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
