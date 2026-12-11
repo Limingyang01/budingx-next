@@ -10,15 +10,25 @@
 - [x] 需求（requirements.md）
 - [x] 设计 v1 自审（design/design.zh.md）
 - [x] 计划 v1（design/plan.zh.md）
-- [ ] 实施 T1–T6
-- [ ] 测试收口 T7（全量 + live）
+- [x] 实施 T1–T6（提交 a6d33b7 / 13cf7f9 / 18a6ba4 / 878f57c / 5e273a6）
+- [x] 测试收口 T7：全量 1835 项 1833 PASS / 0 FAIL / 2 既有跳过；边界 PASS；live 供给+handshake PASS（[test-report.md](test-report.md)）
 - [ ] 交付 T8（记录/门禁/合入/推送/版本准备）
 
-停点：无。下一步：T1 RED。
+停点：无。下一步：merge:gate → 合入 master → 推送 → 0.13.3 版本准备。
 
 ## 任务证据
 
-（实施后回填：任务→文件→命令/cwd→数量/结果→证据位置）
+| 任务 | 文件 | 命令/cwd | 结果 |
+| --- | --- | --- | --- |
+| T1 | src/computer/provisioning.ts、test/provisioning.test.mjs | `node --test src/computer/test/provisioning.test.mjs`（仓库根） | 6/6 PASS（RED 3 失败首跑） |
+| T2 | src/computer/mcp-runtime.ts、test/mcp-runtime.test.mjs | 同上换文件 | 14/14 PASS |
+| T3 | permissions.ts / tools.ts / windows-mcp.ts + 两测试 | `node --test src/computer/test/*.test.mjs` | 86 PASS / 1 既有跳过 |
+| T4 | core/events.ts / core/session.ts + sp0133-preparing-state.test.mjs | `node --test src/core/test/sp0133-… sp013-computer-continuation…` | 30/30 PASS |
+| T5 | tui/runtime.ts / tui/computer-mcp.ts + runtime.test.mjs | `node --test src/tui/test/runtime.test.mjs` | 8/8 PASS |
+| T6 | 面板/app.tsx/reducer.ts + sp0133-provisioning-ui.test.mjs | tty pixel 套件 | 3/3 PASS（旧面板 RED 1 失败） |
+| T7 | 全量 | `npm run test:unit` / `npm run test:checks` / live 脚本 | 1833 PASS / 0 FAIL / 2 跳过；边界 PASS；live PASS |
+
+live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（本地忽略）。全量日志：artifacts/sp0133-unit-full.log（本地忽略）。
 
 ## 集成与发布
 

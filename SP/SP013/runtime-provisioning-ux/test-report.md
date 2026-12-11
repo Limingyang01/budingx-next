@@ -1,0 +1,46 @@
+# 验证报告：runtime-provisioning-ux（0.13.3）
+
+更新：2026-12-11 · 分支 `feature/SP013/0.13.3-provisioning-progress` · 设计/计划 v1。
+
+## 单元与功能（node test runner，cwd 仓库根）
+
+| 套件 | 命令 | 结果 |
+| --- | --- | --- |
+| 供给状态机 | `node --test src/computer/test/provisioning.test.mjs` | 6/6 PASS |
+| 运行时阶段事件 | `node --test src/computer/test/mcp-runtime.test.mjs` | 14/14 PASS（含新增 2） |
+| computer 全量 | `node --test src/computer/test/*.test.mjs` | 87 项：86 PASS / 1 既有 POSIX 跳过 |
+| 回合准备态 | `node --test src/core/test/sp0133-preparing-state.test.mjs src/core/test/sp013-computer-continuation.test.mjs` | 30/30 PASS |
+| runtime 装配 | `node --test src/tui/test/runtime.test.mjs` | 8/8 PASS（含新增 2） |
+| 面板 UI（tty pixel） | `node --test src/tui/test/sp0133-provisioning-ui.test.mjs src/tui/test/sp013-computer-permissions-ui.test.mjs` | 3/3 PASS |
+| 全量单测 | `npm run test:unit` | **1835 项：1833 PASS / 0 FAIL / 2 既有跳过**（artifacts/sp0133-unit-full.log，本地忽略） |
+| 模块边界 | `npm run test:checks` | PASS |
+
+RED 证据：T1/T2 首跑 3 失败（模块缺失 + 阶段断言）；T3 首跑 3 失败；T4 首跑 3 失败；T6 对 HEAD 旧面板复跑 1 失败后恢复新面板 GREEN（防止空转用例）。
+
+## AC 映射
+
+| AC | 用例 | 结果 |
+| --- | --- | --- |
+| AC-PV-01 | provisioning「start once/cached」、application-permissions「enable triggers start」、runtime「startup resumes」、live | PASS |
+| AC-PV-02 | sp0133-provisioning-ui（进度条 `[███░░░░] 4/7`、loading 文案、警示文案） | PASS |
+| AC-PV-03 | windows-mcp「prepare waits/connects once ready」、UI「ON 门控到 ready」、core preparing | PASS |
+| AC-PV-04 | provisioning「failure/retry」、UI「failed + r 重试」 | PASS |
+| AC-PV-05 | core「preparing + notice」「failure finalize」、runtime「turn during provisioning」 | PASS |
+| AC-PV-06 | runtime「startup resumes provisioning」 | PASS |
+| AC-PV-07 | provisioning「cancel ignores stale settlement」、application-permissions「disable cancels」 | PASS |
+| AC-PV-08 | core「Esc during preparing」 | PASS |
+| AC-PV-09 | provisioning「phase forwarding」、mcp-runtime「monotonic phases/skip/fast-path/failure stop」 | PASS |
+| AC-PV-10 | 全量 1833 PASS + 边界 PASS + 旧面板/continuation 回归绿 | PASS |
+
+## live 取证（真实进程，不操作桌面）
+
+`node artifacts/sp0133-live-provision.mjs`（脚本与日志本地忽略：artifacts/quality-runs/sp0133-provisioning/live-provision.log）：
+真实受管供给从中断缓存续装 **256.2s 完成**，7 阶段 running/done 事件齐全；真实上游 MCP handshake 成功，工具面 `ControlStatus,Snapshot,Screenshot,Click,Type,Scroll,Move,Shortcut,WaitFor,BudingxActivate`；只读、无桌面输入。**PASS**。
+
+## UNVERIFIED 与恢复条件
+
+| 项 | 恢复条件 |
+| --- | --- |
+| 修复后真实模型 /computer 桌面回合（原记事本任务） | 用户在已就绪环境重跑 `/computer 使用记事本新建txt…`；预期不再出现静默「正在思考」 |
+| 真实终端观感（进度条字符/配色） | tty pixel 策略已断言文本；人工目视复核可选 |
+| 首次全新安装（无缓存）全链路耗时 | 本机为续装；全新机器首装耗时以 10 分钟预算为上限，面板全程可见 |

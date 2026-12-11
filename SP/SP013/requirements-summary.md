@@ -2,7 +2,7 @@
 
 0.13.2已完成真实CLI单轮闭环、75ms UIA挂起急停、合并门禁GREEN与干净快照CI发布dry-run，并合入推送master，等待用户发布。见[验收与集成回执](desktop-reliability/STATUS.md)。npm latest仍0.13.1；旧正式评测未完成项保持原状。
 
-状态：ACTIVE（0.13.2已准备并集成，旧正式评测继续）｜更新：2026-12-11｜分支：`feature/SP013/0.13.2-computer-reliability`｜修复基线：master `d5c9666`（0.13.1已发布）
+状态：ACTIVE（0.13.2已准备并集成，旧正式评测继续；0.13.3 runtime-provisioning-ux 交付中）｜更新：2026-12-11｜分支：`feature/SP013/0.13.2-computer-reliability`；0.13.3 分支 `feature/SP013/0.13.3-provisioning-progress`（基线 master `86e4187`）｜修复基线：master `d5c9666`（0.13.1已发布）
 
 ## 本轮目标与边界
 
@@ -21,6 +21,7 @@
 | computer-permissions | 路线图 r8 SP013；CAP-L2-16；用户 2026-12-08～09 口径 | 默认关闭、应用与窗口清单、观察与输入独立授权、撤销、急停、审计（AC-CP-01～10） | `src/computer/` ＋ TUI `/computer-permissions` 和 `/computer` | 已实施，验收中 | [需求](computer-permissions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](computer-permissions/STATUS.md) | 权限面板定向测试及急停通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 | screen-actions | 同上；CAP-L2-16 | 窗口与区域的物理像素换算、截图/UIA/点击/输入/滚动/拖拽、多屏/DPI/焦点、敏感输入（AC-SA-01～13） | `src/computer/`（driver、geometry、actions）＋ `src/computer/helper/` | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](screen-actions/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](screen-actions/STATUS.md) | 原生窗口截图/UIA、三轮前台输入/按键/点击通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 | desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、释放键鼠后回执、证据缺失暂停复核、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](desktop-control-recovery/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UIA 挂起急停 5/5、隔离浮层与本机前台复测通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
+| runtime-provisioning-ux | 用户 2026-12-11 故障报告＋修复指示（0.13.3） | 开启即后台预装、进度条/loading/警示、能力门控到供给成功、回合准备态不静默（AC-PV-01～10） | `src/computer/provisioning` ＋ permissions/windows-mcp ＋ core 准备态 ＋ TUI 面板/状态 | ✅需求 → ✅设计 v1 → ✅计划 v1 → ✅实施 → ✅测试 → 交付中 | [需求](runtime-provisioning-ux/requirements.md) · [设计](runtime-provisioning-ux/design/design.zh.md) · [计划](runtime-provisioning-ux/design/plan.zh.md) · [状态](runtime-provisioning-ux/STATUS.md) | 全量 1833 PASS/0 FAIL；live 供给+handshake PASS；[报告](runtime-provisioning-ux/test-report.md) | 功能分支待门禁合入 | 门禁→合入→0.13.3 版本准备 |
 
 设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3）。[验收报告](test-report.md)。
 
