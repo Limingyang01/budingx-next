@@ -50,3 +50,16 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - RED→GREEN：provisioning「默认 home」与 application-permissions「重复开启重试」各 1 例首跑失败后通过；面板 tty 用例扩展 Space 重试断言。
 - 版本：0.13.3 已发布（回执 run 48756867426，已登记 ledger）；本热修进入 0.13.4（prepared，功能分支 `feature/SP013/0.13.4-provisioning-hotfix`，**不自动合入，待用户测试通过**）。
 - 0.13.4 干净副本 dry-run（`git clone`@6228ef8 + `npm ci --ignore-scripts` + `CI=true npm run publish -- --dry-run --expected-version 0.13.4 --tag latest`）：CI 安装 exit 0、dry-run exit 0、日志 `Dry run passed; no publication`（tarball 与 integrity 由 CI 发布时复核）。
+
+## 0.13.4 普通聊天桌面任务引导（用户现场 21:00 报告，功能分支）
+
+- 现象：普通聊天发送「打开微信给憨憨发一条你好，我是budingx的信息」，模型未使用 Computer（普通聊天按设计不暴露电脑工具），改用 PowerShell/UIA/OCR 自拼桌面自动化并启动 upstream Windows-MCP，4 分钟无结果、弹出「AI is about to take control」确认框。
+- 修复：普通聊天系统提示增加硬性引导——桌面任务直接让用户发送 `/computer <原任务>`，禁止 Shell/PowerShell/UIA/OCR/自写脚本拼装桌面自动化或启动 Windows-MCP 等外部桌面工具。
+- RED→GREEN：runtime 能力测试新增提示词断言（移除该提示行 1 失败 → 恢复后通过）。
+
+## 0.13.4 同应用弹层截图修复（用户现场 21:10 报告，功能分支）
+
+- 现象：`/computer` 微信任务中，首个 Snapshot 成功后，Type 触发的搜索弹层/第二 Weixin 窗口被判「capture obscured by another window」，之后所有截图/Snapshot 失败，3 次同参熔断。
+- 根因：shim 的 `verify_uncovered` 只信任本进程 UI 与 overlay，未区分「同一已授权可执行文件的其他顶层窗口」；应用级授权应覆盖同应用弹层。
+- 修复：新增 `same_app_window`——同路径 exe 的窗口重叠放行（凭据类标题仍拒绝），外来窗口仍按 Z 序遮挡拒绝。
+- RED→GREEN：scope fixture 新增「同应用窗口覆盖允许」用例（旧 shim 报 obscured 失败）→ 通过；boundary fixture「外来窗口伪造 overlay 仍拒绝」保持 8/8 OK。

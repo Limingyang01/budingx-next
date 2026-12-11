@@ -34,7 +34,9 @@ class Boundaries(unittest.TestCase):
         self.processes = SimpleNamespace(GetWindowThreadProcessId=lambda hwnd: (1, 321 if hwnd == 123 else 999))
         created = bridge.datetime.fromisoformat("2026-12-11T01:00:00+00:00").timestamp()
         self.created = created
-        process = lambda pid: SimpleNamespace(exe=lambda: r"C:\fixture.exe", create_time=lambda: created + self.state["drift"])
+        process = lambda pid: SimpleNamespace(
+            exe=lambda: r"C:\fixture.exe" if pid == 321 else r"C:\foreign.exe",
+            create_time=lambda: created + self.state["drift"])
         self.scope = bridge.WindowScope(self.gui, self.processes, process,
             protected=lambda point: self.state["password"], buttons_up=lambda: not self.state["buttons"])
         self.token = bridge.TARGET.set(self.target)

@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="budingx-mcp-scope-") as directory:
     grant()
     window = {"hwnd": "123", "pid": 321, "path": path, "processStartedAt": "2026-12-11T01:00:00Z",
               "configPath": str(config_path), "bounds": {"left": 100, "top": 80, "width": 400, "height": 240}}
-    state = {"pid": 321, "foreground": 123, "hit": 123, "cover": False, "after_capture": False}
+    state = {"pid": 321, "foreground": 123, "hit": 123, "cover": False, "same_app": False, "after_capture": False}
     gui = SimpleNamespace(
         IsWindow=lambda hwnd: hwnd == 123,
         IsIconic=lambda hwnd: False,
@@ -46,13 +46,29 @@ with tempfile.TemporaryDirectory(prefix="budingx-mcp-scope-") as directory:
     )
 
     def enum_windows(callback, context):
-        for hwnd in ([456, 123] if state["cover"] else [123]):
+        # Z order, top first: 456 foreign window, 789 another window of the same app,
+        # 123 the authorized target. Only windows above the target may obscure it.
+        windows = [123]
+        if state["same_app"]:
+            windows.insert(0, 789)
+        if state["cover"]:
+            windows.insert(0, 456)
+        for hwnd in windows:
             callback(hwnd, context)
 
     gui.EnumWindows = enum_windows
-    processes = SimpleNamespace(GetWindowThreadProcessId=lambda hwnd: (1, state["pid"]))
-    process = lambda pid: SimpleNamespace(exe=lambda: path,
-        create_time=lambda: datetime.fromisoformat("2026-12-11T01:00:00+00:00").timestamp())
+
+    def window_pid(hwnd):
+        if hwnd == 123:
+            return state["pid"]
+        return 888 if hwnd == 789 else 777
+
+    processes = SimpleNamespace(GetWindowThreadProcessId=lambda hwnd: (1, window_pid(hwnd)))
+
+    def process(pid):
+        exe = path if pid in (321, 888) else r"C:\\other.exe"
+        return SimpleNamespace(exe=lambda: exe,
+            create_time=lambda: datetime.fromisoformat("2026-12-11T01:00:00+00:00").timestamp())
     scope = bridge.WindowScope(gui, processes, process)
     token = bridge.TARGET.set(window)
     assert scope.verify(point=(130, 110), capture=True) == window
@@ -72,6 +88,10 @@ with tempfile.TemporaryDirectory(prefix="budingx-mcp-scope-") as directory:
     state["cover"] = True
     rejected(lambda: scope.verify(capture=True), "obscured")
     state["cover"] = False
+    # A second top-level window of the same authorized executable must not block capture.
+    state["same_app"] = True
+    assert scope.verify(capture=True) == window
+    state["same_app"] = False
 
     calls = []
 

@@ -69,6 +69,13 @@ test('Computer Use capability metadata follows the runtime toggle in ordinary ch
     await turn(runtime.session, '关闭后呢')
     assert.match(system(), /当前已关闭/)
   } else assert.match(system(), /当前宿主不支持/)
+  // 0.13.4：普通聊天必须直接引导 /computer，禁止用脚本自拼桌面自动化或启动外部桌面工具。
+  for (const request of requests) {
+    const prompt = request.messages.filter(message => message.role === 'system')
+      .map(message => message.content).join('\n')
+    assert.match(prompt, /\/computer <原任务>/)
+    assert.match(prompt, /不要用 Shell/)
+  }
   for (const request of requests) {
     assert.equal(request.tools.some(tool => tool.name === 'Computer'), false)
     assert.doesNotMatch(JSON.stringify(request), /DesktopWindow|hwnd|windowTitle/)

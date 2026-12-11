@@ -20,6 +20,10 @@ import threading
 
 TARGET = ContextVar("budingx_authorized_window", default=None)
 TOOLS = ("Snapshot", "Screenshot", "Click", "Type", "Shortcut", "Scroll", "Move", "WaitFor", "BudingxActivate")
+CREDENTIAL_TITLE = re.compile(
+    r"password|credential|sign[ -]?in|log[ -]?in|windows security|密码|凭据|登录|支付|付款",
+    re.I,
+)
 
 
 class HostVisual:
@@ -174,7 +178,7 @@ class WindowScope:
         if not self.gui.IsWindow(hwnd):
             deny("target disappeared")
         title = self.gui.GetWindowText(hwnd) if hasattr(self.gui, "GetWindowText") else ""
-        if re.search(r"password|credential|sign[ -]?in|log[ -]?in|windows security|密码|凭据|登录|支付|付款", title, re.I):
+        if CREDENTIAL_TITLE.search(title):
             deny("credential window")
         if not identity_only and self.gui.IsIconic(hwnd):
             deny("target minimized")
@@ -217,6 +221,21 @@ class WindowScope:
             self.verify_uncovered(target)
         return target
 
+    def same_app_window(self, other, target):
+        """Another top-level window of the authorized executable may overlap its own
+        main window (search popups, dropdowns, secondary app windows). App-level
+        authorization covers it, so it is not an out-of-scope obstruction. Windows
+        with credential-like titles stay excluded."""
+        try:
+            getter = getattr(self.gui, "GetWindowText", None)
+            if getter is not None and CREDENTIAL_TITLE.search(getter(other)):
+                return False
+            pid = self.processes.GetWindowThreadProcessId(other)[1]
+            return (os.path.normcase(self.process_class(pid).exe()).casefold()
+                    == os.path.normcase(target["path"]).casefold())
+        except Exception:
+            return False
+
     def verify_uncovered(self, target):
         hwnd, rect = int(target["hwnd"]), self.rect(target)
         found = False
@@ -234,6 +253,8 @@ class WindowScope:
             if self.processes.GetWindowThreadProcessId(other)[1] == os.getpid():
                 return
             if self.visual is not None and self.visual.valid_window(other):
+                return
+            if self.same_app_window(other, target):
                 return
             if intersects(tuple(self.gui.GetWindowRect(other)), rect):
                 deny("capture obscured by another window")
