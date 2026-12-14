@@ -87,3 +87,5 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 依赖：产品 package.json 增加 `dsh-computer-use-win@0.6.11`；根 devDependencies 同步用于测试。
 - 验证：wincu mapping 单测 2/2；真实 MCP 握手（工具面 8 个、ControlStatus 空操作、未授权调用拒绝）；真实窗口只读 Snapshot（135 节点、元素 id、PNG 1030KB）通过；全量单测待回填。
 - 全量回归（A 路线）：**1841 项 1839 通过 / 0 失败 / 2 既有跳过**；依赖白名单用例按显式新增 wincu 更新；`/team` 用例为负载偶发超时，单独复跑通过。
+- **真实端到端（合成窗口）：PASS**。`BUDINGX_COMPUTER_E2E=1 node --test src/computer/test/e2e/wincu-backend.test.mjs`：产品宿主 + wincu 后端 + 临时窗口 fixture，完成 windows→select→activate→Snapshot（元素 id + PNG 截图）→Click(elementId)→Type(中文文本)，fixture 回执逐字符一致（`SP013 wincu 你好，我是budingx`），8.3s。
+- 剩余：真实微信任务需用户环境实测（需在面板授权 Weixin.exe）；用户通过后跑门禁合入 master 并发布 0.13.4。
