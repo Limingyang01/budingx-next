@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureWindowsMcpRuntime, type WindowsMcpRuntime } from '../computer/mcp-runtime.js'
-import { toWincuCall, wincuToolDescriptors } from '../computer/wincu.js'
+import { normalizeToolImages, toWincuCall, wincuToolDescriptors } from '../computer/wincu.js'
 import type { WindowsMcpConnection } from '../computer/windows-mcp.js'
 import { dataRoot } from '../storage/paths.js'
 import { writePrivateFile } from '../storage/private-file.js'
@@ -51,7 +51,7 @@ export function createWincuConnector(home: string = homedir()) {
         if (!target) throw new Error(name + ' 缺少授权目标')
         const call = toWincuCall(name, input, target)
         if (!call) throw new Error('不支持的 Computer 工具：' + name)
-        const result = await client.callTool(call.tool, call.args, callSignal)
+        const result = normalizeToolImages(await client.callTool(call.tool, call.args, callSignal))
         // wincu 的 type_text 没有 press_enter；提交用独立的回车按键完成。
         if (name === 'Type' && input.press_enter === true)
           await client.callTool('windows_computer_use_keypress', { nativeWindowHandle: Number(target.hwnd), processId: target.pid, keys: ['enter'] }, callSignal)

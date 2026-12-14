@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { toWincuCall, wincuToolDescriptors, WINCU_PREFIX } from '../../tui/dist/computer/wincu.js'
+import { normalizeToolImages, toWincuCall, wincuToolDescriptors, WINCU_PREFIX } from '../../tui/dist/computer/wincu.js'
 
 const target = { hwnd: '25888060', pid: 321 }
 const scope = { nativeWindowHandle: 25888060, processId: 321 }
@@ -11,7 +11,6 @@ test('wincu mapping scopes every desktop call to the authorized window', () => {
   assert.equal(snapshot.args.nativeWindowHandle, 25888060)
   assert.equal(snapshot.args.processId, 321)
   assert.equal(snapshot.args.includeScreenshot, false)
-  assert.equal(snapshot.args.maxWidth, 1280, 'snapshot must fit the product image limit')
   assert.equal(toWincuCall('Snapshot', {}, target).args.includeScreenshot, true)
 
   const click = toWincuCall('Click', { loc: [120, 240], button: 'left' }, target)
@@ -59,4 +58,17 @@ test('wincu descriptors expose elementId and the text-only Type contract', () =>
   assert.deepEqual(type.inputSchema.required, ['text'])
   assert.equal('loc' in type.inputSchema.properties, false)
   assert.equal(toWincuCall('Unknown', {}, target), undefined)
+})
+
+test('oversized wincu captures are derived to the product image channel without changing engine args', async () => {
+  const { encodePng } = await import('../../tui/dist/imaging/png.js')
+  const oversized = encodePng(1600, 10, Buffer.alloc(1600 * 10 * 4, 255))
+  const raw = { content: [{ type: 'text', text: 'x' }, { type: 'image', mimeType: 'image/png', data: oversized.toString('base64') }] }
+  const out = normalizeToolImages(raw)
+  const derived = Buffer.from(out.content[1].data, 'base64')
+  assert.ok(derived.readUInt32BE(16) <= 1568 && derived.readUInt32BE(20) <= 1568, 'image must fit the tool image channel')
+  const small = encodePng(320, 200, Buffer.alloc(320 * 200 * 4, 255))
+  const kept = { content: [{ type: 'image', mimeType: 'image/png', data: small.toString('base64') }] }
+  assert.equal(normalizeToolImages(kept), kept, 'images that already fit pass through untouched')
+  assert.equal(toWincuCall('Screenshot', {}, target).args.maxWidth, undefined, 'engine arguments stay at wincu defaults')
 })

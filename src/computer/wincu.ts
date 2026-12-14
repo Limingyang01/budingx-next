@@ -4,9 +4,12 @@
 export type WincuTarget = { hwnd: string; pid: number }
 export type WindowsMcpToolDescriptor = { name: string; description?: string; inputSchema?: unknown }
 
+import { deriveModelPng } from '../imaging/png.js'
+
 export const WINCU_PREFIX = 'windows_computer_use_'
-// 产品图片通道上限 1568px；wincu 默认 1600px 会被丢弃，统一压到 1280（与 screenshot.maxWidth 默认一致）。
-export const WINCU_MAX_WIDTH = 1280
+// 产品图片通道上限（core/tool-images.ts）：模型可接收的最大边与 base64 长度。
+const MODEL_MAX_EDGE = 1568
+const MODEL_MAX_ENCODED = 1_572_864
 
 const clickSchema = {
   type: 'object', additionalProperties: false, properties: {
@@ -65,9 +68,9 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
   switch (name) {
     case 'Snapshot':
       // 自绘界面（微信等）UIA 树稀疏，默认附带截图供视觉模型定位。
-      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision !== false, maxWidth: WINCU_MAX_WIDTH } }
+      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision !== false } }
     case 'Screenshot':
-      return { tool: WINCU_PREFIX + 'screenshot', args: { ...scope, maxWidth: WINCU_MAX_WIDTH } }
+      return { tool: WINCU_PREFIX + 'screenshot', args: { ...scope } }
     case 'Click': {
       const args: Record<string, unknown> = { ...scope }
       if (typeof input.elementId === 'string') args.elementId = input.elementId
@@ -121,3 +124,28 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
 
 /** 产品侧只接受 wincu 的 MCP 内容块；这里保持透传，由 windowsMcpResult 统一校验。 */
 export function fromWincuResult(raw: unknown): unknown { return raw }
+
+/**
+ * wincu 按自身默认输出截图（宽 1600px）；产品图片通道上限为 1568px/1.5MB base64。
+ * 用产品已有的 deriveModelPng（与粘贴图片同一管线）把图压到通道预算内，
+ * 不修改引擎参数，也不影响 wincu 自己在 DSH 里的 file 模式。
+ */
+export function normalizeToolImages(raw: unknown): unknown {
+  const result = raw as { content?: unknown[] } | null
+  if (!result || !Array.isArray(result.content)) return raw
+  let changed = false
+  const content = result.content.map(block => {
+    const item = block as { type?: string; mimeType?: string; data?: unknown }
+    if (item.type !== 'image' || item.mimeType !== 'image/png' || typeof item.data !== 'string') return block
+    try {
+      const derived = deriveModelPng(Buffer.from(item.data, 'base64'), MODEL_MAX_EDGE, MODEL_MAX_ENCODED)
+      const data = derived.toString('base64')
+      if (data === item.data) return block
+      changed = true
+      return { ...item, data }
+    } catch {
+      return block
+    }
+  })
+  return changed ? { ...result, content } : raw
+}
