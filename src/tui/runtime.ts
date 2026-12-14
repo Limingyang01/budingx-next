@@ -635,8 +635,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     keepInstructionWarnings(rules.warnings)
     return rules
   }
-  function resolveProjectContext(): string | undefined {
+  function resolveProjectContext(desktop = false): string | undefined {
     const instructions = readInstructions()
+    if (desktop) return instructions.content || undefined
     const modelSkills = skillCatalog.list()
       .filter((skill) => skill.valid && skill.meta?.disableModelInvocation !== true)
       .slice(0, 100)

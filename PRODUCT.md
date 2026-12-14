@@ -550,6 +550,8 @@ Computer Use 默认关闭。输入 `/computer-permissions` 打开面板，空格
 
 完全权限下输入 `/computer <任务>`。默认使用 Budingx 内置 Windows 引擎，基于 dsh-computer-use-win 0.6.11 源码独立维护。安装包自带 UIA、OCR、剪贴板和接管组件，无需另装 wincu、Python 或编译器。数据保存在 ~/.budingx/computer/wincu 下。请先打开已授权的应用，当前不开放模型启动新程序。优先使用 UI 树元素 ID，原生 x/y 表示屏幕物理像素。提交使用独立按键，结果未知时先核对，避免重复输入。普通聊天里提出桌面任务（如发微信、记事本写文件）时，助手会直接提示改用 `/computer <任务>` 执行，不会用 Shell/PowerShell 脚本自行拼装桌面自动化，也不会启动外部 Windows-MCP 实例。窗口恢复及应用权限仍由 Budingx 边界校验（窗口类调用注入已授权窗口的 `nativeWindowHandle/processId`，坐标必须位于窗口内）。需要时可用 `BUDINGX_COMPUTER_BACKEND=upstream` 回退到 SP013 的上游 Windows-MCP 运行时路径。
 
+目标明确时，Computer 的 observe 动作可一次定位授权窗口、按需恢复并观察。微信支持按应用名匹配。多个窗口匹配时先列出候选，不自动猜测。此动作不代替输入或发送。等待模型时状态行显示本次请求编号、等待或生成阶段、已发生的重试次数和本次用时。按 Esc 可停止。
+
 **结果未知时如何恢复**
 
 1. 如果输入、提交等动作派发后超时、被中断或回执无法确认，后续写操作会暂停。可以继续观察。重新截图、切换会话或重启不会解除暂停。

@@ -20,6 +20,7 @@ export type ToolContext = {
   computerTask?: boolean
   /** An explicit false prevents opening a desktop capture for a text-only model. */
   vision?: boolean
+  desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' | 'snapshotEngine', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string
   sessionId?: string

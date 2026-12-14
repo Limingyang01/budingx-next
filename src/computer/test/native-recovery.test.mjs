@@ -7,7 +7,7 @@ import test from 'node:test'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
 
 const prefix = 'windows_computer_use_'
-const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app']
+const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window']
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
   t.after(() => rm(home, { recursive: true, force: true }))
@@ -20,7 +20,7 @@ async function fixture(t) {
       home, permissions: { get enabled() { return state.enabled }, isAppEnabled: p => p === state.window.path,
         get revision() { return state.revision }, onRevoke(fn) { state.revoke = fn; return () => { state.revoke = undefined } } },
       getMode: () => 'full_access', checkPolicy: () => true,
-      nativeDriver: () => ({ windows: async () => [state.window], inspectWindow: async () => state.window,
+      nativeDriver: () => ({ windows: async () => state.windows ?? [state.window], inspectWindow: async () => state.window,
         hasProtectedContent: async () => state.protected, stop: async () => {}, close: async () => {} }),
       overlay: () => ({ show: async () => {}, close: async () => {} }),
       connect: async () => ({ tools: names.map(n => ({ name: prefix + n, inputSchema: { type: 'object', properties: {} } })),
@@ -193,4 +193,40 @@ test('preparation can report progress without grants but cannot connect to the e
   await assert.rejects(host.prepare(undefined, { sessionId: 's', turnId: 't', continuation: false }),
     { code: 'BUDINGX_COMPUTER_003' })
   assert.deepEqual(order, ['progress'])
+})
+
+test('one call observes a unique matching app after exactly one authorized activation', async t => {
+  const { call, state } = await fixture(t)
+  state.window = { ...state.window, foreground: false, minimized: true }
+  state.hook = name => {
+    if (name === 'BudingxActivate') state.window = { ...state.window, foreground: true, minimized: false }
+  }
+  const timings = []
+  await call('Computer', { action: 'observe', app: 'fixture' }, { desktopTiming: phase => timings.push(phase) })
+  assert.deepEqual(timings, ['activationGuard', 'activationJournal', 'activationEngine', 'activationCheck', 'snapshotEngine'])
+  assert.deepEqual(state.calls.map(c => c.name), ['BudingxActivate', prefix + 'snapshot'])
+  assert.equal(state.calls[1].args._budingx_target.hwnd, '7')
+  await call('Computer', { action: 'observe' })
+  assert.equal(state.calls.filter(c => c.name === 'BudingxActivate').length, 1)
+})
+
+test('observe does not guess ambiguous windows and never accepts an unlisted handle', async t => {
+  const { call, state } = await fixture(t)
+  state.windows = [state.window, { ...state.window, hwnd: '8' }]
+  const result = await call('Computer', { action: 'observe', app: 'fixture' })
+  assert.match(result, /fixture/)
+  await assert.rejects(call('Computer', { action: 'observe', window: 'other' }))
+  assert.equal(state.calls.length, 0)
+  await call('Computer', { action: 'observe', window: '7' }, { vision: false })
+  assert.equal(state.calls.at(-1).args.includeScreenshot, false)
+})
+
+test('native activate_window accepts an authorized background window and still rejects scope overrides', async t => {
+  const { call, state } = await fixture(t)
+  state.window = { ...state.window, foreground: false }
+  state.hook = name => { if (name === 'BudingxActivate') state.window = { ...state.window, foreground: true } }
+  await assert.rejects(call('activate_window', { nativeWindowHandle: 999 }))
+  await call('activate_window')
+  assert.equal(state.calls[0].name, 'BudingxActivate')
+  await assert.rejects(call('type_text', { text: 'not observed' }))
 })

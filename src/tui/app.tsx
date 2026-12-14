@@ -283,6 +283,7 @@ export function App({
     })
   }
   const working = frame.status.state !== 'idle'
+  const desktopRequest = session.computerRequest
   const modeLabel = interactiveModeLabel(frame.permissionMode, zh ? 'zh' : 'en')
   const modeColor = {
     read_only: '#56b6c2',
@@ -2362,8 +2363,16 @@ export function App({
         {working && (
           <Text color={ACCENT} wrap="truncate-end">
             {zh ? '● ' : '* '}
-            {(zh ? STATUS_ZH : STATUS_EN)[frame.status.state] ?? frame.status.state}
-            {frame.startedAt !== undefined && (
+            {desktopRequest && (frame.status.state === 'requesting' || frame.status.state === 'streaming')
+              ? [
+                  'Computer #' + desktopRequest.index,
+                  desktopRequest.firstDeltaAt === undefined ? pick('等待模型响应', 'Waiting for model') : pick('模型生成中', 'Generating'),
+                  ...(desktopRequest.retryCount ? [pick('重试 ', 'Retry ') + desktopRequest.retryCount] : []),
+                  formatDuration(Math.max(0, Math.floor((now - desktopRequest.startedAt) / 1000)), zh),
+                  pick('Esc 停止', 'Esc to stop')
+                ].join(' · ')
+              : (zh ? STATUS_ZH : STATUS_EN)[frame.status.state] ?? frame.status.state}
+            {!desktopRequest && frame.startedAt !== undefined && (
               <Text dimColor>
                 {' · '}{formatDuration(Math.floor((now - frame.startedAt) / 1000), zh)}
               </Text>

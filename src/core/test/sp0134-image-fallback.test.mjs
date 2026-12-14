@@ -3,12 +3,15 @@ import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
 
 // 0.13.4：对齐 wincu 原仓——截图未能附加时不硬失败，保留文本观察并给出说明。
-function fixture(toolResult, tracer) {
+function fixture(toolResult, tracer, inspect) {
   const requests = []
   const session = new Session({
     tracer,
+    resolveSystemContext: desktop => desktop ? "project rules" : "project rules and unavailable skills",
+    resolveComputerCapability: () => ({ supported: true, enabled: true }),
     provider: { async *stream(request) {
       requests.push(request)
+      inspect?.(request, session.computerRequest)
       if (requests.length === 1) {
         yield { type: 'tool_call_delta', index: 0, callId: 'call-1', nameDelta: 'Computer',
           argsDelta: JSON.stringify({ action: 'windows' }) }
@@ -61,6 +64,28 @@ test('desktop tracing reports tool outcomes without user, tool or assistant bodi
     const trace = JSON.stringify(records)
     assert.match(trace, /tool.Computer/)
     assert.match(trace, /success/)
+    assert.match(trace, /firstDeltaMs/)
+    assert.match(trace, /retryCount/)
     assert.doesNotMatch(trace, /private-window-marker|private-user-marker|observed|call-1/)
+  } finally { session.dispose() }
+})
+
+test('desktop requests keep project rules, omit chat-only guidance and expose request progress', async () => {
+  const seen = []
+  const session = fixture('ok', undefined, (request, progress) => seen.push({ request, progress }))
+  try {
+    await new Promise(resolve => {
+      session.on(event => { if (event.type === 'turn_finalized') resolve() })
+      session.submit('desktop test', { computerTask: true })
+    })
+    assert.equal(seen.length, 2)
+    assert.deepEqual(seen.map(s => s.progress?.index), [1, 2])
+    for (const { request } of seen) {
+      const text = JSON.stringify(request.messages)
+      assert.match(text, /project rules/)
+      assert.match(text, /observe/)
+      assert.doesNotMatch(text, /unavailable skills|普通聊天不暴露/)
+    }
+    assert.equal(session.computerRequest, undefined)
   } finally { session.dispose() }
 })

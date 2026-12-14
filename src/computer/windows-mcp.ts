@@ -286,13 +286,13 @@ export function createWindowsMcpToolHost(options: Options) {
       throw error
     }
   }
-  async function discover(task: Task) {
+  async function discover(task: Task, autoSelect = true) {
     const windows = (await task.native.windows()).filter(window =>
       options.permissions.isAppEnabled(window.path) && options.checkPolicy(window.path) && !protectedTitle.test(window.title) &&
       (!task.boundTarget || identity(window) === identity(task.boundTarget)))
     live(task)
     task.windows = new Map(windows.map(window => [window.hwnd, window]))
-    if (!task.selected && windows.length === 1) task.selected = windows[0]
+    if (autoSelect && !task.selected && windows.length === 1) task.selected = windows[0]
     return windows
   }
   async function target(task: Task, foreground = true) {
@@ -543,6 +543,10 @@ export function createWindowsMcpToolHost(options: Options) {
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
       async execute(raw, ctx) {
         const task = await begin(ctx)
+        if (short === 'activate_window') {
+          if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
+          return activate(task, ctx)
+        }
         if (!read) effects.requireClear()
         const window = await target(task)
         const input = scopedInput(short, record(raw), window.bounds, ctx.vision)
@@ -566,8 +570,10 @@ export function createWindowsMcpToolHost(options: Options) {
         task.journal.write(task.steps, name, 'pending', { key: actionKey(key) })
         if (!read) startWrite(task, name, key)
         try {
+          const dispatch = performance.now()
           const rawResult = await peer!.callTool(name, { ...input, _budingx_target: {
             ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
+          if (short === 'snapshot') ctx.desktopTiming?.('snapshotEngine', performance.now() - dispatch)
           live(task)
           const after = await target(task)
           await unprotected(task, after)
@@ -607,10 +613,68 @@ export function createWindowsMcpToolHost(options: Options) {
     }
   }
 
+  function windowList(windows: DesktopWindow[]) {
+    return windows.map(({ hwnd, app, title, minimized, foreground }) =>
+      ({ hwnd, app, title: cleanDisplayText(title), untrusted: true, minimized, foreground }))
+  }
+
+  async function activate(task: Task, ctx: ToolContext) {
+    const started = performance.now()
+    const window = await target(task, false)
+    if (task.uncertain) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+    task.needsObservation = true
+    const key = ctx.callId ?? randomUUID()
+    if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '激活动作已派发，不可重放')
+    task.steps++
+    await prepare(task.signal)
+    if (!peer?.tools.some(tool => isNativeTool(tool.name))) await release()
+    const current = await target(task, false)
+    if (!current.minimized) await unprotected(task, current)
+    const checked = performance.now()
+    ctx.desktopTiming?.('activationGuard', checked - started)
+    task.journal.write(task.steps, 'activate', 'pending', { key: actionKey(key) })
+    startWrite(task, 'activate', key)
+    const dispatch = performance.now()
+    ctx.desktopTiming?.('activationJournal', dispatch - checked)
+    try {
+      try {
+        await peer!.callTool('BudingxActivate', { _budingx_target: {
+          ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
+        } }, task.signal)
+      } catch (error) {
+        if (!(error instanceof ComputerError && error.code === COMPUTER_ERROR.FOCUS_CHANGED) &&
+            !(error instanceof Error && error.message.includes(COMPUTER_ERROR.FOCUS_CHANGED))) throw error
+      }
+      const returned = performance.now()
+      ctx.desktopTiming?.('activationEngine', returned - dispatch)
+      // Windows may acknowledge restore before reporting the new foreground.
+      // Poll only identity/state; never dispatch a second activation attempt.
+      const deadline = performance.now() + 750
+      while (true) {
+        const actual = await target(task, false)
+        if (actual.foreground && !actual.minimized) {
+          await unprotected(task, actual)
+          break
+        }
+        if (performance.now() >= deadline)
+          throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请手动切换到已授权的目标窗口')
+        await delay(50, undefined, { signal: task.signal })
+      }
+      task.journal.write(task.steps, 'activate', 'observed')
+      finishWrite(task)
+      ctx.desktopTiming?.('activationCheck', performance.now() - returned)
+    } catch (error) {
+      task.uncertain = true
+      task.journal.write(task.steps, 'activate', 'unknown')
+      throw error
+    }
+    return '已恢复目标窗口，请用 snapshot/screenshot 观察'
+  }
+
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
-    summary: 'windows 列举授权窗口，select 选择，activate 恢复。先观察再输入，结果未知时暂停请用户核对，stop 急停。',
+    summary: '首选 observe 一次完成定位、按需激活和观察。app 为进程名（微信可填微信），多窗口时传返回的 window 句柄。windows 列表，select 选择，activate 恢复。先观察再输入，结果未知时暂停请用户核对，stop 急停。',
     parameters: { type: 'object', additionalProperties: false, properties: {
-      action: { type: 'string', enum: ['windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }
+      action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
       try { return { action: record(raw).action } } catch { return {} }
@@ -628,8 +692,7 @@ export function createWindowsMcpToolHost(options: Options) {
       if (input.action === 'status') return 'Windows-MCP ' + (peer ? '已连接；' : '尚未连接；') +
         (task.uncertain ? '输入结果未知，已暂停' : '任务运行中')
       if (input.action === 'windows') {
-        return JSON.stringify((await discover(task)).map(({ hwnd, app, title, minimized, foreground }) =>
-          ({ hwnd, app, title: cleanDisplayText(title), untrusted: true, minimized, foreground })))
+        return JSON.stringify(windowList(await discover(task)))
       }
       if (input.action === 'select') {
         if (typeof input.window !== 'string') invalid('select 必须提供 window')
@@ -640,51 +703,38 @@ export function createWindowsMcpToolHost(options: Options) {
         await target(task, false)
         return '已选择 ' + cleanDisplayText(window.app)
       }
-      if (input.action === 'activate') {
-        const window = await target(task, false)
-        if (task.uncertain) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-        task.needsObservation = true
-        const key = ctx.callId ?? randomUUID()
-        if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '激活动作已派发，不可重放')
-        task.steps++
-        await prepare(task.signal)
-        await release()
-        const current = await target(task, false)
-        if (!current.minimized) await unprotected(task, current)
-        task.journal.write(task.steps, 'activate', 'pending', { key: actionKey(key) })
-        startWrite(task, 'activate', key)
-        try {
-          try {
-            await peer!.callTool('BudingxActivate', { _budingx_target: {
-              ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
-            } }, task.signal)
-          } catch (error) {
-            if (!(error instanceof ComputerError && error.code === COMPUTER_ERROR.FOCUS_CHANGED) &&
-                !(error instanceof Error && error.message.includes(COMPUTER_ERROR.FOCUS_CHANGED))) throw error
+      if (input.action === 'activate') return activate(task, ctx)
+      if (input.action === 'observe') {
+        if (input.window !== undefined && input.app !== undefined) return invalid('请选择 window 或 app')
+        if (input.window !== undefined) {
+          const match = typeof input.window === 'string' && task.windows.get(input.window)
+          if (!match) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+          task.selected = match
+          task.needsObservation = true
+        } else if (input.app !== undefined || !task.selected) {
+          const candidates = await discover(task, false)
+          const app = typeof input.app === 'string' ? input.app.trim().toLowerCase().replace(/\.exe$/, '') : ''
+          const names = app === '微信' ? ['weixin', 'wechat'] : [app]
+          const matches = input.app === undefined ? candidates :
+            candidates.filter(item => names.includes(item.app.toLowerCase().replace(/\.exe$/, '')))
+          if (matches.length !== 1) {
+            task.selected = undefined
+            task.needsObservation = true
+            return JSON.stringify({ selectionRequired: true, windows: windowList(candidates) })
           }
-          // Windows may acknowledge restore before reporting the new foreground.
-          // Poll only identity/state; never dispatch a second activation attempt.
-          const deadline = performance.now() + 750
-          while (true) {
-            const actual = await target(task, false)
-            if (actual.foreground && !actual.minimized) {
-              await unprotected(task, actual)
-              break
-            }
-            if (performance.now() >= deadline)
-              throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请手动切换到已授权的目标窗口')
-            await delay(50, undefined, { signal: task.signal })
-          }
-          task.journal.write(task.steps, 'activate', 'observed')
-          finishWrite(task)
-        } catch (error) {
-          task.uncertain = true
-          task.journal.write(task.steps, 'activate', 'unknown')
-          throw error
+          task.selected = matches[0]
+          task.needsObservation = true
         }
-        return '已恢复目标窗口，请用 snapshot/screenshot 观察'
+        const selected = await target(task, false)
+        const snapshot = peer?.tools.find(tool => tool.name === WINCU_PREFIX + 'snapshot' || tool.name === 'Snapshot')
+        if (!snapshot) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+        if (selected.minimized || !selected.foreground) await activate(task, ctx)
+        // Reuse the normal checks under the existing serial lock. Never coalesce user input.
+        return snapshot.name === 'Snapshot'
+          ? makeTool(snapshot).execute({ use_vision: ctx.vision === true }, ctx)
+          : makeNativeTool(snapshot).execute({ includeScreenshot: ctx.vision === true }, ctx)
       }
-      return invalid('Computer 只支持 windows/select/activate/status/stop；输入请使用独立工具')
+      return invalid('Computer 只支持 observe/windows/select/activate/status/stop；输入请使用独立工具')
     }
   }))
   return {
