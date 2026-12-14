@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { appendPrivateLine, writePrivateFile } from '../storage/private-file.js'
 import type { Screenshot } from './driver.js'
 
-type State = 'pending' | 'observed' | 'done' | 'unknown' | 'granted' | 'stopped'
+type State = 'pending' | 'observed' | 'done' | 'unknown' | 'rejected' | 'granted' | 'stopped'
 
 export class ComputerJournal {
   private readonly directory: string

@@ -2356,8 +2356,8 @@ function Set-NativeEditText {
   if (-not [WindowsComputerUseNative]::IsWindowEnabled([IntPtr]$hwnd)) { throw 'ELEMENT_DISABLED: the field is disabled; it takes no value.' }
   [void](Test-Failsafe)
   $ignored = [UIntPtr]::Zero
-  if ([WindowsComputerUseNative]::SendMessageTimeout([IntPtr]$hwnd, [WindowsComputerUseNative]::EM_SETSEL, [UIntPtr]::Zero, [IntPtr](-1), 2, 2000, [ref]$ignored) -eq [IntPtr]::Zero) { return $null }
-  if ([WindowsComputerUseNative]::SendMessageTimeoutW([IntPtr]$hwnd, [WindowsComputerUseNative]::EM_REPLACESEL, [IntPtr]1, $Value, 2, 2000, [ref]$ignored) -eq [IntPtr]::Zero) { return $null }
+  if ([WindowsComputerUseNative]::SendMessageTimeout([IntPtr]$hwnd, [WindowsComputerUseNative]::EM_SETSEL, [UIntPtr]::Zero, [IntPtr](-1), 2, 2000, [ref]$ignored) -eq [IntPtr]::Zero) { throw 'INPUT_WRITE_UNCONFIRMED: selection did not return; do not repeat.' }
+  if ([WindowsComputerUseNative]::SendMessageTimeoutW([IntPtr]$hwnd, [WindowsComputerUseNative]::EM_REPLACESEL, [IntPtr]1, $Value, 2, 2000, [ref]$ignored) -eq [IntPtr]::Zero) { throw 'INPUT_WRITE_UNCONFIRMED: native write did not return; do not repeat.' }
   return 'EM_REPLACESEL'
 }
 
@@ -2378,13 +2378,14 @@ function Set-FocusedEditText {
   # ES_READONLY (0x0800)
   if (([WindowsComputerUseNative]::GetWindowLong([IntPtr]$focus, -16) -band 0x0800) -ne 0 -or -not [WindowsComputerUseNative]::IsWindowEnabled([IntPtr]$focus)) { return $null }
   [void](Test-Failsafe)
-  $reply = [UIntPtr]::Zero
-  if ([WindowsComputerUseNative]::SendMessageTimeout([IntPtr]$focus, [WindowsComputerUseNative]::WM_GETTEXTLENGTH, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$reply) -eq [IntPtr]::Zero) { return $null }
-  $before = [double]$reply.ToUInt64()
+  # Use the current selection to predict the exact result before dispatch.
+  $edit = Get-SendInputEdit ([IntPtr]$focus) $Text
+  if ($null -eq $edit) { return $null }
+  if ([WindowsComputerUseNative]::FocusedWindow([IntPtr]$Hwnd).ToInt64() -ne $focus) { throw 'INPUT_FOCUS_CHANGED' }
   $ignored = [UIntPtr]::Zero
-  if ([WindowsComputerUseNative]::SendMessageTimeoutW([IntPtr]$focus, [WindowsComputerUseNative]::EM_REPLACESEL, [IntPtr]1, $Text, 2, 2000, [ref]$ignored) -eq [IntPtr]::Zero) { return $null }
-  [void][WindowsComputerUseNative]::SendMessageTimeout([IntPtr]$focus, [WindowsComputerUseNative]::WM_GETTEXTLENGTH, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$reply)
-  return @{ hwnd = $focus; grew = [int]([double]$reply.ToUInt64() - $before) }
+  if ([WindowsComputerUseNative]::SendMessageTimeoutW([IntPtr]$focus, [WindowsComputerUseNative]::EM_REPLACESEL, [IntPtr]1, $Text, 2, 2000, [ref]$ignored) -eq [IntPtr]::Zero) { throw 'INPUT_WRITE_UNCONFIRMED: native write did not return; do not repeat.' }
+  $actual = [WindowsComputerUseNative]::ReadEditText([IntPtr]$focus, $edit.capacity)
+  return @{ verified = [string]::Equals($actual, $edit.expected, [StringComparison]::Ordinal) }
 }
 
 function Get-BestTextControl {
@@ -3775,6 +3776,16 @@ function Invoke-UiaPattern {
   return $null
 }
 
+function Confirm-ElementValue {
+  param($Element, [string]$Expected)
+  foreach ($pause in @(0, 100)) {
+    if ($pause) { Start-Sleep -Milliseconds $pause }
+    $actual = Get-ValueText $Element
+    if ($null -ne $actual -and [string]::Equals($actual, $Expected, [StringComparison]::Ordinal)) { return $true }
+  }
+  return $false
+}
+
 function Set-ElementValue {
   param([System.Windows.Automation.AutomationElement]$Element, [string]$Value)
   Assert-InputProcess ([int](Invoke-Safe { $Element.Current.ProcessId } 0))
@@ -4669,6 +4680,9 @@ function Invoke-Action {
     [void](Test-Failsafe)
   }
 
+  # Element/point lookup is read-only. Mark possible effects immediately after
+  # that lookup; all other branches are conservative from the switch onward.
+  $script:ActionEntered = $Action -notin @('click','double_click','move','scroll','focus','invoke','set_value')
   switch ($Action) {
     "launch_app" { return (Invoke-LaunchApp $inputObject) }
     "input_state" {
@@ -4860,6 +4874,7 @@ function Invoke-Action {
     "click" {
       [void](Test-Failsafe)
       $point = Get-PointFromArgs $inputObject
+      $script:ActionEntered = $true
       $button = Get-Prop $inputObject "button" "left"
       $dispatch = [string](Get-Prop $inputObject "dispatch" "auto")
       $result = [ordered]@{ ok = $true; action = "click"; x = $point.x; y = $point.y; button = $button; elementId = $point.elementId }
@@ -4939,6 +4954,7 @@ function Invoke-Action {
     "double_click" {
       [void](Test-Failsafe)
       $point = Get-PointFromArgs $inputObject
+      $script:ActionEntered = $true
       $button = Get-Prop $inputObject "button" "left"
       [void](Get-ButtonFlags $button)
       $dispatch = [string](Get-Prop $inputObject "dispatch" "auto")
@@ -4987,6 +5003,7 @@ function Invoke-Action {
     "move" {
       [void](Test-Failsafe -Corner)
       $point = Get-PointFromArgs $inputObject
+      $script:ActionEntered = $true
       $result = [ordered]@{ ok = $true; action = "move"; x = $point.x; y = $point.y; elementId = $point.elementId }
       Activate-TargetIfRequested $inputObject
       if ((Has-WindowTarget $inputObject) -and ($null -eq $point.elementId)) {
@@ -5058,6 +5075,7 @@ function Invoke-Action {
     "scroll" {
       [void](Test-Failsafe)
       $point = Get-PointFromArgs $inputObject
+      $script:ActionEntered = $true
       $deltaY = [int](Get-Prop $inputObject "deltaY" 480)
       $deltaX = [int](Get-Prop $inputObject "deltaX" 0)
       if ((Has-WindowTarget $inputObject) -and ($null -eq $point.elementId)) {
@@ -5121,15 +5139,14 @@ function Invoke-Action {
           $typed = Set-FocusedEditText $window $text
           if ($null -ne $typed) {
             $script:InputWindow = @{ series = $script:WcuSeries; hwnd = [int64]$window; at = [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }
-            # Typed when the field grew by the text, or (in place of a selection)
-            # now holds it.
-            $value = Get-ValueText (Invoke-Safe { [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$typed.hwnd) } $null)
-            $verified = $typed.grew -eq $text.Length -or ($null -ne $value -and $value.Contains($text))
-            $result = [ordered]@{ ok = $true; action = "type_text"; length = $text.Length; method = "background:EM_REPLACESEL"; verified = $verified; deliveredTo = (Get-KeyDestination $window $via) }
-            if ($null -ne $value) { $result["verifyValue"] = if ($value.Length -gt 200) { $value.Substring(0, 200) + "..." } else { $value } }
-            if (-not $verified) { $result["note"] = "The field's length changed by $($typed.grew), not by the length of the text: it may limit its length or drop some characters. Check the field." }
-            return $result
+            return [ordered]@{ ok = $true; action = 'type_text'; length = $text.Length; method = 'background:EM_REPLACESEL'; verified = $typed.verified; deliveredTo = (Get-KeyDestination $window $via) }
           }
+        }
+        # The quiet probe did not write. Preserve the clicked row only for
+        # the foreground hand-off. Never restore it after a dispatched write.
+        if ($script:WcuQuiet) {
+          $script:LastFieldClick = $pasteClick
+          $script:ActionEntered = $false
         }
         Assert-InputAllowed 'Typing into this control'
         $method = 'clipboard'
@@ -5302,6 +5319,7 @@ function Invoke-Action {
     "focus" {
       $elementId = [string](Get-Prop $inputObject "elementId" "")
       $el = Resolve-Element $elementId $inputObject
+      $script:ActionEntered = $true
       [void](Test-Failsafe)
       # Keyboard focus brings the element's window forward; it is given back,
       # and typing without a target goes to this window again.
@@ -5315,6 +5333,7 @@ function Invoke-Action {
       $fallback = [bool](Get-Prop $inputObject "fallbackClick" $true)
       $kind = [string](Get-Prop $inputObject "action" "default")
       $el = Resolve-Element $elementId $inputObject
+      $script:ActionEntered = $true
       if ($kind -ne 'default') {
         $result = [ordered]@{ ok = $true; action = "invoke"; elementId = $elementId; elementAction = $kind; method = (Invoke-ElementAction $el $kind) }
         Add-BackgroundReport $result
@@ -5351,6 +5370,8 @@ function Invoke-Action {
       $fallback = [bool](Get-Prop $inputObject "fallbackType" $true)
       $restore = [bool](Get-Prop $inputObject "restoreClipboard" $true)
       $el = Resolve-Element $elementId $inputObject
+      $script:ActionEntered = $true
+      if (Invoke-Safe { $el.Current.IsPassword } $true) { throw 'BUDINGX_PROTECTED_INPUT' }
       $method = Set-ElementValue $el -Value $value
       $result = [ordered]@{ ok = $true; action = "set_value"; elementId = $elementId; method = $method; length = $value.Length }
       Add-BackgroundReport $result
@@ -5364,6 +5385,12 @@ function Invoke-Action {
           $el.SetFocus()
           Assert-InFront $state
           Assert-ElementFocus $el
+          $fieldWindow = Get-ObservationWindow $inputObject
+          $fieldRect = Invoke-Safe { Convert-Rect $el.Current.BoundingRectangle } $null
+          $fieldPoint = if ($fieldRect) { @{ hwnd=$hwnd;pid=$boundPid;x=$fieldRect.centerX;y=$fieldRect.centerY } } else { $null }
+          $baseline = Invoke-Safe { Read-PasteEvidence $fieldWindow $el $fieldPoint } $null
+          Assert-InFront $state
+          Assert-ElementFocus $el
           if (-not [WindowsComputerUseNative]::SendKeyChord(@('ctrl','a'))) { throw 'COMPUTER_USE_INPUT_UNAVAILABLE: Windows rejected select-all input.' }
           # Ctrl+A can trigger application handlers that move focus.
           Assert-InFront $state
@@ -5371,9 +5398,14 @@ function Invoke-Action {
           Type-Text -Text $value -RestoreClipboard $restore
           $result["method"] = "FocusSelectAllTypeFallback"
         } finally { Complete-Input $state $result }
-        return $result
+      } elseif ($null -eq $method) { throw "Element has no ValuePattern and fallbackType is false." }
+      $result['verified'] = Confirm-ElementValue $el $value
+      if (!$result.verified -and $result.method -eq 'FocusSelectAllTypeFallback' -and $baseline.kind -eq 'row') {
+        Assert-ElementFocus $el
+        $readback = Invoke-Safe { Read-PasteEvidence $fieldWindow $el $fieldPoint } $null
+        $result['verified'] = Confirm-PasteChange $baseline $readback $value
       }
-      if ($null -eq $method) { throw "Element has no ValuePattern and fallbackType is false." }
+      $result['verification'] = if ($result.verified) { 'observed' } else { 'unconfirmed' }
       return $result
     }
     "activate_window" {
@@ -5477,7 +5509,16 @@ function Invoke-Action {
       if (-not ($hwnd -and $hwnd -ne 0)) { throw "No window handle found for the target." }
       [void](Test-Failsafe)
       $posted = [WindowsComputerUseNative]::PostMessageW([IntPtr]$hwnd, [WindowsComputerUseNative]::WM_CLOSE, [IntPtr]0, [IntPtr]0)
-      return ([ordered]@{ ok = $true; action = "close_window"; posted = [bool]$posted })
+      $closed = $false
+      if ($posted) {
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        do {
+          $closed = -not [WindowsComputerUseNative]::IsWindow([IntPtr]$hwnd)
+          if ($closed) { break }
+          Start-Sleep -Milliseconds 25
+        } while ($watch.ElapsedMilliseconds -lt 400)
+      }
+      return ([ordered]@{ ok = $true; action = "close_window"; posted = [bool]$posted; closed = $closed })
     }
     "move_window" {
       # Move (not resize) the target window. Default is SWP_NOACTIVATE (no
@@ -5736,6 +5777,7 @@ if ($Persistent) {
     $id = Get-Prop $req "id" 0
     $name = [string](Get-Prop $req "action" "")
     $result = $null
+    $script:ActionEntered = $false
     try {
       if ($name -notin $nativeOnlyActions) { Load-Assemblies }
       $result = Invoke-Action -Action $name -InputObject (Get-Prop $req "args" $null)
@@ -5746,6 +5788,7 @@ if ($Persistent) {
       $result = [ordered]@{
         ok = $false
         action = $name
+        refusedBeforeAction = -not $script:ActionEntered
         error = $_.Exception.Message
         category = $_.CategoryInfo.Category.ToString()
         scriptStackTrace = $_.ScriptStackTrace

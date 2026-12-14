@@ -1026,6 +1026,9 @@ function dispatchNextBackend(proc) {
   }
   const [id, w] = entry;
   w.sent = true;
+  // Once the worker might have received ANY part of this request, a transport
+  // failure is never evidence that an action was refused before dispatch.
+  if (w.request) w.request.possibleDispatches = (w.request.possibleDispatches ?? 0) + 1;
   // Queue time is not execution time. An unsent request must never kill
   // a different action that currently owns the backend or the input state.
   w.timer = setTimeout(w.onTimeout, w.timeoutMs);
@@ -1141,6 +1144,8 @@ function spawnBackend(desk = 'current', desktopName) {
       backendWaiters.delete(resp.id);
       clearTimeout(w.timer);
       if (resp.ok === false) {
+        if (w.sent && w.request && resp.action === w.action && resp.refusedBeforeAction === true)
+          w.request.possibleDispatches--;
         w.reject(new Error(resp.error || `Backend action '${resp.action}' failed`));
       } else {
         w.resolve(resp);
@@ -3007,6 +3012,8 @@ export async function handleRequest(message, notify = send) {
         id,
         result: {
           isError: true,
+          ...(!request.possibleDispatches && !request.cancelled && !request.takeoverError
+            ? { _meta: { budingxDispatch: "not_sent" } } : {}),
           content: [{ type: "text", text: request.takeoverError || (error instanceof Error ? error.message : String(error)) }]
         }
       };

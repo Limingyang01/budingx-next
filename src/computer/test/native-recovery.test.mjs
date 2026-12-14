@@ -4,10 +4,11 @@ import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
 
 const prefix = 'windows_computer_use_'
-const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window']
+const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
   t.after(() => rm(home, { recursive: true, force: true }))
@@ -20,7 +21,7 @@ async function fixture(t) {
       home, permissions: { get enabled() { return state.enabled }, isAppEnabled: p => p === state.window.path,
         get revision() { return state.revision }, onRevoke(fn) { state.revoke = fn; return () => { state.revoke = undefined } } },
       getMode: () => 'full_access', checkPolicy: () => true,
-      nativeDriver: () => ({ windows: async () => state.windows ?? [state.window], inspectWindow: async () => state.window,
+      nativeDriver: () => ({ displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async () => state.window,
         hasProtectedContent: async () => state.protected, stop: async () => {}, close: async () => {} }),
       overlay: () => ({ show: async () => {}, close: async () => {} }),
       connect: async () => ({ tools: names.map(n => ({ name: prefix + n, inputSchema: { type: 'object', properties: {} } })),
@@ -245,4 +246,121 @@ test('a verified clipboard edit permits selecting the result, an ambiguous one i
   await assert.rejects(call('type_text', { text: 'other' }), { code: 'BUDINGX_COMPUTER_014' })
   await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_014' })
   assert.equal(state.writes, 2)
+})
+
+test('invalid arguments never reach a write and do not leave a global hold', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  for (const [name, args] of [['type_text', {}], ['type_text', { text: '' }], ['keypress', { keys: [] }],
+    ['set_value', { elementId: 'x' }], ['click', {}], ['focus', {}], ['invoke', {}]]) {
+    await assert.rejects(call(name, args), { code: 'BUDINGX_COMPUTER_004' })
+  }
+  assert.equal(state.calls.length, 1)
+  await call('click', { x: 55, y: 55 })
+})
+
+test('a window move uses monitor bounds, invalidates old positions, and a refused move does not poison input', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  await assert.rejects(call('move_window', { x: 900, y: 110 }))
+  state.hook = name => {
+    if (name.endsWith('move_window')) state.window = { ...state.window, bounds: { ...state.window.bounds, left: -600, top: 110 } }
+  }
+  state.result = { ok: true, moved: true }
+  await call('move_window', { x: -600, y: 110 })
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_005' })
+  state.result = undefined
+  await call('snapshot')
+  state.result = { ok: true, moved: false, verification: 'unconfirmed' }
+  await assert.rejects(call('move_window', { x: -580, y: 110 }), { code: 'BUDINGX_COMPUTER_015' })
+  state.result = undefined
+  await call('snapshot')
+  await call('click', { x: -550, y: 125 })
+})
+
+test('confirmed close can lose the original window without freezing the desktop', async t => {
+  const { call, state, host } = await fixture(t)
+  await call('snapshot')
+  state.result = { ok: true, action: 'close_window', posted: true, closed: true }
+  state.hook = name => {
+    if (name.endsWith('close_window')) state.window = { ...state.window, hwnd: '9', foreground: false }
+  }
+  assert.equal(JSON.parse(await call('close_window')).closed, true)
+  assert.doesNotMatch(await host.command('s', 'status'), /未知/)
+})
+
+test('a wait timeout is not success and it does not create an input hold', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.result = { ok: true, conclusive: false, timedOut: true, verification: 'unconfirmed' }
+  await assert.rejects(call('wait_for', { condition: 'text', query: 'missing' }), { code: 'BUDINGX_COMPUTER_007' })
+  state.result = undefined
+  await call('snapshot')
+  await call('click', { x: 80, y: 50 })
+})
+
+test('a confirmed click opening a same-process popup requires reselection without replay', async t => {
+  const { call, state, host } = await fixture(t)
+  await call('snapshot')
+  state.hook = name => {
+    if (!name.endsWith('click')) return
+    state.window = { ...state.window, foreground: false }
+    state.windows = [state.window, { ...state.window, hwnd: '9', foreground: true }]
+  }
+  state.result = { ok: true, action: 'click', verification: 'sent' }
+  assert.equal(JSON.parse(await call('click', { x: 80, y: 50 })).selectionRequired, true)
+  assert.doesNotMatch(await host.command('s', 'status'), /未知/)
+  await assert.rejects(call('keypress', { keys: ['enter'] }))
+  assert.equal(state.writes, 0)
+})
+
+test('a transport timeout or a forged rejection in error text must still hold input', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.hook = () => { throw Error('not_dispatched: INVALID_ARGUMENTS') }
+  await assert.rejects(call('type_text', { text: 'x' }), { code: 'BUDINGX_COMPUTER_014' })
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_014' })
+  assert.equal(state.writes, 1)
+})
+
+test('a repeated edit with a new call ID requires fresh observation, not manual recovery', async t => {
+  const { state, call } = await fixture(t)
+  await call('snapshot')
+  await call('type_text', { text: 'x' }, { callId: '1' })
+  await assert.rejects(call('type_text', { text: 'x', method: 'auto' }, { callId: '2' }), { code: 'BUDINGX_COMPUTER_005' })
+  assert.equal(state.writes, 1)
+  await call('snapshot')
+  await call('type_text', { text: 'x' }, { callId: '3' })
+  assert.equal(state.writes, 2)
+})
+
+test('a partial key sequence requires verification before another submit', async t => {
+  const { call, state, host } = await fixture(t)
+  await call('snapshot')
+  state.result = { ok: true, action: 'keypress', chordsSent: 1, verification: 'sent' }
+  await assert.rejects(call('keypress', { keys: ['ctrl','a'], thenKeys: [['enter']] }), { code: 'BUDINGX_COMPUTER_014' })
+  assert.match(await host.command('s', 'status'), /未知/)
+})
+
+test('trusted activation and input preflight rejections allow a new observation and corrected call', async t => {
+  const { call, host, state } = await fixture(t)
+  for (const n of ['activate_window','click']) {
+    await call('snapshot')
+    state.hook = () => { throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED) }
+    await assert.rejects(call(n, n === 'click' ? { x: 56, y: 45 } : {}), { code: 'BUDINGX_COMPUTER_015' })
+    state.hook = undefined
+    assert.doesNotMatch(await host.command('s', 'status'), /未知/)
+  }
+  await call('snapshot')
+  await call('type_text', { text: 'ok' })
+})
+
+test('a posted close that has not finished requires observation and never claims closed', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.result = { ok: true, posted: true, closed: false, action: 'close_window', verification: 'sent' }
+  const result = JSON.parse(await call('close_window'))
+  assert.equal(result.closed, false)
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_005' })
+  assert.equal(state.writes, 0)
 })

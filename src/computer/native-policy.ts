@@ -1,3 +1,4 @@
+import { actionKey } from './action-state.js'
 import type { Rectangle } from './driver.js'
 import { ComputerError, COMPUTER_ERROR } from './errors.js'
 
@@ -26,7 +27,16 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
   }
   if (typeof input.elementId === 'string' && /^uia:root(?:\.|$)/i.test(input.elementId)) deny()
   if (input.dispatch === 'background' || input.method === 'background' || input.focusMode === 'main') deny()
-  if ('x' in input || 'y' in input) point(input)
+  const element = typeof input.elementId === 'string' && input.elementId.trim().length > 0
+  if (['click', 'double_click', 'move'].includes(short) && !element && !('x' in input)) deny()
+  if (['set_value', 'focus', 'invoke'].includes(short) && !element) deny()
+  if (short === 'set_value' && typeof input.value !== 'string') deny()
+  if (short === 'type_text' && (typeof input.text !== 'string' || !input.text.length)) deny()
+  if (short === 'keypress' && (!Array.isArray(input.keys) || !input.keys.length ||
+      input.keys.some(key => typeof key !== 'string' || !key.trim()))) deny()
+  if (short === 'move_window') {
+    if (!Number.isSafeInteger(input.x) || !Number.isSafeInteger(input.y)) deny()
+  } else if ('x' in input || 'y' in input) point(input)
   if (short === 'drag') {
     if (!Array.isArray(input.path) || input.path.length < 2) return deny()
     input.path = input.path.map(item => { point(item); return { x: item.x, y: item.y } })
@@ -37,4 +47,15 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
     if (short === 'snapshot' || short === 'ocr') input.includeScreenshot = false
   }
   return input
+}
+
+export function nativeIntent(short: string, input: Record<string, unknown>) {
+  switch (short) {
+    case 'type_text': return actionKey(JSON.stringify([short, input.text]))
+    case 'set_value': return actionKey(JSON.stringify([short, input.elementId, input.value]))
+    case 'keypress': return actionKey(JSON.stringify([short, input.keys, input.thenKeys ?? []]).toLowerCase())
+    case 'invoke': return actionKey(JSON.stringify([short, input.elementId, input.action ?? 'default']))
+    case 'click':
+    case 'double_click': return actionKey(JSON.stringify([short, input.elementId, input.x, input.y, input.button ?? 'left']))
+  }
 }

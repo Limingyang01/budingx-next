@@ -9,6 +9,9 @@ import type { WindowsMcpConnection } from '../computer/windows-mcp.js'
 import { dataRoot } from '../storage/paths.js'
 import { writePrivateFile } from '../storage/private-file.js'
 import { McpClient } from './mcp/client.js'
+import { McpError } from './mcp/types.js'
+import { ComputerError, COMPUTER_ERROR } from '../computer/errors.js'
+import { nativeReads } from '../computer/native-policy.js'
 
 export function computerEnginePath() {
   const server = fileURLToPath(new URL('../computer/engine/mcp/server.mjs', import.meta.url))
@@ -45,6 +48,13 @@ export function createWincuConnector(home: string = homedir()) {
       { env, signal, releaseOnClose: true, connectTimeoutMs: 90_000, callTimeoutMs: 90_000 })
     // 对齐原仓：Computer 回合直接使用 wincu 原生工具面（名称/schema/描述原样）。
     const tools = client.tools.filter(tool => isNativeTool(tool.name))
+    async function dispatch(name: string, input: unknown, signal?: AbortSignal) {
+      try { return await client.callTool(name, input, signal) }
+      catch (error) {
+        if (error instanceof McpError && error.notDispatched) throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+        throw error
+      }
+    }
     return {
       tools,
       async callTool(name: string, args: unknown, callSignal?: AbortSignal) {
@@ -59,6 +69,7 @@ export function createWincuConnector(home: string = homedir()) {
           if (name === WINCU_PREFIX + 'wait') return client.callTool(name, input, callSignal)
           input.nativeWindowHandle = Number(target.hwnd)
           input.processId = target.pid
+          if (!nativeReads.has(name.slice(WINCU_PREFIX.length))) return dispatch(name, input, callSignal)
           let result = normalizeToolImages(await client.callTool(name, input, callSignal))
           if (oversizedImage(result) && (name.endsWith('screenshot') || name.endsWith('snapshot')))
             result = normalizeToolImages(await client.callTool(name, { ...input, maxWidth: 1280 }, callSignal))
@@ -68,7 +79,7 @@ export function createWincuConnector(home: string = homedir()) {
         if (!target) throw new Error(name + ' 缺少授权目标')
         const call = toWincuCall(name, input, target)
         if (!call) throw new Error('不支持的 Computer 工具：' + name)
-        return await client.callTool(call.tool, call.args, callSignal)
+        return dispatch(call.tool, call.args, callSignal)
       },
       async close() { await client.close() }
     }

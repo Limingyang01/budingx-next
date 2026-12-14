@@ -51,3 +51,42 @@ test('local paste verification requires fresh matching input at the same focused
     { encoding: 'utf8', env: { ...process.env, ENGINE: engine }, timeout: 15000 })
   assert.equal(result.trim(), 'ok')
 })
+
+test('native edit timeouts cannot fall through to a second input method', () => {
+  const script = readFileSync(engine, 'utf8')
+  const writes = script.split('\n').filter(line => line.includes('::EM_REPLACESEL,'))
+  assert.equal(writes.length, 2)
+  for (const write of writes) {
+    assert.doesNotMatch(write, /return \$null/)
+    assert.match(write, /throw 'INPUT_WRITE_UNCONFIRMED/)
+  }
+  assert.doesNotMatch(script, /\$typed\.grew -eq \$text\.Length/)
+})
+
+test('set_value checks a readback for both native and clipboard operations', { skip: process.platform !== 'win32' }, () => {
+  const probe = [
+    "$ErrorActionPreference = 'Stop'",
+    '$tokens = $null; $errors = $null',
+    '$ast = [Management.Automation.Language.Parser]::ParseFile($env:ENGINE,[ref]$tokens,[ref]$errors)',
+    '$fn = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Confirm-ElementValue"},$true)',
+    'if (!$fn) { throw "no verification" }; . ([scriptblock]::Create($fn.Extent.Text))',
+    'function Get-ValueText { param($el) $el.value }',
+    'if (!(Confirm-ElementValue @{value="new"} "new")) { throw "same" }',
+    'if (Confirm-ElementValue @{value="oldnew"} "new") { throw "substring" }',
+    'if (Confirm-ElementValue @{} "") { throw "unreadable" }',
+    'if (!(Confirm-ElementValue @{value=""} "")) { throw "empty" }',
+    '"ok"'
+  ].join('\n')
+  assert.equal(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', probe],
+    { encoding: 'utf8', env: { ...process.env, ENGINE: engine }, timeout: 15000 }).trim(), 'ok')
+})
+
+test('automatic background probe preserves the clicked row for exactly one foreground paste', {
+  skip: process.platform !== 'win32'
+}, () => {
+  const fixture = fileURLToPath(new URL('./fixtures/clipboard-upgrade.ps1', import.meta.url))
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', fixture, '-Engine', engine], { encoding: 'utf8', timeout: 20000,
+    env: { ...process.env, WCU_CANCEL_EVENT: '', WCU_BACKGROUND_DESKTOP: '0' } })
+  assert.equal(output.trim(), 'ok')
+})

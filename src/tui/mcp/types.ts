@@ -44,7 +44,8 @@ export type McpErrorCode =
 export class McpError extends Error {
   constructor(
     readonly code: McpErrorCode,
-    message: string
+    message: string,
+    readonly notDispatched = false
   ) {
     super(message)
     this.name = 'McpError'

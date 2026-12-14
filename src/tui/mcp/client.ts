@@ -353,7 +353,8 @@ export class McpClient {
       const detail = this.displayText(extractMcpText(result))
       throw new McpError(
         'BUDINGX_MCP_TOOL_ERROR',
-        `MCP ${this.name}/${name} 返回错误：${detail || 'unknown'}`
+        `MCP ${this.name}/${name} 返回错误：${detail || 'unknown'}`,
+        result._meta?.budingxDispatch === 'not_sent'
       )
     }
     return this.displayValue(result)
