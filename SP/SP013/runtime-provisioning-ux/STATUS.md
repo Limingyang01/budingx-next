@@ -104,3 +104,5 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 用户 11:49 复测仍见 `Computer 截图未能交付（BUDINGX_CORE_002）`：本机用副屏真实截图（1600x860）验证派生/交付均正常，判断其 TUI 仍加载旧 dist；同时按原仓对齐取消硬断言——图片未附加时保留文本并说明，连接器加一次 `maxWidth=1280` 重取兜底。新增 core 用例（超大图 → 工具结果非错误 + 提示）与 wincu `oversizedImage` 用例；定向 42/42。
 - 用户 13:41 复测：新构建下 Computer windows/select/activate/Snapshot 均正常，随后模型请求 **Provider HTTP 400**。为定位，provider 非 2xx 错误现在附带服务端脱敏原因（截断）；provider 测试 60/60 通过。
 - 用户 14:20 复测：模型把 Type 结果里的 `length: 2` 误判为「没带 text」，重复输入导致微信搜索框变「憨憨×8」。修复：Type 成功回执追加明确说明（已输入 N 字符/重复会追加/覆盖用 clear）、Type 新增 clear（Ctrl+A 覆盖）；wincu mapping 5/5、连接器 1/1、合成窗口 e2e 1/1。
+
+- 用户 14:2x：Computer Use 进行中的提示样式不好看且只在单屏出现。按原仓做法重做 Overlay：EnumDisplayMonitors 枚举全部屏幕、每屏绘制呼吸边缘光（win32 编译冒烟 2.5s 通过），状态胶囊圆角渐变+描边+发光点并放在目标窗口屏幕；overlay 单测 2/2。
