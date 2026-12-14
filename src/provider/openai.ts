@@ -300,10 +300,14 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
       }
       context.retryAfter = parseRetryAfter(response.headers.get('retry-after'))
       const errorClass = responseErrorClass(response.status, payload)
+      // 0.13.4：把服务端给出的脱敏原因带出来（截断），否则 400 只剩通用文案无法排查。
+      const reason = typeof payload?.error?.message === 'string' ? payload.error.message
+        : typeof payload?.message === 'string' ? payload.message : undefined
       const message = miniMax && response.status === 422 &&
         payload?.error?.message === 'input new_sensitive (1026)'
         ? 'Provider rejected the input under its content policy (MiniMax 1026)'
-        : `Provider HTTP ${response.status}; check credentials, model and endpoint`
+        : `Provider HTTP ${response.status}; check credentials, model and endpoint` +
+          (reason ? ' — ' + sanitize(String(reason).slice(0, 240), secrets) : '')
       yield {
         type: 'failed',
         error: providerError(
