@@ -7,6 +7,15 @@ export type WindowsMcpToolDescriptor = { name: string; description?: string; inp
 import { deriveModelPng } from '../imaging/png.js'
 
 export const WINCU_PREFIX = 'windows_computer_use_'
+// 对齐原仓：Computer 回合暴露的原生桌面工具（排除本产品的窗口生命周期与工具管理）。
+export const WINCU_NATIVE_TOOLS = new Set([
+  'snapshot', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'type_text',
+  'keypress', 'focus', 'invoke', 'set_value', 'wait', 'wait_for', 'ocr', 'find', 'element_info',
+  'accessibility_tree', 'activate_window', 'launch_app', 'close_window', 'move_window', 'batch'
+])
+export function isNativeTool(name: string): boolean {
+  return name.startsWith(WINCU_PREFIX) && WINCU_NATIVE_TOOLS.has(name.slice(WINCU_PREFIX.length))
+}
 // 产品图片通道上限（core/tool-images.ts）：模型可接收的最大边与 base64 长度。
 const MODEL_MAX_EDGE = 1568
 const MODEL_MAX_ENCODED = 1_572_864

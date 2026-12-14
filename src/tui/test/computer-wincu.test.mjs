@@ -18,10 +18,12 @@ test('wincu backend spawns as an isolated MCP server and exposes the product too
   const connection = await connect()
   t.after(() => connection.close())
   const names = connection.tools.map(tool => tool.name)
-  for (const name of ['Snapshot', 'Screenshot', 'Click', 'Type', 'Shortcut', 'Scroll', 'Move', 'WaitFor'])
+  for (const name of ['windows_computer_use_snapshot', 'windows_computer_use_screenshot', 'windows_computer_use_click',
+    'windows_computer_use_type_text', 'windows_computer_use_keypress', 'windows_computer_use_scroll',
+    'windows_computer_use_move', 'windows_computer_use_wait_for'])
     assert.ok(names.includes(name), name)
   // ControlStatus release is a product-level no-op and must not reach upstream.
   assert.deepEqual(await connection.callTool('ControlStatus', { release: true }), { content: [] })
   // Every mapped desktop call must carry the authorized window scope.
-  await assert.rejects(connection.callTool('Click', { loc: [10, 10] }), /缺少授权目标/)
+  await assert.rejects(connection.callTool('windows_computer_use_click', { x: 10, y: 10 }), /缺少授权目标/)
 })

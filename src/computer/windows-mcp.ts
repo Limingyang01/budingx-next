@@ -6,6 +6,7 @@ import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
 import { computerConfigPath, loadComputerConfig } from './config.js'
+import { isNativeTool, WINCU_PREFIX } from './wincu.js'
 import type { ComputerDriver, DesktopWindow, Rectangle } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
@@ -122,13 +123,18 @@ export function createWindowsMcpToolHost(options: Options) {
         throw new ComputerError(COMPUTER_ERROR.STOPPED)
       }
       peer = connected
-      if (!peer.tools.some(tool => tool.name === 'Type') || !peer.tools.some(tool => tool.name === 'Screenshot')) {
+      const names = new Set(peer.tools.map(tool => tool.name))
+      const native = peer.tools.filter(tool => isNativeTool(tool.name))
+      const legacyReady = names.has('Type') && names.has('Screenshot')
+      if (native.length === 0 && !legacyReady) {
         await peer.close()
         peer = undefined
         throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 缺少必要工具')
       }
-      const next = peer.tools.filter(tool => upstreamNames.includes(tool.name as typeof upstreamNames[number]))
-        .map(descriptor => makeTool(descriptor))
+      const next = native.length
+        ? native.map(descriptor => makeNativeTool(descriptor))
+        : peer.tools.filter(tool => upstreamNames.includes(tool.name as typeof upstreamNames[number]))
+          .map(descriptor => makeTool(descriptor))
       // Keep the array reference stable for the host preparing an explicit Computer turn.
       tools.splice(1, tools.length - 1, ...next)
     })().finally(() => {
@@ -474,6 +480,64 @@ export function createWindowsMcpToolHost(options: Options) {
       }
     }
   }
+  // 0.13.4：对齐原仓——Computer 回合暴露 wincu 原生工具（名称/schema/描述原样），
+  // 产品只注入授权窗口、校验坐标边界并保留回合/审计/停止。
+  function makeNativeTool(descriptor: WindowsMcpToolDescriptor): ToolHandler {
+    const name = descriptor.name
+    const short = name.slice(WINCU_PREFIX.length)
+    const readOnly = new Set(['snapshot', 'screenshot', 'find', 'element_info', 'ocr', 'wait', 'wait_for', 'accessibility_tree'])
+    const capturesNative = short === 'snapshot' || short === 'screenshot'
+    return {
+      name, summary: (descriptor.description ?? name) +
+        '\n目标窗口由产品注入（nativeWindowHandle/processId）；坐标使用屏幕物理像素，优先用 elementId。',
+      parameters: descriptor.inputSchema as Record<string, unknown>,
+      coordinatorOnly: true, computerTaskOnly: true,
+      capability: () => 'execute', describe: () => name, redactInput: () => ({}),
+      target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
+      async execute(raw, ctx) {
+        const input = { ...(raw as Record<string, unknown>) }
+        const task = await begin(ctx)
+        const window = await target(task)
+        delete input.nativeWindowHandle; delete input.processId; delete input.windowTitle
+        // 坐标必须在已授权窗口内；窗口外的点击一律拒绝。
+        const bounds = window.bounds
+        const inside = (x: unknown, y: unknown) => Number.isInteger(x) && Number.isInteger(y) &&
+          (x as number) >= bounds.left && (y as number) >= bounds.top &&
+          (x as number) < bounds.left + bounds.width && (y as number) < bounds.top + bounds.height
+        for (const key of ['x', 'from_x', 'to_x'] as const) {
+          if (input[key] === undefined) continue
+          const partner = key === 'x' ? 'y' : key === 'from_x' ? 'from_y' : 'to_y'
+          if (!inside(input[key], input[partner]))
+            throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '坐标必须位于已授权目标窗口内')
+        }
+        if (capturesNative && ctx.vision === false) {
+          if (short === 'screenshot') throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '当前模型不支持截图')
+          if (input.includeScreenshot === true) input.includeScreenshot = false
+        }
+        await prepare(task.signal)
+        live(task)
+        task.steps++
+        await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
+          state: readOnly.has(short) ? 'observing' : 'acting' })
+        live(task)
+        ctx.emit?.({ type: 'computer_activity', turnId: task.turn, app: cleanDisplayText(window.app), action: name,
+          state: readOnly.has(short) ? 'observing' : 'acting', step: task.steps, elapsedMs: 0 })
+        task.journal.write(task.steps, name, 'pending',{ key: ctx.callId ?? randomUUID(),
+            ...(typeof input.text === 'string' ? { inputLength: input.text.length } : {}) })
+        try {
+          const result = await peer!.callTool(name, { ...input, _budingx_target: {
+            ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
+          live(task)
+          task.journal.write(task.steps, name, 'observed')
+          return windowsMcpResult(result)
+        } catch (error) {
+          task.journal.write(task.steps, name, 'unknown')
+          throw error
+        }
+      }
+    }
+  }
+
   tools.push({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
     summary: '只有一个已授权窗口时可直接 activate 恢复，随后 Screenshot/Snapshot 观察，无需先 windows/select。多个窗口才用 windows 查看并 select 指定 window。带元素 id 的 Click/Scroll/Move 直接使用 Snapshot 返回的 elementId；没有 id 时用 loc（屏幕坐标或最新截图内图片坐标）。Type 先 Click 聚焦输入框。stop 立即停止。',
     parameters: { type: 'object', additionalProperties: false, properties: {
@@ -545,7 +609,7 @@ export function createWindowsMcpToolHost(options: Options) {
           task.journal.write(task.steps, 'activate', 'unknown')
           throw error
         }
-        return '已恢复目标窗口，请用 ComputerScreenshot 或 ComputerSnapshot 观察'
+        return '已恢复目标窗口，请用 snapshot/screenshot 观察'
       }
       return invalid('Computer 只支持 windows/select/activate/status/stop；输入请使用独立工具')
     }

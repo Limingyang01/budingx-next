@@ -107,3 +107,4 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 
 - 用户 14:2x：Computer Use 进行中的提示样式不好看且只在单屏出现。按原仓做法重做 Overlay：EnumDisplayMonitors 枚举全部屏幕、每屏绘制呼吸边缘光（win32 编译冒烟 2.5s 通过），状态胶囊圆角渐变+描边+发光点并放在目标窗口屏幕；overlay 单测 2/2。
 - 用户 14:33：模型打开正确会话后，点击输入框连续失败 3 次（`必须提供 elementId、loc 或 label`，模型实际传了 x/y），退回搜索。修复：Click/Scroll/Move 接受 wincu 原生 x/y，宿主按截图几何换算，错误文案改为「elementId、loc 或 x/y」；定向 42/42、合成 e2e 1/1。
+- 用户确认「Computer Use 全部能力对齐原仓」：Computer 回合改为直接暴露 wincu 原生工具面（23 个桌面工具，名称/schema/描述原样），移除自造包装；宿主注入 nativeWindowHandle/processId、校验 x/y 在授权窗口内、保留回合/审计/停止/覆盖层；保留 windows/select/activate/status/stop 生命周期。证据：连接器原生工具名 1/1、真实合成窗口 e2e（snapshot 截图+elementId 点击+type_text）1/1。

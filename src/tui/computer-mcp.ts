@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureWindowsMcpRuntime, type WindowsMcpRuntime } from '../computer/mcp-runtime.js'
-import { normalizeToolImages, oversizedImage, toWincuCall, wincuToolDescriptors } from '../computer/wincu.js'
+import { isNativeTool, normalizeToolImages, oversizedImage, toWincuCall, wincuToolDescriptors, WINCU_PREFIX } from '../computer/wincu.js'
 import type { WindowsMcpConnection } from '../computer/windows-mcp.js'
 import { dataRoot } from '../storage/paths.js'
 import { writePrivateFile } from '../storage/private-file.js'
@@ -40,34 +40,29 @@ export function createWincuConnector(home: string = homedir()) {
     const refs = Object.fromEntries(Object.keys(env).map(key => [key, '${' + key + '}']))
     const client = await McpClient.connect({ name: 'budingx-wincu', command: process.execPath, args: [server], env: refs },
       { env, signal, connectTimeoutMs: 90_000, callTimeoutMs: 90_000 })
-    const tools = wincuToolDescriptors()
+    // 对齐原仓：Computer 回合直接使用 wincu 原生工具面（名称/schema/描述原样）。
+    const tools = client.tools.filter(tool => isNativeTool(tool.name))
     return {
       tools,
       async callTool(name: string, args: unknown, callSignal?: AbortSignal) {
         const input = { ...(args as Record<string, unknown>) }
         const target = input._budingx_target as { hwnd: string; pid: number } | undefined
         delete input._budingx_target
+        if (isNativeTool(name)) {
+          if (!target) throw new Error(name + ' 缺少授权目标')
+          // 授权窗口由产品注入，模型自带的窗口字段一律丢弃。
+          delete input.nativeWindowHandle; delete input.processId; delete input.windowTitle
+          input.nativeWindowHandle = Number(target.hwnd); input.processId = target.pid
+          let result = normalizeToolImages(await client.callTool(name, input, callSignal))
+          if (oversizedImage(result) && (name.endsWith('screenshot') || name.endsWith('snapshot')))
+            result = normalizeToolImages(await client.callTool(name, { ...input, maxWidth: 1280 }, callSignal))
+          return result
+        }
         if (name === 'ControlStatus') return { content: [] }
         if (!target) throw new Error(name + ' 缺少授权目标')
         const call = toWincuCall(name, input, target)
         if (!call) throw new Error('不支持的 Computer 工具：' + name)
-        // Type.clear：先全选覆盖焦点控件已有内容（搜索框重复输入会累积）。
-        if (name === 'Type' && input.clear === true)
-          await client.callTool('windows_computer_use_keypress', { nativeWindowHandle: Number(target.hwnd), processId: target.pid, keys: ['ctrl', 'a'] }, callSignal)
-        let result = normalizeToolImages(await client.callTool(call.tool, call.args, callSignal))
-        // 派生后仍超通道时，按 wincu 自身视觉 helper 的 1280 宽度重取一次（仅截图类）。
-        if (oversizedImage(result) && (call.tool.endsWith('screenshot') || call.tool.endsWith('snapshot')))
-          result = normalizeToolImages(await client.callTool(call.tool, { ...call.args, maxWidth: 1280 }, callSignal))
-        // Type 成功回执补一行明确说明，避免模型误认为没输入而重复追加。
-        if (name === 'Type' && typeof input.text === 'string') {
-          const normalized = result as { content?: unknown[] }
-          if (Array.isArray(normalized.content)) normalized.content = [...normalized.content,
-            { type: 'text', text: `[已向授权窗口输入 ${input.text.length} 个字符；重复输入会追加，覆盖需传 clear: true]` }]
-        }
-        // wincu 的 type_text 没有 press_enter；提交用独立的回车按键完成。
-        if (name === 'Type' && input.press_enter === true)
-          await client.callTool('windows_computer_use_keypress', { nativeWindowHandle: Number(target.hwnd), processId: target.pid, keys: ['enter'] }, callSignal)
-        return result
+        return await client.callTool(call.tool, call.args, callSignal)
       },
       async close() { await client.close() }
     }
