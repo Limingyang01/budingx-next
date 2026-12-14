@@ -68,3 +68,4 @@ RED 证据：T1/T2 首跑 3 失败（模块缺失 + 阶段断言）；T3 首跑 
 - 0.13.4 同应用弹层：`windows-mcp-scope.py` 新增同 exe 覆盖放行（RED：旧 shim `capture obscured by another window`）→ 通过；`windows-mcp-boundary.py` 8/8 OK（外来窗口仍拒绝）；`node --test src/computer/test/windows-mcp.test.mjs` 通过。
 - 0.13.4 wincu 对齐：`windows-mcp.test.mjs` 37/37（新增图片坐标换算与观察解锁；旧「观察不解锁」用例按新语义更新）；`windows-mcp-scope.py` 增加同应用弹层落点/前台放行；`windows-mcp-boundary.py` 8/8 OK（外来窗口、凭据窗口仍拒绝）。
 - 0.13.4 中文输入：journal sha 与「你好，我是budingx」一致，证明上游短文本 SendKeys 经 IME 串字；强制剪贴板粘贴后，scope fixture 阈值断言 RED→GREEN；截图参数从 schema 移除并有断言。
+- 0.13.4 A 路线（wincu 后端）：mapping 单测 2/2；真实 MCP 握手 1/1（工具面/作用域/ControlStatus 空操作）；全量单测 1841 项 1839 通过 / 0 失败 / 2 跳过；模块边界待复跑。

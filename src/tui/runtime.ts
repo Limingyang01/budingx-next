@@ -3,7 +3,7 @@ import { createBrowserHost } from '../browser/tools.js'
 import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
 import { createProvisioningController, formatProvisionEvent, type ProvisioningController } from '../computer/provisioning.js'
-import { createWindowsMcpConnector } from './computer-mcp.js'
+import { createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
 import { createComputerOverlay } from '../computer/overlay.js'
 import { ACCENT } from './render/header.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
@@ -319,6 +319,8 @@ export type AgentRuntimeOptions = {
   hooks?: SessionHooks
   /** 0.13.3：测试缝注入供给控制器；生产默认按 home 创建真实受管供给。 */
   computerProvisioning?: ProvisioningController
+  /** 0.13.4 A 路线：桌面执行后端。默认 wincu；upstream 为 SP013 回退。 */
+  computerBackend?: 'wincu' | 'upstream'
 }
 
 /**
@@ -425,7 +427,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return file.real
     }
   })
-  const computerProvisioning = options.computerProvisioning ?? createProvisioningController({ home: options.home })
+  const computerBackend = options.computerBackend ??
+    (process.env.BUDINGX_COMPUTER_BACKEND === 'upstream' ? 'upstream' : 'wincu')
+  // wincu 作为产品依赖随安装落地，无需运行时下载；上游回退仍走私有 uv 供给。
+  const computerProvisioning = options.computerProvisioning ?? createProvisioningController({
+    home: options.home,
+    ...(computerBackend === 'wincu'
+      ? { ensureRuntime: async () => ({ command: 'dsh-computer-use-win', args: [], env: {} }) }
+      : {})
+  })
   const computerPermissionsHost = createComputerToolHost({
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
     home: options.home,
@@ -437,7 +447,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   const windowsMcpHost = createWindowsMcpToolHost({
     permissions: computerPermissionsHost.permissions, home: options.home,
-    connect: createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
+    connect: computerBackend === 'wincu'
+      ? createWincuConnector(options.home)
+      : createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
     owner: () => session.id, getMode: () => policy.getMode(),
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),

@@ -79,3 +79,11 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 取证：computer journal 记录的 Type 输入长度 12、SHA-256 `0752ad013b7f`，与「你好，我是budingx」完全一致——工具边界文本正确；上游对 <20 字符文本逐键 SendKeys，中文经活动 IME 串字。
 - 修复：shim 将上游 `_LONG_TEXT_PASTE_THRESHOLD` 置 0，纯文本全走剪贴板粘贴（保存/恢复剪贴板）；Type 摘要提示 clear/press_enter；截图 schema 移除 region/display/save_path，误传返回 CAPTURE_FAILED。
 - RED→GREEN：scope fixture 新增阈值断言（旧 shim 失败）→ 通过；capture 用例新增 schema 断言；boundary 8/8；windows-mcp 37/37。
+
+## 0.13.4 A 路线：执行后端替换为 wincu（用户 2026-12-14 确认）
+
+- 决策：用户明确「直接参考别人已经实现的做法」，并选择 A：桌面执行层替换为 dsh-computer-use-win（MIT，Node MCP server），保留产品的授权面板/回合/审计/停止。
+- 实现：`src/computer/wincu.ts` 映射层（8 个产品工具 → `windows_computer_use_*`，注入 nativeWindowHandle/processId 作用域）；`createWincuConnector`（独立 DSH_HOME=`~/.budingx/computer/wincu`，关闭 wincu 浮窗/指示/自动更新）；runtime 默认 wincu，`BUDINGX_COMPUTER_BACKEND=upstream` 回退；宿主支持 elementId 与 Type(text/press_enter) 语义。
+- 依赖：产品 package.json 增加 `dsh-computer-use-win@0.6.11`；根 devDependencies 同步用于测试。
+- 验证：wincu mapping 单测 2/2；真实 MCP 握手（工具面 8 个、ControlStatus 空操作、未授权调用拒绝）；真实窗口只读 Snapshot（135 节点、元素 id、PNG 1030KB）通过；全量单测待回填。
+- 全量回归（A 路线）：**1841 项 1839 通过 / 0 失败 / 2 既有跳过**；依赖白名单用例按显式新增 wincu 更新；`/team` 用例为负载偶发超时，单独复跑通过。

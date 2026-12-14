@@ -8,7 +8,9 @@ const manifest = JSON.parse(
 )
 
 test('产品清单声明的运行时依赖恰为渲染白名单', () => {
+  // SP013 A 路线：桌面执行层为随产品安装的 wincu 后端（0.13.4）。
   assert.deepEqual(Object.keys(manifest.dependencies).sort(), [
+    'dsh-computer-use-win',
     'ink',
     'lowlight',
     'marked',

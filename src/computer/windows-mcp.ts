@@ -300,8 +300,11 @@ export function createWindowsMcpToolHost(options: Options) {
     }
     for (const field of schema?.required ?? []) if (!(field in input) || input[field] == null)
       invalid(name + ' 缺少必填参数 ' + field)
-    if (['Click', 'Type', 'Move', 'Scroll'].includes(name) && input.loc == null && input.label == null)
-      invalid(name + ' 必须提供 loc 或最新 Snapshot 中的 label')
+    // 0.13.4：按工具 schema 决定是否需要定位参数（wincu 支持 elementId；Type 只需 text）。
+    const positionable = ['loc', 'label', 'elementId'].some(key => Object.hasOwn(schema?.properties ?? {}, key))
+    if (positionable && ['Click', 'Type', 'Move', 'Scroll'].includes(name) &&
+        input.loc == null && input.label == null && input.elementId == null)
+      invalid(name + ' 必须提供 elementId、loc 或最新 Snapshot 中的 label')
     return input
   }
   function validate(name: string, input: Record<string, unknown>, descriptor: WindowsMcpToolDescriptor, window: DesktopWindow,
@@ -336,8 +339,10 @@ export function createWindowsMcpToolHost(options: Options) {
       }
       invalid('坐标必须位于已授权目标窗口内，或最新截图内的图片坐标')
     }
-    if (['Click', 'Type', 'Move', 'Scroll'].includes(name) && input.loc == null && input.label == null)
-      invalid(name + ' 必须提供 loc 或最新 Snapshot 中的 label')
+    const positionable = ['loc', 'label', 'elementId'].some(key => Object.hasOwn(schema?.properties ?? {}, key))
+    if (positionable && ['Click', 'Type', 'Move', 'Scroll'].includes(name) &&
+        input.loc == null && input.label == null && input.elementId == null)
+      invalid(name + ' 必须提供 elementId、loc 或 label')
     if (name === 'Move' && (input.drag === true || input.drag === 'true') && input.from_loc == null)
       invalid('拖动必须提供窗口内 from_loc')
     if (captures.has(name)) {
@@ -360,8 +365,8 @@ export function createWindowsMcpToolHost(options: Options) {
     }
     return {
       name: 'Computer' + name, summary: descriptor.description +
-        (name === 'Type' ? '\nType 会自行点击 loc/label 定位后输入，不必先额外调用 Click。loc 可传屏幕坐标，也可传最新截图内的图片坐标（宿主按截图几何自动换算）。宿主用剪贴板粘贴写入，兼容中文输入法。字段已有内容时传 clear: true 覆盖，不要反复追加同一段文本；需要提交时传 press_enter: true。' :
-          ['Click', 'Move', 'Scroll'].includes(name) ? '\nloc 可传屏幕坐标，也可传最新截图内的图片坐标（自动换算），或使用最新 Snapshot 的 label。' : ''),
+        (name === 'Type' ? '\nType 向当前焦点控件输入文本：先用 Click（elementId 或坐标）聚焦目标输入框。宿主用剪贴板粘贴写入，兼容中文输入法；字段已有内容时先全选覆盖。' :
+          ['Click', 'Move', 'Scroll'].includes(name) ? '\n优先传最新 Snapshot 返回的 elementId；也可传 loc（屏幕坐标或最新截图内的图片坐标，自动换算）。' : ''),
       parameters, coordinatorOnly: true, computerTaskOnly: true,
       capability: () => 'execute', describe: () => 'Computer ' + name, redactInput: () => ({ action: name }),
       preflight(raw) {
@@ -453,7 +458,7 @@ export function createWindowsMcpToolHost(options: Options) {
     }
   }
   tools.push({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
-    summary: '只有一个已授权窗口时可直接 activate 恢复，随后 Screenshot/Snapshot 观察，无需先 windows/select。多个窗口才用 windows 查看并 select 指定 window。Type 自行点击定位并输入，不必先 Click 编辑器；loc 可传屏幕坐标或最新截图内的图片坐标（自动换算）。stop 立即停止。',
+    summary: '只有一个已授权窗口时可直接 activate 恢复，随后 Screenshot/Snapshot 观察，无需先 windows/select。多个窗口才用 windows 查看并 select 指定 window。带元素 id 的 Click/Scroll/Move 直接使用 Snapshot 返回的 elementId；没有 id 时用 loc（屏幕坐标或最新截图内图片坐标）。Type 先 Click 聚焦输入框。stop 立即停止。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }
     }, required: ['action'] },

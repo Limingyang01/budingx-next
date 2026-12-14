@@ -1,0 +1,120 @@
+// 0.13.4（A 路线）：wincu（dsh-computer-use-win）执行后端的纯映射层。
+// 产品侧工具名/参数保持稳定；这里翻译为 wincu MCP 的 windows_computer_use_* 调用，
+// 并把宿主注入的授权目标转换为 nativeWindowHandle/processId 作用域。
+export type WincuTarget = { hwnd: string; pid: number }
+export type WindowsMcpToolDescriptor = { name: string; description?: string; inputSchema?: unknown }
+
+export const WINCU_PREFIX = 'windows_computer_use_'
+
+const clickSchema = {
+  type: 'object', additionalProperties: false, properties: {
+    elementId: { type: 'string', description: 'Snapshot 返回的元素 id（推荐）' },
+    loc: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 },
+    button: { type: 'string', enum: ['left', 'right', 'middle'] }
+  }
+}
+const snapshotSchema = {
+  type: 'object', additionalProperties: false, properties: {
+    use_vision: { type: 'boolean', description: '附带窗口截图（默认 true）' },
+    max_depth: { type: 'integer' }
+  }
+}
+const typeSchema = {
+  type: 'object', additionalProperties: false, required: ['text'],
+  properties: { text: { type: 'string' }, press_enter: { type: 'boolean' } }
+}
+
+/** 暴露给模型的工具面（名称与历史一致，语义按 wincu 能力调整）。 */
+export function wincuToolDescriptors(): WindowsMcpToolDescriptor[] {
+  return [
+    { name: 'Snapshot', description: '观察授权窗口：UI 树（含元素 id）+ 截图；元素 id 可直接用于 Click/Scroll/Move。',
+      inputSchema: snapshotSchema },
+    { name: 'Screenshot', description: '截取授权窗口图像。', inputSchema: { type: 'object', additionalProperties: false, properties: {} } },
+    { name: 'Click', description: '点击授权窗口：优先传 Snapshot 的 elementId；也可传 loc（屏幕坐标或最新截图内图片坐标）。',
+      inputSchema: clickSchema },
+    { name: 'Type', description: '向当前焦点控件输入文本（用 click 先聚焦）；文本框已有内容时先全选覆盖。',
+      inputSchema: typeSchema },
+    { name: 'Shortcut', description: '授权窗口内的按键组合，如 ctrl+a、ctrl+v、enter。',
+      inputSchema: { type: 'object', additionalProperties: false, required: ['shortcut'],
+        properties: { shortcut: { type: 'string' } } } },
+    { name: 'Scroll', description: '滚动授权窗口：elementId 或 loc 定位 + 方向/次数或 deltaY。',
+      inputSchema: { type: 'object', additionalProperties: false, properties: {
+        elementId: { type: 'string' }, loc: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 },
+        direction: { type: 'string', enum: ['up', 'down'] }, wheel_times: { type: 'integer' }, deltaY: { type: 'integer' } } } },
+    { name: 'Move', description: '移动指针到 elementId 或 loc；drag 时提供 from_loc（拖动到 loc）。',
+      inputSchema: { type: 'object', additionalProperties: false, properties: {
+        elementId: { type: 'string' }, loc: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 },
+        drag: { type: 'boolean' }, from_loc: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 },
+        duration: { type: 'number' } } } },
+    { name: 'WaitFor', description: '等待授权窗口出现指定文本或元素。',
+      inputSchema: { type: 'object', additionalProperties: false, properties: {
+        condition: { type: 'string', enum: ['element', 'text'] }, text: { type: 'string' }, timeout: { type: 'integer' } } } }
+  ]
+}
+
+function targetScope(target: WincuTarget): Record<string, unknown> {
+  return { nativeWindowHandle: Number(target.hwnd), processId: target.pid }
+}
+
+/** 把产品工具调用翻译为 wincu 工具调用；未知工具名返回 undefined。 */
+export function toWincuCall(name: string, input: Record<string, unknown>, target: WincuTarget):
+{ tool: string; args: Record<string, unknown> } | undefined {
+  const scope = targetScope(target)
+  switch (name) {
+    case 'Snapshot':
+      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision === true } }
+    case 'Screenshot':
+      return { tool: WINCU_PREFIX + 'screenshot', args: { ...scope } }
+    case 'Click': {
+      const args: Record<string, unknown> = { ...scope }
+      if (typeof input.elementId === 'string') args.elementId = input.elementId
+      if (Array.isArray(input.loc)) { args.x = input.loc[0]; args.y = input.loc[1] }
+      if (typeof input.button === 'string') args.button = input.button
+      return { tool: WINCU_PREFIX + 'click', args }
+    }
+    case 'Type': {
+      if (typeof input.text !== 'string') return undefined
+      return { tool: WINCU_PREFIX + 'type_text', args: { ...scope, text: input.text } }
+    }
+    case 'Shortcut': {
+      if (typeof input.shortcut !== 'string') return undefined
+      const keys = input.shortcut.split('+').map(key => key.trim().toLowerCase()).filter(Boolean)
+      return { tool: WINCU_PREFIX + 'keypress', args: { ...scope, keys } }
+    }
+    case 'Scroll': {
+      const args: Record<string, unknown> = { ...scope }
+      if (typeof input.elementId === 'string') args.elementId = input.elementId
+      if (Array.isArray(input.loc)) { args.x = input.loc[0]; args.y = input.loc[1] }
+      const times = Number.isInteger(input.wheel_times) ? Number(input.wheel_times) : 1
+      const delta = Number.isInteger(input.deltaY) ? Number(input.deltaY) : (input.direction === 'up' ? -480 : 480) * times
+      args.deltaY = delta
+      return { tool: WINCU_PREFIX + 'scroll', args }
+    }
+    case 'Move': {
+      const args: Record<string, unknown> = { ...scope }
+      if (typeof input.elementId === 'string') args.elementId = input.elementId
+      if (Array.isArray(input.from_loc) && Array.isArray(input.loc)) {
+        return { tool: WINCU_PREFIX + 'drag',
+          args: { ...scope, path: [{ x: input.from_loc[0], y: input.from_loc[1] }, { x: input.loc[0], y: input.loc[1] }] } }
+      }
+      if (Array.isArray(input.loc)) { args.x = input.loc[0]; args.y = input.loc[1] }
+      return { tool: WINCU_PREFIX + 'move', args }
+    }
+    case 'WaitFor': {
+      const args: Record<string, unknown> = { ...scope }
+      if (typeof input.text === 'string') { args.condition = 'text'; args.query = input.text }
+      if (Number.isInteger(input.timeout)) args.timeoutMs = input.timeout
+      return { tool: WINCU_PREFIX + 'wait_for', args }
+    }
+    case 'ControlStatus':
+      // wincu 自行管理接管租约；产品的释放请求无需上游动作。
+      return { tool: WINCU_PREFIX + 'health', args: {} }
+    case 'BudingxActivate':
+      return { tool: WINCU_PREFIX + 'activate_window', args: scope }
+    default:
+      return undefined
+  }
+}
+
+/** 产品侧只接受 wincu 的 MCP 内容块；这里保持透传，由 windowsMcpResult 统一校验。 */
+export function fromWincuResult(raw: unknown): unknown { return raw }
