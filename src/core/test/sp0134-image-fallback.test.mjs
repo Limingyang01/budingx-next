@@ -90,7 +90,7 @@ test('desktop requests keep project rules, omit chat-only guidance and expose re
   } finally { session.dispose() }
 })
 
-test('an unresolved desktop effect ends the tool loop without asking for more clicks', async () => {
+test('an unconfirmed desktop receipt returns to the model so it can observe again', async () => {
   const attempts = []
   const error = Object.assign(new Error('unconfirmed desktop effect'), { code: 'BUDINGX_COMPUTER_014' })
   const session = fixture(error, undefined, req => attempts.push(req))
@@ -99,8 +99,55 @@ test('an unresolved desktop effect ends the tool loop without asking for more cl
       session.on(event => { if (event.type === 'turn_finalized') resolve(event) })
       session.submit('desktop test', { computerTask: true })
     })
-    assert.equal(attempts.length, 1)
-    assert.equal(final.outcome, 'error')
-    assert.equal(final.error.code, 'BUDINGX_COMPUTER_014')
+    assert.equal(attempts.length, 2, 'the model gets another request after the tool error')
+    assert.equal(final.outcome, 'completed')
+  } finally { session.dispose() }
+})
+
+test('desktop traces separate model, execution receipt and stop metadata without bodies', async () => {
+  const records = []
+  let session
+  let calls = 0
+  session = new Session({
+    tracer: {
+      begin(name, attrs) { records.push([name, attrs]); return { id: String(records.length) } },
+      end(...args) { records.push(args) },
+      setPayload(...args) { records.push(args) },
+      setAttributes(...args) { records.push(args) }
+    },
+    resolveComputerCapability: () => ({ supported: true, enabled: true }),
+    provider: { async *stream() {
+      calls++
+      if (calls === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'call-1', nameDelta: 'Computer',
+          argsDelta: JSON.stringify({ action: 'windows' }) }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+        return
+      }
+      yield { type: 'text_delta', text: 'observed-private-reply' }
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } },
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture',
+      capabilities: { tools: true, vision: true } }),
+    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer',
+      execute: async (_input, ctx) => {
+        ctx.desktopReceipt?.({ status: 'unconfirmed' })
+        throw Object.assign(new Error('private-tool-error'), { code: 'BUDINGX_COMPUTER_014' })
+      } }]
+  })
+  try {
+    await new Promise(resolve => {
+      session.on(event => { if (event.type === 'turn_finalized') resolve() })
+      session.submit('private-user-marker', { computerTask: true })
+    })
+    const trace = JSON.stringify(records)
+    assert.match(trace, /desktopModelOutcome/)
+    assert.match(trace, /desktopExecutionOutcome/)
+    assert.match(trace, /desktopReceiptUnconfirmed/)
+    assert.match(trace, /desktopStopSource/)
+    assert.match(trace, /desktopReceipt/)
+    assert.doesNotMatch(trace, /private-user-marker|private-tool-error|observed-private-reply/)
   } finally { session.dispose() }
 })

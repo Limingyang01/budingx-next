@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, readFile, readdir, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -83,29 +82,90 @@ test('guard both sides of capture and reject stale permissions, geometry and deg
   assert.equal(state.writes, 0)
 })
 
-test('unknown dispatch persists through observation and restart until a local user resolves it', async t => {
-  const { host, state, call, open, home } = await fixture(t)
+test('single unconfirmed receipt is not an error and later independent sessions work', async t => {
+  const { host, call, state, open } = await fixture(t)
   await call('snapshot')
-  state.hook = name => { if (name.endsWith('type_text')) throw Error('private-marker') }
-  await assert.rejects(call('type_text', { text: 'private-marker' }, { callId: 'a' }), e => !e.message.includes('private-marker'))
-  state.hook = undefined
-  await call('snapshot')
-  await assert.rejects(call('keypress', { keys: ['enter'] }, { callId: 'b' }))
-  await host.close()
-  const next = await open()
-  await next.call('snapshot')
-  await assert.rejects(next.call('type_text', { text: 'again' }))
+  state.result = { ok: true, action: 'type_text', method: 'clipboard-paste', length: 2,
+    verified: false, verification: 'unconfirmed' }
+  const receipt = JSON.parse(await call('type_text', { text: '测试' }, { callId: 'a' }))
+  assert.equal(receipt.ok, true)
+  assert.equal(receipt.verification, 'unconfirmed')
+  assert.match(receipt.status, /未确认|观察/)
   assert.equal(state.writes, 1)
-  await next.host.close()
-  await next.host.command('s', 'resolve not-applied')
-  const last = await open()
-  await last.call('snapshot')
-  await last.call('type_text', { text: 'new' }, { callId: 'c' })
-  await assert.rejects(last.call('type_text', { text: 'new' }, { callId: 'c' }))
+  // The same task must observe before another write, but nothing is locked globally.
+  await assert.rejects(call('keypress', { keys: ['enter'] }, { callId: 'b' }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  state.result = undefined
+  await call('snapshot')
+  await call('keypress', { keys: ['enter'] }, { callId: 'c' })
   assert.equal(state.writes, 2)
-  const sessions = join(home, '.budingx', 'computer', 'sessions')
-  for (const dir of await readdir(sessions))
-    assert.doesNotMatch(await readFile(join(sessions, dir, 'journal.jsonl'), 'utf8'), /private-marker/)
+  await host.close()
+
+  // A: unconfirmed in one session; B: background window observe/activate; C: foreground click.
+  state.window = { ...state.window, foreground: true }
+  const a = await open()
+  await a.call('snapshot', {}, { sessionId: 'A', turnId: 'tA' })
+  state.result = { ok: true, action: 'type_text', length: 1, verified: false, verification: 'unconfirmed' }
+  const aReceipt = JSON.parse(await a.call('type_text', { text: 'A' }, { sessionId: 'A', turnId: 'tA', callId: 'a1' }))
+  assert.equal(aReceipt.verification, 'unconfirmed')
+  await a.host.close()
+  state.result = undefined
+
+  state.window = { ...state.window, foreground: false }
+  state.hook = name => { if (name === 'BudingxActivate') state.window = { ...state.window, foreground: true } }
+  const b = await open()
+  await b.call('activate_window', {}, { sessionId: 'B', turnId: 'tB', callId: 'b1' })
+  assert.equal(state.window.foreground, true)
+  await b.call('snapshot', {}, { sessionId: 'B', turnId: 'tB' })
+  assert.equal((await b.host.command('B', 'status')).includes('未确认'), false)
+  await b.host.close()
+
+  state.hook = undefined
+  state.window = { ...state.window, foreground: true }
+  const c = await open()
+  await c.call('snapshot', {}, { sessionId: 'C', turnId: 'tC' })
+  state.result = { ok: true, action: 'click', verification: 'sent' }
+  const clicked = JSON.parse(await c.call('click', { x: 25, y: 15 }, { sessionId: 'C', turnId: 'tC', callId: 'c1' }))
+  assert.equal(clicked.ok, true)
+  await c.host.close()
+})
+
+test('same session new task and continuation work after an unconfirmed action', async t => {
+  const { host, call, state } = await fixture(t)
+  await call('snapshot')
+  state.result = { ok: true, action: 'type_text', length: 1, verified: false, verification: 'unconfirmed' }
+  await call('type_text', { text: 'one' }, { callId: 'one' })
+  await host.close()
+  // Same session, new task id: no continuation receipt.
+  await host.prepare(undefined, { sessionId: 's', turnId: 'next', taskId: 'new-task', continuation: false })
+  await call('snapshot', {}, { turnId: 'next' })
+  state.result = { ok: true, action: 'type_text', length: 2, verification: 'sent' }
+  await call('type_text', { text: 'two' }, { turnId: 'next', callId: 'two' })
+  await host.close()
+  // Same task continuation: still needs observation, then continues.
+  await host.prepare(undefined, { sessionId: 's', turnId: 'next-2', taskId: 'new-task', continuation: true })
+  await call('snapshot', {}, { turnId: 'next-2' })
+  state.result = { ok: true, action: 'keypress', verification: 'sent' }
+  await call('keypress', { keys: ['enter'] }, { turnId: 'next-2', callId: 'enter' })
+  assert.equal(state.writes, 3)
+})
+
+test('legacy unresolved marker is ignored, not deleted or rewritten, and resolve is informational', async t => {
+  const { host, call, state, home } = await fixture(t)
+  const marker = join(home, '.budingx', 'computer', 'unconfirmed.json')
+  await mkdir(join(home, '.budingx', 'computer'), { recursive: true })
+  await writeFile(marker, '{"operation":"click","key":"old"}')
+  const before = await stat(marker)
+  await call('snapshot')
+  await call('keypress', { keys: ['enter'] })
+  assert.equal(state.writes, 1)
+  const after = await stat(marker)
+  assert.equal(after.size, before.size)
+  assert.equal(await readFile(marker, 'utf8'), '{"operation":"click","key":"old"}')
+  assert.doesNotMatch(await host.command('s', 'status'), /未知|核对后使用/)
+  assert.match(await host.command('s', 'resolve applied'), /停用|不会自动删除|不再阻塞/)
+  assert.match(await host.command('s', 'resolve not-applied'), /停用|不会自动删除|不再阻塞/)
+  // Still not deleted after the informational command.
+  assert.equal(await readFile(marker, 'utf8'), '{"operation":"click","key":"old"}')
 })
 
 test('stop aborts in-flight work immediately, concurrent writes and late replies are denied', async t => {
@@ -160,21 +220,6 @@ test('a confirmed action cannot be replayed with its original call id in a conti
   await call('snapshot', {}, { turnId: 't2' })
   await assert.rejects(call('type_text', { text: 'once' }, { turnId: 't2', callId: 'same' }))
   assert.equal(state.writes, 1)
-})
-
-test('an interrupted process leaves a durable marker and neither observation nor a fresh host clears it', async t => {
-  const { home, state, call, host } = await fixture(t)
-  const module = new URL('../../tui/dist/computer/action-state.js', import.meta.url).href
-  execFileSync(process.execPath, ['--input-type=module', '-e',
-    'const {DesktopActionState}=await import(process.argv[1]); new DesktopActionState(process.argv[2]).begin("click","call"); process.exit(0)',
-    module, home])
-  await call('snapshot')
-  await assert.rejects(call('keypress', { keys: ['enter'] }), /核对/)
-  await assert.rejects(host.command('s', 'resolve applied'))
-  await host.close()
-  assert.match(await host.command('s', 'status'), /未知/)
-  assert.match(await host.command('s', 'resolve applied'), /未自动重试/)
-  assert.equal(state.writes, 0)
 })
 
 test('a failed pre-dispatch journal write prevents the action', async t => {
@@ -238,20 +283,29 @@ test('native activate_window accepts an authorized background window and still r
   await assert.rejects(call('type_text', { text: 'not observed' }))
 })
 
-test('a verified clipboard edit permits selecting the result, an ambiguous one is never retried', async t => {
+test('unconfirmed clipboard edit is returned to the model and does not trigger a second readback', async t => {
   const { state, call } = await fixture(t)
   await call('snapshot')
-  await call('click', { x: 40, y: 30 })
   state.result = { ok: true, method: 'clipboard-paste', verified: true, verification: 'observed' }
   const receipt = await call('type_text', { text: 'private-query' })
   assert.doesNotMatch(receipt, /private-query/)
   assert.equal(JSON.parse(receipt).verification, 'observed')
   state.result = undefined
-  await call('click', { x: 40, y: 66 })
-  state.result = { ok: true, method: 'clipboard-paste', clipboardRequested: true, verified: false, verification: 'unconfirmed' }
-  await assert.rejects(call('type_text', { text: 'other' }), { code: 'BUDINGX_COMPUTER_014' })
-  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_014' })
-  assert.equal(state.writes, 2)
+  await call('snapshot')
+  state.result = { ok: true, action: 'type_text', method: 'clipboard-paste', length: 5,
+    verified: false, verification: 'unconfirmed' }
+  let readback = false
+  const unconfirmed = await call('type_text', { text: 'other' }, {
+    readDesktopEdit: async () => { readback = true; return undefined }
+  })
+  assert.equal(JSON.parse(unconfirmed).verification, 'unconfirmed')
+  assert.equal(readback, false)
+  // The next independent action requires observation, not manual unlock.
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  state.result = undefined
+  await call('snapshot')
+  await call('keypress', { keys: ['enter'] })
+  assert.equal(state.writes, 3)
 })
 
 test('invalid arguments never reach a write and do not leave a global hold', async t => {
@@ -265,20 +319,22 @@ test('invalid arguments never reach a write and do not leave a global hold', asy
   await call('click', { x: 55, y: 55 })
 })
 
-test('a window move uses monitor bounds, invalidates old positions, and a refused move does not poison input', async t => {
+test('a window move uses monitor bounds, invalidates old positions, and a refused move stays a normal receipt', async t => {
   const { call, state } = await fixture(t)
   await call('snapshot')
   await assert.rejects(call('move_window', { x: 900, y: 110 }))
   state.hook = name => {
     if (name.endsWith('move_window')) state.window = { ...state.window, bounds: { ...state.window.bounds, left: -600, top: 110 } }
   }
-  state.result = { ok: true, moved: true }
+  state.result = { ok: true, action: 'move_window', moved: true, verification: 'sent' }
   await call('move_window', { x: -600, y: 110 })
   await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_005' })
   state.result = undefined
   await call('snapshot')
-  state.result = { ok: true, moved: false, verification: 'unconfirmed' }
-  await assert.rejects(call('move_window', { x: -580, y: 110 }), { code: 'BUDINGX_COMPUTER_015' })
+  state.result = { ok: true, action: 'move_window', moved: false, verification: 'unconfirmed' }
+  const moved = JSON.parse(await call('move_window', { x: -580, y: 110 }))
+  assert.equal(moved.verification, 'unconfirmed')
+  await assert.rejects(call('click', { x: -570, y: 125 }), { code: 'BUDINGX_COMPUTER_005' })
   state.result = undefined
   await call('snapshot')
   await call('click', { x: -550, y: 125 })
@@ -305,7 +361,7 @@ test('a wait timeout is not success and it does not create an input hold', async
   await call('click', { x: 80, y: 50 })
 })
 
-test('a confirmed click opening a same-process popup requires reselection without replay', async t => {
+for (const verification of ['sent', 'observed', 'unconfirmed']) test('a click that opens a same-process popup returns its receipt and reselection: ' + verification, async t => {
   const { call, state, host } = await fixture(t)
   await call('snapshot')
   state.hook = name => {
@@ -313,44 +369,74 @@ test('a confirmed click opening a same-process popup requires reselection withou
     state.window = { ...state.window, foreground: false }
     state.windows = [state.window, { ...state.window, hwnd: '9', foreground: true }]
   }
-  state.result = { ok: true, action: 'click', verification: 'sent' }
-  assert.equal(JSON.parse(await call('click', { x: 80, y: 50 })).selectionRequired, true)
+  state.result = { ok: true, action: 'click', verification }
+  const receipt = JSON.parse(await call('click', { x: 80, y: 50 }))
+  assert.equal(receipt.selectionRequired, true)
+  assert.equal(receipt.ok, true)
   assert.doesNotMatch(await host.command('s', 'status'), /未知/)
-  await assert.rejects(call('keypress', { keys: ['enter'] }))
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
   assert.equal(state.writes, 0)
 })
 
-test('a transport timeout or a forged rejection in error text must still hold input', async t => {
+test('a click followed by another foreground window returns its receipt and requires the next observation', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.hook = name => {
+    if (!name.endsWith('click')) return
+    state.window = { ...state.window, foreground: false }
+    state.windows = [state.window, { ...state.window, hwnd: '9', pid: 99, foreground: true }]
+  }
+  state.result = { ok: true, action: 'click', verification: 'sent' }
+  const receipt = JSON.parse(await call('click', { x: 30, y: 30 }))
+  assert.equal(receipt.ok, true)
+  assert.equal(receipt.focusChanged, true)
+  assert.equal(receipt.selectionRequired, true)
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.FOCUS_CHANGED })
+  state.hook = undefined
+  state.result = undefined
+  state.window = { ...state.window, foreground: true }
+  state.windows = undefined
+  await call('snapshot')
+  await call('keypress', { keys: ['enter'] })
+})
+
+test('a transport error after dispatch is a normal error, not a refusal or cross-session lock', async t => {
   const { call, state } = await fixture(t)
   await call('snapshot')
   state.hook = () => { throw Error('not_dispatched: INVALID_ARGUMENTS') }
-  await assert.rejects(call('type_text', { text: 'x' }), { code: 'BUDINGX_COMPUTER_014' })
-  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_014' })
-  assert.equal(state.writes, 1)
-})
-
-test('a repeated edit with a new call ID requires fresh observation, not manual recovery', async t => {
-  const { state, call } = await fixture(t)
+  await assert.rejects(call('type_text', { text: 'x' }, { callId: 'x' }), error =>
+    error.code !== COMPUTER_ERROR.NOT_DISPATCHED && error.code !== COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  state.hook = undefined
   await call('snapshot')
-  await call('type_text', { text: 'x' }, { callId: '1' })
-  await assert.rejects(call('type_text', { text: 'x', method: 'auto' }, { callId: '2' }), { code: 'BUDINGX_COMPUTER_005' })
-  assert.equal(state.writes, 1)
-  await call('snapshot')
-  await call('type_text', { text: 'x' }, { callId: '3' })
+  await call('keypress', { keys: ['enter'] }, { callId: 'y' })
   assert.equal(state.writes, 2)
 })
 
-test('a partial key sequence requires verification before another submit', async t => {
-  const { call, state, host } = await fixture(t)
+test('a repeated edit with a new call ID is an intentional repeat; the same call ID is still deduplicated', async t => {
+  const { state, call } = await fixture(t)
+  await call('snapshot')
+  await call('type_text', { text: 'x' }, { callId: '1' })
+  await call('type_text', { text: 'x', method: 'auto' }, { callId: '2' })
+  assert.equal(state.writes, 2)
+  await assert.rejects(call('type_text', { text: 'x' }, { callId: '2' }), { code: COMPUTER_ERROR.STOPPED })
+  assert.equal(state.writes, 2)
+})
+
+test('a partial key sequence returns a receipt requiring observation before another submit', async t => {
+  const { call, state } = await fixture(t)
   await call('snapshot')
   state.result = { ok: true, action: 'keypress', chordsSent: 1, verification: 'sent' }
-  await assert.rejects(call('keypress', { keys: ['ctrl','a'], thenKeys: [['enter']] }), { code: 'BUDINGX_COMPUTER_014' })
-  assert.match(await host.command('s', 'status'), /未知/)
+  const receipt = JSON.parse(await call('keypress', { keys: ['ctrl', 'a'], thenKeys: [['enter']] }))
+  assert.equal(receipt.verification, 'unconfirmed')
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await call('snapshot')
+  await call('keypress', { keys: ['enter'] })
 })
 
 test('trusted activation and input preflight rejections allow a new observation and corrected call', async t => {
   const { call, host, state } = await fixture(t)
-  for (const n of ['activate_window','click']) {
+  for (const n of ['activate_window', 'click']) {
     await call('snapshot')
     state.hook = () => { throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED) }
     await assert.rejects(call(n, n === 'click' ? { x: 56, y: 45 } : {}), { code: 'BUDINGX_COMPUTER_015' })
@@ -370,48 +456,6 @@ test('a posted close that has not finished requires observation and never claims
   await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_005' })
   assert.equal(state.writes, 0)
 })
-
-for (const vision of [true, undefined]) test('one scoped visual readback without replay: ' + vision, async t => {
-  const { call, state } = await fixture(t)
-  await call('snapshot')
-  const frames = { before: 'image-a', after: 'image-b' }
-  state.meta = { budingxPaste: frames }
-  state.result = { ok: true, action: 'type_text', method: 'clipboard-paste', length: 2, verified: false, verification: 'unconfirmed' }
-  let checks = 0
-  const receipt = await call('type_text', { text: '测试' }, {
-    vision, readDesktopEdit: async (pair, signal) => {
-      checks++
-      assert.deepEqual(pair, frames)
-      assert.equal(signal.aborted, false)
-      return { before: '', after: '测试' }
-    }
-  })
-  assert.equal(checks, 1)
-  assert.equal(state.writes, 1)
-  assert.equal(JSON.parse(receipt).verification, 'observed')
-  assert.doesNotMatch(receipt, /测试|image-a|image-b/)
-  state.result = state.meta = undefined
-  await call('click', { x: 40, y: 45 })
-})
-
-for (const kind of ['old','wrong','cancel','no-vision','same-image','foreign']) test(
-  'blind readback does not release pending writes: ' + kind, async t => {
-    const { call, state } = await fixture(t)
-    await call('snapshot')
-    state.meta = { budingxPaste: { before: 'a', after: kind === 'same-image' ? 'a' : 'b' } }
-    state.result = { ok: true, action: 'type_text', method: 'clipboard-paste', length: 2, verified: false, verification: 'unconfirmed' }
-    let checks = 0
-    await assert.rejects(call('type_text', { text: '目标' }, {
-      vision: kind !== 'no-vision', readDesktopEdit: async () => {
-        checks++
-        if (kind === 'cancel') throw Error('cancelled')
-        if (kind === 'foreign') state.window = { ...state.window, hwnd: '88' }
-        return { before: kind === 'old' ? '目标' : '', after: kind === 'wrong' ? '目标目标' : '目标' }
-      }
-    }), { code: 'BUDINGX_COMPUTER_014' })
-    assert.equal(checks, ['no-vision','same-image'].includes(kind) ? 0 : 1)
-    assert.equal(state.writes, 1)
-  })
 
 test('image coordinates use the delivered frame and capture origin, never guessing from overlap', async t => {
   const { call, state } = await fixture(t)

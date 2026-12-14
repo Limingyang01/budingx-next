@@ -1,4 +1,3 @@
-import { actionKey } from './action-state.js'
 import type { Rectangle } from './driver.js'
 import { ComputerError, COMPUTER_ERROR } from './errors.js'
 
@@ -81,15 +80,4 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
     if (short === 'snapshot' || short === 'ocr') input.includeScreenshot = false
   }
   return input
-}
-
-export function nativeIntent(short: string, input: Record<string, unknown>) {
-  switch (short) {
-    case 'type_text': return actionKey(JSON.stringify([short, input.text]))
-    case 'set_value': return actionKey(JSON.stringify([short, input.elementId, input.value]))
-    case 'keypress': return actionKey(JSON.stringify([short, input.keys, input.thenKeys ?? []]).toLowerCase())
-    case 'invoke': return actionKey(JSON.stringify([short, input.elementId, input.action ?? 'default']))
-    case 'click':
-    case 'double_click': return actionKey(JSON.stringify([short, input.elementId, input.x, input.y, input.button ?? 'left']))
-  }
 }

@@ -39,7 +39,7 @@ class OverlayProcess {
   private closing?: Promise<void>
   private failure?: ComputerError
 
-  constructor(private readonly onStop: () => void, private readonly onTakeover?: () => void) {
+  constructor(private readonly onStop: () => void) {
     this.child.once('error', () => this.fail())
     this.child.once('exit', () => this.fail())
     this.child.stdin.on('error', () => this.fail())
@@ -64,8 +64,7 @@ class OverlayProcess {
     if (update.state === 'paused') this.takeoverEnabled = false
     else if (!this.state || this.state === 'paused') this.takeoverEnabled = true
     this.state = update.state
-    const watchInput = this.onTakeover ? true : undefined
-    return this.request({ ...update, watchInput })
+    return this.request(update)
   }
 
   private request(update: object): Promise<void> {
@@ -114,10 +113,10 @@ class OverlayProcess {
       return
     }
     if (reply?.event === 'takeover') {
-      if (this.takeoverEnabled) {
-        this.takeoverEnabled = false
-        this.onTakeover?.()
-      }
+      // Older helpers emitted takeover on ordinary physical input. It is not
+      // a stop signal: only Esc, the stop button, revocation or the host can
+      // stop the active task.
+      this.takeoverEnabled = false
       return
     }
     const id = reply?.id
@@ -157,7 +156,7 @@ class OverlayProcess {
   }
 }
 
-export function createComputerOverlay(onStop: () => void, onTakeover?: () => void, accent?: string): ComputerOverlay {
+export function createComputerOverlay(onStop: () => void, _onTakeover?: () => void, accent?: string): ComputerOverlay {
   let surface: OverlayProcess | undefined
   let closing: Promise<void> | undefined
   let generation = 0
@@ -168,7 +167,7 @@ export function createComputerOverlay(onStop: () => void, onTakeover?: () => voi
       const generationAtEntry = generation
       if (closing) await closing
       if (generation !== generationAtEntry) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-      surface ??= new OverlayProcess(onStop, onTakeover)
+      surface ??= new OverlayProcess(onStop)
       await surface.prepare()
     },
     async show({ bounds: { left, top, width, height }, state, hwnd }) {
@@ -181,7 +180,7 @@ export function createComputerOverlay(onStop: () => void, onTakeover?: () => voi
       const generationAtEntry = generation
       if (closing) await closing
       if (generation !== generationAtEntry) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-      surface ??= new OverlayProcess(onStop, onTakeover)
+      surface ??= new OverlayProcess(onStop)
       return surface.show({ bounds: { left, top, width, height }, state, hwnd, accent: themeAccent })
     },
     close() {

@@ -29,9 +29,6 @@ namespace Budingx
         private int dpi;
         private double breathe;
         private ActivityHooks activity;
-        private bool watchTakeover;
-        private bool takeoverSent;
-        private int takeoverGeneration;
         private bool stopQueued;
 
         private ComputerOverlay()
@@ -100,15 +97,7 @@ namespace Budingx
             target = Int64.TryParse(update.hwnd, out hwnd) ? new IntPtr(hwnd) : IntPtr.Zero;
             frame = update;
             Layout(true);
-            if (activity == null) activity = new ActivityHooks(ReportActivity, StopOnEscape);
-            var nextWatch = update.watchInput && update.state != "paused";
-            if (watchTakeover != nextWatch)
-            {
-                watchTakeover = nextWatch;
-                takeoverSent = false;
-                takeoverGeneration++;
-                activity.WatchMouse(nextWatch);
-            }
+            if (activity == null) activity = new ActivityHooks(StopOnEscape);
             monitorTimer.Start();
             breatheTimer.Start();
         }
@@ -129,17 +118,6 @@ namespace Budingx
                 button.Enabled = false;
                 Console.WriteLine("{\"event\":\"stop\"}");
                 Application.ExitThread();
-            }));
-        }
-
-        private void ReportActivity()
-        {
-            if (!watchTakeover || takeoverSent || stopQueued) return;
-            takeoverSent = true;
-            var generation = takeoverGeneration;
-            status.BeginInvoke(new Action(() =>
-            {
-                if (generation == takeoverGeneration && !stopQueued) Console.WriteLine("{\"event\":\"takeover\"}");
             }));
         }
 
@@ -275,62 +253,34 @@ namespace Budingx
 
         private sealed class ActivityHooks : IDisposable
         {
-            private readonly Action signal;
             private readonly Func<bool> stopOnEscape;
-            private readonly HookProcedure keyboardCallback, mouseCallback;
+            private readonly HookProcedure keyboardCallback;
             private readonly IntPtr module, keyboard;
-            private IntPtr mouse;
 
-            public ActivityHooks(Action signal, Func<bool> stopOnEscape)
+            public ActivityHooks(Func<bool> stopOnEscape)
             {
-                this.signal = signal;
                 this.stopOnEscape = stopOnEscape;
                 keyboardCallback = KeyboardActivity;
-                mouseCallback = MouseActivity;
                 module = GetModuleHandle(null);
                 keyboard = SetWindowsHookEx(13, keyboardCallback, module, 0); // WH_KEYBOARD_LL
                 if (keyboard == IntPtr.Zero)
                     throw new InvalidOperationException("Physical keyboard detection is unavailable");
             }
 
-            public void WatchMouse(bool active)
-            {
-                if (active)
-                {
-                    mouse = SetWindowsHookEx(14, mouseCallback, module, 0); // WH_MOUSE_LL
-                    if (mouse == IntPtr.Zero)
-                        throw new InvalidOperationException("Physical mouse detection is unavailable");
-                }
-                else if (mouse != IntPtr.Zero)
-                {
-                    UnhookWindowsHookEx(mouse);
-                    mouse = IntPtr.Zero;
-                }
-            }
-
             private IntPtr KeyboardActivity(int code, IntPtr message, IntPtr data)
             {
-                // Only a physical WM_KEYDOWN for VK_ESCAPE can be consumed.
+                // Like the reference takeover helper, ordinary physical activity
+                // is not a stop. Only a physical Esc key-down stops this task and
+                // may be consumed; everything else reaches the foreground app.
                 bool physical = code == 0 && (Marshal.ReadInt32(data, 8) & 0x10) == 0; // LLKHF_INJECTED
                 if (physical && message == new IntPtr(0x0100) && Marshal.ReadInt32(data) == 0x1b && stopOnEscape())
                     return new IntPtr(1);
-                var next = CallNextHookEx(IntPtr.Zero, code, message, data);
-                if (physical) signal();
-                return next;
-            }
-
-            private IntPtr MouseActivity(int code, IntPtr message, IntPtr data)
-            {
-                var next = CallNextHookEx(IntPtr.Zero, code, message, data);
-                // MSLLHOOKSTRUCT.flags at offset 12, LLMHF_INJECTED at bit 0.
-                if (code == 0 && (Marshal.ReadInt32(data, 12) & 0x01) == 0) signal();
-                return next;
+                return CallNextHookEx(IntPtr.Zero, code, message, data);
             }
 
             public void Dispose()
             {
                 UnhookWindowsHookEx(keyboard);
-                WatchMouse(false);
             }
 
             private delegate IntPtr HookProcedure(int code, IntPtr message, IntPtr data);

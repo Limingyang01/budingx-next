@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -55,14 +56,14 @@ test('overlay waits for the native surface and routes Stop without a work reques
   assert.ok(first.flags.includes('-STA'))
   const [line] = await showLine
   const command = JSON.parse(line)
-  assert.deepEqual(command, { id: 2, bounds, state: 'observing', hwnd: '1234', accent: '#af87ff', watchInput: true })
+  assert.deepEqual(command, { id: 2, bounds, state: 'observing', hwnd: '1234', accent: '#af87ff' })
   assert.equal(shown, false)
   first.child.stdout.write('{"id":')
   assert.equal(shown, false)
   first.child.stdout.write('2}\r\n')
   await showing
   first.child.stdout.write('{"event":"takeover"}\n{"event":"takeover"}\n')
-  assert.equal(takeovers, 1)
+  assert.equal(takeovers, 0, 'ordinary activity is not a stop or takeover')
   assert.equal(stops, 0)
 
   const updateLine = once(first.input, 'line')
@@ -71,18 +72,26 @@ test('overlay waits for the native surface and routes Stop without a work reques
   first.child.stdout.write('{"id":3}\n')
   await updating
   first.child.stdout.write('{"event":"takeover"}\n')
-  assert.equal(takeovers, 1)
+  assert.equal(takeovers, 0)
 
   const resumedLine = once(first.input, 'line')
   const resumed = overlay.show({ bounds, state: 'acting', app: '记事本' })
   assert.equal(JSON.parse((await resumedLine)[0]).state, 'acting')
   first.child.stdout.write('{"id":4}\n{"event":"takeover"}\n')
   await resumed
-  assert.equal(takeovers, 2)
+  assert.equal(takeovers, 0)
   first.child.stdout.write('{"event":"stop"}\n{"event":"stop"}\n')
   assert.equal(stops, 1)
   await overlay.close()
   assert.equal(stops, 1)
+})
+
+test('native overlay helper only treats Esc as a stop, not mouse movement or ordinary keys', () => {
+  const source = readFileSync(new URL('../helper/Overlay.cs', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /WH_MOUSE_LL|SetWindowsHookEx\(14/)
+  assert.doesNotMatch(source, /"event":"takeover"/)
+  assert.match(source, /SetWindowsHookEx\(13/)
+  assert.match(source, /0x1b/)
 })
 
 test('Windows overlay helper compiles and leaves on parent EOF before creating a surface', {

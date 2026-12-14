@@ -1,4 +1,4 @@
-﻿param(
+param(
   [Parameter(Mandatory = $false)]
   [string]$Action,
   [switch]$Persistent,
@@ -2378,14 +2378,15 @@ function Set-FocusedEditText {
   # ES_READONLY (0x0800)
   if (([WindowsComputerUseNative]::GetWindowLong([IntPtr]$focus, -16) -band 0x0800) -ne 0 -or -not [WindowsComputerUseNative]::IsWindowEnabled([IntPtr]$focus)) { return $null }
   [void](Test-Failsafe)
-  # Use the current selection to predict the exact result before dispatch.
-  $edit = Get-SendInputEdit ([IntPtr]$focus) $Text
-  if ($null -eq $edit) { return $null }
-  if ([WindowsComputerUseNative]::FocusedWindow([IntPtr]$Hwnd).ToInt64() -ne $focus) { throw 'INPUT_FOCUS_CHANGED' }
+  $reply = [UIntPtr]::Zero
+  if ([WindowsComputerUseNative]::SendMessageTimeout([IntPtr]$focus, [WindowsComputerUseNative]::WM_GETTEXTLENGTH, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$reply) -eq [IntPtr]::Zero) { return $null }
+  $before = [double]$reply.ToUInt64()
   $ignored = [UIntPtr]::Zero
+  # A write that times out may already have changed the control: never fall
+  # through to clipboard paste and apply the text a second time.
   if ([WindowsComputerUseNative]::SendMessageTimeoutW([IntPtr]$focus, [WindowsComputerUseNative]::EM_REPLACESEL, [IntPtr]1, $Text, 2, 2000, [ref]$ignored) -eq [IntPtr]::Zero) { throw 'INPUT_WRITE_UNCONFIRMED: native write did not return; do not repeat.' }
-  $actual = [WindowsComputerUseNative]::ReadEditText([IntPtr]$focus, $edit.capacity)
-  return @{ verified = [string]::Equals($actual, $edit.expected, [StringComparison]::Ordinal) }
+  [void][WindowsComputerUseNative]::SendMessageTimeout([IntPtr]$focus, [WindowsComputerUseNative]::WM_GETTEXTLENGTH, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$reply)
+  return @{ hwnd = $focus; grew = [int]([double]$reply.ToUInt64() - $before) }
 }
 
 function Get-BestTextControl {
@@ -3623,119 +3624,6 @@ function Begin-ClipboardLease {
   return New-Object -TypeName WcuClipboardLease -ArgumentList @($Text, $RestoreClipboard, [int]$targetProcess)
 }
 
-# Evidence is short lived and local. Never infer an edit from clipboard access
-# alone, or from a match elsewhere in the window (such as a result list).
-function Read-PasteRow {
-  param($shot, $Click, [byte[]]$bytes, [int]$padding = 0)
-  $ocr = Invoke-Safe { Invoke-Ocr -PngBytes $bytes } $null
-  # A horizontal slice may also contain a sidebar icon or a chat title.
-  # Group words geometrically, without using the requested text to choose one.
-  $groups = @()
-  foreach ($line in $ocr.lines) {
-    $group = $null
-    foreach ($word in $line.words) {
-      if ($word.width -le 0 -or $word.height -le 0) { continue }
-      $dy = [Math]::Abs($shot.bounds.y + $word.y - $padding + $word.height / 2 - $Click.y)
-      if ($dy -gt [Math]::Max(20.0, [Math]::Min(26.0, $word.height * 1.25))) { continue }
-      $left = $shot.bounds.x + $word.x
-      if (!$group -or ($left - $group.right) -gt [Math]::Max(20.0, 1.6 * $word.height)) {
-        $group = @{left=$left; right=$left; words=@()}
-        $groups += $group
-      }
-      $group.words += [string]$word.text
-      $group.right = $left + $word.width
-    }
-  }
-  $nearest = $null
-  $distance = [double]::PositiveInfinity
-  foreach ($group in $groups) {
-    $gap = [Math]::Max(0.0, [Math]::Max([double]($group.left - $Click.x), [double]($Click.x - $group.right)))
-    if ($gap -lt $distance) { $nearest = $group; $distance = $gap }
-    elseif ($gap -eq $distance) { $nearest = $null }
-  }
-  $rowText = if ($nearest) { $nearest.words -join ' ' } else { '' }
-  return @{text=$rowText; readable=($null -ne $ocr)}
-}
-
-function Read-PasteEvidence {
-  param($Window, $Focused, $Click)
-  $value = Get-ValueText $Focused
-  $nativeValue = if ($null -ne $value) { @{kind='value'; value=[string]$value} } else { $null }
-  if ($value -or !$Click -or !$Window -or $Click.hwnd -ne $Window.nativeWindowHandle -or
-      $Click.pid -ne $Window.processId) { return $nativeValue }
-  $box = $Window.boundingBox
-  $region = $null
-  if ($box -and $box.width -gt 0 -and $box.height -gt 0) {
-    $x = $Click.x - $box.x
-    $y = $Click.y - $box.y
-    # Include the upper baseline in tall fields. Only accept a nearby row.
-    $region = @([Math]::Max(0.0, ($x-360)/$box.width), [Math]::Max(0.0, ($y-48)/$box.height),
-                [Math]::Min(1.0, ($x+360)/$box.width), [Math]::Min(1.0, ($y+36)/$box.height))
-  }
-  if (!$region) { return $nativeValue }
-  $shot = Invoke-Safe { Capture-Screenshot -WindowElement $Window -InMemory -WindowOnly -MaxWidth 0 -Region $region } $null
-  if (!$shot) { return $nativeValue }
-  $row = Read-PasteRow $shot $Click $shot.pngBytes
-  $evidence = @{kind='row'; value=$row.text; readable=$row.readable; click=$Click; blankValue=($null -ne $nativeValue)}
-  if ($region -and $shot.method -eq 'printwindow' -and $shot.bounds.width -le 800 -and $shot.bounds.height -le 96) {
-    $evidence.png = [Convert]::ToBase64String($shot.pngBytes)
-    $evidence.bounds = $shot.bounds
-  }
-  return $evidence
-}
-
-function Read-PaddedRow {
-  param($Evidence, [int]$Padding)
-  $source = [IO.MemoryStream]::new([Convert]::FromBase64String($Evidence.png))
-  $output = [IO.MemoryStream]::new()
-  $bitmap = $padded = $graphics = $null
-  try {
-    $bitmap = [Drawing.Bitmap]::new($source)
-    $padded = [Drawing.Bitmap]::new($bitmap.Width, ($bitmap.Height + 12))
-    $graphics = [Drawing.Graphics]::FromImage($padded)
-    $graphics.Clear([Drawing.Color]::White)
-    $graphics.DrawImageUnscaled($bitmap, 0, $Padding)
-    $padded.Save($output, [Drawing.Imaging.ImageFormat]::Png)
-    return Read-PasteRow $Evidence $Evidence.click $output.ToArray() $Padding
-  } finally {
-    if ($graphics) { $graphics.Dispose() }
-    if ($padded) { $padded.Dispose() }
-    if ($bitmap) { $bitmap.Dispose() }
-    $source.Dispose()
-    $output.Dispose()
-  }
-}
-
-function Confirm-PasteChange {
-  param($Before, $After, [string]$Text)
-  if (!$Before -or !$After -or [string]::IsNullOrWhiteSpace($Text)) { return $false }
-  if ($Before.blankValue -and $After.kind -eq 'value') { return $After.value -ceq $Text }
-  if ($Before.kind -ne $After.kind) { return $false }
-  $old = [string]$Before.value
-  $new = [string]$After.value
-  if ($Before.kind -eq 'value') {
-    return $old -cne $new -and ($new -ceq $Text -or $new -ceq ($old + $Text))
-  }
-  # Windows OCR often inserts spaces between adjacent CJK characters.
-  if (!$Before.readable -or !$After.readable) { return $false }
-  if ($Before.kind -ne 'row' -or $Text.Length -gt 96 -or $Text -match '[\r\n]') { return $false }
-  $spaces = '(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])'
-  $old = $old.Trim() -replace $spaces,''
-  $new = $new.Trim() -replace $spaces,''
-  if ($old -ceq $Text) { return $false }
-  if ($new -ceq $Text) { return $true }
-  if (!$Before.png -or !$After.png -or $Before.png -ceq $After.png) { return $false }
-  # Windows OCR segmentation is sensitive to the position of a short line.
-  # Re-read only the same two in-memory crops, never issue another input.
-  foreach ($padding in @(2, 10)) {
-    $candidate = Invoke-Safe { Read-PaddedRow $After $padding } $null
-    if (!$candidate.readable -or ($candidate.text.Trim() -replace $spaces,'') -cne $Text) { continue }
-    $original = Invoke-Safe { Read-PaddedRow $Before $padding } $null
-    if ($original.readable -and ($original.text.Trim() -replace $spaces,'') -cne $Text) { return $true }
-  }
-  return $false
-}
-
 function Type-Text {
   param([string]$Text, [bool]$RestoreClipboard = $true)
   # Check the input desktop without repositioning the shared pointer. The user
@@ -3841,16 +3729,6 @@ function Invoke-UiaPattern {
     return "ExpandCollapse"
   }
   return $null
-}
-
-function Confirm-ElementValue {
-  param($Element, [string]$Expected)
-  foreach ($pause in @(0, 100)) {
-    if ($pause) { Start-Sleep -Milliseconds $pause }
-    $actual = Get-ValueText $Element
-    if ($null -ne $actual -and [string]::Equals($actual, $Expected, [StringComparison]::Ordinal)) { return $true }
-  }
-  return $false
 }
 
 function Set-ElementValue {
@@ -4697,8 +4575,6 @@ function Exit-DesktopInput {
 function Invoke-Action {
   param([string]$Action, [object]$inputObject = $null)
 
-  $pasteClick = $script:LastFieldClick
-  if ($Action -in @('click','double_click','move','drag','scroll','type_text','keypress','focus','invoke','set_value','activate_window','close_window','move_window')) { $script:LastFieldClick = $null }
   $boundHwnd = Get-Prop $inputObject 'nativeWindowHandle' $null
   if ($null -ne $boundHwnd) {
     $boundPid = Get-Prop $inputObject 'processId' $null
@@ -5010,9 +4886,6 @@ function Invoke-Action {
         $state.moved = @{ x = $point.x; y = $point.y }
         $state.drain = $true
         Click-At -X $point.x -Y $point.y -Button $button -Count 1 -State $state
-        if ($button -eq 'left' -and $hwnd -eq $boundHwnd) {
-          $script:LastFieldClick = @{ hwnd=$hwnd; pid=$boundPid; x=$point.x; y=$point.y }
-        }
         if (Get-Command Add-SampledCursorPoint -ErrorAction SilentlyContinue) { Add-SampledCursorPoint $result }
         $result["method"] = "sendinput"
       } finally { Complete-Input $state $result }
@@ -5206,14 +5079,15 @@ function Invoke-Action {
           $typed = Set-FocusedEditText $window $text
           if ($null -ne $typed) {
             $script:InputWindow = @{ series = $script:WcuSeries; hwnd = [int64]$window; at = [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }
-            return [ordered]@{ ok = $true; action = 'type_text'; length = $text.Length; method = 'background:EM_REPLACESEL'; verified = $typed.verified; deliveredTo = (Get-KeyDestination $window $via) }
+            # Typed when the field grew by the text, or (in place of a selection)
+            # now holds it.
+            $value = Get-ValueText (Invoke-Safe { [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$typed.hwnd) } $null)
+            $verified = $typed.grew -eq $text.Length -or ($null -ne $value -and $value.Contains($text))
+            $result = [ordered]@{ ok = $true; action = "type_text"; length = $text.Length; method = "background:EM_REPLACESEL"; verified = $verified; deliveredTo = (Get-KeyDestination $window $via) }
+            if ($null -ne $value) { $result["verifyValue"] = if ($value.Length -gt 200) { $value.Substring(0, 200) + "..." } else { $value } }
+            if (-not $verified) { $result["note"] = "The field's length changed by $($typed.grew), not by the length of the text: it may limit its length or drop some characters. Check the field." }
+            return $result
           }
-        }
-        # The quiet probe did not write. Preserve the clicked row only for
-        # the foreground hand-off. Never restore it after a dispatched write.
-        if ($script:WcuQuiet) {
-          $script:LastFieldClick = $pasteClick
-          $script:ActionEntered = $false
         }
         Assert-InputAllowed 'Typing into this control'
         $method = 'clipboard'
@@ -5285,38 +5159,11 @@ function Invoke-Action {
           elseif ($null -eq $typed) { $result["note"] = 'Windows queued the Unicode input. The edited field could not be verified. Check the field before retrying.' }
         } else {
           $restore = [bool](Get-Prop $inputObject "restoreClipboard" $true)
-          $beforePaste = Invoke-Safe { Read-PasteEvidence $target $focused $pasteClick } $null
-          Assert-InFront $state
-          $nowFocused = [System.Windows.Automation.AutomationElement]::FocusedElement
-          if (!$nowFocused -or $nowFocused.Current.IsPassword -or
-              -not [System.Windows.Automation.Automation]::Compare($focused, $nowFocused)) {
-            throw 'INPUT_FOCUS_CHANGED: no paste dispatched.'
-          }
           Type-Text -Text $text -RestoreClipboard $restore
           $result["restoreClipboard"] = $restore
           $result["method"] = "clipboard-paste"
           if ($script:LastPasteInfo) { foreach ($entry in $script:LastPasteInfo.GetEnumerator()) { $result[$entry.Key] = $entry.Value } }
-          $result["verified"] = [bool](Invoke-Safe {
-            if (!$beforePaste) { return $false }
-            foreach ($pause in @(0, 140)) {
-              if ($pause) { Start-Sleep -Milliseconds $pause }
-              [void](Test-Failsafe)
-              Assert-InFront $state
-              $current = [System.Windows.Automation.AutomationElement]::FocusedElement
-              if (!$current -or $current.Current.IsPassword -or
-                  -not [System.Windows.Automation.Automation]::Compare($focused, $current)) { return $false }
-              $afterPaste = Read-PasteEvidence $target $current $pasteClick
-              if (Confirm-PasteChange $beforePaste $afterPaste $text) { return $true }
-              # Only a completed second read of the same field can provide proof.
-              if ($pause -and $beforePaste.png -and $afterPaste.png -and $beforePaste.png -cne $afterPaste.png -and
-                  $beforePaste.bounds.x -eq $afterPaste.bounds.x -and $beforePaste.bounds.y -eq $afterPaste.bounds.y -and
-                  $beforePaste.bounds.width -eq $afterPaste.bounds.width -and $beforePaste.bounds.height -eq $afterPaste.bounds.height) {
-                $result['pasteFrames'] = @{before=$beforePaste.png;after=$afterPaste.png}
-              }
-            }
-            return $false
-          } $false)
-          if ($result["verified"]) { $result["verification"] = 'observed' }
+          $result["verified"] = $false
           if ($script:LastPasteInfo -and -not $script:LastPasteInfo.clipboardRestored -and $restore) { $result["clipboardRestoreNote"] = 'Previous clipboard was not restored because the target read was not confirmed or restoration failed; requested text remains available for a late paste.' }
         }
       } finally { Complete-Input $state $result }
@@ -5458,12 +5305,6 @@ function Invoke-Action {
           $el.SetFocus()
           Assert-InFront $state
           Assert-ElementFocus $el
-          $fieldWindow = Get-ObservationWindow $inputObject
-          $fieldRect = Invoke-Safe { Convert-Rect $el.Current.BoundingRectangle } $null
-          $fieldPoint = if ($fieldRect) { @{ hwnd=$hwnd;pid=$boundPid;x=$fieldRect.centerX;y=$fieldRect.centerY } } else { $null }
-          $baseline = Invoke-Safe { Read-PasteEvidence $fieldWindow $el $fieldPoint } $null
-          Assert-InFront $state
-          Assert-ElementFocus $el
           if (-not [WindowsComputerUseNative]::SendKeyChord(@('ctrl','a'))) { throw 'COMPUTER_USE_INPUT_UNAVAILABLE: Windows rejected select-all input.' }
           # Ctrl+A can trigger application handlers that move focus.
           Assert-InFront $state
@@ -5472,13 +5313,6 @@ function Invoke-Action {
           $result["method"] = "FocusSelectAllTypeFallback"
         } finally { Complete-Input $state $result }
       } elseif ($null -eq $method) { throw "Element has no ValuePattern and fallbackType is false." }
-      $result['verified'] = Confirm-ElementValue $el $value
-      if (!$result.verified -and $result.method -eq 'FocusSelectAllTypeFallback' -and $baseline.kind -eq 'row') {
-        Assert-ElementFocus $el
-        $readback = Invoke-Safe { Read-PasteEvidence $fieldWindow $el $fieldPoint } $null
-        $result['verified'] = Confirm-PasteChange $baseline $readback $value
-      }
-      $result['verification'] = if ($result.verified) { 'observed' } else { 'unconfirmed' }
       return $result
     }
     "activate_window" {

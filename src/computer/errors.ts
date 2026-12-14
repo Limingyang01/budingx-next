@@ -33,7 +33,7 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
   BUDINGX_COMPUTER_011: '该动作影响较大，需要二次确认',
   BUDINGX_COMPUTER_012: '超过本轮动作或输出限额',
   BUDINGX_COMPUTER_013: '桌面正被另一个会话占用',
-  BUDINGX_COMPUTER_014: '无法确认桌面操作结果，已暂停以避免重复操作',
+  BUDINGX_COMPUTER_014: '无法确认桌面操作结果；请先观察目标界面，不要盲目重复操作',
   BUDINGX_COMPUTER_015: '桌面动作未派发，请核对工具参数和目标窗口'
 }
 

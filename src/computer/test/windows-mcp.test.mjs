@@ -297,7 +297,7 @@ test('journal setup failure releases the desktop lock so a corrected temporary h
   assert.match(await invoke('Computer', { action: 'windows' }), /fixture/)
 })
 
-test('unknown input releases ownership and a screenshot alone never clears the hold', async t => {
+test('unknown input releases ownership and a fresh observation allows the next action', async t => {
   const { host, invoke, state, calls, context } = await setup(t)
   await invoke('Computer', { action: 'windows' })
   await invoke('ComputerScreenshot')
@@ -307,8 +307,8 @@ test('unknown input releases ownership and a screenshot alone never clears the h
   assert.equal(calls.filter(([name]) => name === 'overlay').at(-1)[1], 'paused')
   await invoke('ComputerScreenshot')
   state.fail = false
-  await assert.rejects(invoke('ComputerType', { text: 'recovered after observation', loc: [130, 110] }), /人工|核对/)
-  assert.equal(calls.filter(([name]) => name === 'Type').length, 1)
+  await invoke('ComputerType', { text: 'recovered after observation', loc: [130, 110] })
+  assert.equal(calls.filter(([name]) => name === 'Type').length, 2)
   await invoke('Computer', { action: 'stop' })
   await assert.rejects(invoke('Computer', { action: 'windows' }), { code: COMPUTER_ERROR.STOPPED })
   await assert.rejects(invoke('ComputerType', { text: 'replay', loc: [130, 110] }), { code: COMPUTER_ERROR.STOPPED })
@@ -422,7 +422,7 @@ test('continuation remains bound to its old target instead of selecting another 
   await assert.rejects(control.execute({ action: 'select', window: '999' }, next))
 })
 
-test('an in-flight write stays uncertain across continuation even if stop closes before its catch runs', async t => {
+test('an in-flight write stays blocked until continuation observes the target', async t => {
   const { host, invoke, state, context, calls } = await setup(t)
   await invoke('Computer', { action: 'windows' })
   await invoke('ComputerScreenshot')
@@ -436,9 +436,11 @@ test('an in-flight write stays uncertain across continuation even if stop closes
   state.typeWait = undefined
   const next = { ...context, turnId: 'continued-pending' }
   await host.prepare(undefined, { sessionId: next.sessionId, turnId: next.turnId, taskId: context.turnId, continuation: true })
+  const typeTool = host.tools.find(tool => tool.name === 'ComputerType')
+  await assert.rejects(typeTool.execute({ text: 'before-observation', loc: [130, 110] }, next), { code: COMPUTER_ERROR.STALE_ELEMENT })
   await host.tools.find(tool => tool.name === 'ComputerScreenshot').execute({}, next)
-  await assert.rejects(host.tools.find(tool => tool.name === 'ComputerType').execute({ text: 'after-observation', loc: [130, 110] }, next), /核对/)
-  assert.equal(calls.filter(([name]) => name === 'Type').length, 1)
+  await typeTool.execute({ text: 'after-observation', loc: [130, 110] }, next)
+  assert.equal(calls.filter(([name]) => name === 'Type').length, 2)
 })
 
 test('activation delegates the exact authorized HWND to the upstream restoration helper', async t => {
@@ -563,7 +565,7 @@ test('provisioning failure rejects prepare with the provisioning reason instead 
   await host.close()
 })
 
-test('latest capture authorizes image-relative points and one fresh observation preserves the unknown-input lock', async t => {
+test('latest capture authorizes image-relative points and a fresh observation clears the unknown-input state', async t => {
   const { invoke, calls, state } = await setup(t)
   await invoke('Computer', { action: 'windows' })
   await invoke('ComputerScreenshot')
@@ -572,9 +574,9 @@ test('latest capture authorizes image-relative points and one fresh observation 
   assert.deepEqual(typeCall[1].loc, [100, 80], 'image coordinates translate through the captured window geometry')
   state.fail = true
   await assert.rejects(invoke('ComputerType', { text: 'y', loc: [130, 110] }))
-  await assert.rejects(invoke('ComputerClick', { loc: [130, 110] }), /重新观察/)
+  await assert.rejects(invoke('ComputerClick', { loc: [130, 110] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
   await invoke('ComputerScreenshot')
   const before = calls.filter(call => call[0] === 'Click').length
-  await assert.rejects(invoke('ComputerClick', { loc: [130, 110] }), /核对/)
-  assert.equal(calls.filter(call => call[0] === 'Click').length, before)
+  await invoke('ComputerClick', { loc: [130, 110] })
+  assert.equal(calls.filter(call => call[0] === 'Click').length, before + 1)
 })

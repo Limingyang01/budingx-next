@@ -2,6 +2,8 @@
 
 2026-12-14 · SP013 · 0.13.4 候选 · 基线 7e90a24 · [上次搜索问题](paste-verification.md)
 
+> 历史记录：本文中的“未决标记/停止本轮/人工解锁”属于旧实现，已在[行为对齐修复](behavior-alignment-fix.md)中按 wincu 单次回执语义取消。当前行为见 [PRODUCT.md](../../../PRODUCT.md)。
+
 ## 问题与处理
 
 | 场景 | 原风险 | 当前行为 |

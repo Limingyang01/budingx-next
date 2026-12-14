@@ -30,4 +30,4 @@
 
 ## 测试入口
 
-[真实模型测试](../../../src/computer/test/e2e/live-chat.test.mjs)只在 Windows 且显式开启 BUDINGX_LIVE_CHAT_FIXTURE=1 时运行，需要隔离模型配置与预算。使用 BUDINGX_LIVE_CHAT_PRIOR_USD 传入同批累计成本。测试会控制本地临时窗口，键鼠接管可将其取消。[本机 OCR 夹具](../../../src/computer/test/fixtures/ocr-field.ps1)接收构建后的 windows-uia.ps1 绝对路径作为 Engine 参数，在 Windows PowerShell 5.1 下运行，不操作桌面。
+[真实模型测试](../../../src/computer/test/e2e/live-chat.test.mjs)只在 Windows 且显式开启 BUDINGX_LIVE_CHAT_FIXTURE=1 时运行，需要隔离模型配置与预算。使用 BUDINGX_LIVE_CHAT_PRIOR_USD 传入同批累计成本。测试会控制本地临时窗口，键鼠接管可将其取消。原本机 OCR 夹具已随二次核验链移除，见[行为对齐修复](behavior-alignment-fix.md)。

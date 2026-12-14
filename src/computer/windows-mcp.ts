@@ -1,5 +1,5 @@
-import { actionKey, DesktopActionState } from './action-state.js'
-import { type DesktopFrame, pointerTools, nativeIntent, scopedInput, visibleSchema, nativeReads, observesWindow } from './native-policy.js'
+import { actionKey } from './action-state.js'
+import { type DesktopFrame, pointerTools, scopedInput, visibleSchema, nativeReads, observesWindow } from './native-policy.js'
 import { validateObservation } from './observation-policy.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -65,7 +65,6 @@ type Task = {
   capture?: { width: number; height: number; bounds: Rectangle }
   journal: ComputerJournal
   dispatched: Set<string>
-  previousIntent?: string
   closing?: Promise<void>
 }
 const upstreamNames = ['Snapshot', 'Screenshot', 'Click', 'Type', 'Shortcut', 'Scroll', 'Move', 'WaitFor'] as const
@@ -88,7 +87,6 @@ export function createWindowsMcpToolHost(options: Options) {
   const requests = new Map<string, WindowsMcpPreparationContext>()
   const previous = new Map<string, { taskId: string; target: DesktopWindow; dispatched: Set<string> }>()
   const tools: ToolHandler[] = []
-  const effects = new DesktopActionState(options.home)
   let executing = false
   function serialize(handler: ToolHandler): ToolHandler {
     return { ...handler, async execute(raw, ctx) {
@@ -265,7 +263,7 @@ export function createWindowsMcpToolHost(options: Options) {
           abort()
           options.onStop?.(ctx.sessionId!, 'watchdog')
         }, 8 * 60_000).unref(),
-        steps: 0, uncertain: effects.unresolved, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
+        steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
       task.unsubscribe = options.permissions.onRevoke?.(() => { abort(); options.onStop?.(task.owner, 'revoked') })
@@ -440,7 +438,6 @@ export function createWindowsMcpToolHost(options: Options) {
       async execute(raw, ctx) {
         const input = toolInput(descriptor, raw)
         const task = await begin(ctx)
-        if (!reads.has(name)) effects.requireClear()
         if (!reads.has(name) && task.needsObservation)
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标焦点已变化，请重新 windows/select 并用 Screenshot 或 Snapshot 观察')
         const window = await target(task)
@@ -486,6 +483,7 @@ export function createWindowsMcpToolHost(options: Options) {
           if (!after.foreground || after.minimized) task.needsObservation = true
           else if (captures.has(name)) {
             task.needsObservation = false
+            task.uncertain = false
             task.observedBounds = { ...window.bounds }
           }
           const normalized = windowsMcpResult(result)
@@ -502,8 +500,8 @@ export function createWindowsMcpToolHost(options: Options) {
           live(task)
           return normalized
         } catch (error) {
+          task.needsObservation = true
           if (!reads.has(name)) task.uncertain = true
-          else task.needsObservation = true
           try {
             task.journal.write(task.steps, name, 'unknown')
           } catch {
@@ -520,37 +518,60 @@ export function createWindowsMcpToolHost(options: Options) {
       }
     }
   }
-  // Keep the marker across an interrupted or unconfirmed call, even on process restart.
+  // Only serialize in-flight work and deduplicate the same tool-call id. An
+  // unconfirmed receipt is reported to the model for the next observation; it
+  // is not a durable lock shared by later sessions or tasks.
   function startWrite(task: Task, operation: string, key: string) {
     live(task)
     if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '动作已经派发，不可重放')
-    effects.begin(operation, key)
     task.dispatched.add(key)
   }
 
   function finishWrite(task: Task) {
     live(task)
-    effects.finish()
   }
 
-  function rejectWrite(task: Task, name: string): never {
+  function rejectWrite(task: Task, name: string, ctx?: ToolContext): never {
     // Only an explicit pre-dispatch receipt or a refused OS call can take this
     // path. A broken channel, cancellation or stale window is not a refusal.
     task.needsObservation = true
     task.journal.write(task.steps, name, 'rejected')
+    ctx?.desktopReceipt?.({ status: 'not_dispatched' })
     finishWrite(task)
     throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
   }
 
-  function windowTransition(task: Task, name: string, closed: boolean) {
+  function windowTransition(task: Task, name: string, closed: boolean, receipt?: Record<string, unknown>) {
     task.journal.write(task.steps, name, 'observed')
     finishWrite(task)
     task.selected = undefined
     task.windows.clear()
     task.needsObservation = true
     task.observedBounds = undefined
-    return JSON.stringify({ ok: true, closed, selectionRequired: true,
+    return JSON.stringify({ ...(receipt ?? {}), ok: true, ...(closed ? { closed: true } : {}), selectionRequired: true,
       status: closed ? '已确认原窗口关闭' : '已出现同应用的新前台窗口，请重新选择并观察，不要重复上一步' })
+  }
+
+  function mapNativeError(error: unknown): ComputerError {
+    if (error instanceof ComputerError) return error
+    const raw = error as { code?: unknown; message?: unknown } | null
+    const code = typeof raw?.code === 'string' ? raw.code : ''
+    const message = typeof raw?.message === 'string' ? raw.message : ''
+    const detail = cleanDisplayText(message, 240)
+    if (message.includes('COMPUTER_USE_STOPPED_BY_USER')) return new ComputerError(COMPUTER_ERROR.STOPPED)
+    if (/INPUT_FOCUS_CHANGED|BUDINGX_FOREGROUND_CHANGED|BUDINGX_TARGET_CHANGED|BUDINGX_COMPUTER_006/.test(message))
+      return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+    if (/INPUT_TEXT_INCOMPLETE|INPUT_WRITE_UNCONFIRMED/.test(message))
+      return new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED, detail)
+    if (code === 'BUDINGX_MCP_TIMEOUT' || /timed?\s*out|timeout|超时/i.test(message))
+      return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
+    if (code === 'BUDINGX_MCP_SERVER_EXITED' || code === 'BUDINGX_MCP_CONNECT_FAILED' || code === 'BUDINGX_MCP_PROTOCOL')
+      return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail)
+    if (/COMPUTER_USE_CANCELLED/.test(message))
+      return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT, '动作已取消，请观察目标界面')
+    if (code === 'BUDINGX_MCP_TOOL_ERROR')
+      return new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail)
+    return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail)
   }
 
   function makeNativeTool(descriptor: WindowsMcpToolDescriptor): ToolHandler {
@@ -558,7 +579,7 @@ export function createWindowsMcpToolHost(options: Options) {
     const short = name.slice(WINCU_PREFIX.length)
     const read = nativeReads.has(short)
     return {
-      name, summary: short === 'type_text' ? '向刚才点击聚焦的控件输入。只需传非空 text，应用和联系人搜索框、消息输入框均相同。不要再次输入已核验的文字。' : (descriptor.description ?? name) + (pointerTools.has(short)
+      name, summary: short === 'type_text' ? '向刚才点击聚焦的控件输入。只需传非空 text，应用和联系人搜索框、消息输入框均相同。已核验的文字不要重复输入；结果未确认时先观察目标界面再决定下一步。' : (descriptor.description ?? name) + (pointerTools.has(short)
         ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '\n只操作当前授权窗口。'),
       parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, computerTaskOnly: true,
@@ -570,7 +591,6 @@ export function createWindowsMcpToolHost(options: Options) {
           if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
           return activate(task, ctx)
         }
-        if (!read) effects.requireClear()
         const window = await target(task)
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
@@ -584,11 +604,6 @@ export function createWindowsMcpToolHost(options: Options) {
         }
         if (!read && (task.needsObservation || !task.observedBounds || !sameBounds(task.observedBounds, window.bounds)))
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请先观察当前窗口')
-        // Deduplicate the requested effect, not transport options or model call IDs.
-        // Keep only an in-memory digest until the next trusted observation.
-        const intent = nativeIntent(short, input)
-        if (intent && intent === task.previousIntent)
-          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '刚派发过相同操作，请先重新观察实际结果')
         if (observesWindow.has(short)) task.needsObservation = true
         await prepare(task.signal)
         live(task)
@@ -616,104 +631,131 @@ export function createWindowsMcpToolHost(options: Options) {
           live(task)
           const result = windowsMcpResult(rawResult)
           const data = !read || short === 'wait_for' ? JSON.parse(typeof result === 'string' ? result : result.text) : undefined
+          let receipt: Record<string, unknown> | undefined
+          let verification: 'observed' | 'sent' | 'unconfirmed' | undefined
           if (!read) {
-            if (data.ok !== true || data.uncertain || (data.action && data.action !== short))
-              throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
-            if (short === 'move_window' && data.moved === false || short === 'close_window' && data.posted === false)
-              throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
-            if (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length &&
-                data.chordsSent !== input.thenKeys.length + 1) throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
+            if (data.ok !== true) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '引擎报告动作未完成')
+            if (data.action && data.action !== short)
+              throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '引擎返回了不匹配的动作')
+            const observed = data.verification === 'observed' || data.verified === true
+            const unconfirmed = data.verification === 'unconfirmed' || data.verified === false ||
+              data.moved === false || data.posted === false || data.activated === false ||
+              (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length > 0 &&
+                data.chordsSent !== input.thenKeys.length + 1)
+            verification = observed ? 'observed' : unconfirmed ? 'unconfirmed' : 'sent'
             if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision === false ? 'no-vision' : 'no-evidence')
-            if (short === 'type_text' && data.method === 'clipboard-paste' && data.verified === false &&
-                data.verification === 'unconfirmed' && ctx.vision !== false && ctx.readDesktopEdit &&
-                typeof input.text === 'string' && input.text.length === data.length && input.text.length <= 96 &&
-                input.text.trim() && !/[\r\n]/.test(input.text)) {
-              const pair = (rawResult as { _meta?: { budingxPaste?: { before: string; after: string } } })._meta?.budingxPaste
-              if (pair?.before && pair.after && pair.before !== pair.after) {
-                const current = await target(task)
-                await unprotected(task, current)
-                if (!sameBounds(window.bounds, current.bounds)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
-                ctx.desktopCheck?.('reading')
-                const reading = await ctx.readDesktopEdit(pair, task.signal)
-                live(task)
-                if (reading && reading.before !== reading.after && reading.after === input.text) {
-                  data.verified = true
-                  data.verification = 'observed'
-                  ctx.desktopCheck?.('vision-match')
-                } else ctx.desktopCheck?.('mismatch')
-              }
+            if (short === 'type_text' && !data.verified) ctx.desktopCheck?.('recheck')
+            // A control may echo its current contents. Keep input receipts minimal.
+            receipt = short === 'type_text' || short === 'set_value'
+              ? { ok: true, action: short,
+                  length: typeof input.text === 'string' ? input.text.length : typeof input.value === 'string' ? input.value.length : undefined,
+                  verification,
+                  status: verification === 'observed' ? '已核验输入，继续观察目标界面，不要重复输入'
+                    : verification === 'unconfirmed' ? '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复输入'
+                    : '已派发，请观察目标界面核对结果，不要重复输入' }
+              : { ...data, verification }
+            if (short === 'close_window' && data.posted === true && data.closed === true) {
+              task.uncertain = false
+              ctx.desktopReceipt?.({ status: verification })
+              return windowTransition(task, name, true, receipt)
             }
-            if (data.verified === false || data.verification === 'unconfirmed')
-              throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
-            if (short === 'close_window' && data.posted === true && data.closed === true)
-              return windowTransition(task, name, true)
           }
-          if (short === 'type_text' && !data.verified) ctx.desktopCheck?.('recheck')
-          const after = await target(task, false)
+          let after: DesktopWindow
+          try {
+            after = await target(task, false)
+          } catch (error) {
+            if (read || !(error instanceof ComputerError)) throw error
+            // The action already returned a receipt; a changed target is a
+            // next-step selection problem, not a failed previous action.
+            task.needsObservation = true
+            task.uncertain = verification === 'unconfirmed'
+            live(task)
+            finishWrite(task)
+            ctx.desktopReceipt?.({ status: verification! })
+            return JSON.stringify({ ...receipt!, ok: true, selectionRequired: true, focusChanged: true,
+              status: '动作已派发；目标窗口已变化，下一步请重新选择并观察' })
+          }
           if (!after.foreground || after.minimized) {
-            // A modal opening after a successful dispatch is a transition, not
-            // permission to follow it. Never hand the new window to the model.
-            if (!read && ['click','double_click','invoke','keypress','close_window'].includes(short) &&
-                data.verification === 'sent') {
-              const siblings = await task.native.windows()
-              live(task)
-              if (siblings.some(w => w.foreground && w.hwnd !== window.hwnd && w.pid === window.pid &&
-                  w.processStartedAt === window.processStartedAt && w.path.toLowerCase() === window.path.toLowerCase() &&
-                  !protectedTitle.test(w.title) && options.permissions.isAppEnabled(w.path) && options.checkPolicy(w.path)))
-                return windowTransition(task, name, false)
+            if (read) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+            // A modal opening after dispatch is a transition, not permission
+            // to follow it. Never hand the new window to the model.
+            const siblings = await task.native.windows()
+            live(task)
+            if (siblings.some(w => w.foreground && w.hwnd !== window.hwnd && w.pid === window.pid &&
+                w.processStartedAt === window.processStartedAt && w.path.toLowerCase() === window.path.toLowerCase() &&
+                !protectedTitle.test(w.title) && options.permissions.isAppEnabled(w.path) && options.checkPolicy(w.path))) {
+              task.needsObservation = true
+              task.uncertain = verification === 'unconfirmed'
+              finishWrite(task)
+              ctx.desktopReceipt?.({ status: verification! })
+              return windowTransition(task, name, false, receipt)
             }
-            throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+            task.needsObservation = true
+            task.uncertain = verification === 'unconfirmed'
+            live(task)
+            task.journal.write(task.steps, name, 'observed')
+            finishWrite(task)
+            ctx.desktopReceipt?.({ status: verification! })
+            return JSON.stringify({ ...receipt!, ok: true, selectionRequired: true, focusChanged: true,
+              status: '动作已派发；前台窗口已变化，下一步请重新观察或恢复目标窗口' })
           }
           await unprotected(task, after)
-          if (short === 'close_window') task.needsObservation = true
-          if (!sameBounds(window.bounds, after.bounds) || short === 'move_window') {
-            task.needsObservation = true
-            if (short !== 'move_window') throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+          if (read) {
+            if (short === 'wait_for' && (data.timedOut || data.conclusive === false || data.verification === 'unconfirmed'))
+              throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
+            if (!sameBounds(window.bounds, after.bounds)) {
+              task.needsObservation = true
+              throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标窗口位置或大小已变化，请重新观察')
+            }
+            if (short !== 'wait') validateObservation(result, ctx.vision, after)
+            live(task)
+            task.journal.write(task.steps, name, 'observed')
+            if (observesWindow.has(short)) {
+              task.nativeFrame = undefined
+              if (typeof result !== 'string' && result.images?.length === 1) {
+                const { width, height } = result.images[0]
+                const metadata = JSON.parse(result.text)
+                const shot = metadata.screenshot
+                const b = shot.bounds
+                if (!b || ![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0)
+                  throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED)
+                task.nativeFrame = { width, height, bounds: { left: b.x, top: b.y, width: b.width, height: b.height } }
+                Object.assign(shot, { imageWidth: width, imageHeight: height, imageScale: width / b.width,
+                  imageScaleY: height / b.height, coordinateHint: 'For this image use coordinateSpace=image with raw image pixels.' })
+                result.text = JSON.stringify(metadata)
+              }
+              task.uncertain = false
+              task.needsObservation = false
+              task.observedBounds = { ...after.bounds }
+            }
+            return result
           }
-          if (read && short !== 'wait') validateObservation(result, ctx.vision, after)
-          if (short === 'wait_for' && (data.timedOut || data.conclusive === false || data.verification === 'unconfirmed'))
-            throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
-          const observedEdit = data?.verification === 'observed' || data?.verified === true
+          const geometryChanged = !sameBounds(window.bounds, after.bounds)
+          if (short === 'close_window' || geometryChanged || verification === 'unconfirmed') task.needsObservation = true
+          task.uncertain = verification === 'unconfirmed'
           live(task)
           task.journal.write(task.steps, name, 'observed')
-          if (observesWindow.has(short)) {
-            task.nativeFrame = undefined
-            if (typeof result !== 'string' && result.images?.length === 1) {
-              const { width, height } = result.images[0]
-              const metadata = JSON.parse(result.text)
-              const shot = metadata.screenshot
-              const b = shot.bounds
-              if (!b || ![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0)
-                throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED)
-              task.nativeFrame = { width, height, bounds: { left: b.x, top: b.y, width: b.width, height: b.height } }
-              Object.assign(shot, { imageWidth: width, imageHeight: height, imageScale: width / b.width,
-                imageScaleY: height / b.height, coordinateHint: 'For this image use coordinateSpace=image with raw image pixels.' })
-              result.text = JSON.stringify(metadata)
-            }
-            task.previousIntent = undefined
-            task.needsObservation = false
-            task.observedBounds = { ...after.bounds }
-          }
-          if (!read) {
-            finishWrite(task)
-            task.previousIntent = intent
-            // A control may echo its current contents. Keep input receipts minimal.
-            if (short === 'type_text' || short === 'set_value') return JSON.stringify({ ok: true, action: short,
-              length: typeof input.text === 'string' ? input.text.length : typeof input.value === 'string' ? input.value.length : undefined,
-              verification: observedEdit ? 'observed' : 'sent',
-              status: observedEdit ? '已核验输入，继续观察目标界面，不要重复输入' : '已派发，请核对结果，不要重复输入' })
-          }
-          return result
+          finishWrite(task)
+          ctx.desktopReceipt?.({ status: verification! })
+          return JSON.stringify({ ...receipt!, ok: true, verification,
+            ...(geometryChanged ? { geometryChanged: true } : {}),
+            ...(verification === 'unconfirmed' || geometryChanged || short === 'close_window'
+              ? { status: geometryChanged
+                  ? '动作已派发；窗口位置或大小已变化，下一步请重新观察'
+                  : verification === 'unconfirmed'
+                    ? '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复操作'
+                    : '动作已派发；下一步请重新观察目标窗口' }
+              : {}) })
         } catch (error) {
           task.needsObservation = true
           if (!read && !task.signal.aborted && error instanceof ComputerError && error.code === COMPUTER_ERROR.NOT_DISPATCHED) {
-            return rejectWrite(task, name)
+            return rejectWrite(task, name, ctx)
           }
           if (!read) task.uncertain = true
-          try { task.journal.write(task.steps, name, 'unknown') } catch { /* marker remains authoritative */ }
+          try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
           if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-          if (!read) effects.requireClear()
-          throw new ComputerError(error instanceof ComputerError ? error.code : COMPUTER_ERROR.CAPTURE_FAILED)
+          if (!read) ctx.desktopReceipt?.({ status: 'unknown' })
+          throw mapNativeError(error)
         }
       }
     }
@@ -727,7 +769,6 @@ export function createWindowsMcpToolHost(options: Options) {
   async function activate(task: Task, ctx: ToolContext) {
     const started = performance.now()
     const window = await target(task, false)
-    if (task.uncertain) throw new ComputerError(COMPUTER_ERROR.STOPPED)
     task.needsObservation = true
     const key = ctx.callId ?? randomUUID()
     if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '激活动作已派发，不可重放')
@@ -767,20 +808,23 @@ export function createWindowsMcpToolHost(options: Options) {
         await delay(50, undefined, { signal: task.signal })
       }
       task.journal.write(task.steps, 'activate', 'observed')
+      task.uncertain = false
       finishWrite(task)
+      ctx.desktopReceipt?.({ status: 'observed' })
       ctx.desktopTiming?.('activationCheck', performance.now() - returned)
     } catch (error) {
       if (error instanceof ComputerError && error.code === COMPUTER_ERROR.NOT_DISPATCHED)
-        return rejectWrite(task, 'activate')
+        return rejectWrite(task, 'activate', ctx)
       task.uncertain = true
       task.journal.write(task.steps, 'activate', 'unknown')
-      throw error
+      if (!task.signal.aborted) ctx.desktopReceipt?.({ status: 'unknown' })
+      throw mapNativeError(error)
     }
     return '已恢复目标窗口，请用 snapshot/screenshot 观察'
   }
 
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
-    summary: '首选 observe 一次完成定位、按需激活和观察。app 为进程名（微信可填微信），多窗口时传返回的 window 句柄。windows 列表，select 选择，activate 恢复。先观察再输入，结果未知时暂停请用户核对，stop 急停。',
+    summary: '首选 observe 一次完成定位、按需激活和观察。app 为进程名（微信可填微信），多窗口时传返回的 window 句柄。windows 列表，select 选择，activate 恢复。先观察再输入，结果未确认时先观察界面核对，不要盲目重复，stop 急停。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }, app: { type: 'string' }
     }, required: ['action'] },
@@ -797,8 +841,8 @@ export function createWindowsMcpToolHost(options: Options) {
         return '已停止 Computer Use'
       }
       const task = await begin(ctx)
-      if (input.action === 'status') return 'Windows-MCP ' + (peer ? '已连接；' : '尚未连接；') +
-        (task.uncertain ? '输入结果未知，已暂停' : '任务运行中')
+      if (input.action === 'status') return '内置 Windows 引擎' + (peer ? '已连接；' : '尚未连接；') +
+        (task.uncertain ? '最近一次动作结果未确认，请先观察目标界面' : '任务运行中')
       if (input.action === 'windows') {
         return JSON.stringify(windowList(await discover(task)))
       }
@@ -848,30 +892,14 @@ export function createWindowsMcpToolHost(options: Options) {
   return {
     tools, prepare, close, get supported() { return supported() },
     async command(owner: string, args: string) {
-      if (/^resolve\b/i.test(args.trim())) {
-        if (!/^resolve (applied|not-applied)$/.test(args.trim()))
-          return '请先核对结果，再输入 /computer resolve applied（已生效）或 /computer resolve not-applied（未生效）'
-        if (active || executing || (options.owner && options.owner() !== owner))
-          throw new ComputerError(COMPUTER_ERROR.BUSY)
-        const lock = new SessionWriterLock('computer-desktop', options.home)
-        if (!lock.acquire().acquired) throw new ComputerError(COMPUTER_ERROR.BUSY)
-        try {
-          if (!effects.unresolved) return '没有待核对的操作'
-          new ComputerJournal(join(dataRoot(options.home), 'computer', 'sessions'), randomUUID(), 0)
-            .write(0, args.trim(), 'done')
-          effects.finish()
-          previous.clear()
-          return '人工核对已记录，未自动重试。请发起新任务，避免重复已生效的操作。'
-        } finally { lock.release() }
-      }
-      if (/^(status)?$/i.test(args.trim()) && effects.unresolved)
-        return '操作结果未知，请人工核对后使用 /computer resolve applied 或 /computer resolve not-applied'
+      if (/^resolve\b/i.test(args.trim()))
+        return '旧版人工核对标记已停用，不再阻塞或解除其他会话的操作；历史文件不会自动删除或自动重试。请直接观察目标界面确认结果。'
       if (/^(?:stop|revoke)\b/i.test(args.trim())) {
         await close(owner)
         options.onStop?.(owner)
         return '已停止 Computer Use'
       }
-      return supported() ? 'Computer Use 使用 Windows-MCP；/computer <任务描述> 开始，/computer stop 停止。' : 'Computer Use 已关闭或需要完全权限。'
+      return supported() ? 'Computer Use 使用内置 Windows 引擎；/computer <任务描述> 开始，/computer stop 停止。' : 'Computer Use 已关闭或需要完全权限。'
     }
   }
 }
