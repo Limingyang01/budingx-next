@@ -167,6 +167,12 @@ export function createComputerToolHost(options: Options) {
     platformSupported,
     get enabled() { return supported() },
     get revision() { return permissionRevision },
+    mentionsApplication(text) {
+      return config.applicationPermissions.some(app => {
+        const file = app.path.split('\\').at(-1)?.replace(/\.exe$/i, '') ?? ''
+        return app.enabled && file.length >= 3 && text.toLowerCase().includes(file.toLowerCase())
+      })
+    },
     get hasApplications() { return supported() && config.applicationPermissions.some(app => app.enabled) },
     onRevoke(listener) { revokeListeners.add(listener); return () => revokeListeners.delete(listener) },
     isAppEnabled(value) {

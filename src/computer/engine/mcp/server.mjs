@@ -2948,7 +2948,13 @@ async function backendText(action, args, timeoutMs, request, desk) {
       : result.verification === "sent" ? "The action was dispatched. Use wait_for or a fresh observation to verify the expected effect."
       : result.note ?? "Windows did not confirm the effect. Inspect the target before retrying or reporting success.";
   }
-  return imageResult(result, false);
+  // Side channel only: never place private verification images in tool text.
+  const frames = result.pasteFrames;
+  delete result.pasteFrames;
+  const response = await imageResult(result, false);
+  if (action === 'type_text' && frames && result.verified === false)
+    response._meta = { budingxPaste: frames };
+  return response;
 }
 
 export async function handleRequest(message, notify = send) {

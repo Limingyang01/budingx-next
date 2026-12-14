@@ -604,8 +604,10 @@ export function createWindowsMcpToolHost(options: Options) {
         if (!read) startWrite(task, name, key)
         try {
           const dispatch = performance.now()
+          if (short === 'type_text') ctx.desktopCheck?.('submitted')
           const rawResult = await peer!.callTool(name, { ...input, _budingx_target: {
             ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
+          if (short === 'type_text') ctx.desktopCheck?.('receipt')
           if (short === 'snapshot') ctx.desktopTiming?.('snapshotEngine', performance.now() - dispatch)
           live(task)
           const result = windowsMcpResult(rawResult)
@@ -617,11 +619,32 @@ export function createWindowsMcpToolHost(options: Options) {
               throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
             if (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length &&
                 data.chordsSent !== input.thenKeys.length + 1) throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
+            if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision ? 'no-evidence' : 'no-vision')
+            if (short === 'type_text' && data.method === 'clipboard-paste' && data.verified === false &&
+                data.verification === 'unconfirmed' && ctx.vision && ctx.readDesktopEdit &&
+                typeof input.text === 'string' && input.text.length === data.length && input.text.length <= 96 &&
+                input.text.trim() && !/[\r\n]/.test(input.text)) {
+              const pair = (rawResult as { _meta?: { budingxPaste?: { before: string; after: string } } })._meta?.budingxPaste
+              if (pair?.before && pair.after && pair.before !== pair.after) {
+                const current = await target(task)
+                await unprotected(task, current)
+                if (!sameBounds(window.bounds, current.bounds)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+                ctx.desktopCheck?.('reading')
+                const reading = await ctx.readDesktopEdit(pair, task.signal)
+                live(task)
+                if (reading && reading.before !== reading.after && reading.after === input.text) {
+                  data.verified = true
+                  data.verification = 'observed'
+                  ctx.desktopCheck?.('vision-match')
+                } else ctx.desktopCheck?.('mismatch')
+              }
+            }
             if (data.verified === false || data.verification === 'unconfirmed')
               throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
             if (short === 'close_window' && data.posted === true && data.closed === true)
               return windowTransition(task, name, true)
           }
+          if (short === 'type_text' && !data.verified) ctx.desktopCheck?.('recheck')
           const after = await target(task, false)
           if (!after.foreground || after.minimized) {
             // A modal opening after a successful dispatch is a transition, not

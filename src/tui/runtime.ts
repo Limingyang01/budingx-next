@@ -660,6 +660,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     id: sessionId,
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
+    matchesDesktopApp: text => computerHost.permissions.mentionsApplication?.(text) ?? false,
     resolveComputerCapability: () => ({
       supported: computerHost.permissions.platformSupported,
       enabled: computerHost.permissions.enabled && computerProvisioning.state === 'ready',

@@ -29,7 +29,7 @@ async function fixture(t) {
           state.calls.push({ name, args, signal })
           if (name === prefix + 'type_text' || name === prefix + 'keypress') state.writes++
           await state.hook?.(name, signal)
-          return { content: [{ type: 'text', text: JSON.stringify(state.result ?? { ok: true, tree: { name: 'note' } }) }] }
+          return { _meta: state.meta, content: [{ type: 'text', text: JSON.stringify(state.result ?? { ok: true, tree: { name: 'note' } }) }] }
         }, async close() {} })
     })
     t.after(() => host.close())
@@ -364,3 +364,45 @@ test('a posted close that has not finished requires observation and never claims
   await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_005' })
   assert.equal(state.writes, 0)
 })
+
+test('unconfirmed clipboard paste gets one scoped visual readback without replaying the edit', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  const frames = { before: 'image-a', after: 'image-b' }
+  state.meta = { budingxPaste: frames }
+  state.result = { ok: true, action: 'type_text', method: 'clipboard-paste', length: 2, verified: false, verification: 'unconfirmed' }
+  let checks = 0
+  const receipt = await call('type_text', { text: '测试' }, {
+    vision: true, readDesktopEdit: async (pair, signal) => {
+      checks++
+      assert.deepEqual(pair, frames)
+      assert.equal(signal.aborted, false)
+      return { before: '', after: '测试' }
+    }
+  })
+  assert.equal(checks, 1)
+  assert.equal(state.writes, 1)
+  assert.equal(JSON.parse(receipt).verification, 'observed')
+  assert.doesNotMatch(receipt, /测试|image-a|image-b/)
+  state.result = state.meta = undefined
+  await call('click', { x: 40, y: 45 })
+})
+
+for (const kind of ['old','wrong','cancel','no-vision','same-image','foreign']) test(
+  'blind readback does not release pending writes: ' + kind, async t => {
+    const { call, state } = await fixture(t)
+    await call('snapshot')
+    state.meta = { budingxPaste: { before: 'a', after: kind === 'same-image' ? 'a' : 'b' } }
+    state.result = { ok: true, action: 'type_text', method: 'clipboard-paste', length: 2, verified: false, verification: 'unconfirmed' }
+    let checks = 0
+    await assert.rejects(call('type_text', { text: '目标' }, {
+      vision: kind !== 'no-vision', readDesktopEdit: async () => {
+        checks++
+        if (kind === 'cancel') throw Error('cancelled')
+        if (kind === 'foreign') state.window = { ...state.window, hwnd: '88' }
+        return { before: kind === 'old' ? '目标' : '', after: kind === 'wrong' ? '目标目标' : '目标' }
+      }
+    }), { code: 'BUDINGX_COMPUTER_014' })
+    assert.equal(checks, ['no-vision','same-image'].includes(kind) ? 0 : 1)
+    assert.equal(state.writes, 1)
+  })

@@ -3628,9 +3628,9 @@ function Begin-ClipboardLease {
 function Read-PasteEvidence {
   param($Window, $Focused, $Click)
   $value = Get-ValueText $Focused
-  if ($null -ne $value) { return @{kind='value'; value=[string]$value} }
-  if (!$Click -or !$Window -or $Click.hwnd -ne $Window.nativeWindowHandle -or
-      $Click.pid -ne $Window.processId) { return $null }
+  $nativeValue = if ($null -ne $value) { @{kind='value'; value=[string]$value} } else { $null }
+  if ($value -or !$Click -or !$Window -or $Click.hwnd -ne $Window.nativeWindowHandle -or
+      $Click.pid -ne $Window.processId) { return $nativeValue }
   $box = $Window.boundingBox
   $region = $null
   if ($box -and $box.width -gt 0 -and $box.height -gt 0) {
@@ -3639,8 +3639,10 @@ function Read-PasteEvidence {
     $region = @([Math]::Max(0.0, ($x-360)/$box.width), [Math]::Max(0.0, ($y-36)/$box.height),
                 [Math]::Min(1.0, ($x+360)/$box.width), [Math]::Min(1.0, ($y+36)/$box.height))
   }
-  $shot = Capture-Screenshot -WindowElement $Window -InMemory -WindowOnly -MaxWidth 0 -Region $region
-  $ocr = Invoke-Ocr -PngBytes $shot.pngBytes
+  if (!$region) { return $nativeValue }
+  $shot = Invoke-Safe { Capture-Screenshot -WindowElement $Window -InMemory -WindowOnly -MaxWidth 0 -Region $region } $null
+  if (!$shot) { return $nativeValue }
+  $ocr = Invoke-Safe { Invoke-Ocr -PngBytes $shot.pngBytes } $null
   $rows = @()
   foreach ($line in $ocr.lines) {
     $rect = Get-OcrWordBounds $line.words
@@ -3650,18 +3652,26 @@ function Read-PasteEvidence {
       $rows += [string]$line.text
     }
   }
-  return @{kind='row'; value=($rows -join ' ')}
+  $evidence = @{kind='row'; value=($rows -join ' '); readable=($null -ne $ocr); blankValue=($null -ne $nativeValue)}
+  if ($region -and $shot.method -eq 'printwindow' -and $shot.bounds.width -le 800 -and $shot.bounds.height -le 96) {
+    $evidence.png = [Convert]::ToBase64String($shot.pngBytes)
+    $evidence.bounds = $shot.bounds
+  }
+  return $evidence
 }
 
 function Confirm-PasteChange {
   param($Before, $After, [string]$Text)
-  if (!$Before -or !$After -or $Before.kind -ne $After.kind -or [string]::IsNullOrWhiteSpace($Text)) { return $false }
+  if (!$Before -or !$After -or [string]::IsNullOrWhiteSpace($Text)) { return $false }
+  if ($Before.blankValue -and $After.kind -eq 'value') { return $After.value -ceq $Text }
+  if ($Before.kind -ne $After.kind) { return $false }
   $old = [string]$Before.value
   $new = [string]$After.value
   if ($Before.kind -eq 'value') {
     return $old -cne $new -and ($new -ceq $Text -or $new -ceq ($old + $Text))
   }
   # Windows OCR often inserts spaces between adjacent CJK characters.
+  if (!$Before.readable -or !$After.readable) { return $false }
   if ($Before.kind -ne 'row' -or $Text.Length -gt 96 -or $Text -match '[\r\n]') { return $false }
   $spaces = '(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])'
   $old = $old.Trim() -replace $spaces,''
@@ -5240,6 +5250,12 @@ function Invoke-Action {
                   -not [System.Windows.Automation.Automation]::Compare($focused, $current)) { return $false }
               $afterPaste = Read-PasteEvidence $target $current $pasteClick
               if (Confirm-PasteChange $beforePaste $afterPaste $text) { return $true }
+              # Only a completed second read of the same field can provide proof.
+              if ($pause -and $beforePaste.png -and $afterPaste.png -and $beforePaste.png -cne $afterPaste.png -and
+                  $beforePaste.bounds.x -eq $afterPaste.bounds.x -and $beforePaste.bounds.y -eq $afterPaste.bounds.y -and
+                  $beforePaste.bounds.width -eq $afterPaste.bounds.width -and $beforePaste.bounds.height -eq $afterPaste.bounds.height) {
+                $result['pasteFrames'] = @{before=$beforePaste.png;after=$afterPaste.png}
+              }
             }
             return $false
           } $false)

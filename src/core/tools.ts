@@ -20,6 +20,8 @@ export type ToolContext = {
   computerTask?: boolean
   /** An explicit false prevents opening a desktop capture for a text-only model. */
   vision?: boolean
+  desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'reading' | 'mismatch' | 'vision-match' | 'recheck' | 'confirmed'): void
+  readDesktopEdit?(pair: { before: string; after: string }, signal: AbortSignal): Promise<{ before: string; after: string } | undefined>
   desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' | 'snapshotEngine', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string

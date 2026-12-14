@@ -61,4 +61,18 @@ function Add-BackgroundReport {}
 $script:label='old'
 $reply=Invoke-Action set_value @{nativeWindowHandle=7;processId=21;elementId='fixture';value='replaced'}
 if (!$reply.verified -or $script:writes -ne 2) { throw 'fallback replacement not verified' }
+# Simulate a custom control whose UIA value and local OCR are both unavailable.
+function Invoke-Ocr { throw 'unreadable' }
+function Capture-Screenshot {
+  @{method='printwindow';bounds=@{x=50;y=80;width=100;height=44};pngBytes=[Text.Encoding]::UTF8.GetBytes($script:label)}
+}
+$script:LastFieldClick = @{hwnd=7;pid=21;x=110;y=102}
+$reply=Invoke-Action type_text $inputArgs
+if ($reply.verified -or !$reply.pasteFrames.before -or !$reply.pasteFrames.after) { throw 'no isolated readback frames' }
+if ($reply.pasteFrames.before -eq $reply.pasteFrames.after -or $script:writes -ne 3) { throw 'write replayed or identical images' }
+function Get-ValueText { '' }
+$script:LastFieldClick = @{hwnd=7;pid=21;x=110;y=102}
+$script:label='old'
+$reply=Invoke-Action type_text $inputArgs
+if ($reply.verified -or !$reply.pasteFrames.after -or $script:writes -ne 4) { throw 'stale blank UIA suppressed evidence' }
 'ok'
