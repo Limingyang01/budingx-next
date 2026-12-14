@@ -5,6 +5,8 @@ export type WincuTarget = { hwnd: string; pid: number }
 export type WindowsMcpToolDescriptor = { name: string; description?: string; inputSchema?: unknown }
 
 export const WINCU_PREFIX = 'windows_computer_use_'
+// 产品图片通道上限 1568px；wincu 默认 1600px 会被丢弃，统一压到 1280（与 screenshot.maxWidth 默认一致）。
+export const WINCU_MAX_WIDTH = 1280
 
 const clickSchema = {
   type: 'object', additionalProperties: false, properties: {
@@ -63,9 +65,9 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
   switch (name) {
     case 'Snapshot':
       // 自绘界面（微信等）UIA 树稀疏，默认附带截图供视觉模型定位。
-      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision !== false } }
+      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision !== false, maxWidth: WINCU_MAX_WIDTH } }
     case 'Screenshot':
-      return { tool: WINCU_PREFIX + 'screenshot', args: { ...scope } }
+      return { tool: WINCU_PREFIX + 'screenshot', args: { ...scope, maxWidth: WINCU_MAX_WIDTH } }
     case 'Click': {
       const args: Record<string, unknown> = { ...scope }
       if (typeof input.elementId === 'string') args.elementId = input.elementId

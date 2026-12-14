@@ -74,6 +74,8 @@ test('wincu backend drives a real window end to end through the product host', {
   await tool('Computer').execute({ action: 'activate' }, ctx)
   const snapshot = await tool('ComputerSnapshot').execute({ use_vision: true }, ctx)
   assert.ok(snapshot.images?.length, 'snapshot must deliver a screenshot image')
+  assert.ok(snapshot.images[0].width <= 1568 && snapshot.images[0].height <= 1568,
+    'capture must fit the product image limit: ' + snapshot.images[0].width + 'x' + snapshot.images[0].height)
   const tree = JSON.parse(String(snapshot.text))
   const find = node => {
     if (String(node.name).includes('Note text')) return node

@@ -11,6 +11,7 @@ test('wincu mapping scopes every desktop call to the authorized window', () => {
   assert.equal(snapshot.args.nativeWindowHandle, 25888060)
   assert.equal(snapshot.args.processId, 321)
   assert.equal(snapshot.args.includeScreenshot, false)
+  assert.equal(snapshot.args.maxWidth, 1280, 'snapshot must fit the product image limit')
   assert.equal(toWincuCall('Snapshot', {}, target).args.includeScreenshot, true)
 
   const click = toWincuCall('Click', { loc: [120, 240], button: 'left' }, target)
