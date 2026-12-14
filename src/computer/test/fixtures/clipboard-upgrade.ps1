@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($Engine,[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw 'parse error' }
-foreach ($name in @('Invoke-Action','Get-Prop','Invoke-Safe','Get-OcrWordBounds','Assert-InputAllowed','Read-PasteEvidence','Confirm-PasteChange','Confirm-ElementValue','Convert-Rect')) {
+foreach ($name in @('Invoke-Action','Get-Prop','Invoke-Safe','Get-OcrWordBounds','Assert-InputAllowed','Read-PasteRow','Read-PaddedRow','Read-PasteEvidence','Confirm-PasteChange','Confirm-ElementValue','Convert-Rect')) {
   $fn = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
   . ([scriptblock]::Create($fn.Extent.Text))
 }
@@ -33,7 +33,7 @@ function Get-KeyDestination { @{} }
 function Assert-InFront {}
 function Get-ValueText { $null }
 function Capture-Screenshot { @{bounds=@{x=50;y=80};pngBytes=[byte[]]@(0)} }
-function Invoke-Ocr { @{lines=@(@{text=$script:label;words=@(@{x=20;y=13;width=50;height=18})})} }
+function Invoke-Ocr { @{lines=@(@{text=$script:label;words=@(@{text=$script:label;x=20;y=13;width=50;height=18})})} }
 function Type-Text { param($Text) $script:label=$Text; $script:writes++ }
 $script:LastFieldClick = @{hwnd=7;pid=21;x=110;y=102}
 $script:label='before'

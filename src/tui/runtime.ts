@@ -453,7 +453,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     owner: () => session.id, getMode: () => policy.getMode(),
     checkPolicy: path => !session.planMode.active && policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
-    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') },
+    onStop: (owner, reason) => { if (owner === session.id && session.isComputerTask) session.interrupt('user', reason ?? 'stop') },
     provisioning: computerProvisioning
   })
   const computerHost = {

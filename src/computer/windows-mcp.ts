@@ -1,5 +1,5 @@
 import { actionKey, DesktopActionState } from './action-state.js'
-import { nativeIntent, scopedInput, visibleSchema, nativeReads, observesWindow } from './native-policy.js'
+import { type DesktopFrame, pointerTools, nativeIntent, scopedInput, visibleSchema, nativeReads, observesWindow } from './native-policy.js'
 import { validateObservation } from './observation-policy.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -33,7 +33,7 @@ type Options = {
   getMode(): PermissionMode
   checkPolicy(path?: string): boolean
   owner?(): string
-  onStop?(owner: string, reason?: 'takeover'): void
+  onStop?(owner: string, reason?: 'takeover' | 'watchdog' | 'revoked' | 'stop'): void
   overlay?: typeof createComputerOverlay
   nativeDriver?: () => NativeDriver
   connect?: (signal?: AbortSignal) => Promise<WindowsMcpConnection>
@@ -60,6 +60,7 @@ type Task = {
   uncertain: boolean
   boundTarget?: DesktopWindow
   needsObservation?: boolean
+  nativeFrame?: DesktopFrame
   observedBounds?: Rectangle
   capture?: { width: number; height: number; bounds: Rectangle }
   journal: ComputerJournal
@@ -248,7 +249,7 @@ export function createWindowsMcpToolHost(options: Options) {
       native = options.nativeDriver?.() ?? new WindowsComputerDriver()
       overlay = (options.overlay ?? createComputerOverlay)(() => {
         abort()
-        options.onStop?.(ctx.sessionId!)
+        options.onStop?.(ctx.sessionId!, 'stop')
       }, () => {
         abort()
         options.onStop?.(ctx.sessionId!, 'takeover')
@@ -262,12 +263,12 @@ export function createWindowsMcpToolHost(options: Options) {
         native, overlay, journal,
         timer: setTimeout(() => {
           abort()
-          options.onStop?.(ctx.sessionId!)
+          options.onStop?.(ctx.sessionId!, 'watchdog')
         }, 8 * 60_000).unref(),
         steps: 0, uncertain: effects.unresolved, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
-      task.unsubscribe = options.permissions.onRevoke?.(() => { abort(); options.onStop?.(task.owner) })
+      task.unsubscribe = options.permissions.onRevoke?.(() => { abort(); options.onStop?.(task.owner, 'revoked') })
       // Upstream ownership survives between MCP calls. Revocation must release
       // that lease even while the model is thinking and no action is in flight.
       task.watch = setInterval(() => {
@@ -275,7 +276,7 @@ export function createWindowsMcpToolHost(options: Options) {
         if (!supported() || task.revision !== options.permissions.revision || (options.owner && options.owner() !== task.owner) ||
             (selected && (!options.permissions.isAppEnabled(selected.path) || !options.checkPolicy(selected.path)))) {
           void close(task.owner, task.turn).catch(() => undefined)
-          options.onStop?.(task.owner)
+          options.onStop?.(task.owner, 'revoked')
         }
       }, 50).unref()
       task.signal.addEventListener('abort', abort, { once: true })
@@ -557,8 +558,9 @@ export function createWindowsMcpToolHost(options: Options) {
     const short = name.slice(WINCU_PREFIX.length)
     const read = nativeReads.has(short)
     return {
-      name, summary: (descriptor.description ?? name) + '\n只操作当前授权窗口，使用物理屏幕坐标或最新元素 ID。',
-      parameters: visibleSchema(descriptor.inputSchema),
+      name, summary: short === 'type_text' ? '向刚才点击聚焦的控件输入。只需传非空 text，应用和联系人搜索框、消息输入框均相同。不要再次输入已核验的文字。' : (descriptor.description ?? name) + (pointerTools.has(short)
+        ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '\n只操作当前授权窗口。'),
+      parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, computerTaskOnly: true,
       capability: () => 'execute', describe: () => name, redactInput: () => ({}),
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
@@ -570,7 +572,9 @@ export function createWindowsMcpToolHost(options: Options) {
         }
         if (!read) effects.requireClear()
         const window = await target(task)
-        const input = scopedInput(short, record(raw), window.bounds, ctx.vision)
+        const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
+          ? task.nativeFrame : undefined
+        const input = scopedInput(short, record(raw), window.bounds, ctx.vision, frame)
         if (short === 'move_window') {
           const screens = await task.native.displays?.()
           const x = Number(input.x), y = Number(input.y)
@@ -619,9 +623,9 @@ export function createWindowsMcpToolHost(options: Options) {
               throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
             if (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length &&
                 data.chordsSent !== input.thenKeys.length + 1) throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
-            if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision ? 'no-evidence' : 'no-vision')
+            if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision === false ? 'no-vision' : 'no-evidence')
             if (short === 'type_text' && data.method === 'clipboard-paste' && data.verified === false &&
-                data.verification === 'unconfirmed' && ctx.vision && ctx.readDesktopEdit &&
+                data.verification === 'unconfirmed' && ctx.vision !== false && ctx.readDesktopEdit &&
                 typeof input.text === 'string' && input.text.length === data.length && input.text.length <= 96 &&
                 input.text.trim() && !/[\r\n]/.test(input.text)) {
               const pair = (rawResult as { _meta?: { budingxPaste?: { before: string; after: string } } })._meta?.budingxPaste
@@ -673,6 +677,19 @@ export function createWindowsMcpToolHost(options: Options) {
           live(task)
           task.journal.write(task.steps, name, 'observed')
           if (observesWindow.has(short)) {
+            task.nativeFrame = undefined
+            if (typeof result !== 'string' && result.images?.length === 1) {
+              const { width, height } = result.images[0]
+              const metadata = JSON.parse(result.text)
+              const shot = metadata.screenshot
+              const b = shot.bounds
+              if (!b || ![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0)
+                throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED)
+              task.nativeFrame = { width, height, bounds: { left: b.x, top: b.y, width: b.width, height: b.height } }
+              Object.assign(shot, { imageWidth: width, imageHeight: height, imageScale: width / b.width,
+                imageScaleY: height / b.height, coordinateHint: 'For this image use coordinateSpace=image with raw image pixels.' })
+              result.text = JSON.stringify(metadata)
+            }
             task.previousIntent = undefined
             task.needsObservation = false
             task.observedBounds = { ...after.bounds }
@@ -822,8 +839,8 @@ export function createWindowsMcpToolHost(options: Options) {
         if (selected.minimized || !selected.foreground) await activate(task, ctx)
         // Reuse the normal checks under the existing serial lock. Never coalesce user input.
         return snapshot.name === 'Snapshot'
-          ? makeTool(snapshot).execute({ use_vision: ctx.vision === true }, ctx)
-          : makeNativeTool(snapshot).execute({ includeScreenshot: ctx.vision === true }, ctx)
+          ? makeTool(snapshot).execute({ use_vision: ctx.vision !== false }, ctx)
+          : makeNativeTool(snapshot).execute({ includeScreenshot: ctx.vision !== false }, ctx)
       }
       return invalid('Computer 只支持 observe/windows/select/activate/status/stop；输入请使用独立工具')
     }

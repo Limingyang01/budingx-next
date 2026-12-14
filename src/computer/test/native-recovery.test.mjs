@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { encodePng } from '../../tui/dist/imaging/png.js'
 import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
 
@@ -29,6 +30,10 @@ async function fixture(t) {
           state.calls.push({ name, args, signal })
           if (name === prefix + 'type_text' || name === prefix + 'keypress') state.writes++
           await state.hook?.(name, signal)
+          if (state.image && name.endsWith('screenshot')) return { content: [
+            { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', imageScale: 1, bounds: state.image } }) },
+            { type: 'image', mimeType: 'image/png', data: encodePng(90, 40, Buffer.alloc(90 * 40 * 4)).toString('base64') }
+          ] }
           return { _meta: state.meta, content: [{ type: 'text', text: JSON.stringify(state.result ?? { ok: true, tree: { name: 'note' } }) }] }
         }, async close() {} })
     })
@@ -207,6 +212,7 @@ test('one call observes a unique matching app after exactly one authorized activ
   assert.deepEqual(timings, ['activationGuard', 'activationJournal', 'activationEngine', 'activationCheck', 'snapshotEngine'])
   assert.deepEqual(state.calls.map(c => c.name), ['BudingxActivate', prefix + 'snapshot'])
   assert.equal(state.calls[1].args._budingx_target.hwnd, '7')
+  assert.equal(state.calls[1].args.includeScreenshot, true)
   await call('Computer', { action: 'observe' })
   assert.equal(state.calls.filter(c => c.name === 'BudingxActivate').length, 1)
 })
@@ -365,7 +371,7 @@ test('a posted close that has not finished requires observation and never claims
   assert.equal(state.writes, 0)
 })
 
-test('unconfirmed clipboard paste gets one scoped visual readback without replaying the edit', async t => {
+for (const vision of [true, undefined]) test('one scoped visual readback without replay: ' + vision, async t => {
   const { call, state } = await fixture(t)
   await call('snapshot')
   const frames = { before: 'image-a', after: 'image-b' }
@@ -373,7 +379,7 @@ test('unconfirmed clipboard paste gets one scoped visual readback without replay
   state.result = { ok: true, action: 'type_text', method: 'clipboard-paste', length: 2, verified: false, verification: 'unconfirmed' }
   let checks = 0
   const receipt = await call('type_text', { text: '测试' }, {
-    vision: true, readDesktopEdit: async (pair, signal) => {
+    vision, readDesktopEdit: async (pair, signal) => {
       checks++
       assert.deepEqual(pair, frames)
       assert.equal(signal.aborted, false)
@@ -406,3 +412,20 @@ for (const kind of ['old','wrong','cancel','no-vision','same-image','foreign']) 
     assert.equal(checks, ['no-vision','same-image'].includes(kind) ? 0 : 1)
     assert.equal(state.writes, 1)
   })
+
+test('image coordinates use the delivered frame and capture origin, never guessing from overlap', async t => {
+  const { call, state } = await fixture(t)
+  state.image = { x: 30, y: 20, width: 180, height: 80 }
+  const frame = await call('screenshot')
+  assert.equal(JSON.parse(frame.text).screenshot.imageWidth, 90)
+  await call('click', { coordinateSpace: 'image', x: 40, y: 20 })
+  const last = state.calls.at(-1).args
+  assert.equal(last.x, 110)
+  assert.equal(last.y, 60)
+  assert.equal(last.coordinateSpace, undefined)
+  await call('click', { coordinateSpace: 'screen', x: 40, y: 20 })
+  assert.equal(state.calls.at(-1).args.x, 40)
+  await assert.rejects(call('click', { coordinateSpace: 'image', x: 90, y: 10 }))
+  await call('snapshot')
+  await assert.rejects(call('click', { coordinateSpace: 'image', x: 12, y: 10 }))
+})

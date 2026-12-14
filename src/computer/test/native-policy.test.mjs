@@ -62,3 +62,15 @@ test('private MCP stop cancels a stalled request and releases the child before t
   t.diagnostic('stop to child exit ' + Math.round(elapsed) + ' ms')
   assert.ok(elapsed < 1000)
 })
+
+test('advertised methods exclude forbidden focus and background dispatch options', () => {
+  const input = { properties: {
+    text: { type: 'string' }, method: { enum: ['auto', 'foreground', 'background'] },
+    focusMode: { enum: ['main', 'preserve'] }, dispatch: { enum: ['foreground', 'background'] }
+  } }
+  const { properties } = visibleSchema(input, 'type_text')
+  assert.equal(properties.focusMode, undefined)
+  assert.equal(properties.method.enum.includes('background'), false)
+  assert.equal(properties.dispatch.enum.includes('background'), false)
+  assert.equal(input.properties.method.enum.includes('background'), true)
+})

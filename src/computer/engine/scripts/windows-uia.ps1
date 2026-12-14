@@ -3625,6 +3625,38 @@ function Begin-ClipboardLease {
 
 # Evidence is short lived and local. Never infer an edit from clipboard access
 # alone, or from a match elsewhere in the window (such as a result list).
+function Read-PasteRow {
+  param($shot, $Click, [byte[]]$bytes, [int]$padding = 0)
+  $ocr = Invoke-Safe { Invoke-Ocr -PngBytes $bytes } $null
+  # A horizontal slice may also contain a sidebar icon or a chat title.
+  # Group words geometrically, without using the requested text to choose one.
+  $groups = @()
+  foreach ($line in $ocr.lines) {
+    $group = $null
+    foreach ($word in $line.words) {
+      if ($word.width -le 0 -or $word.height -le 0) { continue }
+      $dy = [Math]::Abs($shot.bounds.y + $word.y - $padding + $word.height / 2 - $Click.y)
+      if ($dy -gt [Math]::Max(20.0, [Math]::Min(26.0, $word.height * 1.25))) { continue }
+      $left = $shot.bounds.x + $word.x
+      if (!$group -or ($left - $group.right) -gt [Math]::Max(20.0, 1.6 * $word.height)) {
+        $group = @{left=$left; right=$left; words=@()}
+        $groups += $group
+      }
+      $group.words += [string]$word.text
+      $group.right = $left + $word.width
+    }
+  }
+  $nearest = $null
+  $distance = [double]::PositiveInfinity
+  foreach ($group in $groups) {
+    $gap = [Math]::Max(0.0, [Math]::Max([double]($group.left - $Click.x), [double]($Click.x - $group.right)))
+    if ($gap -lt $distance) { $nearest = $group; $distance = $gap }
+    elseif ($gap -eq $distance) { $nearest = $null }
+  }
+  $rowText = if ($nearest) { $nearest.words -join ' ' } else { '' }
+  return @{text=$rowText; readable=($null -ne $ocr)}
+}
+
 function Read-PasteEvidence {
   param($Window, $Focused, $Click)
   $value = Get-ValueText $Focused
@@ -3636,28 +3668,42 @@ function Read-PasteEvidence {
   if ($box -and $box.width -gt 0 -and $box.height -gt 0) {
     $x = $Click.x - $box.x
     $y = $Click.y - $box.y
-    $region = @([Math]::Max(0.0, ($x-360)/$box.width), [Math]::Max(0.0, ($y-36)/$box.height),
+    # Include the upper baseline in tall fields. Only accept a nearby row.
+    $region = @([Math]::Max(0.0, ($x-360)/$box.width), [Math]::Max(0.0, ($y-48)/$box.height),
                 [Math]::Min(1.0, ($x+360)/$box.width), [Math]::Min(1.0, ($y+36)/$box.height))
   }
   if (!$region) { return $nativeValue }
   $shot = Invoke-Safe { Capture-Screenshot -WindowElement $Window -InMemory -WindowOnly -MaxWidth 0 -Region $region } $null
   if (!$shot) { return $nativeValue }
-  $ocr = Invoke-Safe { Invoke-Ocr -PngBytes $shot.pngBytes } $null
-  $rows = @()
-  foreach ($line in $ocr.lines) {
-    $rect = Get-OcrWordBounds $line.words
-    if (!$rect) { continue }
-    $dy = [Math]::Abs($shot.bounds.y + $rect.y + $rect.height / 2 - $Click.y)
-    if ($dy -le [Math]::Max(10.0, [Math]::Min(20.0, $rect.height * 0.8))) {
-      $rows += [string]$line.text
-    }
-  }
-  $evidence = @{kind='row'; value=($rows -join ' '); readable=($null -ne $ocr); blankValue=($null -ne $nativeValue)}
+  $row = Read-PasteRow $shot $Click $shot.pngBytes
+  $evidence = @{kind='row'; value=$row.text; readable=$row.readable; click=$Click; blankValue=($null -ne $nativeValue)}
   if ($region -and $shot.method -eq 'printwindow' -and $shot.bounds.width -le 800 -and $shot.bounds.height -le 96) {
     $evidence.png = [Convert]::ToBase64String($shot.pngBytes)
     $evidence.bounds = $shot.bounds
   }
   return $evidence
+}
+
+function Read-PaddedRow {
+  param($Evidence, [int]$Padding)
+  $source = [IO.MemoryStream]::new([Convert]::FromBase64String($Evidence.png))
+  $output = [IO.MemoryStream]::new()
+  $bitmap = $padded = $graphics = $null
+  try {
+    $bitmap = [Drawing.Bitmap]::new($source)
+    $padded = [Drawing.Bitmap]::new($bitmap.Width, ($bitmap.Height + 12))
+    $graphics = [Drawing.Graphics]::FromImage($padded)
+    $graphics.Clear([Drawing.Color]::White)
+    $graphics.DrawImageUnscaled($bitmap, 0, $Padding)
+    $padded.Save($output, [Drawing.Imaging.ImageFormat]::Png)
+    return Read-PasteRow $Evidence $Evidence.click $output.ToArray() $Padding
+  } finally {
+    if ($graphics) { $graphics.Dispose() }
+    if ($padded) { $padded.Dispose() }
+    if ($bitmap) { $bitmap.Dispose() }
+    $source.Dispose()
+    $output.Dispose()
+  }
 }
 
 function Confirm-PasteChange {
@@ -3676,7 +3722,18 @@ function Confirm-PasteChange {
   $spaces = '(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])'
   $old = $old.Trim() -replace $spaces,''
   $new = $new.Trim() -replace $spaces,''
-  return $old -cne $new -and $new -ceq $Text
+  if ($old -ceq $Text) { return $false }
+  if ($new -ceq $Text) { return $true }
+  if (!$Before.png -or !$After.png -or $Before.png -ceq $After.png) { return $false }
+  # Windows OCR segmentation is sensitive to the position of a short line.
+  # Re-read only the same two in-memory crops, never issue another input.
+  foreach ($padding in @(2, 10)) {
+    $candidate = Invoke-Safe { Read-PaddedRow $After $padding } $null
+    if (!$candidate.readable -or ($candidate.text.Trim() -replace $spaces,'') -cne $Text) { continue }
+    $original = Invoke-Safe { Read-PaddedRow $Before $padding } $null
+    if ($original.readable -and ($original.text.Trim() -replace $spaces,'') -cne $Text) { return $true }
+  }
+  return $false
 }
 
 function Type-Text {
