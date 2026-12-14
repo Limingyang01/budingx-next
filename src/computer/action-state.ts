@@ -15,8 +15,8 @@ export class DesktopActionState {
   get unresolved() { return existsSync(this.marker) }
 
   requireClear() {
-    if (this.unresolved) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT,
-      '操作结果未知，请重新观察并由用户核对。停止任务后手动输入 /computer resolve applied 或 /computer resolve not-applied')
+    if (this.unresolved) throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED,
+      '请重新观察并核对。已生效时输入 /computer resolve applied，确认未生效时输入 /computer resolve not-applied')
   }
 
   begin(operation: string, key: string) {

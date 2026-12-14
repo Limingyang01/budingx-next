@@ -583,8 +583,10 @@ export function createWindowsMcpToolHost(options: Options) {
           }
           const result = windowsMcpResult(rawResult)
           if (read && short !== 'wait') validateObservation(result, ctx.vision, after)
+          let observedEdit = false
           if (!read) {
             const data = JSON.parse(typeof result === 'string' ? result : result.text)
+            observedEdit = data.verification === 'observed' || data.verified === true
             if (data.ok !== true || data.uncertain || data.verified === false || data.verification === 'unconfirmed')
               throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
           }
@@ -598,7 +600,9 @@ export function createWindowsMcpToolHost(options: Options) {
             finishWrite(task)
             // A control may echo its current contents. Keep input receipts minimal.
             if (short === 'type_text' || short === 'set_value') return JSON.stringify({ ok: true, action: short,
-              length: typeof input.text === 'string' ? input.text.length : undefined, status: '已派发，请核对结果，不要重复输入' })
+              length: typeof input.text === 'string' ? input.text.length : undefined,
+              verification: observedEdit ? 'observed' : 'sent',
+              status: observedEdit ? '已核验输入，继续观察目标界面，不要重复输入' : '已派发，请核对结果，不要重复输入' })
           }
           return result
         } catch (error) {

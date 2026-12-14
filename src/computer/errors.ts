@@ -12,7 +12,8 @@ export const COMPUTER_ERROR = {
   STOPPED: 'BUDINGX_COMPUTER_010',
   CONFIRM_REQUIRED: 'BUDINGX_COMPUTER_011',
   LIMIT_EXCEEDED: 'BUDINGX_COMPUTER_012',
-  BUSY: 'BUDINGX_COMPUTER_013'
+  BUSY: 'BUDINGX_COMPUTER_013',
+  EFFECT_UNCONFIRMED: 'BUDINGX_COMPUTER_014'
 } as const
 
 export type ComputerErrorCode = (typeof COMPUTER_ERROR)[keyof typeof COMPUTER_ERROR]
@@ -30,7 +31,8 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
   BUDINGX_COMPUTER_010: '任务已停止或用户已接管',
   BUDINGX_COMPUTER_011: '该动作影响较大，需要二次确认',
   BUDINGX_COMPUTER_012: '超过本轮动作或输出限额',
-  BUDINGX_COMPUTER_013: '桌面正被另一个会话占用'
+  BUDINGX_COMPUTER_013: '桌面正被另一个会话占用',
+  BUDINGX_COMPUTER_014: '无法确认桌面操作结果，已暂停以避免重复操作'
 }
 
 export class ComputerError extends Error {

@@ -2876,6 +2876,12 @@ export class Session {
       tool_response: { content: turn.computerTask ? '[private desktop result]' : content, is_error: isError }
     })
     if (privateTurnClosed()) return {}
+    // The desktop host has already tried local readback. A new model request
+    // cannot resolve a durable write hold and must not trigger another action.
+    if (turn.computerTask && isError && errorCode === 'BUDINGX_COMPUTER_014') {
+      pushResult(content, true, errorCode, toolTrace)
+      return { error: { class: 'unknown', message: content, code: errorCode, retryable: false } }
+    }
     if (content.length > TOOL_OUTPUT_CAP) {
       const notice = `\n[truncated] Tool output exceeded ${TOOL_OUTPUT_CAP} characters.`
       content = sliceToolOutput(content, TOOL_OUTPUT_CAP - notice.length) + notice

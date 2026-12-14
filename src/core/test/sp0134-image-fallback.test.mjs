@@ -25,7 +25,7 @@ function fixture(toolResult, tracer, inspect) {
     approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture',
       capabilities: { tools: true, vision: true } }),
-    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer', execute: async () => toolResult }]
+    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer', execute: async () => { if (toolResult instanceof Error) throw toolResult; return toolResult } }]
   })
   return session
 }
@@ -87,5 +87,20 @@ test('desktop requests keep project rules, omit chat-only guidance and expose re
       assert.doesNotMatch(text, /unavailable skills|普通聊天不暴露/)
     }
     assert.equal(session.computerRequest, undefined)
+  } finally { session.dispose() }
+})
+
+test('an unresolved desktop effect ends the tool loop without asking for more clicks', async () => {
+  const attempts = []
+  const error = Object.assign(new Error('unconfirmed desktop effect'), { code: 'BUDINGX_COMPUTER_014' })
+  const session = fixture(error, undefined, req => attempts.push(req))
+  try {
+    const final = await new Promise(resolve => {
+      session.on(event => { if (event.type === 'turn_finalized') resolve(event) })
+      session.submit('desktop test', { computerTask: true })
+    })
+    assert.equal(attempts.length, 1)
+    assert.equal(final.outcome, 'error')
+    assert.equal(final.error.code, 'BUDINGX_COMPUTER_014')
   } finally { session.dispose() }
 })

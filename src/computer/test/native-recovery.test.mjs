@@ -230,3 +230,19 @@ test('native activate_window accepts an authorized background window and still r
   assert.equal(state.calls[0].name, 'BudingxActivate')
   await assert.rejects(call('type_text', { text: 'not observed' }))
 })
+
+test('a verified clipboard edit permits selecting the result, an ambiguous one is never retried', async t => {
+  const { state, call } = await fixture(t)
+  await call('snapshot')
+  await call('click', { x: 40, y: 30 })
+  state.result = { ok: true, method: 'clipboard-paste', verified: true, verification: 'observed' }
+  const receipt = await call('type_text', { text: 'private-query' })
+  assert.doesNotMatch(receipt, /private-query/)
+  assert.equal(JSON.parse(receipt).verification, 'observed')
+  state.result = undefined
+  await call('click', { x: 40, y: 66 })
+  state.result = { ok: true, method: 'clipboard-paste', clipboardRequested: true, verified: false, verification: 'unconfirmed' }
+  await assert.rejects(call('type_text', { text: 'other' }), { code: 'BUDINGX_COMPUTER_014' })
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_014' })
+  assert.equal(state.writes, 2)
+})
