@@ -51,10 +51,19 @@ export function createWincuConnector(home: string = homedir()) {
         if (!target) throw new Error(name + ' 缺少授权目标')
         const call = toWincuCall(name, input, target)
         if (!call) throw new Error('不支持的 Computer 工具：' + name)
+        // Type.clear：先全选覆盖焦点控件已有内容（搜索框重复输入会累积）。
+        if (name === 'Type' && input.clear === true)
+          await client.callTool('windows_computer_use_keypress', { nativeWindowHandle: Number(target.hwnd), processId: target.pid, keys: ['ctrl', 'a'] }, callSignal)
         let result = normalizeToolImages(await client.callTool(call.tool, call.args, callSignal))
         // 派生后仍超通道时，按 wincu 自身视觉 helper 的 1280 宽度重取一次（仅截图类）。
         if (oversizedImage(result) && (call.tool.endsWith('screenshot') || call.tool.endsWith('snapshot')))
           result = normalizeToolImages(await client.callTool(call.tool, { ...call.args, maxWidth: 1280 }, callSignal))
+        // Type 成功回执补一行明确说明，避免模型误认为没输入而重复追加。
+        if (name === 'Type' && typeof input.text === 'string') {
+          const normalized = result as { content?: unknown[] }
+          if (Array.isArray(normalized.content)) normalized.content = [...normalized.content,
+            { type: 'text', text: `[已向授权窗口输入 ${input.text.length} 个字符；重复输入会追加，覆盖需传 clear: true]` }]
+        }
         // wincu 的 type_text 没有 press_enter；提交用独立的回车按键完成。
         if (name === 'Type' && input.press_enter === true)
           await client.callTool('windows_computer_use_keypress', { nativeWindowHandle: Number(target.hwnd), processId: target.pid, keys: ['enter'] }, callSignal)

@@ -58,6 +58,7 @@ test('wincu descriptors expose elementId and the text-only Type contract', () =>
   const type = tools.find(tool => tool.name === 'Type')
   assert.deepEqual(type.inputSchema.required, ['text'])
   assert.equal('loc' in type.inputSchema.properties, false)
+  assert.ok('clear' in type.inputSchema.properties, 'Type must support clearing before typing')
   assert.equal(toWincuCall('Unknown', {}, target), undefined)
 })
 

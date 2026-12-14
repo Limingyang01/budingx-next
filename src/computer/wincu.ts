@@ -26,7 +26,10 @@ const snapshotSchema = {
 }
 const typeSchema = {
   type: 'object', additionalProperties: false, required: ['text'],
-  properties: { text: { type: 'string' }, press_enter: { type: 'boolean' } }
+  properties: {
+    text: { type: 'string' },
+    clear: { type: 'boolean', description: '先 Ctrl+A 覆盖焦点控件已有内容再输入（搜索框/输入框重复输入会累积）' }
+  }
 }
 
 /** 暴露给模型的工具面（名称与历史一致，语义按 wincu 能力调整）。 */
@@ -37,7 +40,7 @@ export function wincuToolDescriptors(): WindowsMcpToolDescriptor[] {
     { name: 'Screenshot', description: '截取授权窗口图像。', inputSchema: { type: 'object', additionalProperties: false, properties: {} } },
     { name: 'Click', description: '点击授权窗口：优先传 Snapshot 的 elementId；也可传 loc（屏幕坐标或最新截图内图片坐标）。',
       inputSchema: clickSchema },
-    { name: 'Type', description: '向当前焦点控件输入文本（用 click 先聚焦）；文本框已有内容时先全选覆盖。',
+    { name: 'Type', description: '向当前焦点控件输入文本（用 click 先聚焦）；成功结果包含实际输入字符数。搜索框/输入框重复输入会追加，需覆盖时传 clear: true。',
       inputSchema: typeSchema },
     { name: 'Shortcut', description: '授权窗口内的按键组合，如 ctrl+a、ctrl+v、enter。',
       inputSchema: { type: 'object', additionalProperties: false, required: ['shortcut'],
@@ -81,8 +84,7 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
     case 'Type': {
       if (typeof input.text !== 'string') return undefined
       return { tool: WINCU_PREFIX + 'type_text', args: { ...scope, text: input.text } }
-    }
-    case 'Shortcut': {
+    }    case 'Shortcut': {
       if (typeof input.shortcut !== 'string') return undefined
       const keys = input.shortcut.split('+').map(key => key.trim().toLowerCase()).filter(Boolean)
       return { tool: WINCU_PREFIX + 'keypress', args: { ...scope, keys } }

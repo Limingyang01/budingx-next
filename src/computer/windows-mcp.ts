@@ -365,7 +365,7 @@ export function createWindowsMcpToolHost(options: Options) {
     }
     return {
       name: 'Computer' + name, summary: descriptor.description +
-        (name === 'Type' ? '\nType 向当前焦点控件输入文本：先用 Click（elementId 或坐标）聚焦目标输入框。宿主用剪贴板粘贴写入，兼容中文输入法；字段已有内容时先全选覆盖。' :
+        (name === 'Type' ? '\nType 向当前焦点控件输入文本：先用 Click（elementId 或坐标）聚焦目标输入框。宿主用剪贴板粘贴写入，兼容中文输入法；成功后结果会明确给出实际输入字符数，不要因为未回显原文而重复输入。字段已有内容时传 clear: true 覆盖，否则会追加。' :
           ['Click', 'Move', 'Scroll'].includes(name) ? '\n优先传最新 Snapshot 返回的 elementId；也可传 loc（屏幕坐标或最新截图内的图片坐标，自动换算）。' : ''),
       parameters, coordinatorOnly: true, computerTaskOnly: true,
       capability: () => 'execute', describe: () => 'Computer ' + name, redactInput: () => ({ action: name }),
