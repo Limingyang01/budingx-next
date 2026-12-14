@@ -131,7 +131,8 @@ const productManifest = JSON.parse(
   readFileSync(join(root, 'src', 'tui', 'package.json'), 'utf8')
 )
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const allowedDeps = ['ink', 'lowlight', 'marked', 'react', 'string-width']
+// SP013 A 路线（0.13.4）：桌面执行层为随产品安装的 wincu 后端。
+const allowedDeps = ['dsh-computer-use-win', 'ink', 'lowlight', 'marked', 'react', 'string-width']
 const actualDeps = Object.keys(productManifest.dependencies ?? {}).sort()
 for (const dep of actualDeps) {
   if (!allowedDeps.includes(dep)) {
