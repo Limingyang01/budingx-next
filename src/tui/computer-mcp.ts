@@ -1,24 +1,25 @@
 import { homedir } from 'node:os'
-import { createRequire } from 'node:module'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureWindowsMcpRuntime, type WindowsMcpRuntime } from '../computer/mcp-runtime.js'
-import { isNativeTool, normalizeToolImages, oversizedImage, toWincuCall, wincuToolDescriptors, WINCU_PREFIX } from '../computer/wincu.js'
+import { normalizeToolImages, oversizedImage } from '../imaging/tool-png.js'
+import { isNativeTool, toWincuCall, WINCU_PREFIX } from '../computer/wincu.js'
 import type { WindowsMcpConnection } from '../computer/windows-mcp.js'
 import { dataRoot } from '../storage/paths.js'
 import { writePrivateFile } from '../storage/private-file.js'
 import { McpClient } from './mcp/client.js'
 
-/** A 路线（0.13.4）：以 dsh-computer-use-win（wincu）作为桌面执行后端。 */
+export function computerEnginePath() {
+  const server = fileURLToPath(new URL('../computer/engine/mcp/server.mjs', import.meta.url))
+  if (!existsSync(server)) throw new Error('Computer Use 内置执行引擎缺失，请重新构建或安装 Budingx')
+  return server
+}
+
 export function createWincuConnector(home: string = homedir()) {
   return async (signal?: AbortSignal): Promise<WindowsMcpConnection> => {
     signal?.throwIfAborted()
-    let server: string
-    try {
-      server = createRequire(import.meta.url).resolve('dsh-computer-use-win/mcp/server.mjs')
-    } catch {
-      throw new Error('Computer Use 执行后端未安装：缺少 dsh-computer-use-win')
-    }
+    const server = computerEnginePath()
     const root = join(dataRoot(home), 'computer', 'wincu')
     const env = {
       ...process.env,
@@ -52,7 +53,10 @@ export function createWincuConnector(home: string = homedir()) {
           if (!target) throw new Error(name + ' 缺少授权目标')
           // 授权窗口由产品注入，模型自带的窗口字段一律丢弃。
           delete input.nativeWindowHandle; delete input.processId; delete input.windowTitle
-          input.nativeWindowHandle = Number(target.hwnd); input.processId = target.pid
+          if (name === WINCU_PREFIX + 'wait') return client.callTool(name, input, callSignal)
+          if (name === WINCU_PREFIX + 'launch_app') throw new Error('启动应用需要独立的应用授权，当前未开放')
+          input.nativeWindowHandle = Number(target.hwnd)
+          input.processId = target.pid
           let result = normalizeToolImages(await client.callTool(name, input, callSignal))
           if (oversizedImage(result) && (name.endsWith('screenshot') || name.endsWith('snapshot')))
             result = normalizeToolImages(await client.callTool(name, { ...input, maxWidth: 1280 }, callSignal))

@@ -4,8 +4,10 @@
 // tarball may contain, so both use these helpers.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { engineFiles } from '../computer-engine-files.mjs'
 
 export const computerHelperFiles = Object.freeze([
+  ...engineFiles.map(file => 'dist/computer/engine/' + file),
   'dist/computer/helper/windows-helper.ps1',
   'dist/computer/helper/WindowsDesktop.cs',
   'dist/computer/helper/overlay-helper.ps1',

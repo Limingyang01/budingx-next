@@ -1,9 +1,13 @@
 # 第三方开发资产声明
 
-## 0.13.2 Windows 执行层复用
+## 0.13.4 内置 Windows 引擎
+
+[本仓维护的源码](src/computer/engine/PROVENANCE.md)源于 [dsh-computer-use-win v0.6.11](https://github.com/Yu-tao-Li/dsh-computer-use-win/tree/b734dfe51bead37d732823995e0b64b11aa7925e)，MIT，Copyright (c) 2026 Yu-tao-Li、Copyright (c) 2026 cgissing。保留[原许可](src/computer/engine/LICENSE)、[衍生说明](src/computer/engine/THIRD_PARTY.md)及[原始文件清单](src/computer/engine/sources.json)。Mozilla Public Suffix List 保留源码与 [MPL-2.0](src/computer/engine/MPL-2.0.txt)。上述声明随制品的 dist/computer/engine/ 分发。原生组件由本仓构建，未引入上游 DLL 或可选模型权重。
+
+## 0.13.2 Windows 执行层复用（显式回退）
 
 - [CursorTouch/Windows-MCP](https://github.com/CursorTouch/Windows-MCP/tree/v0.9.1)：固定 PyPI `windows-mcp==0.9.1`，Git tag `v0.9.1` 对应 `56c1a83e436abb7dd5c017d8b013c20dc8a6f3d3`，MIT，Copyright (c) 2025 JEOMON GEORGE。通过 MCP 调用其截图、UIA、键鼠及输入核验；Budingx 独立实现 scope middleware，不复制旧参考产品代码。上游许可原文随 `src/computer/helper/WINDOWS-MCP-LICENSE.md` 打包。
-- [Astral uv](https://github.com/astral-sh/uv/tree/0.9.18)：固定 0.9.18，MIT/Apache-2.0 双许可。首次显式启动 Computer Use 时，从官方 GitHub Release 或固定官方 PyPI wheel 下载校验，在用户私有运行时目录使用；不随 npm 包嵌入二进制。Python 3.14 受管运行时及各依赖保留各自安装包内许可。主程序不因接入而取得额外用户数据或用户应用授权。
+- [Astral uv](https://github.com/astral-sh/uv/tree/0.9.18)：固定 0.9.18，MIT/Apache-2.0 双许可。仅在选择旧 Windows-MCP 回退且需要供给时，从官方 GitHub Release 或固定官方 PyPI wheel 下载校验，在用户私有运行时目录使用；不随 npm 包嵌入二进制。Python 3.14 受管运行时及各依赖保留各自安装包内许可。主程序不因接入而取得额外用户数据或用户应用授权。
 - Windows-MCP 的 Python、传递依赖及运行时资源为显式首次准备的依赖，非原本 Node 零额外运行时方案；实际制品、版本及测试证据见 [0.13.2 状态](SP/SP013/desktop-reliability/STATUS.md)。
 
 目前没有迁入旧 Agent 产品代码。下列声明用于本次开发资产迁移，不代表整个项目已经完成许可审计，也不授予旧项目主体代码的新许可。

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizeToolImages, toWincuCall, wincuToolDescriptors, WINCU_PREFIX } from '../../tui/dist/computer/wincu.js'
+import { normalizeToolImages, oversizedImage } from '../../tui/dist/imaging/tool-png.js'
+import { toWincuCall, wincuToolDescriptors, WINCU_PREFIX } from '../../tui/dist/computer/wincu.js'
 
 const target = { hwnd: '25888060', pid: 321 }
 const scope = { nativeWindowHandle: 25888060, processId: 321 }
@@ -77,7 +78,6 @@ test('oversized wincu captures are derived to the product image channel without 
 
 test('oversizedImage flags captures beyond the product channel and clears after derivation', async () => {
   const { encodePng } = await import('../../tui/dist/imaging/png.js')
-  const { oversizedImage } = await import('../../tui/dist/computer/wincu.js')
   const png = encodePng(1600, 10, Buffer.alloc(1600 * 10 * 4, 255))
   const raw = { content: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] }
   assert.equal(oversizedImage(raw), true)

@@ -10,6 +10,14 @@ const workflow = parse(
   )
 )
 
+test('Linux release jobs consume the native helpers built on Windows', () => {
+  assert.equal(workflow.jobs.native?.['runs-on'], 'windows-latest')
+  assert.equal(workflow.jobs.verify.needs, 'native')
+  for (const job of [workflow.jobs.verify, workflow.jobs.publish])
+    assert.ok(job.steps.some(step => step.uses?.startsWith('actions/download-artifact@') &&
+      step.with.path === 'artifacts/computer-engine/scripts/native'))
+})
+
 test('release workflow is manual, dry by default, serial and read-only outside publish', () => {
   assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch'])
   assert.equal(workflow.on.workflow_dispatch.inputs.dry_run.default, true)

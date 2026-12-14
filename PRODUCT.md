@@ -548,7 +548,7 @@ Anthropic 协议默认在会话稳定段末尾、最后一个工具、最后一�
 
 Computer Use 默认关闭。输入 `/computer-permissions` 打开面板，空格切换总开关，Enter 切换所选应用。按 Tab 在应用/窗口列表之间切换，↑/↓ 选择，R 刷新，Esc 关闭。每个应用只有开启/关闭两种状态，开启即允许观察、点击、键盘输入和发送等应用操作；全自动模式不重复逐步审批。授权按实际可执行文件路径保存到 `~/.budingx/computer.json`，CLI 和应用重启后保留。关闭总开关暂停执行但保留应用选择；关闭应用或 `/computer revoke` 撤销授权。窗口每次重新核验，不持久化旧 HWND。
 
-完全权限下输入 `/computer <任务>`。执行层按 A 路线复用 MIT 开源 **dsh-computer-use-win（wincu）** 作为随产品安装的 Node 后端：不再需要 Python/uv 运行时下载，开启总开关即就绪（面板直接显示开启），后端数据隔离在 `~/.budingx/computer/wincu`，wincu 自身的提示浮窗、指示条和自动更新关闭，避免与产品 UI 冲突。观察接口按 wincu 语义提供 UI 树（含可点击的 `elementId`）与截图；点击/滚动/移动优先使用元素 id，也可用屏幕坐标或最新截图的图片坐标（自动换算）。文本输入通过剪贴板粘贴写入，中文输入法下不会串字，支持 `press_enter` 提交。截图按应用授权放行同一程序的搜索下拉和其他顶层窗口，外来窗口仍会拒绝；一次 Snapshot/Screenshot 观察即可从「输入结果未知」恢复继续。普通聊天里提出桌面任务（如发微信、记事本写文件）时，助手会直接提示改用 `/computer <任务>` 执行，不会用 Shell/PowerShell 脚本自行拼装桌面自动化，也不会启动外部 Windows-MCP 实例。窗口恢复及应用权限仍由 Budingx 边界校验（每个调用注入已授权窗口的 `nativeWindowHandle/processId`，坐标必须位于窗口内）。需要时可用 `BUDINGX_COMPUTER_BACKEND=upstream` 回退到 SP013 的上游 Windows-MCP 运行时路径。
+完全权限下输入 `/computer <任务>`。默认使用 Budingx 内置 Windows 引擎，基于 dsh-computer-use-win 0.6.11 源码独立维护。安装包自带 UIA、OCR、剪贴板和接管组件，无需另装 wincu、Python 或编译器。数据保存在 ~/.budingx/computer/wincu 下。请先打开已授权的应用，当前不开放模型启动新程序。优先使用 UI 树元素 ID，原生 x/y 表示屏幕物理像素。提交使用独立按键，结果未知时先核对，避免重复输入。普通聊天里提出桌面任务（如发微信、记事本写文件）时，助手会直接提示改用 `/computer <任务>` 执行，不会用 Shell/PowerShell 脚本自行拼装桌面自动化，也不会启动外部 Windows-MCP 实例。窗口恢复及应用权限仍由 Budingx 边界校验（窗口类调用注入已授权窗口的 `nativeWindowHandle/processId`，坐标必须位于窗口内）。需要时可用 `BUDINGX_COMPUTER_BACKEND=upstream` 回退到 SP013 的上游 Windows-MCP 运行时路径。
 
 同一进程中，等待授权的桌面任务后回答「好了」，或明确要求「再试试看」「继续」，会带上最近原目标和最终答复，先核对当前状态。已完成任务后的「好的」等确认不会重开任务，不重复已完成的发送；未知结果先复核。换话题、clear、resume、切换会话或模型配置清除这份私有续接，不跨进程恢复桌面任务。截图、UIA、工具返回和思考不进入这份续接，也不写入普通聊天转录、输入历史或外部追踪。
 

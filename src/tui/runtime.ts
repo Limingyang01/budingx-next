@@ -3,7 +3,7 @@ import { createBrowserHost } from '../browser/tools.js'
 import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
 import { createProvisioningController, formatProvisionEvent, type ProvisioningController } from '../computer/provisioning.js'
-import { createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
+import { computerEnginePath, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
 import { createComputerOverlay } from '../computer/overlay.js'
 import { ACCENT } from './render/header.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
@@ -429,11 +429,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   const computerBackend = options.computerBackend ??
     (process.env.BUDINGX_COMPUTER_BACKEND === 'upstream' ? 'upstream' : 'wincu')
-  // wincu 作为产品依赖随安装落地，无需运行时下载；上游回退仍走私有 uv 供给。
+  // 内置引擎随包安装，显式回退的 Windows-MCP 仍使用私有 uv 供给。
   const computerProvisioning = options.computerProvisioning ?? createProvisioningController({
     home: options.home,
     ...(computerBackend === 'wincu'
-      ? { ensureRuntime: async () => ({ command: 'dsh-computer-use-win', args: [], env: {} }) }
+      ? { ensureRuntime: async () => ({ command: process.execPath, args: [computerEnginePath()], env: {} }) }
       : {})
   })
   const computerPermissionsHost = createComputerToolHost({
