@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { Session } from '../../tui/dist/core/session.js'
+
+// 0.13.4：对齐 wincu 原仓——截图未能附加时不硬失败，保留文本观察并给出说明。
+function fixture(toolResult) {
+  const requests = []
+  const session = new Session({
+    provider: { async *stream(request) {
+      requests.push(request)
+      if (requests.length === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'call-1', nameDelta: 'Computer',
+          argsDelta: JSON.stringify({ action: 'windows' }) }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+        return
+      }
+      yield { type: 'text_delta', text: 'observed' }
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } },
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture',
+      capabilities: { tools: true, vision: true } }),
+    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer', execute: async () => toolResult }]
+  })
+  return session
+}
+
+test('an undeliverable computer screenshot keeps the turn alive with an explicit note', async () => {
+  const session = fixture({ text: 'uia tree', images: [{ mediaType: 'image/png', data: 'a'.repeat(64), width: 2000, height: 900 }] })
+  const events = []
+  session.on(event => events.push(event))
+  const final = await new Promise(resolve => {
+    const off = session.on(event => { if (event.type === 'turn_finalized') { off(); resolve(event) } })
+    session.submit('use the computer', { computerTask: true })
+  })
+  try {
+    assert.equal(final.outcome, 'completed')
+    const result = events.find(event => event.type === 'tool_result' && event.callId === 'call-1')
+    assert.ok(result, 'tool result must reach the model')
+    assert.equal(result.isError, false, 'undeliverable image must not fail the tool call')
+    assert.match(result.content, /截图未能附加/)
+    assert.match(result.content, /uia tree/)
+  } finally { session.dispose() }
+})

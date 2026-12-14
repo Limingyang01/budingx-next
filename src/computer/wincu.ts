@@ -125,6 +125,21 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
 /** 产品侧只接受 wincu 的 MCP 内容块；这里保持透传，由 windowsMcpResult 统一校验。 */
 export function fromWincuResult(raw: unknown): unknown { return raw }
 
+/** 判定结果里是否仍有超出产品图片通道的 PNG（用于重取一次更大压缩）。 */
+export function oversizedImage(raw: unknown): boolean {
+  const content = (raw as { content?: unknown[] } | null)?.content
+  if (!Array.isArray(content)) return false
+  for (const block of content) {
+    const item = block as { type?: string; mimeType?: string; data?: unknown }
+    if (item.type !== 'image' || item.mimeType !== 'image/png' || typeof item.data !== 'string') continue
+    if (item.data.length > MODEL_MAX_ENCODED) return true
+    const bytes = Buffer.from(item.data, 'base64')
+    if (bytes.length < 24 || bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a') return true
+    if (bytes.readUInt32BE(16) > MODEL_MAX_EDGE || bytes.readUInt32BE(20) > MODEL_MAX_EDGE) return true
+  }
+  return false
+}
+
 /**
  * wincu 按自身默认输出截图（宽 1600px）；产品图片通道上限为 1568px/1.5MB base64。
  * 用产品已有的 deriveModelPng（与粘贴图片同一管线）把图压到通道预算内，

@@ -73,3 +73,14 @@ test('oversized wincu captures are derived to the product image channel without 
   assert.equal(normalizeToolImages(kept), kept, 'images that already fit pass through untouched')
   assert.equal(toWincuCall('Screenshot', {}, target).args.maxWidth, undefined, 'engine arguments stay at wincu defaults')
 })
+
+test('oversizedImage flags captures beyond the product channel and clears after derivation', async () => {
+  const { encodePng } = await import('../../tui/dist/imaging/png.js')
+  const { oversizedImage } = await import('../../tui/dist/computer/wincu.js')
+  const png = encodePng(1600, 10, Buffer.alloc(1600 * 10 * 4, 255))
+  const raw = { content: [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }] }
+  assert.equal(oversizedImage(raw), true)
+  const derived = normalizeToolImages(raw)
+  assert.equal(oversizedImage(derived), false)
+  assert.equal(oversizedImage({ content: [{ type: 'text', text: 'x' }] }), false)
+})

@@ -2811,10 +2811,13 @@ export class Session {
       startedAt = performance.now()
       const result = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
       const normalized = toolResultContent(result, call.id, turn.snapshot?.capabilities.vision)
-      if (turn.computerTask && typeof result !== 'string' && result.images?.length &&
-        normalized.images.length !== result.images.length) throw new Error('Computer 截图未能交付，请重新观察')
       content = normalized.text
       images = normalized.images
+      // 对齐 wincu 原仓：不对截图交付做硬断言。图片未能附加时保留文本观察并说明，
+      // 让模型改用元素 id/文本重试，而不是整轮失败。
+      if (turn.computerTask && typeof result !== 'string' && result.images?.length &&
+        normalized.images.length !== result.images.length)
+        content += '\n[截图未能附加：图片超出通道限制或被拒绝，已省略；请改用文本观察或重新截图]'
       if (remember && permissionRequest) policy?.remember(permissionRequest)
     } catch (error) {
       content = error instanceof Error ? error.message : 'Tool execution failed'

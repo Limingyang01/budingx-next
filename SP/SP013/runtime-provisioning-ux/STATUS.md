@@ -101,3 +101,4 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 过程问题（不阻塞）：4 次无效调用被拒（Click 无 elementId/loc、Type 无 text，`BUDINGX_PERMISSION_001`），白耗 4 个模型回合；微信 4.0 UIA 仅 2 节点，观察依赖截图。
 - 平均每步约 6s（MiniMax-M4 单次请求含推理 4–7s + 工具执行）；有效动作 ~10 个，观察/验证 ~10 个，无效 4 个。
 - 对齐原仓（Snapshot 默认不带截图，按需 use_vision/Screenshot）后真实端到端复测（2026-12-14 11:11，不发送消息的搜索/进入会话任务）：**13 次工具调用、73s、0 次参数错误**；对照对齐前发送任务 24 次/142s/4 次参数错误。扣除发送步骤（约 4–5 次调用）后仍约少 25% 步数、快约 30%。
+- 用户 11:49 复测仍见 `Computer 截图未能交付（BUDINGX_CORE_002）`：本机用副屏真实截图（1600x860）验证派生/交付均正常，判断其 TUI 仍加载旧 dist；同时按原仓对齐取消硬断言——图片未附加时保留文本并说明，连接器加一次 `maxWidth=1280` 重取兜底。新增 core 用例（超大图 → 工具结果非错误 + 提示）与 wincu `oversizedImage` 用例；定向 42/42。

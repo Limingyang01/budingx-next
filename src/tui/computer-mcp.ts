@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureWindowsMcpRuntime, type WindowsMcpRuntime } from '../computer/mcp-runtime.js'
-import { normalizeToolImages, toWincuCall, wincuToolDescriptors } from '../computer/wincu.js'
+import { normalizeToolImages, oversizedImage, toWincuCall, wincuToolDescriptors } from '../computer/wincu.js'
 import type { WindowsMcpConnection } from '../computer/windows-mcp.js'
 import { dataRoot } from '../storage/paths.js'
 import { writePrivateFile } from '../storage/private-file.js'
@@ -51,7 +51,10 @@ export function createWincuConnector(home: string = homedir()) {
         if (!target) throw new Error(name + ' 缺少授权目标')
         const call = toWincuCall(name, input, target)
         if (!call) throw new Error('不支持的 Computer 工具：' + name)
-        const result = normalizeToolImages(await client.callTool(call.tool, call.args, callSignal))
+        let result = normalizeToolImages(await client.callTool(call.tool, call.args, callSignal))
+        // 派生后仍超通道时，按 wincu 自身视觉 helper 的 1280 宽度重取一次（仅截图类）。
+        if (oversizedImage(result) && (call.tool.endsWith('screenshot') || call.tool.endsWith('snapshot')))
+          result = normalizeToolImages(await client.callTool(call.tool, { ...call.args, maxWidth: 1280 }, callSignal))
         // wincu 的 type_text 没有 press_enter；提交用独立的回车按键完成。
         if (name === 'Type' && input.press_enter === true)
           await client.callTool('windows_computer_use_keypress', { nativeWindowHandle: Number(target.hwnd), processId: target.pid, keys: ['enter'] }, callSignal)
