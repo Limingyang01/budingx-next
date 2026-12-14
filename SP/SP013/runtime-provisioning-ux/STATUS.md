@@ -93,3 +93,10 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 阻塞点：真实微信任务需用户实测（面板授权 Weixin.exe）；用户确认后合入 master 并发布 0.13.4。
 - 微信只读探测（2026-12-14，未输入、未发送）：wincu 能定位微信主窗口（hwnd 39325074 / pid 14568）；UIA 仅 6 个节点（4.0 自绘界面），OCR 可读出聊天列表中文文本并给出**屏幕坐标**（coordinateSpace=screen、imageScale=1），截图正常。结论：微信必须走「截图 + 视觉/OCR 定位」；产品已默认让视觉模型获得 Snapshot 截图，Click 支持图片坐标与元素 id。Ctrl+F 未能唤出微信 4.0 搜索框，模型应直接点击截图中的搜索框。
 - 用户实测反馈（2026-12-14 10:40）：/computer 回合反复报 `Computer 截图未能交付，请重新观察（BUDINGX_CORE_002）`。根因：wincu 截图默认 1600px 宽，超过产品 `tool-images` 的 MAX_EDGE=1568，图片被丢弃后会话触发交付校验。修复：对照 wincu 原仓库——其默认截图 1600px，DSH 适配层用 `WCU_IMAGE_MODE=file` 只回路径，内部视觉 helper 用 1280；我们不改引擎参数，在适配层用产品既有 `deriveModelPng`（与粘贴图片同一管线）压到 1568px/1.5MB base64。回归：wincu mapping 3/3（含超限 1600px 派生、合格图原样透传）、computer 套件 92/93（1 既有跳过）、真实 e2e 1/1、连接器 1/1。全量单测与门禁在合入前重跑。
+
+## 0.13.4 真实模型端到端（2026-12-14 10:56，用户授权本地执行）
+
+- 环境：本机默认 MiniMax-M4，/computer 回合（computerTask），真实微信窗口，WeChat 已在面板授权；产品宿主 + wincu 后端。
+- 结果：**PASS**。24 次工具调用、142s、turn completed；6 截图 / 5 点击 / 3 输入 / 2 按键 + 观察/激活。截图确认「憨憨」会话出现绿色消息「你好，我是budingx」（10:56）。
+- 过程问题（不阻塞）：4 次无效调用被拒（Click 无 elementId/loc、Type 无 text，`BUDINGX_PERMISSION_001`），白耗 4 个模型回合；微信 4.0 UIA 仅 2 节点，观察依赖截图。
+- 平均每步约 6s（MiniMax-M4 单次请求含推理 4–7s + 工具执行）；有效动作 ~10 个，观察/验证 ~10 个，无效 4 个。

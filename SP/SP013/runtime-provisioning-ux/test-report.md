@@ -71,3 +71,4 @@ RED 证据：T1/T2 首跑 3 失败（模块缺失 + 阶段断言）；T3 首跑 
 - 0.13.4 A 路线（wincu 后端）：mapping 单测 2/2；真实 MCP 握手 1/1（工具面/作用域/ControlStatus 空操作）；全量单测 1841 项 1839 通过 / 0 失败 / 2 跳过；模块边界待复跑。
 - 0.13.4 A 路线真实端到端：`BUDINGX_COMPUTER_E2E=1 node --test src/computer/test/e2e/wincu-backend.test.mjs` 1/1 PASS（8.3s；真实窗口、真实输入、合成 fixture 回执校验）。真实微信任务仍待用户环境实测。
 - 0.13.4 A 路线门禁/打包：merge:gate GREEN（f20cf2d）；干净副本 dry-run exit 0（244 files，integrity 已记录，CLI 0.13.4 + HTTP smoke PASS）。
+- 0.13.4 真实模型端到端（用户授权，本机 MiniMax-M4 + 真实微信）：PASS，24 工具调用/142s，消息「你好，我是budingx」已送达「憨憨」（截图证据）；4 次参数缺失被拒为浪费步数，非功能失败。
