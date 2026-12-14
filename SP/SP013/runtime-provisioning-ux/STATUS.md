@@ -106,3 +106,4 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 用户 14:20 复测：模型把 Type 结果里的 `length: 2` 误判为「没带 text」，重复输入导致微信搜索框变「憨憨×8」。修复：Type 成功回执追加明确说明（已输入 N 字符/重复会追加/覆盖用 clear）、Type 新增 clear（Ctrl+A 覆盖）；wincu mapping 5/5、连接器 1/1、合成窗口 e2e 1/1。
 
 - 用户 14:2x：Computer Use 进行中的提示样式不好看且只在单屏出现。按原仓做法重做 Overlay：EnumDisplayMonitors 枚举全部屏幕、每屏绘制呼吸边缘光（win32 编译冒烟 2.5s 通过），状态胶囊圆角渐变+描边+发光点并放在目标窗口屏幕；overlay 单测 2/2。
+- 用户 14:33：模型打开正确会话后，点击输入框连续失败 3 次（`必须提供 elementId、loc 或 label`，模型实际传了 x/y），退回搜索。修复：Click/Scroll/Move 接受 wincu 原生 x/y，宿主按截图几何换算，错误文案改为「elementId、loc 或 x/y」；定向 42/42、合成 e2e 1/1。

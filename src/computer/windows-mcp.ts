@@ -300,11 +300,12 @@ export function createWindowsMcpToolHost(options: Options) {
     }
     for (const field of schema?.required ?? []) if (!(field in input) || input[field] == null)
       invalid(name + ' 缺少必填参数 ' + field)
-    // 0.13.4：按工具 schema 决定是否需要定位参数（wincu 支持 elementId；Type 只需 text）。
-    const positionable = ['loc', 'label', 'elementId'].some(key => Object.hasOwn(schema?.properties ?? {}, key))
-    if (positionable && ['Click', 'Type', 'Move', 'Scroll'].includes(name) &&
-        input.loc == null && input.label == null && input.elementId == null)
-      invalid(name + ' 必须提供 elementId、loc 或最新 Snapshot 中的 label')
+    // 0.13.4：按工具 schema 决定是否需要定位参数（wincu 支持 elementId 与 x/y；Type 只需 text）。
+    const positionable = ['loc', 'label', 'elementId', 'x', 'y'].some(key => Object.hasOwn(schema?.properties ?? {}, key))
+    const positioned = input.loc != null || input.label != null || input.elementId != null ||
+      (Number.isInteger(input.x) && Number.isInteger(input.y))
+    if (positionable && ['Click', 'Type', 'Move', 'Scroll'].includes(name) && !positioned)
+      invalid(name + ' 必须提供 elementId、loc 或 x/y 坐标')
     return input
   }
   function validate(name: string, input: Record<string, unknown>, descriptor: WindowsMcpToolDescriptor, window: DesktopWindow,
@@ -339,10 +340,24 @@ export function createWindowsMcpToolHost(options: Options) {
       }
       invalid('坐标必须位于已授权目标窗口内，或最新截图内的图片坐标')
     }
-    const positionable = ['loc', 'label', 'elementId'].some(key => Object.hasOwn(schema?.properties ?? {}, key))
-    if (positionable && ['Click', 'Type', 'Move', 'Scroll'].includes(name) &&
-        input.loc == null && input.label == null && input.elementId == null)
-      invalid(name + ' 必须提供 elementId、loc 或 label')
+    // wincu 原生 x/y：与 loc 同等校验，图片坐标同样按截图几何换算。
+    if (input.x !== undefined || input.y !== undefined) {
+      if (!Number.isInteger(input.x) || !Number.isInteger(input.y)) invalid('x/y 必须同时为整数')
+      const x = input.x as number, y = input.y as number
+      if (x >= window.bounds.left && y >= window.bounds.top &&
+          x < window.bounds.left + window.bounds.width && y < window.bounds.top + window.bounds.height) {
+        // screen coordinates already inside the authorized window
+      } else if (capture && sameBounds(capture.bounds, window.bounds) &&
+          x >= 0 && y >= 0 && x < capture.width && y < capture.height) {
+        input.x = window.bounds.left + Math.round(x * window.bounds.width / capture.width)
+        input.y = window.bounds.top + Math.round(y * window.bounds.height / capture.height)
+      } else invalid('x/y 必须位于已授权目标窗口内，或最新截图内的图片坐标')
+    }
+    const positionable = ['loc', 'label', 'elementId', 'x', 'y'].some(key => Object.hasOwn(schema?.properties ?? {}, key))
+    const positioned = input.loc != null || input.label != null || input.elementId != null ||
+      (Number.isInteger(input.x) && Number.isInteger(input.y))
+    if (positionable && ['Click', 'Type', 'Move', 'Scroll'].includes(name) && !positioned)
+      invalid(name + ' 必须提供 elementId、loc 或 x/y 坐标')
     if (name === 'Move' && (input.drag === true || input.drag === 'true') && input.from_loc == null)
       invalid('拖动必须提供窗口内 from_loc')
     if (captures.has(name)) {

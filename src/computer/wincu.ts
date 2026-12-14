@@ -14,7 +14,9 @@ const MODEL_MAX_ENCODED = 1_572_864
 const clickSchema = {
   type: 'object', additionalProperties: false, properties: {
     elementId: { type: 'string', description: 'Snapshot 返回的元素 id（推荐）' },
-    loc: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 },
+    loc: { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2, description: '坐标 [x,y]（屏幕坐标或最新截图内图片坐标）' },
+    x: { type: 'integer', description: '屏幕 x（也可用 loc）' },
+    y: { type: 'integer', description: '屏幕 y（也可用 loc）' },
     button: { type: 'string', enum: ['left', 'right', 'middle'] }
   }
 }
@@ -38,7 +40,7 @@ export function wincuToolDescriptors(): WindowsMcpToolDescriptor[] {
     { name: 'Snapshot', description: '观察授权窗口：返回 UI 树与元素 id（默认不含截图）。需要看像素时传 use_vision: true，或单独调用 Screenshot。',
       inputSchema: snapshotSchema },
     { name: 'Screenshot', description: '截取授权窗口图像。', inputSchema: { type: 'object', additionalProperties: false, properties: {} } },
-    { name: 'Click', description: '点击授权窗口：优先传 Snapshot 的 elementId；也可传 loc（屏幕坐标或最新截图内图片坐标）。',
+    { name: 'Click', description: '点击授权窗口：优先传 Snapshot 的 elementId；也可传 loc:[x,y] 或 x/y（屏幕坐标，或最新截图内的图片坐标，宿主自动换算）。',
       inputSchema: clickSchema },
     { name: 'Type', description: '向当前焦点控件输入文本（用 click 先聚焦）；成功结果包含实际输入字符数。搜索框/输入框重复输入会追加，需覆盖时传 clear: true。',
       inputSchema: typeSchema },
@@ -78,6 +80,7 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
       const args: Record<string, unknown> = { ...scope }
       if (typeof input.elementId === 'string') args.elementId = input.elementId
       if (Array.isArray(input.loc)) { args.x = input.loc[0]; args.y = input.loc[1] }
+      else if (Number.isInteger(input.x) && Number.isInteger(input.y)) { args.x = input.x; args.y = input.y }
       if (typeof input.button === 'string') args.button = input.button
       return { tool: WINCU_PREFIX + 'click', args }
     }

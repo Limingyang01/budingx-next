@@ -85,3 +85,9 @@ test('oversizedImage flags captures beyond the product channel and clears after 
   assert.equal(oversizedImage(derived), false)
   assert.equal(oversizedImage({ content: [{ type: 'text', text: 'x' }] }), false)
 })
+
+test('Click accepts wincu-native x/y coordinates as well as loc and elementId', () => {
+  assert.deepEqual(toWincuCall('Click', { x: 300, y: 400 }, target).args, { ...scope, x: 300, y: 400 })
+  assert.deepEqual(toWincuCall('Click', { loc: [10, 20] }, target).args, { ...scope, x: 10, y: 20 })
+  assert.equal(toWincuCall('Click', { elementId: 'uia:rt:1' }, target).args.elementId, 'uia:rt:1')
+})
