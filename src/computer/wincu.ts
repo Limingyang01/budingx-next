@@ -32,7 +32,7 @@ const typeSchema = {
 /** 暴露给模型的工具面（名称与历史一致，语义按 wincu 能力调整）。 */
 export function wincuToolDescriptors(): WindowsMcpToolDescriptor[] {
   return [
-    { name: 'Snapshot', description: '观察授权窗口：UI 树（含元素 id）+ 截图；元素 id 可直接用于 Click/Scroll/Move。',
+    { name: 'Snapshot', description: '观察授权窗口：返回 UI 树与元素 id（默认不含截图）。需要看像素时传 use_vision: true，或单独调用 Screenshot。',
       inputSchema: snapshotSchema },
     { name: 'Screenshot', description: '截取授权窗口图像。', inputSchema: { type: 'object', additionalProperties: false, properties: {} } },
     { name: 'Click', description: '点击授权窗口：优先传 Snapshot 的 elementId；也可传 loc（屏幕坐标或最新截图内图片坐标）。',
@@ -67,8 +67,8 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
   const scope = targetScope(target)
   switch (name) {
     case 'Snapshot':
-      // 自绘界面（微信等）UIA 树稀疏，默认附带截图供视觉模型定位。
-      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision !== false } }
+      // 对齐 wincu 原仓库：Snapshot 默认只返回 UI 树/元素 id，需要像素时显式 use_vision 或调用 Screenshot。
+      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision === true } }
     case 'Screenshot':
       return { tool: WINCU_PREFIX + 'screenshot', args: { ...scope } }
     case 'Click': {

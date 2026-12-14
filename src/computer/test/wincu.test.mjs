@@ -11,7 +11,8 @@ test('wincu mapping scopes every desktop call to the authorized window', () => {
   assert.equal(snapshot.args.nativeWindowHandle, 25888060)
   assert.equal(snapshot.args.processId, 321)
   assert.equal(snapshot.args.includeScreenshot, false)
-  assert.equal(toWincuCall('Snapshot', {}, target).args.includeScreenshot, true)
+  assert.equal(toWincuCall('Snapshot', {}, target).args.includeScreenshot, false, 'snapshot must not carry an image by default')
+  assert.equal(toWincuCall('Snapshot', { use_vision: true }, target).args.includeScreenshot, true)
 
   const click = toWincuCall('Click', { loc: [120, 240], button: 'left' }, target)
   assert.equal(click.tool, WINCU_PREFIX + 'click')

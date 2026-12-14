@@ -100,3 +100,4 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 结果：**PASS**。24 次工具调用、142s、turn completed；6 截图 / 5 点击 / 3 输入 / 2 按键 + 观察/激活。截图确认「憨憨」会话出现绿色消息「你好，我是budingx」（10:56）。
 - 过程问题（不阻塞）：4 次无效调用被拒（Click 无 elementId/loc、Type 无 text，`BUDINGX_PERMISSION_001`），白耗 4 个模型回合；微信 4.0 UIA 仅 2 节点，观察依赖截图。
 - 平均每步约 6s（MiniMax-M4 单次请求含推理 4–7s + 工具执行）；有效动作 ~10 个，观察/验证 ~10 个，无效 4 个。
+- 对齐原仓（Snapshot 默认不带截图，按需 use_vision/Screenshot）后真实端到端复测（2026-12-14 11:11，不发送消息的搜索/进入会话任务）：**13 次工具调用、73s、0 次参数错误**；对照对齐前发送任务 24 次/142s/4 次参数错误。扣除发送步骤（约 4–5 次调用）后仍约少 25% 步数、快约 30%。
