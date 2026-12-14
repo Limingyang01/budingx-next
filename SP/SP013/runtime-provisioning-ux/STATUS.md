@@ -91,3 +91,4 @@ live 日志：artifacts/quality-runs/sp0133-provisioning/live-provision.log（�
 - 剩余：真实微信任务需用户环境实测（需在面板授权 Weixin.exe）；用户通过后跑门禁合入 master 并发布 0.13.4。
 - 门禁与打包（A 路线，最终树 `f20cf2d`）：`npm run merge:gate` **GREEN**（2026-12-14T01:41:07Z）；干净副本 `git clone`@f20cf2d + `npm ci --ignore-scripts` + `CI=true npm run publish -- --dry-run --expected-version 0.13.4 --tag latest` **exit 0**：state `dry-run-complete`、tarball 244 files、integrity `sha512-y3Jl7Npb/4kPQBnZ8rNTVV/63xu8TvK8Ydnc93Tn10CD8VCEGdfvburJmJp28p9GbS7z/lXER+aQWRNP2OJifw==`、安装后 CLI 0.13.4 + 本地 HTTP 流 smoke PASS、externalProvider UNVERIFIED。
 - 阻塞点：真实微信任务需用户实测（面板授权 Weixin.exe）；用户确认后合入 master 并发布 0.13.4。
+- 微信只读探测（2026-12-14，未输入、未发送）：wincu 能定位微信主窗口（hwnd 39325074 / pid 14568）；UIA 仅 6 个节点（4.0 自绘界面），OCR 可读出聊天列表中文文本并给出**屏幕坐标**（coordinateSpace=screen、imageScale=1），截图正常。结论：微信必须走「截图 + 视觉/OCR 定位」；产品已默认让视觉模型获得 Snapshot 截图，Click 支持图片坐标与元素 id。Ctrl+F 未能唤出微信 4.0 搜索框，模型应直接点击截图中的搜索框。
