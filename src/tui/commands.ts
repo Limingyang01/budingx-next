@@ -78,6 +78,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /browser <任务描述>   让模型操作浏览器（全自动模式）
   /computer <任务描述>  操作已授权的 Windows 窗口
   /computer stop        停止桌面操作
+  /computer resolve     人工核对未决操作
   /computer-permissions  管理 Computer Use 开关与窗口权限
   /team                 管理团队、成员和共享任务
   /agents               子代理管理面板（列表/新建向导/查看）
@@ -122,6 +123,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /browser <task>       ask the model to operate the browser in full auto mode
   /computer <task>      operate an authorized Windows window
   /computer stop       stop desktop control
+  /computer resolve    review an uncertain desktop action
   /computer-permissions  manage Computer Use and window permissions
   /team                 manage teams, members and shared tasks
   /agents               subagent manager (list / create wizard / inspect)

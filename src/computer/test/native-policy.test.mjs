@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { scopedInput, visibleSchema } from '../../tui/dist/computer/native-policy.js'
+import { validateObservation } from '../../tui/dist/computer/observation-policy.js'
+import { budgetTree } from '../engine/mcp/observation-budget.mjs'
+import { McpClient } from '../../tui/dist/tui/mcp/client.js'
+
+const bounds = { left: -100, top: 20, width: 100, height: 50 }
+test('only trusted parameters and complete physical points may cross the desktop boundary', () => {
+  const fields = ['processId', 'nativeWindowHandle', 'windowTitle', 'desktop', 'browserTab', 'activate', 'steps',
+    '_wcuApproval', 'experience', 'testCase', 'observationToken', 'treeDeltaBase']
+  for (const key of fields) {
+    assert.throws(() => scopedInput('click', { [key]: 'foreign-marker' }, bounds))
+    assert.deepEqual(visibleSchema({ properties: { [key]: {}, x: {} } }).properties, { x: {} })
+  }
+  for (const point of [{ x: 0, y: 50 }, { x: -100, y: 70 }, { y: 21 }, { x: -99.1, y: 21 }])
+    assert.throws(() => scopedInput('click', point, bounds))
+  assert.deepEqual(scopedInput('click', { x: -100, y: 20 }, bounds), { x: -100, y: 20 })
+  assert.equal(scopedInput('ocr', { includeScreenshot: true }, bounds, false).includeScreenshot, false)
+  assert.throws(() => scopedInput('screenshot', {}, bounds, false))
+})
+
+test('private observations cannot deliver a foreign frame, file or unverified image', async () => {
+  for (const shot of [{ path: 'c:/foreign' }, { method: 'screen' }, { method: 'printwindow', minimized: true },
+    { method: 'printwindow', occludedPossible: true }, { windowCaptureFailed: true }])
+    assert.throws(() => validateObservation(JSON.stringify({ ok: true, screenshot: shot })))
+  assert.throws(() => validateObservation({ text: '{}', images: [{}] }))
+  assert.throws(() => validateObservation({ text: '{"screenshot":{"method":"printwindow"}}', images: [{}] }, false))
+  assert.throws(() => validateObservation('{"ok":true,"windowObservation":{"hwnd":43,"processId":10}}', true, { hwnd: '42', pid: 10 }))
+  const cut = await budgetTree({ ok: true, tree: { name: 'A'.repeat(9000), children: [] } }, 512)
+  assert.equal(cut.budget?.fullResultPath, undefined)
+  const ps = readFileSync(new URL('../engine/scripts/windows-uia.ps1', import.meta.url), 'utf8')
+  assert.match(ps, /if \(\$scopeName -eq 'root'\) \{ throw 'BUDINGX_SCOPE_DENIED'/)
+  assert.doesNotMatch(ps, /CopyFromScreen|windows-computer-use-.*\.png/)
+  assert.match(ps, /Invoke-Ocr -PngBytes \$shot.pngBytes/)
+})
+
+test('private MCP stop cancels a stalled request and releases the child before the deadline', async t => {
+  const server = [
+    "const lines = require('node:readline').createInterface({input:process.stdin})",
+    "lines.on('line', line => {",
+    "const {id,method,params} = JSON.parse(line)",
+    "if(method === 'notifications/cancelled'){process.exit(0)}",
+    "if(method === 'tools/call'){setInterval(()=>{},10000);return}",
+    "if(!id)return",
+    "const result=method==='initialize'?{protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'mock',version:'1'}}:{tools:[{name:'stall',inputSchema:{type:'object'}}]}",
+    "console.log(JSON.stringify({jsonrpc:'2.0',id,result}))",
+    "})"
+  ].join('\n')
+  const client = await McpClient.connect({ name: 'fixture', command: process.execPath, args: ['-e', server] },
+    { releaseOnClose: true })
+  t.after(() => client.close())
+  const controller = new AbortController()
+  const pending = client.callTool('stall', {}, controller.signal).catch(error => error)
+  await new Promise(resolve => setTimeout(resolve, 70))
+  const start = performance.now()
+  controller.abort()
+  await client.close()
+  assert.ok(await pending instanceof Error)
+  const elapsed = performance.now() - start
+  t.diagnostic('stop to child exit ' + Math.round(elapsed) + ' ms')
+  assert.ok(elapsed < 1000)
+})

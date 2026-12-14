@@ -55,6 +55,8 @@ export type McpElicitationRequest = { server: string; message: string; signal: A
 export type McpElicitationAction = 'accept' | 'decline' | 'cancel'
 
 export interface McpClientOptions {
+  /** Local input workers need EOF to run their key/button release handlers. */
+  releaseOnClose?: boolean
   connectTimeoutMs?: number
   callTimeoutMs?: number
   elicitationTimeoutMs?: number

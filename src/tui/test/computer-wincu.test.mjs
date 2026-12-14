@@ -34,6 +34,11 @@ test('wincu backend spawns as an isolated MCP server and exposes the product too
   await assert.rejects(connection.callTool(WINCU_PREFIX + 'launch_app', {
     _budingx_target: { hwnd: '1', pid: 1 }
   }), /独立的应用授权/)
+  for (const args of [{ scope: 'desktop' }, { captureWindow: false }, { observationToken: '0'.repeat(32) }]) {
+    await assert.rejects(connection.callTool(WINCU_PREFIX + 'snapshot', {
+      ...args, _budingx_target: { hwnd: '1', pid: 1 }
+    }), /BUDINGX_SCOPE_DENIED/)
+  }
   // ControlStatus release is a product-level no-op and must not reach upstream.
   assert.deepEqual(await connection.callTool('ControlStatus', { release: true }), { content: [] })
   // Every mapped desktop call must carry the authorized window scope.

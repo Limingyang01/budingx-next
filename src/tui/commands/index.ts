@@ -30,7 +30,7 @@ export function registerBuiltinCommands(registry: CommandRegistry): CommandRegis
     name: 'computer', kind: 'local', summary: '操作已授权的 Windows 窗口，或查看状态与急停',
     async run(args, context) {
       const task = args.trim()
-      if (!task || /^(?:status|stop|revoke|allow)(?:\s|$)/i.test(task)) {
+      if (!task || /^(?:status|stop|revoke|allow|resolve)(?:\s|$)/i.test(task)) {
         return { kind: 'text', value: context.computer
           ? await context.computer(task)
           : 'Computer Use 需要 Windows 交互会话' }

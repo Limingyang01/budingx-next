@@ -297,7 +297,7 @@ test('journal setup failure releases the desktop lock so a corrected temporary h
   assert.match(await invoke('Computer', { action: 'windows' }), /fixture/)
 })
 
-test('unknown input releases the upstream lease and one fresh observation re-establishes a known state', async t => {
+test('unknown input releases ownership and a screenshot alone never clears the hold', async t => {
   const { host, invoke, state, calls, context } = await setup(t)
   await invoke('Computer', { action: 'windows' })
   await invoke('ComputerScreenshot')
@@ -306,10 +306,9 @@ test('unknown input releases the upstream lease and one fresh observation re-est
   assert.ok(calls.some(([name, args]) => name === 'ControlStatus' && args.release), 'unknown input must release ownership')
   assert.equal(calls.filter(([name]) => name === 'overlay').at(-1)[1], 'paused')
   await invoke('ComputerScreenshot')
-  // 0.13.4（对齐 wincu）：一次新观察恢复已知状态后可以继续操作，不再同参熔断式硬锁。
   state.fail = false
-  await invoke('ComputerType', { text: 'recovered after observation', loc: [130, 110] })
-  assert.equal(calls.filter(([name]) => name === 'Type').length, 2)
+  await assert.rejects(invoke('ComputerType', { text: 'recovered after observation', loc: [130, 110] }), /人工|核对/)
+  assert.equal(calls.filter(([name]) => name === 'Type').length, 1)
   await invoke('Computer', { action: 'stop' })
   await assert.rejects(invoke('Computer', { action: 'windows' }), { code: COMPUTER_ERROR.STOPPED })
   await assert.rejects(invoke('ComputerType', { text: 'replay', loc: [130, 110] }), { code: COMPUTER_ERROR.STOPPED })
@@ -438,10 +437,8 @@ test('an in-flight write stays uncertain across continuation even if stop closes
   const next = { ...context, turnId: 'continued-pending' }
   await host.prepare(undefined, { sessionId: next.sessionId, turnId: next.turnId, taskId: context.turnId, continuation: true })
   await host.tools.find(tool => tool.name === 'ComputerScreenshot').execute({}, next)
-  // 0.13.4（对齐 wincu）：续接回合观察到新状态后允许继续；旧调用不重放，
-  // 但新的、可核对的动作不再被永久拒绝。
-  await host.tools.find(tool => tool.name === 'ComputerType').execute({ text: 'after-observation', loc: [130, 110] }, next)
-  assert.equal(calls.filter(([name]) => name === 'Type').length, 2)
+  await assert.rejects(host.tools.find(tool => tool.name === 'ComputerType').execute({ text: 'after-observation', loc: [130, 110] }, next), /核对/)
+  assert.equal(calls.filter(([name]) => name === 'Type').length, 1)
 })
 
 test('activation delegates the exact authorized HWND to the upstream restoration helper', async t => {
@@ -566,7 +563,7 @@ test('provisioning failure rejects prepare with the provisioning reason instead 
   await host.close()
 })
 
-test('latest capture authorizes image-relative points and one fresh observation clears the unknown-input lock', async t => {
+test('latest capture authorizes image-relative points and one fresh observation preserves the unknown-input lock', async t => {
   const { invoke, calls, state } = await setup(t)
   await invoke('Computer', { action: 'windows' })
   await invoke('ComputerScreenshot')
@@ -578,7 +575,6 @@ test('latest capture authorizes image-relative points and one fresh observation 
   await assert.rejects(invoke('ComputerClick', { loc: [130, 110] }), /重新观察/)
   await invoke('ComputerScreenshot')
   const before = calls.filter(call => call[0] === 'Click').length
-  await invoke('ComputerClick', { loc: [130, 110] })
-  assert.equal(calls.filter(call => call[0] === 'Click').length, before + 1,
-    'a fresh observation must re-establish a known state instead of locking the task')
+  await assert.rejects(invoke('ComputerClick', { loc: [130, 110] }), /核对/)
+  assert.equal(calls.filter(call => call[0] === 'Click').length, before)
 })

@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+// Exercise the packaged PowerShell encoder with a synthetic surface only.
+// No desktop APIs are called and no real user pixels are available.
+test('PowerShell returns only in-memory PNG bytes and fails closed without a target surface', {
+  skip: process.platform !== 'win32'
+}, t => {
+  const dir = mkdtempSync(join(tmpdir(), 'budingx-capture-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const script = fileURLToPath(new URL('../../../tui/dist/computer/engine/scripts/windows-uia.ps1', import.meta.url))
+  const probe = [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -AssemblyName System.Drawing',
+    "Add-Type 'public static class WindowsComputerUseNative { public static bool IsIconic(System.IntPtr h) { return false; } }'",
+    '$tokens = $null; $errors = $null',
+    '$ast = [Management.Automation.Language.Parser]::ParseFile($env:ENGINE,[ref]$tokens,[ref]$errors)',
+    'if ($errors.Count) { throw "parse failed" }',
+    'foreach ($name in @("Capture-Screenshot","Get-Prop","Invoke-Safe","Test-InputWindow")) {',
+    '  $fn = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)',
+    '  . ([scriptblock]::Create($fn.Extent.Text))',
+    '}',
+    'function Get-ExtendedFrameBounds { @{ x = -300; y = 50; width = 60; height = 40 } }',
+    'function Try-PrintWindowCapture { param($Hwnd,$Width,$Height) if ($Hwnd -eq 42) { [Drawing.Bitmap]::new($Width,$Height) } }',
+    'if (Test-InputWindow 43 42) { throw "other window accepted" }',
+    '$env:TEMP = $env:FIXTURE',
+    '$shot = Capture-Screenshot -WindowElement @{nativeWindowHandle=42} -IncludeImageData $true',
+    '$ocr = Capture-Screenshot -WindowElement @{nativeWindowHandle=42} -InMemory',
+    'if ($shot.method -ne "printwindow" -or $shot.path -or $shot.base64 -notlike "iVBOR*" -or $ocr.pngBytes.Length -lt 24) { throw "invalid memory image" }',
+    'foreach ($target in @($null, @{nativeWindowHandle=43})) {',
+    '  try { Capture-Screenshot -WindowElement $target; throw "unsafe fallback" }',
+    '  catch { if ($_.Exception.Message -notlike "WCU_VISUAL_CAPTURE:*") { throw } }',
+    '}',
+    '"ok"'
+  ].join('\n')
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', probe],
+    { env: { ...process.env, ENGINE: script, FIXTURE: dir }, encoding: 'utf8', timeout: 20000 })
+  assert.equal(output.trim(), 'ok')
+  assert.deepEqual(readdirSync(dir), [])
+})

@@ -96,7 +96,7 @@ export class McpClient {
           receive: (msg) => client.onMessage(msg),
           disconnected: () => client.disconnect()
         },
-        signal
+        signal, options.releaseOnClose
       )
       const initialized = await client.request(
         'initialize',
@@ -242,7 +242,10 @@ export class McpClient {
     let listener: Disposable | undefined
     try {
       return await new Promise((resolve, reject) => {
-        listener = addAbortListener(signal, () =>
+        listener = addAbortListener(signal, () => {
+          if (this.options.releaseOnClose && method === 'tools/call' && this.pending.has(id))
+            void this.transport?.send({ jsonrpc: '2.0', method: 'notifications/cancelled',
+              params: { requestId: id } }, new AbortController().signal).catch(() => {})
           reject(
             this.isClosed
               ? this.failure('BUDINGX_MCP_SERVER_EXITED', '已关闭')
@@ -251,7 +254,7 @@ export class McpClient {
                   `MCP ${this.name} ${method} ${timeoutSignal.aborted ? '超时' : '已取消'}`
                 )
           )
-        )
+        })
         if (signal.aborted) return
         this.pending.set(id, { resolve, reject })
         void this.transport!.send({ jsonrpc: '2.0', id, method, params }, signal).catch((error) => {
@@ -357,8 +360,9 @@ export class McpClient {
   }
   async close() {
     this.lifetime.abort()
-    this.transport?.close()
+    const transport = this.transport
     this.transport = undefined
+    await transport?.close()
   }
 }
 

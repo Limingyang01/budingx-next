@@ -241,3 +241,17 @@ test('turning the switch on again retries provisioning instead of returning earl
   await host.permissions.setEnabled(true)
   assert.equal(starts, 2, 're-enabling a failed switch must restart provisioning')
 })
+
+test('a second host cannot miss a revoke followed by a regrant between polls', async t => {
+  const f = await fixture(t)
+  const writer = f.make().permissions
+  await writer.setEnabled(true)
+  await writer.setAppEnabled(original.path, true)
+  const reader = f.make().permissions
+  assert.equal(reader.isAppEnabled(original.path), true)
+  const first = reader.revision
+  await writer.setAppEnabled(original.path, false)
+  await writer.setAppEnabled(original.path, true)
+  assert.equal(reader.isAppEnabled(original.path), true)
+  assert.notEqual(reader.revision, first)
+})

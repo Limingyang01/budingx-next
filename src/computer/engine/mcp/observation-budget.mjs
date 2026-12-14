@@ -1,12 +1,8 @@
 // Cheaper observations (#97), all opt-in. A UI Automation tree can come back
 // as a summary (ids, types, names and states only), within a byte budget, or
 // as the change since an earlier read of the same window; an OCR result can be
-// held to a byte budget. What a budget leaves out is saved to a file whose path
-// the result gives. Byte counts are of the UTF-8 JSON the agent receives.
+// held to a byte budget. The private desktop channel never spills observations to disk.
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 
 export const bytesOf = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
@@ -70,33 +66,13 @@ export function cutTree(result, maxBytes) {
   return { tree: firstNodes(full, best).tree, kept: best, total };
 }
 
-const SPILL_DIR = path.join(os.tmpdir(), 'dsh-wcu-observations');
-const SPILL_RE = /^[a-f0-9-]{36}\.json$/;
-let nextSweep = 0;
-// The whole result, for reading with a file tool. Kept 30 minutes, like screenshots.
-export async function spill(result, dir = SPILL_DIR) {
-  await mkdir(dir, { recursive: true });
-  if (Date.now() >= nextSweep) {
-    nextSweep = Date.now() + 5 * 60 * 1000;
-    const cutoff = Date.now() - 30 * 60 * 1000;
-    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      if (!entry.isFile() || !SPILL_RE.test(entry.name)) continue;
-      const file = path.join(dir, entry.name);
-      try { if ((await stat(file)).mtimeMs < cutoff) await unlink(file); } catch {}
-    }
-  }
-  const file = path.join(dir, randomUUID() + '.json');
-  await writeFile(file, JSON.stringify(result), { flag: 'wx' });
-  return file;
-}
+export async function spill() { return undefined; }
 
-// Even a single root name or auxiliary metadata can exceed the whole budget.
-// In that case the file is the only complete result that fits the contract.
 export function observationFileResult(result, maxBytes, fullResultPath) {
   const { ok, action, scope, treeId, delta, countedDepth, structuralDepth } = result;
   return { ok, action, scope, treeId, countedDepth, structuralDepth, ...(delta?.fallback ? { delta:{ base:delta.base, fallback:delta.fallback } } : {}),
-    truncated:true, truncationReason:'maxBytes', budget:{ maxBytes, steps:[...(result.budget?.steps??[]),'fileOnly'], fullResultPath,
-      hint:'Read fullResultPath for the result.' } };
+    truncated:true, truncationReason:'maxBytes', budget:{ maxBytes, steps:[...(result.budget?.steps??[]),'omitted'], fullResultPath,
+      hint:'Use a narrower query or a smaller tree.' } };
 }
 
 // Over maxBytes a tree becomes a summary, then keeps only actionable controls
@@ -117,7 +93,7 @@ export async function budgetTree(result, maxBytes, { save = spill } = {}) {
     const { tree, kept, total } = cutTree({ ...shaped, budget: { maxBytes, steps: [...steps, 'cut'], fullResultPath } }, maxBytes - 400);
     steps.push('cut');
     const cut = { ...shaped, tree, budget: { maxBytes, steps, omittedNodes: (shaped.budget?.omittedNodes ?? 0) + total - kept, fullResultPath,
-      hint: 'The tree was cut to fit maxBytes. Read fullResultPath for the whole result, or use find for a specific control.' } };
+      hint: 'The tree was cut to fit maxBytes. Use a narrower query or a smaller tree.' } };
     return bytesOf(cut) <= maxBytes ? cut : observationFileResult(cut, maxBytes, fullResultPath);
   }
   return response();
@@ -136,7 +112,7 @@ export async function budgetOcr(result, maxBytes, { save = spill } = {}) {
   steps.push('cutLines');
   const lineCount = result.lines.length;
   const fit = count => ({ ...shaped, lines: shaped.lines.slice(0, count), lineCount: result.lineCount ?? lineCount,
-    budget: { maxBytes, steps, linesShown: count, fullResultPath, hint: 'Lines were cut to fit maxBytes. Read fullResultPath for every line and word box, or call ocr with a query.' } });
+    budget: { maxBytes, steps, linesShown: count, fullResultPath, hint: 'Lines were cut to fit maxBytes. Use a narrower query or a smaller tree.' } });
   let low = 0, high = lineCount, best = 0;
   while (low <= high) { const mid = (low + high) >> 1; if (bytesOf(fit(mid)) <= maxBytes) { best = mid; low = mid + 1; } else high = mid - 1; }
   const cut = fit(best);

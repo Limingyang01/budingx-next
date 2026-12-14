@@ -1,4 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { actionKey, DesktopActionState } from './action-state.js'
+import { scopedInput, visibleSchema, nativeReads, observesWindow } from './native-policy.js'
+import { validateObservation } from './observation-policy.js'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { PermissionMode } from '../core/permissions.js'
@@ -25,7 +28,7 @@ export type WindowsMcpConnection = {
 }
 type NativeDriver = Pick<ComputerDriver, 'windows' | 'inspectWindow' | 'hasProtectedContent' | 'stop' | 'close'>
 type Options = {
-  permissions: Pick<ComputerPermissionsPanelController, 'enabled' | 'isAppEnabled'>
+  permissions: Pick<ComputerPermissionsPanelController, 'enabled' | 'isAppEnabled' | 'revision' | 'onRevoke' | 'hasApplications'>
   home?: string
   getMode(): PermissionMode
   checkPolicy(path?: string): boolean
@@ -47,12 +50,14 @@ type Task = {
   overlay: ReturnType<typeof createComputerOverlay>
   lock: SessionWriterLock
   signal: AbortSignal
+  cancel: AbortController
+  revision?: number
+  unsubscribe?: () => void
   abort: () => void
   timer: NodeJS.Timeout
   watch?: NodeJS.Timeout
   steps: number
   uncertain: boolean
-  pendingEffect?: boolean
   boundTarget?: DesktopWindow
   needsObservation?: boolean
   observedBounds?: Rectangle
@@ -79,8 +84,22 @@ export function createWindowsMcpToolHost(options: Options) {
   let active: Task | undefined
   const stoppedTurns = new Map<string, string>()
   const requests = new Map<string, WindowsMcpPreparationContext>()
-  const previous = new Map<string, { taskId: string; target: DesktopWindow; uncertain: boolean }>()
+  const previous = new Map<string, { taskId: string; target: DesktopWindow; dispatched: Set<string> }>()
   const tools: ToolHandler[] = []
+  const effects = new DesktopActionState(options.home)
+  let executing = false
+  function serialize(handler: ToolHandler): ToolHandler {
+    return { ...handler, async execute(raw, ctx) {
+      if (handler.name === 'Computer' && record(raw).action === 'stop') {
+        if (active && (active.owner !== ctx.sessionId || active.turn !== ctx.turnId)) throw new ComputerError(COMPUTER_ERROR.BUSY)
+        return handler.execute(raw, ctx)
+      }
+      if (executing) throw new ComputerError(COMPUTER_ERROR.BUSY)
+      executing = true
+      try { return await handler.execute(raw, ctx) }
+      finally { executing = false }
+    } }
+  }
 
   function supported() {
     return options.permissions.enabled && options.getMode() === 'full_access' && options.checkPolicy() &&
@@ -89,8 +108,8 @@ export function createWindowsMcpToolHost(options: Options) {
   function live(task: Task) {
     if (active !== task || task.closing || task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+    if (task.revision !== options.permissions.revision) throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (options.owner && options.owner() !== task.owner) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-    if (task.steps >= 60) throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
   }
   async function prepare(signal?: AbortSignal, context?: WindowsMcpPreparationContext): Promise<void> {
     signal?.throwIfAborted()
@@ -99,7 +118,11 @@ export function createWindowsMcpToolHost(options: Options) {
       if (requests.size > 32) requests.delete(requests.keys().next().value!)
       if (!context.continuation) previous.delete(context.sessionId)
     }
-    if (peer) return
+    if (peer) {
+      if (context && options.permissions.hasApplications === false) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
+      if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+      return
+    }
     if (preparing) {
       const oldSignal = preparingSignal
       try { await preparing } catch (error) { if (!oldSignal?.aborted) throw error }
@@ -114,6 +137,7 @@ export function createWindowsMcpToolHost(options: Options) {
         throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
       if (options.provisioning) await options.provisioning.ensureReady(preparationSignal)
       if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+      if (context && options.permissions.hasApplications === false) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
       let connected: WindowsMcpConnection
       if (!options.connect) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 连接器未配置')
       connected = await options.connect(preparationSignal)
@@ -126,7 +150,7 @@ export function createWindowsMcpToolHost(options: Options) {
       const names = new Set(peer.tools.map(tool => tool.name))
       const native = peer.tools.filter(tool => isNativeTool(tool.name))
       const legacyReady = names.has('Type') && names.has('Screenshot')
-      if (native.length === 0 && !legacyReady) {
+      if (native.length ? !['snapshot', 'screenshot', 'click', 'type_text'].every(n => names.has(WINCU_PREFIX + n)) : !legacyReady) {
         await peer.close()
         peer = undefined
         throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 缺少必要工具')
@@ -136,7 +160,7 @@ export function createWindowsMcpToolHost(options: Options) {
         : peer.tools.filter(tool => upstreamNames.includes(tool.name as typeof upstreamNames[number]))
           .map(descriptor => makeTool(descriptor))
       // Keep the array reference stable for the host preparing an explicit Computer turn.
-      tools.splice(1, tools.length - 1, ...next)
+      tools.splice(1, tools.length - 1, ...next.map(serialize))
     })().finally(() => {
       preparing = undefined
       preparationAbort = undefined
@@ -161,7 +185,7 @@ export function createWindowsMcpToolHost(options: Options) {
     const latest = task && requests.get(task.owner)
     if (task?.selected && (!latest || latest.turnId === task.turn || latest.continuation)) {
       previous.set(task.owner, { taskId: task.taskId, target: { ...task.selected, bounds: { ...task.selected.bounds } },
-        uncertain: task.uncertain || Boolean(task.pendingEffect) })
+        dispatched: new Set(task.dispatched) })
       if (previous.size > 32) previous.delete(previous.keys().next().value!)
     }
     if (task) stoppedTurns.set(task.owner, task.turn)
@@ -170,14 +194,21 @@ export function createWindowsMcpToolHost(options: Options) {
       if (task) {
         clearTimeout(task.timer)
         clearInterval(task.watch)
+        task.unsubscribe?.()
         task.signal.removeEventListener('abort', task.abort)
+        task.cancel.abort()
       }
       const client = peer
       peer = undefined
       try {
-        await release(client)
+        // Local engine releases its pressed inputs on EOF. Never wait for the
+        // old bridge's release RPC before signalling the driver and overlay.
+        const shutdown = async () => {
+          if (!client?.tools.some(tool => isNativeTool(tool.name))) await release(client)
+          await client?.close()
+        }
+        await Promise.allSettled([shutdown(), task?.native.stop(), task?.native.close(), task?.overlay.close()])
       } finally {
-        await Promise.allSettled([client?.close(), task?.native.stop(), task?.native.close(), task?.overlay.close()])
         task?.lock.release()
         if (active === task) active = undefined
       }
@@ -192,10 +223,12 @@ export function createWindowsMcpToolHost(options: Options) {
     if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     if (active?.owner === ctx.sessionId && active.turn !== ctx.turnId && active.closing) await active.closing
     ctx.signal.throwIfAborted()
+    if (active && active.closing) throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (active && (active.owner !== ctx.sessionId || active.turn !== ctx.turnId))
       throw new ComputerError(COMPUTER_ERROR.BUSY)
     if (active) {
       live(active)
+      if (active.steps >= 60) throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
       return active
     }
     const request = requests.get(ctx.sessionId)
@@ -220,28 +253,31 @@ export function createWindowsMcpToolHost(options: Options) {
         options.onStop?.(ctx.sessionId!, 'takeover')
       })
       ctx.signal.throwIfAborted()
+      const cancel = new AbortController()
       const task: Task = {
-        owner: ctx.sessionId, turn: ctx.turnId, taskId, windows: new Map(), lock, abort, signal: ctx.signal,
+        owner: ctx.sessionId, turn: ctx.turnId, taskId, windows: new Map(), lock, abort, cancel,
+        signal: AbortSignal.any([ctx.signal, cancel.signal]), revision: options.permissions.revision,
         selected: carried?.target, boundTarget: carried?.target,
         native, overlay, journal,
         timer: setTimeout(() => {
           abort()
           options.onStop?.(ctx.sessionId!)
         }, 8 * 60_000).unref(),
-        steps: 0, uncertain: carried?.uncertain ?? false, needsObservation: true, dispatched: new Set()
+        steps: 0, uncertain: effects.unresolved, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
+      task.unsubscribe = options.permissions.onRevoke?.(() => { abort(); options.onStop?.(task.owner) })
       // Upstream ownership survives between MCP calls. Revocation must release
       // that lease even while the model is thinking and no action is in flight.
       task.watch = setInterval(() => {
         const selected = task.selected
-        if (!supported() || (options.owner && options.owner() !== task.owner) ||
+        if (!supported() || task.revision !== options.permissions.revision || (options.owner && options.owner() !== task.owner) ||
             (selected && (!options.permissions.isAppEnabled(selected.path) || !options.checkPolicy(selected.path)))) {
           void close(task.owner, task.turn).catch(() => undefined)
           options.onStop?.(task.owner)
         }
       }, 50).unref()
-      ctx.signal.addEventListener('abort', abort, { once: true })
+      task.signal.addEventListener('abort', abort, { once: true })
       return task
     } catch (error) {
       if (active?.lock === lock) await close(ctx.sessionId, ctx.turnId)
@@ -272,6 +308,8 @@ export function createWindowsMcpToolHost(options: Options) {
     if (protectedTitle.test(actual.title)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '凭据窗口禁止自动操作')
     if (foreground && (actual.minimized || !actual.foreground))
       throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请先用 Computer activate 恢复已授权目标窗口')
+    if (!options.permissions.isAppEnabled(actual.path) || !options.checkPolicy(actual.path))
+      throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
     task.selected = actual
     return actual
   }
@@ -400,8 +438,7 @@ export function createWindowsMcpToolHost(options: Options) {
       async execute(raw, ctx) {
         const input = toolInput(descriptor, raw)
         const task = await begin(ctx)
-        if (!reads.has(name) && task.uncertain)
-          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '上一个输入结果未知：请先用 Snapshot 或 Screenshot 重新观察确认，再继续操作')
+        if (!reads.has(name)) effects.requireClear()
         if (!reads.has(name) && task.needsObservation)
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标焦点已变化，请重新 windows/select 并用 Screenshot 或 Snapshot 观察')
         const window = await target(task)
@@ -426,18 +463,20 @@ export function createWindowsMcpToolHost(options: Options) {
         live(task)
         ctx.emit?.({ type: 'computer_activity', turnId: task.turn, app: cleanDisplayText(window.app), action: name,
           state: reads.has(name) ? 'observing' : 'acting', step: task.steps, elapsedMs: 0 })
-        const evidence = typeof input.text === 'string' ? { key,
-          inputLength: input.text.length, inputSha256: createHash('sha256').update(input.text).digest('hex') } : { key }
+        const evidence = { key: actionKey(key), ...(typeof input.text === 'string' ? { inputLength: input.text.length } : {}) }
+        const current = await target(task)
+        if (!sameBounds(window.bounds, current.bounds)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        await unprotected(task, current)
         task.journal.write(task.steps, name, 'pending', evidence)
-        if (!reads.has(name)) task.dispatched.add(key)
-        if (!reads.has(name)) task.pendingEffect = true
+        if (!reads.has(name)) startWrite(task, name, key)
         try {
           const result = await peer!.callTool(name, { ...input, _budingx_target: {
             ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
           } }, task.signal)
           live(task)
           const after = await target(task, false)
-          if (reads.has(name)) await unprotected(task, after)
+          await unprotected(task, after)
+          if (reads.has(name) && (!after.foreground || after.minimized)) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
           if (captures.has(name) && !sameBounds(window.bounds, after.bounds)) {
             task.needsObservation = true
             throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '截图完成时窗口位置或大小已变化，请重新观察')
@@ -450,20 +489,19 @@ export function createWindowsMcpToolHost(options: Options) {
           const normalized = windowsMcpResult(result)
           const captured = typeof normalized === 'string' ? undefined : normalized.images
           if (captures.has(name) && captured?.length) {
-            // 0.13.4：记录最新截图几何，供 Click/Type/Move/Scroll 的图片坐标换算；
-            // 一次新观察也重新建立已知状态，解除「上一个输入结果未知」的安全锁。
             task.capture = { width: captured[0].width, height: captured[0].height, bounds: { ...window.bounds } }
-            task.uncertain = false
-            task.pendingEffect = false
           }
           if (captures.has(name) && ctx.vision === false && typeof normalized !== 'string' && normalized.images?.length)
             throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '模型不支持返回图片')
           task.journal.write(task.steps, name, 'observed')
-          if (!reads.has(name)) task.pendingEffect = false
+          live(task)
+          if (!reads.has(name)) finishWrite(task)
           if (task.uncertain) await release()
+          live(task)
           return normalized
         } catch (error) {
           if (!reads.has(name)) task.uncertain = true
+          else task.needsObservation = true
           try {
             task.journal.write(task.steps, name, 'unknown')
           } catch {
@@ -480,66 +518,97 @@ export function createWindowsMcpToolHost(options: Options) {
       }
     }
   }
-  // 0.13.4：对齐原仓——Computer 回合暴露 wincu 原生工具（名称/schema/描述原样），
-  // 产品只注入授权窗口、校验坐标边界并保留回合/审计/停止。
+  // Keep the marker across an interrupted or unconfirmed call, even on process restart.
+  function startWrite(task: Task, operation: string, key: string) {
+    live(task)
+    if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '动作已经派发，不可重放')
+    effects.begin(operation, key)
+    task.dispatched.add(key)
+  }
+
+  function finishWrite(task: Task) {
+    live(task)
+    effects.finish()
+  }
+
   function makeNativeTool(descriptor: WindowsMcpToolDescriptor): ToolHandler {
     const name = descriptor.name
     const short = name.slice(WINCU_PREFIX.length)
-    const readOnly = new Set(['snapshot', 'screenshot', 'find', 'element_info', 'ocr', 'wait', 'wait_for', 'accessibility_tree'])
-    const capturesNative = short === 'snapshot' || short === 'screenshot'
+    const read = nativeReads.has(short)
     return {
-      name, summary: (descriptor.description ?? name) +
-        '\n目标窗口由产品注入（nativeWindowHandle/processId）；坐标使用屏幕物理像素，优先用 elementId。',
-      parameters: descriptor.inputSchema as Record<string, unknown>,
+      name, summary: (descriptor.description ?? name) + '\n只操作当前授权窗口，使用物理屏幕坐标或最新元素 ID。',
+      parameters: visibleSchema(descriptor.inputSchema),
       coordinatorOnly: true, computerTaskOnly: true,
       capability: () => 'execute', describe: () => name, redactInput: () => ({}),
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
       async execute(raw, ctx) {
-        const input = { ...(raw as Record<string, unknown>) }
         const task = await begin(ctx)
+        if (!read) effects.requireClear()
         const window = await target(task)
-        delete input.nativeWindowHandle; delete input.processId; delete input.windowTitle
-        // 坐标必须在已授权窗口内；窗口外的点击一律拒绝。
-        const bounds = window.bounds
-        const inside = (x: unknown, y: unknown) => Number.isInteger(x) && Number.isInteger(y) &&
-          (x as number) >= bounds.left && (y as number) >= bounds.top &&
-          (x as number) < bounds.left + bounds.width && (y as number) < bounds.top + bounds.height
-        for (const key of ['x', 'from_x', 'to_x'] as const) {
-          if (input[key] === undefined) continue
-          const partner = key === 'x' ? 'y' : key === 'from_x' ? 'from_y' : 'to_y'
-          if (!inside(input[key], input[partner]))
-            throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '坐标必须位于已授权目标窗口内')
-        }
-        if (capturesNative && ctx.vision === false) {
-          if (short === 'screenshot') throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '当前模型不支持截图')
-          if (input.includeScreenshot === true) input.includeScreenshot = false
-        }
+        const input = scopedInput(short, record(raw), window.bounds, ctx.vision)
+        if (!read && (task.needsObservation || !task.observedBounds || !sameBounds(task.observedBounds, window.bounds)))
+          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请先观察当前窗口')
+        if (observesWindow.has(short)) task.needsObservation = true
         await prepare(task.signal)
         live(task)
         task.steps++
+        const state = read ? 'observing' : 'acting'
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
-          state: readOnly.has(short) ? 'observing' : 'acting' })
+          state: task.uncertain ? 'paused' : state })
+        const before = await target(task)
+        if (!sameBounds(window.bounds, before.bounds)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        await unprotected(task, before)
         live(task)
         ctx.emit?.({ type: 'computer_activity', turnId: task.turn, app: cleanDisplayText(window.app), action: name,
-          state: readOnly.has(short) ? 'observing' : 'acting', step: task.steps, elapsedMs: 0 })
-        task.journal.write(task.steps, name, 'pending',{ key: ctx.callId ?? randomUUID(),
-            ...(typeof input.text === 'string' ? { inputLength: input.text.length } : {}) })
+          state, step: task.steps, elapsedMs: 0 })
+        const key = ctx.callId ?? randomUUID()
+        live(task)
+        task.journal.write(task.steps, name, 'pending', { key: actionKey(key) })
+        if (!read) startWrite(task, name, key)
         try {
-          const result = await peer!.callTool(name, { ...input, _budingx_target: {
+          const rawResult = await peer!.callTool(name, { ...input, _budingx_target: {
             ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
           live(task)
+          const after = await target(task)
+          await unprotected(task, after)
+          if (!sameBounds(window.bounds, after.bounds)) {
+            task.needsObservation = true
+            if (short !== 'move_window') throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+          }
+          const result = windowsMcpResult(rawResult)
+          if (read && short !== 'wait') validateObservation(result, ctx.vision, after)
+          if (!read) {
+            const data = JSON.parse(typeof result === 'string' ? result : result.text)
+            if (data.ok !== true || data.uncertain || data.verified === false || data.verification === 'unconfirmed')
+              throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
+          }
+          live(task)
           task.journal.write(task.steps, name, 'observed')
-          return windowsMcpResult(result)
+          if (observesWindow.has(short)) {
+            task.needsObservation = false
+            task.observedBounds = { ...after.bounds }
+          }
+          if (!read) {
+            finishWrite(task)
+            // A control may echo its current contents. Keep input receipts minimal.
+            if (short === 'type_text' || short === 'set_value') return JSON.stringify({ ok: true, action: short,
+              length: typeof input.text === 'string' ? input.text.length : undefined, status: '已派发，请核对结果，不要重复输入' })
+          }
+          return result
         } catch (error) {
-          task.journal.write(task.steps, name, 'unknown')
-          throw error
+          task.needsObservation = true
+          if (!read) task.uncertain = true
+          try { task.journal.write(task.steps, name, 'unknown') } catch { /* marker remains authoritative */ }
+          if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+          if (!read) effects.requireClear()
+          throw new ComputerError(error instanceof ComputerError ? error.code : COMPUTER_ERROR.CAPTURE_FAILED)
         }
       }
     }
   }
 
-  tools.push({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
-    summary: '只有一个已授权窗口时可直接 activate 恢复，随后 Screenshot/Snapshot 观察，无需先 windows/select。多个窗口才用 windows 查看并 select 指定 window。带元素 id 的 Click/Scroll/Move 直接使用 Snapshot 返回的 elementId；没有 id 时用 loc（屏幕坐标或最新截图内图片坐标）。Type 先 Click 聚焦输入框。stop 立即停止。',
+  tools.push(serialize({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
+    summary: 'windows 列举授权窗口，select 选择，activate 恢复。先观察再输入，结果未知时暂停请用户核对，stop 急停。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }
     }, required: ['action'] },
@@ -578,12 +647,13 @@ export function createWindowsMcpToolHost(options: Options) {
         const key = ctx.callId ?? randomUUID()
         if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '激活动作已派发，不可重放')
         task.steps++
-        task.dispatched.add(key)
-        task.journal.write(task.steps, 'activate', 'pending', { key })
-        task.pendingEffect = true
+        await prepare(task.signal)
+        await release()
+        const current = await target(task, false)
+        if (!current.minimized) await unprotected(task, current)
+        task.journal.write(task.steps, 'activate', 'pending', { key: actionKey(key) })
+        startWrite(task, 'activate', key)
         try {
-          await prepare(task.signal)
-          await release()
           try {
             await peer!.callTool('BudingxActivate', { _budingx_target: {
               ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
@@ -597,13 +667,16 @@ export function createWindowsMcpToolHost(options: Options) {
           const deadline = performance.now() + 750
           while (true) {
             const actual = await target(task, false)
-            if (actual.foreground && !actual.minimized) break
+            if (actual.foreground && !actual.minimized) {
+              await unprotected(task, actual)
+              break
+            }
             if (performance.now() >= deadline)
               throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请手动切换到已授权的目标窗口')
             await delay(50, undefined, { signal: task.signal })
           }
           task.journal.write(task.steps, 'activate', 'observed')
-          task.pendingEffect = false
+          finishWrite(task)
         } catch (error) {
           task.uncertain = true
           task.journal.write(task.steps, 'activate', 'unknown')
@@ -613,10 +686,28 @@ export function createWindowsMcpToolHost(options: Options) {
       }
       return invalid('Computer 只支持 windows/select/activate/status/stop；输入请使用独立工具')
     }
-  })
+  }))
   return {
     tools, prepare, close, get supported() { return supported() },
     async command(owner: string, args: string) {
+      if (/^resolve\b/i.test(args.trim())) {
+        if (!/^resolve (applied|not-applied)$/.test(args.trim()))
+          return '请先核对结果，再输入 /computer resolve applied（已生效）或 /computer resolve not-applied（未生效）'
+        if (active || executing || (options.owner && options.owner() !== owner))
+          throw new ComputerError(COMPUTER_ERROR.BUSY)
+        const lock = new SessionWriterLock('computer-desktop', options.home)
+        if (!lock.acquire().acquired) throw new ComputerError(COMPUTER_ERROR.BUSY)
+        try {
+          if (!effects.unresolved) return '没有待核对的操作'
+          new ComputerJournal(join(dataRoot(options.home), 'computer', 'sessions'), randomUUID(), 0)
+            .write(0, args.trim(), 'done')
+          effects.finish()
+          previous.clear()
+          return '人工核对已记录，未自动重试。请发起新任务，避免重复已生效的操作。'
+        } finally { lock.release() }
+      }
+      if (/^(status)?$/i.test(args.trim()) && effects.unresolved)
+        return '操作结果未知，请人工核对后使用 /computer resolve applied 或 /computer resolve not-applied'
       if (/^(?:stop|revoke)\b/i.test(args.trim())) {
         await close(owner)
         options.onStop?.(owner)

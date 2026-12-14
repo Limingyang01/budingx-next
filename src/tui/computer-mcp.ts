@@ -22,7 +22,9 @@ export function createWincuConnector(home: string = homedir()) {
     const server = computerEnginePath()
     const root = join(dataRoot(home), 'computer', 'wincu')
     const env = {
-      ...process.env,
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+        /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|HOME|USERPROFILE|TMP|TEMP|TMPDIR|LANG|LC_.*|APPDATA|LOCALAPPDATA|PROGRAMFILES|PROGRAMDATA)$/i.test(name))),
+      WCU_LEARNING_MODE: 'off',
       DSH_HOME: root,
       WCU_COMPUTER_USE_ENABLED: '1',
       WCU_BROWSER_ENABLED: '0',
@@ -40,7 +42,7 @@ export function createWincuConnector(home: string = homedir()) {
     }
     const refs = Object.fromEntries(Object.keys(env).map(key => [key, '${' + key + '}']))
     const client = await McpClient.connect({ name: 'budingx-wincu', command: process.execPath, args: [server], env: refs },
-      { env, signal, connectTimeoutMs: 90_000, callTimeoutMs: 90_000 })
+      { env, signal, releaseOnClose: true, connectTimeoutMs: 90_000, callTimeoutMs: 90_000 })
     // 对齐原仓：Computer 回合直接使用 wincu 原生工具面（名称/schema/描述原样）。
     const tools = client.tools.filter(tool => isNativeTool(tool.name))
     return {
@@ -49,12 +51,12 @@ export function createWincuConnector(home: string = homedir()) {
         const input = { ...(args as Record<string, unknown>) }
         const target = input._budingx_target as { hwnd: string; pid: number } | undefined
         delete input._budingx_target
+        if (name === WINCU_PREFIX + 'launch_app') throw new Error('启动应用需要独立的应用授权，当前未开放')
         if (isNativeTool(name)) {
           if (!target) throw new Error(name + ' 缺少授权目标')
           // 授权窗口由产品注入，模型自带的窗口字段一律丢弃。
           delete input.nativeWindowHandle; delete input.processId; delete input.windowTitle
           if (name === WINCU_PREFIX + 'wait') return client.callTool(name, input, callSignal)
-          if (name === WINCU_PREFIX + 'launch_app') throw new Error('启动应用需要独立的应用授权，当前未开放')
           input.nativeWindowHandle = Number(target.hwnd)
           input.processId = target.pid
           let result = normalizeToolImages(await client.callTool(name, input, callSignal))

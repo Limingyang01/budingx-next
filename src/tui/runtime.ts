@@ -451,7 +451,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       ? createWincuConnector(options.home)
       : createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
     owner: () => session.id, getMode: () => policy.getMode(),
-    checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
+    checkPolicy: path => !session.planMode.active && policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
     onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') },
     provisioning: computerProvisioning

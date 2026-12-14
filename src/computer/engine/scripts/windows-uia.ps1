@@ -1996,18 +1996,8 @@ function Assert-NativeInputTarget {
 function Test-InputWindow {
   param([long]$Candidate, [long]$Target, [hashtable]$State = $null)
   if (-not $Candidate -or -not $Target) { return $false }
-  if ($Candidate -eq $Target) { return $true }
-  $owner = $Candidate
-  $seen = @{}
-  for ($depth = 0; $depth -lt 40 -and $owner -and -not $seen.ContainsKey([string]$owner); $depth++) {
-    $seen[[string]$owner] = $true
-    $owner = [WindowsComputerUseNative]::GetWindow([IntPtr]$owner, 4).ToInt64()
-    if ($owner -eq $Target) { return $true }
-  }
-  if ($null -ne $State -and $State.procId -and (Get-WindowProcessId $Candidate) -eq $State.procId -and $State.popups -notcontains $Candidate) {
-    return (@([WindowsComputerUseNative]::VisiblePopups([uint32]$State.procId)) -contains $Candidate)
-  }
-  return $false
+  # A new popup, even in the same process, needs its own host selection.
+  return $Candidate -eq $Target
 }
 
 function Assert-InFront {
@@ -2204,11 +2194,7 @@ function Assert-PointOnTarget {
   if (-not $Target) { return }
   $hit = Get-InputWindowAt $X $Y
   if (Test-InputWindow $hit $Target $State) { return }
-  $title = New-Object System.Text.StringBuilder 256
-  [void][WindowsComputerUseNative]::GetWindowText([IntPtr]$hit, $title, 256)
-  $class = New-Object System.Text.StringBuilder 128
-  [void][WindowsComputerUseNative]::GetClassName([IntPtr]$hit, $class, 128)
-  throw "POINT_COVERED: ($X,$Y) shows another window ('$($title.ToString())', class $($class.ToString()), HWND $hit) above the target. Move or close that window, or pick a point of the target that is not covered."
+  throw 'POINT_COVERED: the selected window does not own this point.'
 }
 
 # After real input, and under Low disruption also the end of the hold, whose
@@ -3286,9 +3272,7 @@ function Resolve-TargetWindow {
 
 function Get-ScopeRoot {
   param([string]$Scope, [object]$InputObject = $null)
-  if ($Scope -eq "desktop") {
-    return [System.Windows.Automation.AutomationElement]::RootElement
-  }
+  if ($Scope -eq 'desktop' -or -not (Has-WindowTarget $InputObject)) { throw 'BUDINGX_SCOPE_DENIED' }
 
   $target = Resolve-TargetWindow $InputObject
   if ($null -ne $target) {
@@ -3298,12 +3282,7 @@ function Get-ScopeRoot {
     return $target
   }
 
-  $hwnd = [IntPtr](Get-WorkWindow)
-  if ($hwnd -ne [IntPtr]::Zero) {
-    $element = Invoke-Safe { [System.Windows.Automation.AutomationElement]::FromHandle($hwnd) } $null
-    if ($null -ne $element) { return $element }
-  }
-  return [System.Windows.Automation.AutomationElement]::RootElement
+  throw 'BUDINGX_SCOPE_DENIED'
 }
 
 # ============================================================================
@@ -3471,11 +3450,8 @@ function Resolve-Element {
     $scopeName = $parts[0]
     $viewMode = Get-ViewMode $InputObject "control"
     $includeOffscreen = [bool](Get-Prop $InputObject "includeOffscreen" $false)
-    $element = if ($scopeName -eq "root") {
-      [System.Windows.Automation.AutomationElement]::RootElement
-    } else {
-      Get-ScopeRoot "active_window" $InputObject
-    }
+    if ($scopeName -eq 'root') { throw 'BUDINGX_SCOPE_DENIED' }
+    $element = Get-ScopeRoot 'active_window' $InputObject
     for ($i = 1; $i -lt $parts.Length; $i++) {
       $index = [int]$parts[$i]
       $children = Get-Children -Element $element -ViewMode $viewMode -IncludeOffscreen $includeOffscreen -MaxChildren ($index + 1)
@@ -3893,35 +3869,6 @@ function Get-ExtendedFrameBounds {
   return [ordered]@{ x = $r.left; y = $r.top; width = $w; height = $h }
 }
 
-function Test-WindowScreenCapture {
-  param([long]$Hwnd, [object]$Bounds, [object]$VirtualScreen)
-  # Include this window's owned dialogs/menus in its screen crop. Unrelated
-  # windows, including unowned same-process siblings, still make it unusable.
-  if ($null -eq $Bounds -or $Bounds.width -le 0 -or $Bounds.height -le 0) { return $false }
-  if (-not (Test-InputWindow ([WindowsComputerUseNative]::GetForegroundWindow().ToInt64()) $Hwnd)) { return $false }
-  if ($Bounds.x -lt $VirtualScreen.Left -or $Bounds.y -lt $VirtualScreen.Top -or
-      $Bounds.x + $Bounds.width -gt $VirtualScreen.Right -or
-      $Bounds.y + $Bounds.height -gt $VirtualScreen.Bottom) { return $false }
-  foreach ($handle in [WindowsComputerUseNative]::TopLevelWindows()) {
-    if ($handle.ToInt64() -eq $Hwnd) {
-      return ([WindowsComputerUseNative]::IsWindowVisible($handle) -and -not [WindowsComputerUseNative]::IsIconic($handle))
-    }
-    if (-not [WindowsComputerUseNative]::IsWindowVisible($handle) -or [WindowsComputerUseNative]::IsIconic($handle)) { continue }
-    if (Test-InputWindow $handle.ToInt64() $Hwnd) { continue }
-    [uint32]$overlayOwner = 0
-    if ($script:TakeoverProcessId) {
-      [void][WindowsComputerUseNative]::GetWindowThreadProcessId($handle, [ref]$overlayOwner)
-      if ($overlayOwner -eq $script:TakeoverProcessId) { continue }
-    }
-    $other = New-Object WindowsComputerUseNative+RECT
-    # Unknown geometry must not be treated as proof that the crop is clear.
-    if (-not [WindowsComputerUseNative]::GetWindowRect($handle, [ref]$other)) { return $false }
-    if ($other.right -gt $Bounds.x -and $other.left -lt $Bounds.x + $Bounds.width -and
-        $other.bottom -gt $Bounds.y -and $other.top -lt $Bounds.y + $Bounds.height) { return $false }
-  }
-  return $false
-}
-
 function Try-PrintWindowCapture {
   param([long]$Hwnd,[int]$Width,[int]$Height)
   if ($Width -le 0 -or $Height -le 0) { return $null }
@@ -3980,36 +3927,11 @@ function Try-PrintWindowCapture {
   }
 }
 
-# Our own screenshot PNGs older than 30 minutes. Times compare in UTC: a
-# local write time against a UTC cutoff kept files for hours east of UTC and
-# deleted fresh ones west of it.
-$script:LastScreenshotCleanupUtc = $null
-function Remove-OldScreenshots {
-  $now = [DateTime]::UtcNow
-  if ($null -ne $script:LastScreenshotCleanupUtc -and ($now - $script:LastScreenshotCleanupUtc).TotalSeconds -lt 60) { return }
-  $script:LastScreenshotCleanupUtc = $now
-  $cutoff = $now.AddMinutes(-30)
-  try {
-    foreach ($file in [System.IO.Directory]::EnumerateFiles($env:TEMP, 'windows-computer-use-*.png')) {
-      if ([System.IO.File]::GetLastWriteTimeUtc($file) -lt $cutoff) { Remove-TempFile $file }
-    }
-  } catch { }
-}
-
+# A private observation must never include pixels from a different top-level window.
 function Capture-Screenshot {
   param([object]$WindowElement = $null, [int]$MaxWidth = 1600, [bool]$IncludeImageData = ($script:WcuImageData -ne $false), [switch]$InMemory, [switch]$WindowOnly, [double[]]$Region)
-  $background = $env:WCU_BACKGROUND_DESKTOP -eq '1'
-  if ($WindowOnly -and $null -eq $WindowElement) { throw 'WCU_VISUAL_CAPTURE: target window unavailable.' }
-  if ($background -and $null -eq $WindowElement) {
-    throw 'WCU_BACKGROUND_DESKTOP_TARGET_REQUIRED: capture a window by its nativeWindowHandle.'
-  }
-  if (-not $InMemory) { Remove-OldScreenshots }
-  $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  if ($null -eq $WindowElement) { throw 'WCU_VISUAL_CAPTURE: target window unavailable.' }
   $bmp = $null
-  $method = "screen"
-  $occludedPossible = $false
-  $windowCaptureFailed = $false
-  $bx = $vs.Left; $by = $vs.Top; $bw = $vs.Width; $bh = $vs.Height
   $minimized = $false
 
   if ($null -ne $WindowElement) {
@@ -4022,70 +3944,16 @@ function Capture-Screenshot {
     if ($null -eq $rect) { $rect = Convert-Rect (Invoke-Safe { $WindowElement.Current.BoundingRectangle } $null) }
 
     if ($null -ne $rect -and $hwnd -and $hwnd -ne 0) {
-      # PrintWindow may return success with a partial Chromium/CEF surface.
-      # For an unobstructed foreground window, read the actual desktop pixels.
-      # Recheck Z order, focus and geometry after the copy before accepting it.
-      if (-not $background -and (Invoke-Safe { Test-WindowScreenCapture -Hwnd $hwnd -Bounds $rect -VirtualScreen $vs } $false)) {
-        $screen = $null
-        try {
-          $screen = New-Object System.Drawing.Bitmap $rect.width, $rect.height
-          $sg = [System.Drawing.Graphics]::FromImage($screen)
-          try { $sg.CopyFromScreen($rect.x, $rect.y, 0, 0, $screen.Size) } finally { $sg.Dispose() }
-          $after = Get-ExtendedFrameBounds -Hwnd $hwnd
-          if ($null -ne $after -and $after.x -eq $rect.x -and $after.y -eq $rect.y -and
-              $after.width -eq $rect.width -and $after.height -eq $rect.height -and
-              (Test-WindowScreenCapture -Hwnd $hwnd -Bounds $rect -VirtualScreen $vs)) {
-            $bmp = $screen; $screen = $null; $method = "screen-region"
-          }
-        } catch {
-          # The native window capture chain remains available after a race or
-          # an unavailable desktop surface; no focus change is requested here.
-        } finally {
-          if ($null -ne $screen) { $screen.Dispose() }
-        }
-      }
+      # Never copy composite desktop pixels into a private observation.
       if ($null -eq $bmp) { $bmp = Invoke-Safe { Try-PrintWindowCapture -Hwnd $hwnd -Width $rect.width -Height $rect.height } $null }
       if ($null -ne $bmp) {
-        if ($method -ne "screen-region") { $method = "printwindow" }
+        $method = 'printwindow'
         $bx = $rect.x; $by = $rect.y; $bw = $rect.width; $bh = $rect.height
-      } elseif (-not $background -and -not $WindowOnly) {
-        # PrintWindow may fail for composited surfaces. The final screen crop
-        # is explicitly marked as possibly occluded.
-        if ($null -eq $bmp) {
-          # Last resort: the on-screen part of the window rect. This may show
-          # whatever is covering the window — flagged, not hidden.
-          $cx = [Math]::Max($rect.x, $vs.Left); $cy = [Math]::Max($rect.y, $vs.Top)
-          $cx2 = [Math]::Min($rect.x + $rect.width, $vs.Left + $vs.Width)
-          $cy2 = [Math]::Min($rect.y + $rect.height, $vs.Top + $vs.Height)
-          if ($cx2 -gt $cx -and $cy2 -gt $cy) {
-            $tmp = New-Object System.Drawing.Bitmap ($cx2 - $cx), ($cy2 - $cy)
-            $g = [System.Drawing.Graphics]::FromImage($tmp)
-            try { $g.CopyFromScreen($cx, $cy, 0, 0, $tmp.Size) } finally { $g.Dispose() }
-            $bmp = $tmp
-            $method = "screen-region"
-            $occludedPossible = $true
-            $bx = $cx; $by = $cy; $bw = $cx2 - $cx; $bh = $cy2 - $cy
-          } else {
-            $windowCaptureFailed = $true
-          }
-        }
       }
-    } else {
-      $windowCaptureFailed = $true
     }
   }
-
   if ($null -eq $bmp) {
-    if ($WindowOnly) { throw 'WCU_VISUAL_CAPTURE: no unobstructed window image.' }
-    if ($background) { throw 'WCU_BACKGROUND_DESKTOP_LIMIT: Windows could not capture this window on the background desktop.' }
-    if ($windowCaptureFailed) {
-      # Target window has no capturable surface (minimized/hidden): capture
-      # the whole screen but say so explicitly instead of pretending.
-      $windowCaptureFailed = $true
-    }
-    $bmp = New-Object System.Drawing.Bitmap $bw, $bh
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    try { $g.CopyFromScreen($bx, $by, 0, 0, $bmp.Size) } finally { $g.Dispose() }
+    throw 'WCU_VISUAL_CAPTURE: no authorized window surface.'
   }
 
   if ($Region) {
@@ -4114,35 +3982,24 @@ function Capture-Screenshot {
     $bmp = $small
   }
 
-  $file = $null; $pngBytes = $null
-  if ($InMemory) {
-    $stream = New-Object System.IO.MemoryStream
-    try { $bmp.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png); $pngBytes = $stream.ToArray() }
-    finally { $stream.Dispose(); $bmp.Dispose() }
-    $byteLength = $pngBytes.Length
-  } else {
-    $file = Join-Path $env:TEMP ("windows-computer-use-" + [Guid]::NewGuid().ToString("N") + ".png")
-    try { $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $bmp.Dispose() }
-    $byteLength = (New-Object System.IO.FileInfo -ArgumentList $file).Length
-  }
-
+  $stream = New-Object System.IO.MemoryStream
+  try { $bmp.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png); $pngBytes = $stream.ToArray() }
+  finally { $stream.Dispose(); $bmp.Dispose() }
+  $byteLength = $pngBytes.Length
   $meta = [ordered]@{
-    path = $file
     mimeType = "image/png"
     bytes = $byteLength
     method = $method
     bounds = [ordered]@{ x = $bx; y = $by; width = $bw; height = $bh }
     imageScale = [Math]::Round($scale, 4)
   }
-  if ($method -eq "screen-region") { $meta["occludedPossible"] = $occludedPossible }
-  if ($windowCaptureFailed) { $meta["windowCaptureFailed"] = $true }
   if ($minimized) { $meta["minimized"] = $true }
   if ($scale -ne 1.0) {
     $meta["imageScale"] = [Math]::Round($scale, 4)
     $meta["origin"] = [ordered]@{ x = $bx; y = $by }
   }
   if ($InMemory) { $meta['pngBytes'] = $pngBytes }
-  elseif ($IncludeImageData) { $meta['base64'] = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($file)) }
+  elseif ($IncludeImageData) { $meta['base64'] = [Convert]::ToBase64String($pngBytes) }
   return $meta
 }
 
@@ -4215,7 +4072,7 @@ function Get-ObservationWindow {
   # Without a window target: the window DSH works in (see Get-WorkWindow), or
   # with -Foreground the window actually in front.
   param([object]$InputObject, [string]$Scope = "active_window", [switch]$Foreground)
-  if ($Scope -eq "desktop") { return $null }
+  if ($Scope -eq 'desktop') { throw 'BUDINGX_SCOPE_DENIED' }
   if (Has-WindowTarget $InputObject) {
     return (Select-TargetWindow $InputObject)
   }
@@ -4716,6 +4573,14 @@ function Exit-DesktopInput {
 function Invoke-Action {
   param([string]$Action, [object]$inputObject = $null)
 
+  $boundHwnd = Get-Prop $inputObject 'nativeWindowHandle' $null
+  if ($null -ne $boundHwnd) {
+    $boundPid = Get-Prop $inputObject 'processId' $null
+    if (-not $boundPid -or (Get-WindowProcessId ([int64]$boundHwnd)) -ne $boundPid) { throw 'BUDINGX_TARGET_CHANGED' }
+    if ($Action -ne 'activate_window' -and [WindowsComputerUseNative]::GetForegroundWindow().ToInt64() -ne [int64]$boundHwnd) {
+      throw 'BUDINGX_FOREGROUND_CHANGED'
+    }
+  }
   $script:WcuImageData = [bool](Get-Prop $inputObject '_wcuImageData' ($env:WCU_IMAGE_MODE -ne 'file'))
   $script:WcuCornerFailsafe = [bool](Get-Prop $inputObject '_wcuCornerFailsafe' $true)
   $cornerCfg = if (Get-Command Sync-CornerFailsafe -ErrorAction SilentlyContinue) {
@@ -4742,6 +4607,10 @@ function Invoke-Action {
         ($Action -eq 'element_info' -and $null -ne (Get-Prop $inputObject 'x' $null))) {
       throw 'WCU_BACKGROUND_DESKTOP_LIMIT: this action requires the input desktop.'
     }
+  }
+  if ($Action -in @('type_text','keypress','set_value')) {
+    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -eq $focused -or (Invoke-Safe { $focused.Current.IsPassword } $true)) { throw 'BUDINGX_PROTECTED_INPUT' }
   }
   $inputLease = $null
   try {
@@ -4931,6 +4800,7 @@ function Invoke-Action {
         # A cold Chromium page answers hit tests with its layout pane.
         $pages = Initialize-ChromiumPages $ownerWindow @{ watch = [Diagnostics.Stopwatch]::StartNew(); budgetMs = 2000 }
         $el = [System.Windows.Automation.AutomationElement]::FromPoint($point)
+        Assert-PointOnTarget $x $y $pointHwnd
         $script:ObservationOwner = $ownerWindow
         try {
           $result = [ordered]@{ ok = $true; point = [ordered]@{ x = $x; y = $y }; element = (Convert-ElementInfo -Element $el -Id $null -Depth 0 -DetailLevel $detailLevel) }
@@ -5620,16 +5490,17 @@ function Invoke-Action {
         Update-WindowCache $winEl
         Update-WindowIdentity $inputObject $winEl
       }
-      $internalOcr = [bool](Get-Prop $inputObject '_wcuInternalOcr' $false)
       $region = Get-Prop $inputObject 'region' $null
-      $shot = Capture-Screenshot -WindowElement $winEl -MaxWidth $maxWidth -InMemory:$internalOcr -WindowOnly:([bool]$region -or [bool](Get-Prop $inputObject '_visualWindowOnly' $false)) -Region $region
+      $shot = Capture-Screenshot -WindowElement $winEl -MaxWidth $maxWidth -InMemory -WindowOnly:([bool]$region -or [bool](Get-Prop $inputObject '_visualWindowOnly' $false)) -Region $region
       if ($shot.windowCaptureFailed) { throw "OCR target has no capturable surface (minimized/hidden?). Restore the window and retry." }
       if ($shot.minimized) { throw "OCR target window is minimized: Windows draws only its title strip, so there is no text to read. Call activate_window to restore it, then read again." }
       $origX = [int]$shot.bounds.x
       $origY = [int]$shot.bounds.y
       $scale = 1.0
       if ($null -ne $shot.imageScale) { $scale = [double]$shot.imageScale }
-      $ocr = if ($internalOcr) { Invoke-Ocr -PngBytes $shot.pngBytes -Language $language } else { Invoke-Ocr -PngPath $shot.path -Language $language }
+      $ocr = Invoke-Ocr -PngBytes $shot.pngBytes -Language $language
+      if ([bool](Get-Prop $inputObject 'includeScreenshot' $false)) { $shot.base64 = [Convert]::ToBase64String($shot.pngBytes) }
+      $shot.Remove('pngBytes')
       $lines = New-Object System.Collections.Generic.List[object]
       foreach ($line in $ocr.lines) {
         $words = New-Object System.Collections.Generic.List[object]
@@ -5682,7 +5553,6 @@ function Invoke-Action {
         action = "ocr"
         text = $ocr.text
         lines = $lines.ToArray()
-        image = $shot.path
         imageBounds = $shot.bounds
         source = if ($winEl -ne $null) { "window" } else { "desktop" }
       }

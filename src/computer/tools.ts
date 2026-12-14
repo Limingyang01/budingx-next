@@ -85,7 +85,14 @@ export function createComputerToolHost(options: Options) {
   const platformSupported = (options.platform ?? process.platform) === 'win32'
   const panelAuthorization = options.authorization !== 'task'
   const panelGrants = new Map<string, { owner?: string; scopes: Set<ComputerWindowGrant> }>()
+  let permissionRevision = 0
+  const revokeListeners = new Set<() => void>()
+  function invalidatePermissions() {
+    permissionRevision++
+    for (const listener of revokeListeners) listener()
+  }
   let enabledRevision = raw.enabledRevision
+  let revocation = raw.revocation
   let applicationRevision = JSON.stringify(config.applicationPermissions)
   let denyPatterns = config.deniedApps.map(value => value.toLowerCase())
   let task: Task | undefined
@@ -96,16 +103,19 @@ export function createComputerToolHost(options: Options) {
     const latest = loadComputerConfig(options.home)
     denyPatterns = latest.config.deniedApps.map(value => value.toLowerCase())
     const revision = JSON.stringify(latest.config.applicationPermissions)
-    if (revision !== applicationRevision) {
+    if (revision !== applicationRevision || latest.raw.revocation !== revocation) {
+      revocation = latest.raw.revocation
       applicationRevision = revision
       config.applicationPermissions = latest.config.applicationPermissions
       panelGrants.clear()
+      invalidatePermissions()
       if (task) void interruptActive().catch(() => undefined)
     }
     if (latest.config.enabled !== config.enabled || latest.raw.enabledRevision !== enabledRevision) {
       config.enabled = latest.config.enabled
       enabledRevision = latest.raw.enabledRevision
       panelGrants.clear()
+      invalidatePermissions()
       if (task) void interruptActive().catch(() => undefined)
     }
     return config.enabled
@@ -156,6 +166,9 @@ export function createComputerToolHost(options: Options) {
   const permissions: ComputerPermissionsPanelController = {
     platformSupported,
     get enabled() { return supported() },
+    get revision() { return permissionRevision },
+    get hasApplications() { return supported() && config.applicationPermissions.some(app => app.enabled) },
+    onRevoke(listener) { revokeListeners.add(listener); return () => revokeListeners.delete(listener) },
     isAppEnabled(value) {
       if (!supported()) return false
       const path = computerAppPath(value)
@@ -176,16 +189,18 @@ export function createComputerToolHost(options: Options) {
         permitted(target)
       }
       if (!supported()) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-      const current = await updateComputerConfig(config => {
+      const current = await updateComputerConfig((config, raw) => {
+        if (!enabled) raw.revocation = randomUUID()
         if (!config.enabled) throw new ComputerError(COMPUTER_ERROR.STOPPED)
         const existing = config.applicationPermissions.find(app => app.path === path)
         if (existing) existing.enabled = enabled
         else config.applicationPermissions.push({ path, enabled })
       }, options.home)
+      revocation = current.raw.revocation
       config.applicationPermissions = current.config.applicationPermissions
       applicationRevision = JSON.stringify(config.applicationPermissions)
       panelGrants.clear()
-      if (!enabled) await interruptActive()
+      if (!enabled) { invalidatePermissions(); await interruptActive() }
     },
     async setEnabled(enabled) {
       if (!platformSupported) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
@@ -202,7 +217,7 @@ export function createComputerToolHost(options: Options) {
       // 0.13.3：开启即后台预装；关闭取消在飞安装。不等待安装完成。
       if (enabled) options.provisioning?.start()
       else options.provisioning?.cancel()
-      if (!enabled) await interruptActive()
+      if (!enabled) { invalidatePermissions(); await interruptActive() }
     },
     async list() {
       if (!supported()) return { applications: [], windows: [] }
@@ -838,11 +853,14 @@ export function createComputerToolHost(options: Options) {
     const command = verb.toLowerCase()
     if (command === 'stop' || command === 'revoke') {
       if (command === 'revoke') {
-        const latest = await updateComputerConfig(config => {
+        const latest = await updateComputerConfig((config, raw) => {
+          raw.revocation = randomUUID()
           for (const app of config.applicationPermissions) app.enabled = false
         }, options.home)
+        revocation = latest.raw.revocation
         config.applicationPermissions = latest.config.applicationPermissions
         applicationRevision = JSON.stringify(config.applicationPermissions)
+        invalidatePermissions()
         for (const [id, granted] of panelGrants) {
           if (granted.owner === undefined || granted.owner === owner) panelGrants.delete(id)
         }

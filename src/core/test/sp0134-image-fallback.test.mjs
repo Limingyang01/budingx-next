@@ -3,9 +3,10 @@ import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
 
 // 0.13.4：对齐 wincu 原仓——截图未能附加时不硬失败，保留文本观察并给出说明。
-function fixture(toolResult) {
+function fixture(toolResult, tracer) {
   const requests = []
   const session = new Session({
+    tracer,
     provider: { async *stream(request) {
       requests.push(request)
       if (requests.length === 1) {
@@ -41,5 +42,25 @@ test('an undeliverable computer screenshot keeps the turn alive with an explicit
     assert.equal(result.isError, false, 'undeliverable image must not fail the tool call')
     assert.match(result.content, /截图未能附加/)
     assert.match(result.content, /uia tree/)
+  } finally { session.dispose() }
+})
+
+test('desktop tracing reports tool outcomes without user, tool or assistant bodies', async () => {
+  const records = []
+  const session = fixture('private-window-marker', {
+    begin(name, attrs) { records.push([name, attrs]); return { id: String(records.length) } },
+    end(...args) { records.push(args) },
+    setPayload(...args) { records.push(args) },
+    setAttributes(...args) { records.push(args) }
+  })
+  try {
+    await new Promise(resolve => {
+      session.on(event => { if (event.type === 'turn_finalized') resolve() })
+      session.submit('private-user-marker', { computerTask: true })
+    })
+    const trace = JSON.stringify(records)
+    assert.match(trace, /tool.Computer/)
+    assert.match(trace, /success/)
+    assert.doesNotMatch(trace, /private-window-marker|private-user-marker|observed|call-1/)
   } finally { session.dispose() }
 })

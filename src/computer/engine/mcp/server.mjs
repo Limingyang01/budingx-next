@@ -904,37 +904,12 @@ function validateArguments(schema, value, location = "arguments") {
 // DSH hosts can retain/serialize raw MCP image blocks even when their text
 // preview says "content discarded". Its adapter requests file mode so no
 // binary payload reaches the tool result. Standalone MCP keeps inline images.
-const BROWSER_SHOT_DIR = path.join(os.tmpdir(), 'dsh-wcu-browser-screenshots');
-const UUID_PNG_RE = /^[a-f0-9-]{36}\.png$/;
-let browserShotDirReady = false;
 
 async function screenshotOutput(screenshot, includeImage = true) {
   if (!screenshot) return { metadata: screenshot, content: [] };
   const { base64, ...metadata } = screenshot;
-  // The backend saves desktop captures under the Windows TEMP. Under WSL,
-  // DSH's file tools read them through /mnt (#79).
-  if (IN_WSL && metadata.path) metadata.path = linuxPath(metadata.path);
-  if (process.env.WCU_IMAGE_MODE === 'file') {
-    if (includeImage && !metadata.path) {
-      if (!base64) return { metadata, content: [] };
-      // Desktop capture already saves a PNG. Browser captures need a file too.
-      if (!browserShotDirReady) { await mkdir(BROWSER_SHOT_DIR, { recursive: true }); browserShotDirReady = true; }
-      const cutoff = Date.now() - 30 * 60 * 1000;
-      // Same 30-minute retention as desktop screenshots. Only owned UUID PNGs
-      // in this directory qualify; unrelated files and links are left alone.
-      const entries = await readdir(BROWSER_SHOT_DIR, { withFileTypes: true }).catch(() => []);
-      await Promise.all(entries.map(async entry => {
-        if (!entry.isFile() || !UUID_PNG_RE.test(entry.name)) return;
-        const file = path.join(BROWSER_SHOT_DIR, entry.name);
-        try { if ((await stat(file)).mtimeMs < cutoff) await unlink(file); } catch {}
-      }));
-      const bytes = Buffer.from(base64, 'base64');
-      metadata.path = path.join(BROWSER_SHOT_DIR, randomUUID() + '.png');
-      await writeFile(metadata.path, bytes, { flag: 'wx' });
-      metadata.bytes = bytes.length;
-    }
-    return { metadata: { ...metadata, delivery: 'file', readHint: 'Inspect path with an image-viewing tool (attach path to send over IM; do not read as text/base64).' }, content: [] };
-  }
+  if (metadata.path || metadata.occludedPossible || metadata.windowCaptureFailed || metadata.minimized ||
+      metadata.method !== 'printwindow') throw Error('UNSAFE_WINDOW_CAPTURE');
   if (!base64) return {metadata,content:[]};
   return { metadata: { ...metadata, base64: `<${base64.length} base64 chars omitted>` },
     content: includeImage ? [{ type: 'image', data: base64, mimeType: screenshot.mimeType || 'image/png' }] : [] };
@@ -1656,6 +1631,15 @@ async function callTool(name, args, request) {
     }
   }
   if (!allowedTools.has(name) && TOOL_NAMES.includes(shortName)) throw new Error('TOOL_DISABLED_IN_SETTINGS: This tool is disabled by the user in Settings > Computer Use (设置 > 电脑操控 in the Chinese interface).');
+  // Desktop-only build: no direct launches, workflows or implicit desktop targets.
+  if (['batch','launch_app','list_windows'].includes(shortName) || args.scope === 'desktop' ||
+      args.captureWindow === false || args.activate === true || args.browserTab !== undefined ||
+      args.windowTitle !== undefined || args.observationToken !== undefined ||
+      Object.keys(args).some(key => key.startsWith('_')))
+    throw Error('BUDINGX_SCOPE_DENIED');
+  if (!['health','wait'].includes(shortName) &&
+      (!Number.isSafeInteger(args.nativeWindowHandle) || !Number.isSafeInteger(args.processId)))
+    throw Error('BUDINGX_WINDOW_REQUIRED');
   const suppliedApproval = args._wcuApproval;
   if (suppliedApproval !== undefined) {
     const {_wcuApproval, ...plain} = args;
@@ -1789,24 +1773,8 @@ async function imageResult(result, includeImage = true, maxBytes) {
 }
 
 async function observeBackend(action, args, request) {
-  let result;
-  try {
-    // Allows cold startup and capture overhead while bounding a wedged provider.
-    result = await runBackend(action, args, args.treeTimeoutMs + 10000, request);
-  } catch (error) {
-    if (!error.backendTimeout || request?.cancelled) throw error;
-    // Never replay a timed-out input action. Only capture a fresh native image;
-    // retain explicit failure so callers cannot mistake it for a successful tree.
-    result = { ok: false, action, source: "uia", truncated: true, truncationReason: "backendTimeout", warning: error.message };
-    if (action !== "snapshot" || args.includeScreenshot || visualEnabled) {
-      try {
-        const shot = await runBackend("screenshot", { ...args, activate: false, _visualWindowOnly:!!(args.vision || !args.includeScreenshot && visualEnabled) }, 15000, request);
-        if (action !== "snapshot" || args.includeScreenshot) result.screenshot = shot.screenshot;
-        if (visualEnabled) result.windowObservation = shot.windowObservation;
-      } catch (captureError) { result.captureError = captureError.message; }
-    }
-    return result;
-  }
+  // A timeout must never turn a tree-only request into an image capture.
+  const result = await runBackend(action, args, args.treeTimeoutMs + 10000, request);
   result.source = "uia";
   // Browser window chrome can itself expose ~10 nodes without any app content.
   // This is a fallback heuristic, not proof that the app is inaccessible.
@@ -3173,7 +3141,9 @@ if (process.argv.includes("--self-test")) {
   });
   process.stdin.on("end", () => {
     stdinEnded = true;
-    maybeExitAfterStdinEnd();
+    for (const request of pendingToolCalls.values()) cancelBackendRequest(request);
+    if (pendingToolCalls.size) void shutdown(0);
+    else maybeExitAfterStdinEnd();
   });
   process.stderr.write(`windows-computer-use MCP server ${SERVER_VERSION} ready\n`);
 }

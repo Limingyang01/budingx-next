@@ -9,7 +9,7 @@ export const WINCU_PREFIX = 'windows_computer_use_'
 export const WINCU_NATIVE_TOOLS = new Set([
   'snapshot', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'type_text',
   'keypress', 'focus', 'invoke', 'set_value', 'wait', 'wait_for', 'ocr', 'find', 'element_info',
-  'accessibility_tree', 'activate_window', 'launch_app', 'close_window', 'move_window', 'batch'
+  'accessibility_tree', 'activate_window', 'close_window', 'move_window'
 ])
 export function isNativeTool(name: string): boolean {
   return name.startsWith(WINCU_PREFIX) && WINCU_NATIVE_TOOLS.has(name.slice(WINCU_PREFIX.length))

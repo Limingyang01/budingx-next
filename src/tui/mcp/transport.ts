@@ -15,7 +15,7 @@ type Receiver = { receive(message: RpcMessage): void; disconnected(): void }
 type Transport = {
   send(message: RpcMessage, signal: AbortSignal): Promise<void>
   initialized?(version: string): void
-  close(): void
+  close(): void | Promise<void>
 }
 
 export function resolveMcpEnv(
@@ -96,7 +96,8 @@ export async function openTransport(
   config: McpServerConfig,
   source: NodeJS.ProcessEnv,
   receiver: Receiver,
-  signal: AbortSignal
+  signal: AbortSignal,
+  releaseOnClose = false
 ): Promise<Transport> {
   signal.throwIfAborted()
   if ('command' in config) {
@@ -131,7 +132,12 @@ export async function openTransport(
       close() {
         lines.close()
         child.stdin.end()
-        child.kill()
+        if (!releaseOnClose) { child.kill(); return }
+        if (child.exitCode !== null || child.signalCode !== null) return
+        return new Promise<void>(resolve => {
+          const force = setTimeout(() => child.kill(), 700)
+          child.once('close', () => { clearTimeout(force); resolve() })
+        })
       }
     }
   }

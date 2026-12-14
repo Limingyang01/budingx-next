@@ -1,6 +1,6 @@
 # Computer Use 全能力对齐实施计划
 
-> v2 源码移植提案 · 2026-12-14 · [优化方案与 AC](design.zh.md) · [进度](../STATUS.md)。后续获准实施时按 superpowers:executing-plans 分任务执行。2026-12-14 用户已授权先实施源码移植，进度及验证边界见[移植报告](../test-report.md)。
+> v2 源码移植提案 · 2026-12-14 · [优化方案与 AC](design.zh.md) · [进度](../STATUS.md)。后续获准实施时按 superpowers:executing-plans 分任务执行。2026-12-14 用户已授权实施移植与 T02–T05 并提交推送功能分支。真实端到端由维护者执行。见[移植报告](../test-report.md)与[安全报告](../security-report.md)。
 
 **目标**　在保留应用授权、窗口绑定、急停、审计和任务隔离的前提下，完成 26 项工具、7 组扩展能力对照和 SP013 日常可用性验收。
 
@@ -60,19 +60,21 @@
 
 ### 安全优先任务
 
-- [ ] **T02 统一能力门控与目标绑定** · A01/A02 · 依赖 GI
+T02–T05 的勾选表示实现和本地验证。G0 仍以维护者的真实端到端验收为准。
+
+- [x] **T02 统一能力门控与目标绑定** · A01/A02 · 依赖 GI
 
   修改 src/computer/windows-mcp.ts、permissions.ts（同目录）、src/tui/computer-mcp.ts、src/tui/runtime.ts、src/core/session.ts。新增 src/computer/native-policy.ts 和 src/computer/test/native-policy.test.mjs。输入为会话、权限代次、应用身份、窗口实例、工具分类与参数，产出拒绝原因或受限请求。先测普通聊天、计划模式、子代理、撤权、同名应用、PID/HWND 重用和多会话抢占。检查无授权时模型不可见且直接调用也被拒。先隐藏未完成守卫的启动、批次及扩展能力。
 
-- [ ] **T03 收紧观察与数据交付** · A02/A04 · 依赖 T02
+- [x] **T03 收紧观察与数据交付** · A02/A04 · 依赖 T02
 
   修改 src/computer/windows-mcp.ts、src/computer/windows-driver.ts、src/tui/computer-mcp.ts、src/core/session.ts，新增 src/computer/observation-policy.ts 和 src/computer/test/e2e/observation-isolation.test.mjs。以目标、敏感状态、来源与图像边界生成可交付观察或明确拒绝。用 A/B 两个临时窗口放置不同标记，覆盖桌面 scope、关闭裁剪、超时回退、遮挡、无响应、普通标题内密码控件、OCR、wait_for、批次终态。检查模型请求、临时文件及日志。若上游采集前无法阻止越界，先禁用该采集方式，改用受控窗口采集后重新验证。
 
-- [ ] **T04 统一动作状态、恢复和去重** · A03/A05 · 依赖 T02–T03
+- [x] **T04 统一动作状态、恢复和去重** · A03/A05 · 依赖 T02–T03
 
   修改 src/computer/windows-mcp.ts、src/computer/task-journal.ts、src/core/session.ts，新增 src/computer/action-state.ts 和 src/computer/test/native-recovery.test.mjs。输入为任务、窗口代次、意图、步骤、派发结果及终态证据，产出可继续、待核对、已完成或暂停。先让夹具完成输入后丢回执，再尝试相同 ID、新 ID、重连、重启及换工具提交。断言实际写入一次，普通观察不解锁，确认未发生后才允许安全重试。另测用户明确要求重复、日志写失败和返回前切窗。
 
-- [ ] **T05 独立停止与撤权** · A02/A03 · 依赖 T04
+- [x] **T05 独立停止与撤权** · A02/A03 · 依赖 T04
 
   修改 src/computer/windows-mcp.ts、src/computer/overlay.ts、src/tui/mcp/client.ts、src/tui/runtime.ts，新增 src/computer/test/e2e/native-stop.test.mjs。输入为停止、撤权、失焦及进程退出，产出停止回执、资源释放和未决记录。注入 UIA 卡住、拖动中断、排队批次、连接丢失、宿主退出。用独立时间源与窗口事件记录停止至最后输入、按键释放和子进程退出。不能把 ControlStatus 的空返回当作真实释放。共享 MCP 客户端变更另跑非桌面回归。
 
@@ -155,4 +157,4 @@
 
 发现越界、重放、急停超时或敏感数据留存，立即停止新派发、释放输入、冻结未决动作并关闭受影响能力。仅在旧后端独立通过安全门槛后才允许人工选择现有 BUDINGX_COMPUTER_BACKEND=upstream；不在同一任务中无提示切换，不自动补做。无安全后端时保持关闭。性能或兼容性回退先关闭对应优化并重测。
 
-本次仅实施内置引擎移植，后续安全优化与全面验收另行推进。后续实施按实际分支和授权处理。实际 npm 发布仍由用户执行。
+本次实施范围截至 T05，维护者负责真实端到端验收。后续实施按实际分支和授权处理。实际 npm 发布仍由用户执行。

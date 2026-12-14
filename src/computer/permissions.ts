@@ -18,6 +18,9 @@ export type ComputerPermissionWindow = {
 export type ComputerPermissionsPanelController = {
   readonly platformSupported: boolean
   readonly enabled: boolean
+  readonly revision?: number
+  readonly hasApplications?: boolean
+  onRevoke?(listener: () => void): () => void
   setEnabled(enabled: boolean): Promise<void>
   list(): Promise<{
     applications: { id: string; name: string; path?: string; enabled?: boolean }[]

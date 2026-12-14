@@ -2,6 +2,8 @@
 
 2026-12-14 · 0.13.4 候选 · 起点 b857280 · [计划](design/plan.zh.md) · [引擎来源](../../../src/computer/engine/PROVENANCE.md)
 
+后续的窗口隔离、恢复与停止机制见 [T02–T05 安全报告](security-report.md)。以下记录只代表 GI 移植时的基线。
+
 **GI 本地通过。** 默认后端直接启动安装目录下的 dist/computer/engine/mcp/server.mjs。Windows 已能从本仓构建、修复并安装执行引擎。未触发 GitHub Actions 或 npm 发布，未合入 master。GI 不代表 G0、G1、G2 达标。
 
 ## 本次改动与自审
