@@ -62,7 +62,8 @@ export function toWincuCall(name: string, input: Record<string, unknown>, target
   const scope = targetScope(target)
   switch (name) {
     case 'Snapshot':
-      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision === true } }
+      // 自绘界面（微信等）UIA 树稀疏，默认附带截图供视觉模型定位。
+      return { tool: WINCU_PREFIX + 'snapshot', args: { ...scope, includeScreenshot: input.use_vision !== false } }
     case 'Screenshot':
       return { tool: WINCU_PREFIX + 'screenshot', args: { ...scope } }
     case 'Click': {

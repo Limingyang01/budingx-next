@@ -391,6 +391,8 @@ export function createWindowsMcpToolHost(options: Options) {
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '窗口位置或大小已变化，请重新截图/快照')
         }
         validate(name, input, descriptor, window, task.capture)
+        // 无视觉模型不请求截图，仍可拿到 UI 树。
+        if (name === 'Snapshot' && ctx.vision === false) input.use_vision = false
         if (captures.has(name) && ctx.vision === false && (name === 'Screenshot' || input.use_vision === true))
           throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '当前模型不支持截图')
         await prepare(task.signal)
