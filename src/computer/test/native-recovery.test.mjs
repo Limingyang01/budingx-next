@@ -58,6 +58,25 @@ test('native directory hides launch and batch, rejects scope expansion and out-o
   assert.equal(state.calls.length, 1)
 })
 
+test('Computer Use tool descriptions explain permissions, observation, stop and uncertain receipts', async t => {
+  const { host } = await fixture(t)
+  const computer = host.tools.find(tool => tool.name === 'Computer')
+  assert.ok(computer, 'Computer coordinator tool is registered')
+  assert.match(computer.summary, /完全权限/)
+  assert.match(computer.summary, /computer-permissions/)
+  assert.match(computer.summary, /观察/)
+  assert.match(computer.summary, /结果未确认/)
+  assert.match(computer.summary, /stop 急停/)
+  for (const name of ['snapshot', 'screenshot', 'click', 'type_text']) {
+    const tool = host.tools.find(candidate => candidate.name === prefix + name)
+    assert.ok(tool, name + ' tool is registered')
+    assert.match(tool.summary, /完全权限/)
+    assert.match(tool.summary, /观察/)
+    assert.match(tool.summary, /结果未确认/)
+    assert.match(tool.summary, /Esc|停止/)
+  }
+})
+
 test('guard both sides of capture and reject stale permissions, geometry and degraded results', async t => {
   const { call, state } = await fixture(t)
   await assert.rejects(call('type_text', { text: 'no observation' }))
@@ -199,11 +218,10 @@ test('revocation invalidates even a fast regrant, blocks late results and leaves
   assert.equal(state.writes, 1)
 })
 
-test('native rejects untrusted turns, competing sessions, replaced PID instances and root-relative ids', async t => {
+test('native accepts ordinary turns and rejects competing sessions, replaced PID instances and root-relative ids', async t => {
   const { state, call } = await fixture(t)
-  await assert.rejects(call('snapshot', {}, { computerTask: false }))
+  await call('snapshot', {}, { computerTask: false })
   await assert.rejects(call('snapshot', {}, { permissionMode: 'default' }))
-  await call('snapshot')
   await assert.rejects(call('snapshot', {}, { sessionId: 'other' }))
   await assert.rejects(call('click', { elementId: 'uia:root.1.0' }))
   state.window = { ...state.window, processStartedAt: 'replacement' }

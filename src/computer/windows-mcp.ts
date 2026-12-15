@@ -217,7 +217,7 @@ export function createWindowsMcpToolHost(options: Options) {
     return closing
   }
   async function begin(ctx: ToolContext) {
-    if (!ctx.computerTask || ctx.permissionMode !== 'full_access' || !ctx.sessionId || !ctx.turnId || ctx.signal.aborted)
+    if (ctx.permissionMode !== 'full_access' || !ctx.sessionId || !ctx.turnId || ctx.signal.aborted)
       throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     if (stoppedTurns.get(ctx.sessionId) === ctx.turnId) throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
@@ -578,9 +578,10 @@ export function createWindowsMcpToolHost(options: Options) {
     const name = descriptor.name
     const short = name.slice(WINCU_PREFIX.length)
     const read = nativeReads.has(short)
+    const common = '\nComputer Use 工具与其他普通工具一起由模型按用户请求决定是否调用；需要完全权限、Computer Use 已开启并在 /computer-permissions 授权目标应用。只操作选中的已授权窗口，不操作终端、本产品自身、密码/UAC/凭据界面。先用 Computer observe 或 snapshot 观察目标再操作；结果未确认时先重新观察界面，不要盲目重复输入或提交。按 Esc、点击停止或调用 Computer stop 可急停。'
     return {
-      name, summary: short === 'type_text' ? '向刚才点击聚焦的控件输入。只需传非空 text，应用和联系人搜索框、消息输入框均相同。已核验的文字不要重复输入；结果未确认时先观察目标界面再决定下一步。' : (descriptor.description ?? name) + (pointerTools.has(short)
-        ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '\n只操作当前授权窗口。'),
+      name, summary: short === 'type_text' ? '向最近一次点击/聚焦的授权窗口控件输入文字。只需传非空 text，应用联系人搜索框和消息输入框均相同；已核验的文字不要重复输入。' + common : (descriptor.description ?? name) + (pointerTools.has(short)
+        ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '') + common,
       parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, computerTaskOnly: true,
       capability: () => 'execute', describe: () => name, redactInput: () => ({}),
@@ -824,7 +825,7 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
-    summary: '首选 observe 一次完成定位、按需激活和观察。app 为进程名（微信可填微信），多窗口时传返回的 window 句柄。windows 列表，select 选择，activate 恢复。先观察再输入，结果未确认时先观察界面核对，不要盲目重复，stop 急停。',
+    summary: '操作 Windows 桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 可传进程名（如 微信/记事本），多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use 且授权目标应用（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/UAC/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }, app: { type: 'string' }
     }, required: ['action'] },
@@ -834,7 +835,7 @@ export function createWindowsMcpToolHost(options: Options) {
     async execute(raw, ctx) {
       const input = record(raw)
       if (input.action === 'stop') {
-        if (!ctx.computerTask || !ctx.sessionId || !ctx.turnId) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+        if (!ctx.sessionId || !ctx.turnId) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
         stoppedTurns.set(ctx.sessionId, ctx.turnId)
         await close(ctx.sessionId, ctx.turnId)
         options.onStop?.(ctx.sessionId)

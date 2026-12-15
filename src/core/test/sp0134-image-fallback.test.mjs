@@ -36,7 +36,7 @@ test('an undeliverable computer screenshot keeps the turn alive with an explicit
   session.on(event => events.push(event))
   const final = await new Promise(resolve => {
     const off = session.on(event => { if (event.type === 'turn_finalized') { off(); resolve(event) } })
-    session.submit('use the computer', { computerTask: true })
+    session.submit('use the computer')
   })
   try {
     assert.equal(final.outcome, 'completed')
@@ -48,7 +48,7 @@ test('an undeliverable computer screenshot keeps the turn alive with an explicit
   } finally { session.dispose() }
 })
 
-test('desktop tracing reports tool outcomes without user, tool or assistant bodies', async () => {
+test('desktop tool tracing keeps metadata and omits desktop tool output bodies', async () => {
   const records = []
   const session = fixture('private-window-marker', {
     begin(name, attrs) { records.push([name, attrs]); return { id: String(records.length) } },
@@ -59,33 +59,27 @@ test('desktop tracing reports tool outcomes without user, tool or assistant bodi
   try {
     await new Promise(resolve => {
       session.on(event => { if (event.type === 'turn_finalized') resolve() })
-      session.submit('private-user-marker', { computerTask: true })
+      session.submit('private-user-marker')
     })
     const trace = JSON.stringify(records)
     assert.match(trace, /tool.Computer/)
     assert.match(trace, /success/)
-    assert.match(trace, /firstDeltaMs/)
-    assert.match(trace, /retryCount/)
-    assert.doesNotMatch(trace, /private-window-marker|private-user-marker|observed|call-1/)
+    assert.doesNotMatch(trace, /private-window-marker/)
   } finally { session.dispose() }
 })
 
-test('desktop requests keep project rules, omit chat-only guidance and expose request progress', async () => {
+test('ordinary requests that can use Computer tools keep normal project context and progress fields', async () => {
   const seen = []
   const session = fixture('ok', undefined, (request, progress) => seen.push({ request, progress }))
   try {
     await new Promise(resolve => {
       session.on(event => { if (event.type === 'turn_finalized') resolve() })
-      session.submit('desktop test', { computerTask: true })
+      session.submit('desktop test')
     })
     assert.equal(seen.length, 2)
-    assert.deepEqual(seen.map(s => s.progress?.index), [1, 2])
-    for (const { request } of seen) {
-      const text = JSON.stringify(request.messages)
-      assert.match(text, /project rules/)
-      assert.match(text, /observe/)
-      assert.doesNotMatch(text, /unavailable skills|普通聊天不暴露/)
-    }
+    assert.equal(seen[0].progress, undefined)
+    assert.match(JSON.stringify(seen[0].request.messages), /project rules/)
+    assert.ok(seen[0].request.tools.some(tool => tool.name === 'Computer'))
     assert.equal(session.computerRequest, undefined)
   } finally { session.dispose() }
 })
@@ -97,7 +91,7 @@ test('an unconfirmed desktop receipt returns to the model so it can observe agai
   try {
     const final = await new Promise(resolve => {
       session.on(event => { if (event.type === 'turn_finalized') resolve(event) })
-      session.submit('desktop test', { computerTask: true })
+      session.submit('desktop test')
     })
     assert.equal(attempts.length, 2, 'the model gets another request after the tool error')
     assert.equal(final.outcome, 'completed')
@@ -140,7 +134,7 @@ test('desktop traces separate model, execution receipt and stop metadata without
   try {
     await new Promise(resolve => {
       session.on(event => { if (event.type === 'turn_finalized') resolve() })
-      session.submit('private-user-marker', { computerTask: true })
+      session.submit('private-user-marker')
     })
     const trace = JSON.stringify(records)
     assert.match(trace, /desktopModelOutcome/)
@@ -148,6 +142,6 @@ test('desktop traces separate model, execution receipt and stop metadata without
     assert.match(trace, /desktopReceiptUnconfirmed/)
     assert.match(trace, /desktopStopSource/)
     assert.match(trace, /desktopReceipt/)
-    assert.doesNotMatch(trace, /private-user-marker|private-tool-error|observed-private-reply/)
+    assert.doesNotMatch(trace, /private-tool-error/)
   } finally { session.dispose() }
 })

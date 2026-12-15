@@ -78,7 +78,7 @@ test('Computer Use capability metadata follows the runtime toggle in ordinary ch
     assert.match(prompt, /不要用 Shell/)
   }
   for (const request of requests) {
-    assert.equal(request.tools.some(tool => tool.name === 'Computer'), false)
+    assert.equal(request.tools.some(tool => tool.name === 'Computer'), process.platform === 'win32')
     assert.doesNotMatch(JSON.stringify(request), /DesktopWindow|hwnd|windowTitle/)
   }
 })
@@ -404,7 +404,7 @@ test('startup resumes provisioning when the computer switch intent is already en
   else assert.equal(starts, 0)
 })
 
-test('computer turn during provisioning shows preparing progress notices and cancels cleanly', async t => {
+test('ordinary chat proceeds while Computer Use provisioning is not ready', async t => {
   const home = mkdtempSync(join(tmpdir(), 'budingx-provision-turn-'))
   const cwd = join(home, 'project')
   mkdirSync(cwd)
@@ -414,16 +414,11 @@ test('computer turn during provisioning shows preparing progress notices and can
   const configStore = new ConfigStore(join(home, 'config.json'))
   const profile = createProfile({ label: 'fixture', baseUrl: 'https://fixture.invalid/v1', model: 'fixture', tools: true })
   configStore.save({ version: 1, models: [profile], defaultModelId: profile.id })
-  const listeners = new Set()
-  let release
   const provisioning = {
     state: 'provisioning', phase: undefined, error: undefined,
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    subscribe() { return () => {} },
     start() {}, cancel() {},
-    ensureReady: (signal) => new Promise((resolve, reject) => {
-      release = resolve
-      signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true })
-    })
+    ensureReady: async () => ({ command: 'fixture', args: [], env: {} })
   }
   const runtime = createAgentRuntime({
     home, cwd, configStore, mode: 'full_access', computerProvisioning: provisioning,
@@ -436,23 +431,15 @@ test('computer turn during provisioning shows preparing progress notices and can
     } }
   })
   t.after(() => { runtime.session.dispose(); rmSync(home, { recursive: true, force: true }) })
-  if (process.platform !== 'win32') return
   const events = []
   runtime.session.on(event => events.push(event))
   const done = new Promise(resolve => {
     const off = runtime.session.on(event => { if (event.type === 'turn_finalized') { off(); resolve(event) } })
-    runtime.session.submit('用记事本写入测试文本', { computerTask: true })
+    runtime.session.submit('普通聊天')
   })
-  await new Promise(resolve => setTimeout(resolve, 30))
-  assert.ok(events.some(event => event.type === 'status' && event.state === 'preparing'))
-  for (const listener of [...listeners]) listener({ state: 'provisioning',
-    phase: { id: 'python-install', index: 4, total: 7, label: '安装受管 Python 3.14.2', status: 'running' } })
-  const notice = events.find(event => event.type === 'notice' && event.code === 'computer_provisioning')
-  assert.ok(notice, 'provisioning progress must reach the turn as a notice')
-  assert.match(notice.text, /4\/7/)
-  runtime.session.interrupt('user')
   const outcome = await done
-  assert.equal(outcome.outcome, 'cancelled')
-  assert.equal(listeners.size, 0, 'prepare subscription must be released after the turn')
-  void release
+  assert.equal(outcome.outcome, 'completed')
+  assert.ok(!events.some(event => event.type === 'status' && event.state === 'preparing'),
+    'ordinary chat must not wait for unready Computer Use provisioning')
+  assert.ok(events.some(event => event.type === 'turn_finalized'))
 })

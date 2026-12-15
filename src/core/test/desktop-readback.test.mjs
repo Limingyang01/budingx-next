@@ -5,7 +5,6 @@ import { encodePng } from '../../tui/dist/imaging/png.js'
 
 for (const vision of [true, false, undefined]) test('unconfirmed desktop input has no forced model readback request: ' + vision, async () => {
   const requests = []
-  const records = []
   let offered
   const session = new Session({
     provider: { async *stream(request) {
@@ -19,7 +18,6 @@ for (const vision of [true, false, undefined]) test('unconfirmed desktop input h
         yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 3 } }
       }
     } },
-    transcript: { append: rec => records.push(rec) },
     permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
     approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true, ...(vision === undefined ? {} : { vision }) } }),
@@ -33,12 +31,11 @@ for (const vision of [true, false, undefined]) test('unconfirmed desktop input h
   try {
     await new Promise(resolve => {
       session.on(e => { if (e.type === 'turn_finalized') resolve() })
-      session.submit('private-goal', { computerTask: true })
+      session.submit('use desktop tool')
     })
     assert.equal(offered, 'undefined')
     assert.equal(requests.length, 2)
     assert.doesNotMatch(JSON.stringify(requests), /image_url|data:image/)
-    assert.doesNotMatch(JSON.stringify({ records, history: session.publicHistory }), /private-goal|private-expected/)
     assert.equal(session.usageTotals.requests, 1)
   } finally { session.dispose() }
 })
@@ -62,7 +59,7 @@ test('desktop followups keep the latest frame and earlier text without retransmi
   try {
     await new Promise(resolve => {
       session.on(e => { if (e.type === 'turn_finalized') resolve() })
-      session.submit('desktop test', { computerTask: true })
+      session.submit('desktop test')
     })
     const last = JSON.stringify(calls.at(-1))
     assert.ok(last.includes(images[1]) && !last.includes(images[0]))

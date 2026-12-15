@@ -442,7 +442,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     owner: () => session.id,
     getMode: () => policy.getMode(),
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
-    onStop: owner => { if (owner === session.id && session.isComputerTask) session.interrupt('user') },
+    onStop: owner => { if (owner === session.id && session.isBusy) session.interrupt('user') },
     provisioning: computerProvisioning
   })
   const windowsMcpHost = createWindowsMcpToolHost({
@@ -453,7 +453,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     owner: () => session.id, getMode: () => policy.getMode(),
     checkPolicy: path => !session.planMode.active && policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
-    onStop: (owner, reason) => { if (owner === session.id && session.isComputerTask) session.interrupt('user', reason ?? 'stop') },
+    onStop: (owner, reason) => { if (owner === session.id && session.isBusy) session.interrupt('user', reason ?? 'stop') },
     provisioning: computerProvisioning
   })
   const computerHost = {
@@ -665,7 +665,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       supported: computerHost.permissions.platformSupported,
       enabled: computerHost.permissions.enabled && computerProvisioning.state === 'ready',
       intentEnabled: computerHost.permissions.enabled,
-      provisioningState: computerProvisioning.state
+      provisioningState: computerProvisioning.state,
+      hasApplications: computerHost.permissions.hasApplications
     }),
     prepareComputerTools: async (signal, context, report) => {
       const unsubscribe = report ? computerProvisioning.subscribe(event => report(formatProvisionEvent(event))) : undefined

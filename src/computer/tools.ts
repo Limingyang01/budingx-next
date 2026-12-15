@@ -305,7 +305,7 @@ export function createComputerToolHost(options: Options) {
   async function begin(ctx: ToolContext): Promise<Task> {
     const owner = ctx.sessionId
     const turn = ctx.turnId
-    if (!owner || !turn || !ctx.computerTask || ctx.signal.aborted)
+    if (!owner || !turn || ctx.signal.aborted)
       throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (task?.owner === owner && task.turn !== turn && task.closing)
       await task.closing.catch(() => undefined)
@@ -559,7 +559,7 @@ export function createComputerToolHost(options: Options) {
   async function execute(raw: unknown, ctx: ToolContext, approvedTarget?: string): Promise<ToolResult> {
     if (!platformSupported) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
     if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE, '请先通过 /computer-permissions 开启')
-    if (!ctx.computerTask || ctx.permissionMode !== 'full_access')
+    if (ctx.permissionMode !== 'full_access')
       throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     const input = parseComputerInput(raw)
     if (input.action === 'screenshot' && ctx.vision === false)
@@ -783,7 +783,7 @@ export function createComputerToolHost(options: Options) {
     preflight(raw, owner) {
       if (!platformSupported) return COMPUTER_ERROR.UNSUPPORTED
       if (!supported()) return '请先通过 /computer-permissions 开启 Computer Use'
-      if (!owner.computerTask || owner.permissionMode !== 'full_access' || options.getMode() !== 'full_access')
+      if (owner.permissionMode !== 'full_access' || options.getMode() !== 'full_access')
         return '请在完全权限模式使用 /computer'
       try {
         const input = parseComputerInput(raw)

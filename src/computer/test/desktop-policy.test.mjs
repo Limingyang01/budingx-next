@@ -67,10 +67,10 @@ async function setup(t) {
   return { home, calls, screen, call, host, context, controller }
 }
 
-test('only trusted Computer turns can dispatch and discovery excludes titles', async t => {
+test('ordinary full-access turns can dispatch and discovery excludes titles', async t => {
   const { call, host, context } = await setup(t)
-  await assert.rejects(host.tool.execute({ action: 'windows' }, { ...context, computerTask: false }),
-    { code: 'BUDINGX_COMPUTER_002' })
+  const ordinary = await host.tool.execute({ action: 'windows' }, { ...context, computerTask: false })
+  assert.match(ordinary, /fixture/)
   const windows = JSON.parse(await call('windows'))
   assert.deepEqual(windows, [{ app: 'fixture', hwnd: target.hwnd, foreground: true }])
 })
