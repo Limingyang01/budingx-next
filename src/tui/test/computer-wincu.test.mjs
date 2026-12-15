@@ -17,7 +17,7 @@ test('desktop engine and notices are bundled without a registry dependency', asy
   }
 })
 
-test('wincu wait succeeds with Computer Use enabled and no desktop worker available', async t => {
+test('wincu wait and pre-dispatch validation work without a desktop worker or takeover listener', async t => {
   const home = await mkdtemp(join(tmpdir(), 'budingx-wincu-wait-'))
   const env = {
     DSH_HOME: home,
@@ -38,6 +38,21 @@ test('wincu wait succeeds with Computer Use enabled and no desktop worker availa
   const result = await client.callTool(WINCU_PREFIX + 'wait', { milliseconds: 1 })
   const { ok, action, milliseconds } = JSON.parse(result.content[0].text)
   assert.deepEqual({ ok, action, milliseconds }, { ok: true, action: 'wait', milliseconds: 1 })
+  const target = { nativeWindowHandle: 1, processId: 1 }
+  for (const action of ['focus', 'invoke', 'set_value']) {
+    for (const elementId of ['', ' \t ']) {
+      const args = { ...target, elementId, ...(action === 'set_value' ? { value: '' } : {}) }
+      await assert.rejects(client.callTool(WINCU_PREFIX + action, args), {
+        message: /INVALID_ARGUMENTS: arguments\.elementId /, notDispatched: true
+      })
+    }
+  }
+  await assert.rejects(client.callTool(WINCU_PREFIX + 'click', { ...target, x: 'invalid', y: 0 }), {
+    message: /INVALID_ARGUMENTS: arguments\.x /, notDispatched: true
+  })
+  await assert.rejects(client.callTool(WINCU_PREFIX + 'snapshot', { ...target, scope: 'desktop' }), {
+    message: /BUDINGX_SCOPE_DENIED/, notDispatched: true
+  })
 })
 
 test('wincu backend spawns as an isolated MCP server and exposes the product tool surface', {

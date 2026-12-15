@@ -1,5 +1,11 @@
 # SP013 · Computer Use 验收报告
 
+## 0.13.4 第三次发布运行诊断与自审（2026-12-15）
+
+[运行 49490359123](https://github.com/Limingyang01/budingx-next/actions/runs/49490359123) 使用 `8470dfe`。Linux 预演通过，Windows 仅失败一项，发布跳过。此前短路径与等待用例通过。空元素 ID 通过了 MCP 字符串类型检查，`focus` 因启动接管监听超时返回 `COMPUTER_USE_PAUSED`。本地交互桌面上，后续执行层拒绝也能产生未派发回执，只检查最终错误码无法定位拒绝阶段。
+
+自审覆盖三个要求元素 ID 的工具。通过现有 MCP schema 同时约束公开参数和执行前校验。将桌面 worker 指向不存在的文件后，旧版复现接管失败，新版对空 ID 和纯空白 ID 均返回 `INVALID_ARGUMENTS` 和明确的未派发标记。回归还覆盖等待、非法坐标、越界作用域以及连接器错误码。引擎与 MCP 定向测试 6/6 通过。UNVERIFIED：托管 Windows 验证和正式发布，恢复条件为维护者在新提交上触发工作流并核对 npm 回执。
+
 ## 0.13.4 第二次发布运行诊断（2026-12-15）
 
 [运行 49472399740](https://github.com/Limingyang01/budingx-next/actions/runs/49472399740) 在 `53af2ce` 上完成原生组件构建和 Linux 打包安装。Windows 仅剩一项失败。MCP 工具目录已返回，首次 `wait` 调用却启动了 PowerShell 桌面 worker，30 秒内未收到 ready，发布任务跳过。日志不足以进一步定位 worker 启动期间的阻塞点。

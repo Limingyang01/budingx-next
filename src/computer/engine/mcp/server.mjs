@@ -403,7 +403,7 @@ const tools = [
       additionalProperties: false,
       required: ["elementId"],
       properties: {
-        elementId: { type: "string" },
+        elementId: { type: "string", pattern: "\\S" },
         ...windowTargetProperties,
         ...treeViewProperties
       }
@@ -417,7 +417,7 @@ const tools = [
       additionalProperties: false,
       required: ["elementId"],
       properties: {
-        elementId: { type: "string" },
+        elementId: { type: "string", pattern: "\\S" },
         ...windowTargetProperties,
         ...treeViewProperties,
         action: { type: "string", enum: ["default", "expand", "collapse", "scroll_into_view"], default: "default", description: "default = the first of Invoke, Toggle, SelectionItem, ExpandCollapse the element has. expand/collapse = ExpandCollapse only; an element already in that state is left as is. scroll_into_view = ScrollItem: its container scrolls until the element shows, with no pointer. UI Automation elements only." },
@@ -433,7 +433,7 @@ const tools = [
       additionalProperties: false,
       required: ["elementId", "value"],
       properties: {
-        elementId: { type: "string" },
+        elementId: { type: "string", pattern: "\\S" },
         ...windowTargetProperties,
         ...browserTabProperty,
         ...treeViewProperties,
