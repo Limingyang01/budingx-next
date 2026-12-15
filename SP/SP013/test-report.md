@@ -23,6 +23,7 @@
 - AC 逐条证据、分层边界、回退与风险见 [macOS Computer Use 验收报告](macos-computer-use/test-report.md)；本轮无旧仓源码/提示词/凭据迁入，第三方源码与许可已登记 `THIRD-PARTY-NOTICES.md` 与引擎 `PROVENANCE.md`/`sources.json`。
 - Windows 公开工具名改为 `computer_*` 属兼容变化，已在发行说明与 PRODUCT 说明；内部 wincu 引擎协议与授权/观察/停止不变量未改。
 - 回退方式：不装配 macOS helper 或回退 0.13.4；macOS 真机失败时优先修正适配层并保留证据，不以 fixture/编译冒充真机通过。
+- 集成：功能分支以 `1e8d9e1` 合入 `master` 并推送；功能分支门禁 `artifacts/merge-gate/feature-SP013-macos-computer-use-2026-12-15T10-05-15-611Z.md` 与合入后 master 门禁 `artifacts/merge-gate/master-2026-12-15T10-13-40-635Z.md` 均 GREEN；0.13.5 台账 prepared，实际发布待维护者手动触发。
 
 ## 0.13.4 正式发布核验（2026-12-15）
 

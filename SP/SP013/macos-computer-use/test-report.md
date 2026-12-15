@@ -58,3 +58,9 @@
 - 上游核心包含 Spaces 私有 API、ScreenCaptureKit 协调逻辑等；本轮只链接自动化核心并在真机验证前不承诺所有上游内部路径不触发。已重定向数据/锁路径到 `BUDINGX_COMPUTER_DATA_DIR`/临时目录，避免 `~/.peekaboo` 与 Application Support/Peekaboo。
 - helper 以终端/编辑器的 TCC 身份运行；从 launchd/SSH/后台会话启动可能无 TCC 或无权捕获；表现为明确错误而非静默降级。
 - Node fixture 只模拟 helper 线协议，不能证明 Swift `AutomationKit` 调用在真实 macOS 上语义完全匹配；真机失败时按恢复条件修正适配层/来源层并补证据。
+
+## 7. 交付记录
+
+- 功能分支 `feature/SP013/macos-computer-use`（提交 `0363382`、`4d6060a`、`6c19789`）已通过门禁 GREEN 并以合并提交 `1e8d9e15abcc98a35960ac6d38fcb8363a300e2a` 合入 `master`、推送远端；`origin/master` 与本地一致。
+- 门禁报告：功能分支 `artifacts/merge-gate/feature-SP013-macos-computer-use-2026-12-15T10-05-15-611Z.md`（GREEN，3 commits / 602 files，禁带路径 0，报告审计 FAIL 行 0、UNVERIFIED 行 11、恢复条件节有）；合入后 master 复跑 `artifacts/merge-gate/master-2026-12-15T10-13-40-635Z.md`（GREEN）。
+- 版本：`src/tui/package.json` 0.13.5，台账 prepared，发行说明 `release-notes/v0.13.5.md` 已填写；`npm run version:check` 通过。实际 npm 发布未触发，等待维护者在真机验收后通过 `publish-tui.yml` 手动运行。
