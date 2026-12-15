@@ -1,5 +1,14 @@
 # SP013 · Computer Use 验收报告
 
+## 0.13.4 正式发布核验（2026-12-15）
+
+[运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968) 基于 master 提交 `9a7b9830cb8046065c96fa2dba9c0eae540128f5`。原生构建、Ubuntu 和 Windows 验证、OIDC 发布均成功。npm 官方源已返回 latest=0.13.4，发布时间为 08:51:18 UTC。
+
+- [来源证明](https://registry.npmjs.org/-/npm/v1/attestations/budingx@0.13.4) 对应 publish-tui.yml、上述提交及运行的第 1 次尝试。官方包与隔离安装锁文件的 integrity 一致，哈希为 `sha512-ujq73W4PkgMoec6w2lcYummB4mkxyjFBQMBKs87NpJWfynn1sHVQNy3Jn8Pky5hbnHEbwJfyHNqOWu80pGAOmg==`。
+- 隔离安装的命令行返回 0.13.4。本地 HTTP 流式测试通过，fixture 请求 1 次。npm audit signatures 验证 53 个包的签名及 7 个包的证明。
+- GitHub 回执下载返回 401，台账依据公开运行、npm 签名与来源证明及独立安装登记。真实模型与桌面验收沿用下方恢复条件。
+
+
 ## 0.13.4 第三次发布运行诊断与自审（2026-12-15）
 
 [运行 49490359123](https://github.com/Limingyang01/budingx-next/actions/runs/49490359123) 使用 `8470dfe`。Linux 预演通过，Windows 仅失败一项，发布跳过。此前短路径与等待用例通过。空元素 ID 通过了 MCP 字符串类型检查，`focus` 因启动接管监听超时返回 `COMPUTER_USE_PAUSED`。本地交互桌面上，后续执行层拒绝也能产生未派发回执，只检查最终错误码无法定位拒绝阶段。

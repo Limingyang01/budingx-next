@@ -1,10 +1,8 @@
 # SP013 · Computer Use
 
-0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · 发布候选 prepared，真实模型由维护者验收。
+0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · [npm latest 已发布](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)，真实模型由维护者验收。
 
-0.13.2已完成真实CLI单轮闭环、75ms UIA挂起急停、合并门禁GREEN与干净快照CI发布dry-run，并合入推送master，等待用户发布。见[验收与集成回执](desktop-reliability/STATUS.md)。npm latest仍0.13.1；旧正式评测未完成项保持原状。
-
-状态：ACTIVE（0.13.2已准备并集成，旧正式评测继续；0.13.3 runtime-provisioning-ux 交付中）｜更新：2026-12-11｜分支：`feature/SP013/0.13.2-computer-reliability`；0.13.3 分支 `feature/SP013/0.13.3-provisioning-progress`（基线 master `86e4187`）｜修复基线：master `d5c9666`（0.13.1已发布）
+状态 ACTIVE · 2026-12-15 · SP013 已发布至 0.13.4，正式评测继续。见[发布核验](test-report.md)和[历史验收](desktop-reliability/STATUS.md)。
 
 ## 本轮目标与边界
 

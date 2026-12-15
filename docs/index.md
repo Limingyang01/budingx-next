@@ -1,6 +1,6 @@
 # 文档导航
 
-**0.13.4（SP013）已准备，尚未发布。** Windows 默认使用内置桌面引擎。Computer Use 作为普通聊天工具提供，支持应用级授权、按需启动和跨轮上下文。npm latest 仍为 0.13.3。 [发行说明](../release-notes/v0.13.4.md) · [验证范围](../SP/SP013/application-access/test-report.md)
+**0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 

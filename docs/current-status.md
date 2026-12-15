@@ -1,4 +1,4 @@
-**0.13.4（SP013）待发布。** 第三次发布运行 49490359123 在 Windows 上因空元素 ID 触发接管监听超时。MCP 已增加执行前校验，待维护者从最新 master 新建发布运行。npm latest 为 0.13.3。[发行说明](../release-notes/v0.13.4.md) · [发布诊断](../SP/SP013/test-report.md)
+**0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 **0.13.3 已发布。** Computer Use 开启即后台预装运行时、面板阶段进度条/loading/警示、能力门控到供给成功、/computer 回合独立准备态不再静默思考；全量单测1835项1833通过/0失败/2既有跳过、合并门禁GREEN、live 真实供给256s完成+上游MCP handshake通过。[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)
 
