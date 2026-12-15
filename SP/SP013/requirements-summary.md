@@ -1,6 +1,6 @@
 # SP013 · Computer Use
 
-0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · 功能分支验证，真实模型由维护者验收。
+0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · 发布候选 prepared，真实模型由维护者验收。
 
 0.13.2已完成真实CLI单轮闭环、75ms UIA挂起急停、合并门禁GREEN与干净快照CI发布dry-run，并合入推送master，等待用户发布。见[验收与集成回执](desktop-reliability/STATUS.md)。npm latest仍0.13.1；旧正式评测未完成项保持原状。
 

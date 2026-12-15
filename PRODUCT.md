@@ -1,15 +1,15 @@
 # budingx 产品说明书
 
 > **npm 已发布版本**：0.13.3（`latest`），已核验官方安装、签名与 provenance。[npm](https://www.npmjs.com/package/budingx/v/0.13.3)
-> **源码版本**：0.13.4（SP013 供给 home 兜底与免配置热修，prepared，待用户测试通过后合入）。[发行说明](release-notes/v0.13.4.md)
+> **源码版本**：0.13.4（SP013 内置桌面引擎与统一应用授权，prepared）。[发行说明](release-notes/v0.13.4.md)
 > **上一版本**：0.11.2（SP011 团队与终端补丁），npm 已发布。此前的 0.11.1 修复团队管理、成员唤醒和停止传播。 [0.11.2 发行说明](release-notes/v0.11.2.md) · [0.11.1 发行说明](release-notes/v0.11.1.md)。
 > **更早版本**：0.10.1（SP010 补丁）更新了子代理完成信息、token 显示、手动压缩反馈与 Markdown 表格。0.10.0 交付 SP010 中期编码效果检查。 [0.10.1 发行说明](release-notes/v0.10.1.md) · [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.61（0.13.4 供给 home 兜底与免配置热修）
-> **更新日期**：2026-12-11
+> **说明书版本**：v1.62（0.13.4 内置桌面引擎与统一应用授权）
+> **更新日期**：2026-12-15
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
 本文件是面向使用者的产品说明书，回答「这是什么、能做什么、怎么用、还差什么」。仓库协作约定见 [AGENTS.md](AGENTS.md)，开发命令见 [开发指南](docs/development.md)，迭代明细见 [SP 目录](SP/README.md)。
@@ -60,7 +60,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP010 | 中期编码效果检查 | coding-parity-checkpoint、core-reliability | 0.10.1 表格、子代理显示与手动压缩补丁已发布并完成独立安装。三项真实模型定向验收通过。正式题集和真终端人工验收待补。见 [SP010 验收报告](SP/SP010/test-report.md)。 |
 | SP011 | 多代理团队              | team-lifecycle、task-coordination、team-messaging、worktree-isolation                                      | **实施完成、10/10 AC PASS、0.11.2 已发布**：团队创建/派发/停止、共享任务依赖与租约、成员消息游标、成员工作树与审查合并、`/team` 命令/面板；真实 Provider 三成员与进程级崩溃恢复验收通过。见 [SP011 报告](SP/SP011/test-report.md) |
 | SP012 | 浏览器操作              | browser-session、page-actions、browser-artifacts                                                           | **0.12.1 已发布至 npm `latest`** |
-| SP013 | Computer Use            | Windows-MCP 执行层、持久应用单开关、私有任务续接、屏幕提示与急停、开启即预装与进度可见、免配置自动安装                                           | 0.13.3 已发布；0.13.4 prepared待发布；正式评测继续 |
+| SP013 | Computer Use            | 内置 Windows 桌面引擎、普通会话工具调用、按应用授权和启动、独立窗口观察与急停                                           | 0.13.3 已发布；0.13.4 prepared待发布；正式评测继续 |
 | SP014 | 定时任务                | schedule-management、durable-scheduler、scheduled-agent-run                                                | 规划中 |
 | SP015 | 当前范围全能力集成与交付 | tui-capability-integration、advanced-distribution、full-upgrade                                            | 规划中；2026-11-24 补排已细化 tui-capability-integration（直接 Shell 输入、统一设置面板与组合验收，PLANNED，见[需求](SP/SP015/tui-capability-integration/requirements.md)） |
 | SP016 | 当前范围完整替代验收    | full-agent-parity、long-running-reliability、final-release-evidence                                        | 规划中 |
@@ -627,7 +627,7 @@ Computer Use 默认关闭。输入 `/computer-permissions` 打开面板，按 Sp
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
-| 0.13.4 | 2026-12-11 | 修复生产装配供给缺少 home 的失败；开启/重试即自动安装、装完自动开启，无需手动配置。 | prepared，待用户测试 |
+| 0.13.4 | 2026-12-15 | 内置 Windows 引擎、普通聊天调用、统一应用授权与启动、清理输入区提示。 | prepared，待发布 |
 | 0.13.3 | 2026-12-11 | Computer Use 开启即后台预装运行时、面板进度条/loading/警示、能力门控到供给成功、回合准备态不再静默思考。 | 已核验发布 |
 | 0.13.2 | 2026-12-11 | 复用 Windows-MCP、桌面任务续接、持久应用单开关、工具错误熔断及隐藏缓存过程提示。 | 已核验发布 |
 | 0.13.1 | 2026-12-11 | 普通聊天说明实际 Computer Use 能力与当前开关。 | 已核验发布 |

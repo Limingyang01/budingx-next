@@ -1,4 +1,4 @@
-**0.13.4 分支候选已准备（待用户测试通过后合入 master，SP013）。** 桌面引擎已移植到本仓，默认执行路径不再依赖外部 wincu npm 包。已完成独立构建、隔离安装与移植阶段合成窗口验证。T02–T05 已加入窗口隔离、未决写入保护及停止机制，真机验收由维护者执行。见[验证报告](../SP/SP013/wincu-alignment/test-report.md)。旧 Windows-MCP 后端仍可显式选择。npm latest为已核验的0.13.3（run 48756867426，provenance与隔离安装已核验）。
+**0.13.4（SP013）已准备，尚未发布。** Windows 默认使用内置桌面引擎。Computer Use 作为普通聊天工具提供，支持应用级授权、按需启动和跨轮上下文。npm latest 仍为 0.13.3。 [发行说明](../release-notes/v0.13.4.md) · [验证范围](../SP/SP013/application-access/test-report.md)
 
 **0.13.3 已发布。** Computer Use 开启即后台预装运行时、面板阶段进度条/loading/警示、能力门控到供给成功、/computer 回合独立准备态不再静默思考；全量单测1835项1833通过/0失败/2既有跳过、合并门禁GREEN、live 真实供给256s完成+上游MCP handshake通过。[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)
 

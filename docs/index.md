@@ -1,6 +1,6 @@
 # 文档导航
 
-0.13.4 分支候选已改用[本仓内置 Windows 引擎](../SP/SP013/wincu-alignment/test-report.md)，待用户测试后合入；npm latest=0.13.3（已核验）。SP013正式评测仍有待验收项。[发行说明](../release-notes/v0.13.4.md) · [验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)
+**0.13.4（SP013）已准备，尚未发布。** Windows 默认使用内置桌面引擎。Computer Use 作为普通聊天工具提供，支持应用级授权、按需启动和跨轮上下文。npm latest 仍为 0.13.3。 [发行说明](../release-notes/v0.13.4.md) · [验证范围](../SP/SP013/application-access/test-report.md)
 
 0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 

@@ -1,5 +1,11 @@
 # SP013 · Computer Use 验收报告
 
+## 0.13.4 候选自审与恢复条件（2026-12-15）
+
+- 源分支 feature/SP013/0.13.4-provisioning-hotfix，目标 master，基线 16d7024。已核查引擎源码与打包、工具暴露、普通会话历史、应用授权及启动、界面与开发命令的变更范围。授权控制与窗口身份仍由本地执行层负责。
+- [工具与会话回归](desktop-context-continuity/test-report.md)、[权限页及进程验证](application-access/test-report.md)。最新面板改为直接列出全部应用，5 项 TUI 测试通过，包含跨页选择、授权后保持选中和未运行应用授权。
+- UNVERIFIED：使用本轮制品在解锁的 Windows 桌面复测真实模型、微信联系人选择、商店应用启动、多屏与 DPI。GitHub 托管验证和正式发布需维护者触发。旧版本测试记录不代表本候选通过。
+
 ## 0.13.2 发布前简验（2026-12-11）
 
 基线master `d5c9666`，修复分支`feature/SP013/0.13.2-computer-reliability`。用户最后明确只用`npm start`、E2E真实模型和Windows-MCP操作临时窗，不用外部computer-use或人工切前台；简单验证后由维护者发布自测。当前实现及历史过程见[修复STATUS](desktop-reliability/STATUS.md)，独立复核及范围见[review](desktop-reliability/review.md)。

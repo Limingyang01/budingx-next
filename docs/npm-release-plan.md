@@ -1,6 +1,6 @@
 # TUI 的 npm 打包与一键发布计划
 
-0.13.3已发布（run 48756867426，provenance与隔离安装核验）；0.13.4候选在功能分支修复供给home缺失与免配置自动安装，ledger prepared，待用户测试通过后合入master并由维护者触发发布。[发行说明](../release-notes/v0.13.4.md) · [验证报告](../SP/SP013/runtime-provisioning-ux/test-report.md)
+**0.13.4（SP013）已准备，尚未发布。** Windows 默认使用内置桌面引擎。Computer Use 作为普通聊天工具提供，支持应用级授权、按需启动和跨轮上下文。npm latest 仍为 0.13.3。 [发行说明](../release-notes/v0.13.4.md) · [验证范围](../SP/SP013/application-access/test-report.md)
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 

@@ -1,6 +1,6 @@
 # budingx-next
 
-**0.13.4 分支候选已准备（待用户测试通过后合入 master，SP013）。** 修复生产装配「Windows-MCP 供给缺少 home 配置」：开启 Computer Use 即自动后台下载安装私有运行时，装完自动处于开启状态，无需任何手动配置；重复开启或失败后按 Space/R 自动重试。0.13.3 已核验发布（npm latest=0.13.3）。[发行说明](release-notes/v0.13.4.md) · [验证报告](SP/SP013/runtime-provisioning-ux/test-report.md)
+**0.13.4（SP013）已准备，尚未发布。** Windows 默认使用内置桌面引擎。Computer Use 作为普通聊天工具提供，支持应用级授权、按需启动和跨轮上下文。npm latest 仍为 0.13.3。 [发行说明](release-notes/v0.13.4.md) · [验证范围](SP/SP013/application-access/test-report.md)
 
 **0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
 
