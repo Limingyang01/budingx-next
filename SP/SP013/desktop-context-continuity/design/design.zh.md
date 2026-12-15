@@ -35,7 +35,7 @@
 - `src/core/session.ts`：移除私有回合/关键词路由/续接与过滤，普通回合工具暴露、准备调用、系统说明更新。
 - `src/computer/windows-mcp.ts` / `src/computer/tools.ts`：移除 `ctx.computerTask` 执行前置；更新 Computer 工具描述。
 - `src/tui/runtime.ts`：`resolveComputerCapability` 增加 `hasApplications`；overlay onStop 使用会话 busy 状态。
-- `src/core/desktop-intent.ts`：运行路径不再引用；文件暂保留以维持历史审计链接。
+- `src/core/desktop-intent.ts`：旧关键词路由已移除，历史审计改为指向原提交。
 - `src/tui/commands/index.ts`、`src/tui/cli.ts`：`/computer` 作为普通输入入口（保持兼容标记或普通 prompt）。
 - 测试：更新/重写私有回合、续接、preparing-state、runtime、desktop-policy、native-recovery 中受影响的断言；新增工具暴露与上下文连续回归。
 - 文档：`PRODUCT.md`、`src/tui/README.md`、SP 状态/索引与交付报告。

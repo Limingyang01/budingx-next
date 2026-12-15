@@ -7,7 +7,7 @@ function fixture(toolResult, tracer, inspect) {
   const requests = []
   const session = new Session({
     tracer,
-    resolveSystemContext: desktop => desktop ? "project rules" : "project rules and unavailable skills",
+    resolveSystemContext: () => 'project rules and available skills',
     resolveComputerCapability: () => ({ supported: true, enabled: true }),
     provider: { async *stream(request) {
       requests.push(request)
@@ -25,7 +25,7 @@ function fixture(toolResult, tracer, inspect) {
     approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture',
       capabilities: { tools: true, vision: true } }),
-    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer', execute: async () => { if (toolResult instanceof Error) throw toolResult; return toolResult } }]
+    tools: [{ name: 'Computer', desktopTool: true, describe: () => 'Computer', execute: async () => { if (toolResult instanceof Error) throw toolResult; return toolResult } }]
   })
   return session
 }
@@ -78,7 +78,7 @@ test('ordinary requests that can use Computer tools keep normal project context 
     })
     assert.equal(seen.length, 2)
     assert.equal(seen[0].progress, undefined)
-    assert.match(JSON.stringify(seen[0].request.messages), /project rules/)
+    assert.match(JSON.stringify(seen[0].request.messages), /project rules and available skills/)
     assert.ok(seen[0].request.tools.some(tool => tool.name === 'Computer'))
     assert.equal(session.computerRequest, undefined)
   } finally { session.dispose() }
@@ -125,7 +125,7 @@ test('desktop traces separate model, execution receipt and stop metadata without
     approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture',
       capabilities: { tools: true, vision: true } }),
-    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer',
+    tools: [{ name: 'Computer', desktopTool: true, describe: () => 'Computer',
       execute: async (_input, ctx) => {
         ctx.desktopReceipt?.({ status: 'unconfirmed' })
         throw Object.assign(new Error('private-tool-error'), { code: 'BUDINGX_COMPUTER_014' })

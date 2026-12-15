@@ -15,7 +15,7 @@ test('ordinary chat describes installed Computer Use and exposes its tools as or
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture',
       capabilities: { tools: true } }),
     resolveComputerCapability: () => capability,
-    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer',
+    tools: [{ name: 'Computer', desktopTool: true, describe: () => 'Computer',
       execute: async () => 'fixture' }]
   })
   const submit = () => new Promise(resolve => {
@@ -79,7 +79,7 @@ test('desktop tool use stays in ordinary history even when the legacy computerTa
       baseUrlHost: 'localhost', capabilities: { tools: true, streaming: true }
     }),
     tools: [
-      { name: 'Computer', computerTaskOnly: true, describe: () => 'Computer', execute: async () => 'desktop-observation' },
+      { name: 'Computer', desktopTool: true, describe: () => 'Computer', execute: async () => 'desktop-observation' },
       { name: 'Read', describe: () => 'Read', execute: async () => 'unexpected' }
     ],
     transcript: { append: record => journal.push(record) },

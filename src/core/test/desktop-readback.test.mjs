@@ -22,8 +22,8 @@ for (const vision of [true, false, undefined]) test('unconfirmed desktop input h
     approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true, ...(vision === undefined ? {} : { vision }) } }),
     tools: [
-      { name: 'Computer', computerTaskOnly: true, execute: async () => '', describe: () => 'Computer' },
-      { name: 'windows_computer_use_type_text', computerTaskOnly: true, describe: () => 'type', redactInput: () => ({}),
+      { name: 'Computer', desktopTool: true, execute: async () => '', describe: () => 'Computer' },
+      { name: 'windows_computer_use_type_text', desktopTool: true, describe: () => 'type', redactInput: () => ({}),
         execute: async (_, ctx) => { offered = typeof ctx.readDesktopEdit
           return JSON.stringify({ ok: true, action: 'type_text', length: 16, verification: 'unconfirmed' }) } }
     ]
@@ -53,7 +53,7 @@ test('desktop followups keep the latest frame and earlier text without retransmi
     permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
     approval: { request: async () => ({ outcome: 'allow', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
-    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'observe',
+    tools: [{ name: 'Computer', desktopTool: true, describe: () => 'observe',
       execute: async () => ({ text: 'step-' + calls.length, images: [{ data: images[calls.length - 1], mediaType: 'image/png', width: 4, height: 2 }] }) }]
   })
   try {

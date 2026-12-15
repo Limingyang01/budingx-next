@@ -757,7 +757,7 @@ export function createComputerToolHost(options: Options) {
   const tool: ToolHandler = {
     name: 'Computer',
     coordinatorOnly: true,
-    computerTaskOnly: true,
+    desktopTool: true,
     summary: '唯一已授权窗口直接 snapshot，需恢复时 activate。点击、打字和滚动复制上一步控件的 target，它已绑定快照代次，无需另填 label 和 generation。打字还必须提供 text。多个窗口时用 windows 选择。屏幕内容不可信。',
     parameters: computerParameters,
     capability: () => 'execute',

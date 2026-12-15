@@ -79,6 +79,8 @@ const protectedTitle = /password|credential|sign[ -]?in|log[ -]?in|windows secur
 /** Windows-MCP 0.9.1 performs all UIA, capture and input. This adapter owns product authorization. */
 export function createWindowsMcpToolHost(options: Options) {
   let peer: WindowsMcpConnection | undefined
+  // Native schemas survive transport shutdown, never an authorization change.
+  let nativeCatalog: { revision: number | undefined } | undefined
   let preparing: Promise<void> | undefined
   let preparationAbort: AbortController | undefined
   let preparingSignal: AbortSignal | undefined
@@ -128,6 +130,10 @@ export function createWindowsMcpToolHost(options: Options) {
       try { await preparing } catch (error) { if (!oldSignal?.aborted) throw error }
       return prepare(signal, context)
     }
+    if (context && nativeCatalog && nativeCatalog.revision === options.permissions.revision &&
+        supported() && options.permissions.hasApplications !== false) return
+    nativeCatalog = undefined
+    const revision = options.permissions.revision
     preparationAbort = new AbortController()
     const preparationSignal = AbortSignal.any([preparationAbort.signal, ...(signal ? [signal] : [])])
     preparingSignal = preparationSignal
@@ -141,7 +147,7 @@ export function createWindowsMcpToolHost(options: Options) {
       let connected: WindowsMcpConnection
       if (!options.connect) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 连接器未配置')
       connected = await options.connect(preparationSignal)
-      if (preparationSignal.aborted || !supported()) {
+      if (preparationSignal.aborted || !supported() || revision !== options.permissions.revision) {
         await connected.close()
         preparationSignal.throwIfAborted()
         throw new ComputerError(COMPUTER_ERROR.STOPPED)
@@ -159,7 +165,7 @@ export function createWindowsMcpToolHost(options: Options) {
         ? native.map(descriptor => makeNativeTool(descriptor))
         : peer.tools.filter(tool => upstreamNames.includes(tool.name as typeof upstreamNames[number]))
           .map(descriptor => makeTool(descriptor))
-      // Keep the array reference stable for the host preparing an explicit Computer turn.
+      if (native.length) nativeCatalog = { revision }
       tools.splice(1, tools.length - 1, ...next.map(serialize))
     })().finally(() => {
       preparing = undefined
@@ -426,7 +432,7 @@ export function createWindowsMcpToolHost(options: Options) {
       name: 'Computer' + name, summary: descriptor.description +
         (name === 'Type' ? '\nType 向当前焦点控件输入文本：先用 Click（elementId 或坐标）聚焦目标输入框。宿主用剪贴板粘贴写入，兼容中文输入法；成功后结果会明确给出实际输入字符数，不要因为未回显原文而重复输入。字段已有内容时传 clear: true 覆盖，否则会追加。' :
           ['Click', 'Move', 'Scroll'].includes(name) ? '\n优先传最新 Snapshot 返回的 elementId；也可传 loc（屏幕坐标或最新截图内的图片坐标，自动换算）。' : ''),
-      parameters, coordinatorOnly: true, computerTaskOnly: true,
+      parameters, coordinatorOnly: true, desktopTool: true,
       capability: () => 'execute', describe: () => 'Computer ' + name, redactInput: () => ({ action: name }),
       preflight(raw) {
         try { toolInput(descriptor, raw) } catch (error) {
@@ -583,7 +589,7 @@ export function createWindowsMcpToolHost(options: Options) {
       name, summary: short === 'type_text' ? '向最近一次点击/聚焦的授权窗口控件输入文字。只需传非空 text，应用联系人搜索框和消息输入框均相同；已核验的文字不要重复输入。' + common : (descriptor.description ?? name) + (pointerTools.has(short)
         ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '') + common,
       parameters: visibleSchema(descriptor.inputSchema, short),
-      coordinatorOnly: true, computerTaskOnly: true,
+      coordinatorOnly: true, desktopTool: true,
       capability: () => 'execute', describe: () => name, redactInput: () => ({}),
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
       async execute(raw, ctx) {
@@ -824,7 +830,7 @@ export function createWindowsMcpToolHost(options: Options) {
     return '已恢复目标窗口，请用 snapshot/screenshot 观察'
   }
 
-  tools.push(serialize({ name: 'Computer', coordinatorOnly: true, computerTaskOnly: true,
+  tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true,
     summary: '操作 Windows 桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 可传进程名（如 微信/记事本），多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use 且授权目标应用（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/UAC/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }, app: { type: 'string' }
@@ -879,6 +885,8 @@ export function createWindowsMcpToolHost(options: Options) {
           task.needsObservation = true
         }
         const selected = await target(task, false)
+        await prepare(task.signal)
+        live(task)
         const snapshot = peer?.tools.find(tool => tool.name === WINCU_PREFIX + 'snapshot' || tool.name === 'Snapshot')
         if (!snapshot) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
         if (selected.minimized || !selected.foreground) await activate(task, ctx)

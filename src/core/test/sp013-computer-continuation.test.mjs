@@ -25,7 +25,7 @@ function fixture(computerExecute = async () => 'fixture', firstReply = 'fixture 
     approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
     resolveSnapshot: () => structuredClone(snapshot),
     tools: [
-      { name: 'Computer', computerTaskOnly: true, describe: () => 'Computer', execute: async (input, ctx) => {
+      { name: 'Computer', desktopTool: true, describe: () => 'Computer', execute: async (input, ctx) => {
         seen.push(ctx.computerTask)
         return computerExecute(input, ctx)
       } },
@@ -93,7 +93,7 @@ test('Computer preflight failures participate in the existing same-arguments cir
     permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
     approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
-    tools: [{ name: 'Computer', computerTaskOnly: true, describe: () => 'Computer',
+    tools: [{ name: 'Computer', desktopTool: true, describe: () => 'Computer',
       preflight: () => 'type requires text', execute: async () => { executions++; return '' } }]
   })
   try {

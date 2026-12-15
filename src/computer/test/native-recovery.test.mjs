@@ -12,7 +12,7 @@ const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr'
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
   t.after(() => rm(home, { recursive: true, force: true }))
-  const state = { enabled: true, protected: false, revision: 0, calls: [], writes: 0,
+  const state = { enabled: true, protected: false, revision: 0, connections: 0, calls: [], writes: 0,
     window: { hwnd: '7', pid: 8, processStartedAt: '2026', path: 'C:\\fixture.exe', title: 'note', app: 'fixture',
       foreground: true, bounds: { left: 20, top: 10, width: 200, height: 100 } } }
   async function open() {
@@ -24,17 +24,20 @@ async function fixture(t) {
       nativeDriver: () => ({ displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async () => state.window,
         hasProtectedContent: async () => state.protected, stop: async () => {}, close: async () => {} }),
       overlay: () => ({ show: async () => {}, close: async () => {} }),
-      connect: async () => ({ tools: names.map(n => ({ name: prefix + n, inputSchema: { type: 'object', properties: {} } })),
-        async callTool(name, args, signal) {
-          state.calls.push({ name, args, signal })
-          if (name === prefix + 'type_text' || name === prefix + 'keypress') state.writes++
-          await state.hook?.(name, signal)
-          if (state.image && name.endsWith('screenshot')) return { content: [
-            { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', imageScale: 1, bounds: state.image } }) },
-            { type: 'image', mimeType: 'image/png', data: encodePng(90, 40, Buffer.alloc(90 * 40 * 4)).toString('base64') }
-          ] }
-          return { _meta: state.meta, content: [{ type: 'text', text: JSON.stringify(state.result ?? { ok: true, tree: { name: 'note' } }) }] }
-        }, async close() {} })
+      connect: async () => {
+        state.connections++
+        return { tools: names.map(n => ({ name: prefix + n, inputSchema: { type: 'object', properties: {} } })),
+          async callTool(name, args, signal) {
+            state.calls.push({ name, args, signal })
+            if (name === prefix + 'type_text' || name === prefix + 'keypress') state.writes++
+            await state.hook?.(name, signal)
+            if (state.image && name.endsWith('screenshot')) return { content: [
+              { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', imageScale: 1, bounds: state.image } }) },
+              { type: 'image', mimeType: 'image/png', data: encodePng(90, 40, Buffer.alloc(90 * 40 * 4)).toString('base64') }
+            ] }
+            return { _meta: state.meta, content: [{ type: 'text', text: JSON.stringify(state.result ?? { ok: true, tree: { name: 'note' } }) }] }
+          }, async close() {} }
+      }
     })
     t.after(() => host.close())
     await host.prepare()
@@ -490,4 +493,14 @@ test('image coordinates use the delivered frame and capture origin, never guessi
   await assert.rejects(call('click', { coordinateSpace: 'image', x: 90, y: 10 }))
   await call('snapshot')
   await assert.rejects(call('click', { coordinateSpace: 'image', x: 12, y: 10 }))
+})
+
+test('native tool discovery reuses schemas after close, then observe reconnects on demand', async t => {
+  const { host, call, state } = await fixture(t)
+  await host.close()
+  await host.prepare(undefined, { sessionId: 's', turnId: 'next', continuation: false })
+  assert.equal(state.connections, 1)
+  await call('Computer', { action: 'observe' }, { turnId: 'next' })
+  assert.equal(state.connections, 2)
+  assert.equal(state.calls.at(-1).name, prefix + 'snapshot')
 })

@@ -154,9 +154,8 @@ export type SessionOptions = {
    * SP006 §7.2：每个模型请求前读取的附加系统上下文（项目指令等）。
    * 每次请求重新读取，因此文件改动在下一回合生效。
    */
-  resolveSystemContext?: (desktop?: boolean) => string | { key: string; text: string } | undefined
+  resolveSystemContext?: () => string | { key: string; text: string } | undefined
   /** Host capability metadata only. Reading it must not enumerate or operate desktop windows. */
-  matchesDesktopApp?: (text: string) => boolean
   resolveComputerCapability?: () => {
     supported: boolean
     enabled: boolean
@@ -198,35 +197,14 @@ export type SubmitOptions = {
 
 type QueuedInput = { id: string; text: string; options?: SubmitOptions; notification?: boolean; notice?: string; shouldDeliver?: () => boolean }
 
-type DesktopReference = { user: string; draft?: string }
-type DesktopContext = { reference?: DesktopReference; clarifications: string[] }
-
-function refersToPreviousText(text: string) {
-  return /(?:这|那)(?:条|段|份|封|个)(?:消息|信息|内容|文字|邮件|回复|文案|草稿|数据)|(?:刚才|之前|前面|上面|上条|上一条|上述|以上|刚刚)(?:你|我)?(?:写|起草|说|生成|发)?的?(?:那|这)?(?:条|段|份|封|个)?(?:消息|信息|内容|文字|邮件|回复|文案|草稿|数据)|(?:this|that|previous|above) (?:message|text|reply|draft|email)/i.test(text)
-}
-
-function clarifiesDesktopTask(goal: string, reply: string, text: string) {
-  const answer = text.trim()
-  if (/^(?:取消|停止|不用|不要|换个话题|为什么|怎么|如何|解释|分析|排查|what |why |how )/i.test(answer)) return false
-  if (/(?:发|回复|输入|填写)/.test(goal) && /(?:请|需要|告诉我).{0,50}(?:原文|正文|具体内容|消息内容)/.test(reply) &&
-      /^(?:你好|您好|大家好|早上好|下午好|晚上好|谢谢|辛苦了|hi|hello)[，,。.!！\s].{2,}/i.test(answer) &&
-      !/[?？]$/.test(answer)) return true
-  if (!/(?:请|需要|缺少|具体|哪位|哪个|什么|告诉我).{0,60}(?:原文|内容|消息|收件人|联系人|发给谁)|(?:收件人|联系人|正文|内容).{0,30}(?:是谁|是什么|[？?])/.test(reply)) return false
-  return /^(?:(?:消息|信息|正文|原文|内容|收件人|联系人|发给|发送给)(?:是|为|叫|：|:|\s)|(?:发给|发送给)\S|[“「"『])/.test(text.trim())
-}
-
 type ActiveTurn = {
-  desktopContext?: DesktopContext
+  tools?: ToolHandler[]
   desktopReceipts?: { observed: number; sent: number; unconfirmed: number; not_dispatched: number; unknown: number }
   desktopToolCalls?: number
   desktopToolErrors?: number
   desktopStopSource?: string
-  computerRequest?: { index: number; startedAt: number; retryCount: number; firstDeltaAt?: number }
   browserTask?: boolean
-  computerTask?: boolean
   provider: ModelProvider
-  computerContextEpoch: number
-  computerTaskId: string
   /** SP007 RD-16：本回合快照，转录按模型归属消息。 */
   snapshot?: TurnSnapshot
   id: string
@@ -250,7 +228,7 @@ type ActiveTurn = {
   traceRoot?: TraceHandle
 }
 
-type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'computerTask' | 'allowedSkillTools' | 'frozenToolNames'>
+type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'tools' | 'allowedSkillTools' | 'frozenToolNames'>
 
 /** SP007 SA-05：并行派发组内缓冲的工具结果，按调用原序回灌。 */
 type DispatchResult = {
@@ -371,10 +349,6 @@ export class Session {
   private currentId: string
   private state: SessionState = 'idle'
   private readonly messages: Message[] = []
-  // Desktop continuation is session-local and never enters ordinary history or storage.
-  private chatReference?: { providerKey: string; value: DesktopReference }
-  private computerContinuation?: DesktopContext & { goal: string; reply: string; outcome: TurnOutcome; awaitingHuman: boolean; providerKey: string; taskId: string }
-  private computerContextEpoch = 0
   private readonly reasoningSource = new WeakMap<Message, TurnSnapshot>()
   private readonly listeners = new Set<(event: SessionEvent) => void>()
   private readonly toolPreviewListeners = new Set<(names: readonly string[]) => void>()
@@ -427,7 +401,7 @@ export class Session {
   private measuredCache = { input: 0, read: 0 }
   // SP012 0.12.2：S2 会话稳定上下文缓存（key 变化才替换）与工具描述快照。
   private systemContextCache?: { key: string; text: string }
-  private readonly toolDescriptionCache = new Map<string, string>()
+  private toolDescriptionCache = new WeakMap<ToolHandler, string>()
   private readonly cacheTracker = createCacheTracker()
   private cacheRevision = 0
   // SP007 RD-04：请求计时样本（首 token / 完整请求），上限 500 条逐旧淘汰。
@@ -464,7 +438,7 @@ export class Session {
     }
     this.options.permissionPolicy?.onModeChanged?.((mode: PermissionMode) => {
       this.emit({ type: 'permission_changed', mode })
-      if ((this.activeTurn?.browserTask || this.activeTurn?.computerTask) && mode !== 'full_access') this.interrupt('user')
+      if ((this.activeTurn?.browserTask || this.activeTurn?.desktopToolCalls) && mode !== 'full_access') this.interrupt('user')
     })
   }
 
@@ -476,9 +450,6 @@ export class Session {
    * 渲染进可见转录。此前历史只进模型上下文，用户看到的是一片空白。
    */
   restoreHistory(messages: readonly Message[]): void {
-    this.computerContinuation = undefined
-    this.chatReference = undefined
-    this.computerContextEpoch++
     this.messages.splice(0, this.messages.length, ...messages.map(message => message.role === 'tool'
       ? { ...message, blocks: restoreImageBlocks(message.blocks) } : message))
     this.lastUsage = undefined
@@ -498,11 +469,6 @@ export class Session {
    * 只换身份，绝不重放任何工具步骤。
    */
   adoptIdentity(next: { id: string; transcript?: SessionTranscript }): void {
-    if (this.currentId !== next.id) {
-      this.computerContinuation = undefined
-      this.chatReference = undefined
-      this.computerContextEpoch++
-    }
     if (this.currentId !== next.id) this.waitingForHuman = false
     this.currentId = next.id
     if (next.transcript) this.options.transcript = next.transcript
@@ -534,9 +500,6 @@ export class Session {
     if (index < 0) return { ok: false, removedTurns: 0, removedMessages: 0 }
     const kept = this.messages.slice(0, index)
     const removedMessages = this.messages.length - kept.length
-    this.chatReference = undefined
-    this.computerContinuation = undefined
-    this.computerContextEpoch++
     this.messages.splice(0, this.messages.length, ...kept)
     this.lastUsage = undefined
     this.cacheTracker.reset()
@@ -727,12 +690,6 @@ export class Session {
 
   get history(): readonly Message[] {
     return this.messages
-  }
-
-  get computerRequest() { return this.activeTurn?.computerRequest }
-
-  get isComputerTask(): boolean {
-    return this.activeTurn?.computerTask === true
   }
 
   /** Host history frames carry tool result summaries, without the private image payload. */
@@ -1195,7 +1152,7 @@ export class Session {
   interrupt(reason: 'user', desktopStop?: 'takeover' | 'watchdog' | 'revoked' | 'stop'): void {
     const turn = this.activeTurn
     if (!turn || turn.finalized || turn.controller.signal.aborted) return
-    if (turn.computerTask) {
+    if (desktopStop || turn.desktopToolCalls) {
       turn.desktopStopSource = desktopStop ?? reason
       this.traceAttributes(turn.traceRoot, {
         'langfuse.observation.metadata.desktopStop': desktopStop ?? reason
@@ -1220,11 +1177,8 @@ export class Session {
     this.cacheTracker.reset()
     this.cacheRevision++
     this.systemContextCache = undefined
-    this.toolDescriptionCache.clear()
+    this.toolDescriptionCache = new WeakMap()
     if (this.state !== 'idle') return
-    this.computerContinuation = undefined
-    this.chatReference = undefined
-    this.computerContextEpoch++
     this.messages.length = 0
     this.waitingForHuman = false
     this.emit({ type: 'conversation_cleared' })
@@ -1277,8 +1231,6 @@ export class Session {
       }
     }
     this.listeners.clear()
-    this.computerContinuation = undefined
-    this.chatReference = undefined
     this.toolPreviewListeners.clear()
   }
 
@@ -1295,12 +1247,6 @@ export class Session {
     event: SessionHookEvent,
     input: Record<string, unknown>
   ): Promise<HookRunResult | undefined> {
-    if (this.activeTurn?.computerTask) {
-      input = {
-        computer_task: true,
-        ...(typeof input.tool_name === 'string' ? { tool_name: input.tool_name } : {})
-      }
-    }
     const hooks = this.options.hooks
     if (!hooks) return undefined
     let result: HookRunResult
@@ -1350,19 +1296,6 @@ export class Session {
     const tracer = this.options.tracer
     if (!tracer) return undefined
     try {
-      if (this.activeTurn?.computerTask) {
-        // Even when payload capture is enabled, desktop diagnostics are metadata only.
-        const safe = name === 'agent.run' || name === 'model.request' ||
-          this.tools.some(tool => tool.computerTaskOnly && name === 'tool.' + tool.name)
-        if (!safe) return undefined
-        const handle = tracer.begin(name, {
-          'langfuse.observation.type': attributes['langfuse.observation.type'],
-          'langfuse.observation.metadata.computer': true,
-          'turn.id': this.activeTurn.id
-        }, parent)
-        if (handle) this.desktopTraces.add(handle)
-        return handle
-      }
       return tracer.begin(name, attributes, parent)
     } catch {
       return undefined
@@ -1463,12 +1396,9 @@ export class Session {
     options?: SubmitOptions
   ): Promise<void> {
     const snapshot = this.options.resolveSnapshot()
-    if (!queued?.notification) this.chatReference = undefined
     const turnId = randomUUID()
     const turn: ActiveTurn = {
       browserTask: options?.browserTask,
-      computerContextEpoch: this.computerContextEpoch,
-      computerTaskId: turnId,
       provider: this.options.resolveProvider?.() ?? this.options.provider,
       id: turnId,
       controller: new AbortController(),
@@ -1530,22 +1460,31 @@ export class Session {
       ...(queued?.notification ? { notification: true } : {}),
       ...(queued?.notice ? { display: queued.notice } : {})
     })
-    const computerCapability = this.options.resolveComputerCapability?.()
-    const computerReady = Boolean(computerCapability?.supported && computerCapability.enabled &&
-      computerCapability.hasApplications !== false &&
-      this.options.permissionPolicy?.getMode() === 'full_access' &&
-      !this.planMode.active && snapshot.capabilities.tools)
+    const desktopAllowed = !turn.browserTask && (!options?.allowedSkillTools ||
+      options.allowedSkillTools.some(name => name.startsWith('Computer') || name.startsWith('windows_computer_use_')))
+    const computerReady = () => {
+      const capability = this.options.resolveComputerCapability?.()
+      return capability?.supported && capability.enabled && capability.hasApplications !== false &&
+        this.options.permissionPolicy?.getMode() === 'full_access' &&
+        !this.planMode.active && snapshot.capabilities.tools
+    }
     this.setState('requesting')
     const userMessage = this.userMessage(userText, options)
-    if (computerReady && this.options.prepareComputerTools) {
+    if (desktopAllowed && this.options.prepareComputerTools && computerReady()) {
       try {
         const prepared = await this.options.prepareComputerTools(turn.controller.signal, {
           sessionId: this.id, turnId: turn.id, taskId: turnId, continuation: false
         }, text => this.emit({ type: 'notice', level: 'info', code: 'computer_provisioning', text }))
         if (turn.finalized || turn.controller.signal.aborted) return
-        this.tools.splice(0, this.tools.length,
-          ...this.tools.filter(tool => !tool.computerTaskOnly && tool.name !== 'Computer'), ...prepared)
-        turn.frozenToolNames = new Set(this.tools.map(tool => tool.name))
+        if (!computerReady()) throw new Error('桌面权限或运行状态已变化')
+        // Keep the base registry and its request-specific visibility intact.
+        const base = this.tools.filter(tool => !tool.desktopTool && tool.name !== 'Computer')
+        turn.tools = [...base, ...prepared]
+        for (const tool of prepared) {
+          if (!turn.humanRequest || tool.availableForRequest?.(turn.humanRequest) !== false)
+            turn.frozenToolNames.add(tool.name)
+          else turn.frozenToolNames.delete(tool.name)
+        }
       } catch (cause) {
         if (turn.finalized) return
         if (turn.controller.signal.aborted) {
@@ -1576,14 +1515,6 @@ export class Session {
       return
     }
     await this.runTurn(turn, snapshot)
-  }
-
-  private isComputerFollowup(text: string): boolean {
-    const compact = text.trim().replace(/[\s，。！？,.!?]/g, '').toLowerCase()
-    if (compact.length > 48) return false
-    if (/^(?:请|那|现在)?(?:好了|好的|好|done|ok|(?:我)?(?:已|已经)(?:授权|开启|打开)(?:了)?)$/.test(compact) &&
-        !this.computerContinuation?.awaitingHuman) return false
-    return /^(?:请|那|现在)?(?:好了|好的|好|继续(?:吧|操作|执行|刚才的任务)?|再试(?:试|试看|一次)?|重试(?:一下)?|再来一次|(?:我)?(?:已|已经)(?:授权|开启|打开)(?:了)?(?:继续|再试试看)?|为什么(?:没|没有)(?:打字|发送|输入)|发了吗|发送了吗|continue|retry|tryagain|done|ok)$/.test(compact)
   }
 
   /** An isolated question can use the host's existing WebSearch permission. */
@@ -2014,7 +1945,7 @@ export class Session {
         '能力说明不能证明某个应用已获授权，也不能把用户的能力询问当作操作授权。'
       })
     }
-    const systemContextRaw = this.options.resolveSystemContext?.(scope.computerTask === true)
+    const systemContextRaw = this.options.resolveSystemContext?.()
     const s2 = typeof systemContextRaw === 'string'
       ? (systemContextRaw ? { key: hashKey(systemContextRaw), text: systemContextRaw } : undefined)
       : systemContextRaw
@@ -2026,19 +1957,20 @@ export class Session {
     }
     const toolSearch = this.options.toolSearch
     toolSearch?.scanHistory(this.messages)
-    if (this.tools.length > 0 && snapshot.capabilities.tools) {
+    const tools = scope.tools ?? this.tools
+    if (tools.length > 0 && snapshot.capabilities.tools) {
       // SP012 0.12.2：工具段按注册顺序稳定输出；发现集只增；availableForRequest 回合级冻结。
-      const visible = !scope.browserTask && toolSearch?.enabled ? toolSearch.filter(this.tools) : this.tools
+      const visible = !scope.browserTask && toolSearch?.enabled ? toolSearch.filter(tools) : tools
       const allowedNames = new Set(visible.map((tool) => tool.name))
-      request.tools = this.tools
+      request.tools = tools
         .filter((tool) => allowedNames.has(tool.name) &&
           (!scope.allowedSkillTools || scope.allowedSkillTools.has(tool.name)) &&
           (!scope.frozenToolNames || scope.frozenToolNames.has(tool.name)))
         .map((tool) => {
-          let description = this.toolDescriptionCache.get(tool.name)
+          let description = this.toolDescriptionCache.get(tool)
           if (description === undefined) {
             description = tool.summary ?? tool.describe({})
-            this.toolDescriptionCache.set(tool.name, description)
+            this.toolDescriptionCache.set(tool, description)
           }
           return {
             name: tool.name,
@@ -2095,7 +2027,7 @@ export class Session {
       }
       if (iteration > 1) this.injectQueued(turn)
       // SP009 0.9.1：请求前按需自动压缩（模型摘要，对齐参考仓）。
-      if (!turn.computerTask) await this.autoCompact(turn, snapshot)
+      await this.autoCompact(turn, snapshot)
       if (turn.controller.signal.aborted) {
         outcome = 'cancelled'
         break
@@ -2125,15 +2057,12 @@ export class Session {
       let modelUsage: Usage | undefined
       // SP007 RD-04：请求计时（含 provider 内部重试），首 token＝首个内容增量。
       const requestStartedAt = Date.now()
-      if (turn.computerTask) turn.computerRequest = { index: iteration, startedAt: requestStartedAt, retryCount: 0 }
       let firstDeltaAt: number | undefined
 
       try {
         const request = this.buildRequest(snapshot, turn)
         for await (const event of turn.provider.stream(request)) {
           if (turn.finalized) break
-          if (turn.computerRequest && (event.type === 'thinking_delta' || event.type === 'text_delta' || event.type === 'tool_call_delta'))
-            turn.computerRequest.firstDeltaAt ??= Date.now()
           switch (event.type) {
             case 'text_delta':
               if (firstDeltaAt === undefined) firstDeltaAt = Date.now()
@@ -2214,7 +2143,6 @@ export class Session {
               break
             }
             case 'retry':
-              if (turn.computerRequest) turn.computerRequest.retryCount++
               this.emit({
                 type: 'notice',
                 level: 'info',
@@ -2238,16 +2166,6 @@ export class Session {
           retryable: false
         }
       } finally {
-        if (turn.computerRequest) {
-          this.traceAttributes(modelTrace, {
-            'langfuse.observation.metadata.requestIndex': iteration,
-            'langfuse.observation.metadata.retryCount': turn.computerRequest.retryCount,
-            ...(firstDeltaAt === undefined ? {} : {
-              'langfuse.observation.metadata.firstDeltaMs': firstDeltaAt - requestStartedAt
-            })
-          })
-          turn.computerRequest = undefined
-        }
         if (this.activeTurn === turn && fragments.length) {
           for (const listener of this.toolPreviewListeners) listener([])
         }
@@ -2275,7 +2193,6 @@ export class Session {
           outcome = 'cancelled'
         } else if (
           providerFailure.class === 'context_overflow' &&
-          !turn.computerTask &&
           !overflowRetried &&
           this.budget &&
           this.compactForOverflow(turn)
@@ -2286,7 +2203,6 @@ export class Session {
           continue
         } else if (
           providerFailure.class === 'bad_request' &&
-          !turn.computerTask &&
           isImageUnsupportedError(providerFailure.message) &&
           !imageRetried &&
           this.stripLatestUserImages()
@@ -2331,7 +2247,7 @@ export class Session {
       if (calls.length > 0) {
         for (const call of calls) {
           const parsed = parseToolArguments(call)
-          const handler = this.tools.find(tool => tool.name === call.name)
+          const handler = (turn.tools ?? this.tools).find(tool => tool.name === call.name)
           assistant.blocks.push({
             type: 'tool_use',
             id: call.id,
@@ -2459,14 +2375,14 @@ export class Session {
     while (index < calls.length) {
       if (turn.controller.signal.aborted) return { cancelled: true }
       const call = calls[index]
-      const handler = this.tools.find((tool) => tool.name === call.name)
+      const handler = (turn.tools ?? this.tools).find((tool) => tool.name === call.name)
       // SP007 SA-05/SA-15：连续且全部 concurrencySafe 的调用并行成组（D6 范围限定），
       // 其余工具保持顺序。结果按调用原序回灌；审批由串行队列保证弹窗不竞争。
       if (handler?.concurrencySafe) {
         const group = [call]
         let next = index + 1
         while (next < calls.length) {
-          const nextHandler = this.tools.find((tool) => tool.name === calls[next].name)
+          const nextHandler = (turn.tools ?? this.tools).find((tool) => tool.name === calls[next].name)
           if (!nextHandler?.concurrencySafe) break
           group.push(calls[next])
           next += 1
@@ -2509,10 +2425,11 @@ export class Session {
     call: { index: number; id: string; name: string; arguments: string },
     sink?: (result: DispatchResult) => void
   ): Promise<{ cancelled?: boolean; error?: ErrorInfo }> {
-    const privateTurnClosed = () => turn.computerTask &&
+    const handler = (turn.tools ?? this.tools).find(tool => tool.name === call.name)
+    const desktopClosed = () => handler?.desktopTool &&
       (turn.finalized || this.activeTurn !== turn || turn.controller.signal.aborted)
     const pushResult = (content: string, isError: boolean, code?: string, trace?: TraceHandle, images?: ToolImageBlock[]): void => {
-      if (privateTurnClosed()) return
+      if (desktopClosed()) return
       if (sink) sink({ content, isError, code, trace, images })
       else this.pushToolResult(turn, call.id, content, isError, code, trace, images)
     }
@@ -2532,7 +2449,6 @@ export class Session {
       return {}
     }
     let input = parseToolArguments(call)
-    const handler = this.tools.find((tool) => tool.name === call.name)
     if (turn.humanRequest && handler?.availableForRequest?.(turn.humanRequest) === false) {
       pushResult('This request uses task-scoped Agent tools for parallel work.', true, ERROR_CODES.permissionDenied)
       return {}
@@ -2550,7 +2466,7 @@ export class Session {
     )
     // Desktop tool spans stay metadata-only even when they run in an ordinary
     // chat turn, matching the previous Computer privacy boundary for tool I/O.
-    if (toolTrace && handler?.computerTaskOnly) this.desktopTraces.add(toolTrace)
+    if (toolTrace && handler?.desktopTool) this.desktopTraces.add(toolTrace)
     let visibleInput = handler?.redactInput ? handler.redactInput(input) : input
     this.tracePayload(toolTrace, 'input', visibleInput)
     this.emit({
@@ -2570,7 +2486,7 @@ export class Session {
     }
     // SP007 RD-14：调用尚未发现的延迟工具 → 明确引导先 ToolSearch 加载，不静默执行。
     const toolSearch = this.options.toolSearch
-    if (!turn.browserTask && !turn.computerTask && toolSearch?.enabled && toolSearch.isDeferred(call.name) && !toolSearch.state.discovered.has(call.name)) {
+    if (!turn.browserTask && toolSearch?.enabled && toolSearch.isDeferred(call.name) && !toolSearch.state.discovered.has(call.name)) {
       this.traceEnd(toolTrace, 'blocked')
       pushResult(
         'Tool "' + call.name + '" is not loaded yet. call ToolSearch with query "select:' +
@@ -2580,7 +2496,7 @@ export class Session {
       )
       return {}
     }
-    const owner = { sessionId: this.id, browserTask: turn.browserTask, computerTask: turn.computerTask, permissionMode: this.options.permissionPolicy?.getMode() }
+    const owner = { sessionId: this.id, browserTask: turn.browserTask, permissionMode: this.options.permissionPolicy?.getMode() }
     const rejectPreflight = (reason: string) => {
       const error = this.recordToolFailure(call.name, call.arguments, ERROR_CODES.permissionDenied)
       this.traceEnd(toolTrace, 'blocked')
@@ -2740,7 +2656,7 @@ export class Session {
       try {
         prepared = handler.prepareApproval?.(input, owner)
         if (prepared?.beforeApproval) await prepared.beforeApproval
-        if (privateTurnClosed()) return {}
+        if (desktopClosed()) return {}
       } catch (error) {
         this.traceEnd(toolTrace, 'error', error)
         pushResult(error instanceof Error ? error.message : 'Could not preview tool operation',
@@ -2830,23 +2746,22 @@ export class Session {
     try {
       const toolContext: ToolContext = {
         browserTask: turn.browserTask,
-        computerTask: turn.computerTask,
         vision: turn.snapshot?.capabilities.vision,
         desktopCheck: phase => {
-          if (turn.computerTask || handler.computerTaskOnly) this.traceAttributes(toolTrace, {
+          if (handler.desktopTool) this.traceAttributes(toolTrace, {
             'langfuse.observation.metadata.inputCheck': phase,
             'langfuse.observation.metadata.visionMode': turn.snapshot?.capabilities.vision === undefined ? 'auto' :
               turn.snapshot.capabilities.vision ? 'enabled' : 'disabled'
           })
         },
         desktopReceipt: receipt => {
-          if (!turn.computerTask && !handler.computerTaskOnly) return
+          if (!handler.desktopTool) return
           turn.desktopReceipts ??= { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
           turn.desktopReceipts[receipt.status]++
           this.traceAttributes(toolTrace, { 'langfuse.observation.metadata.desktopReceipt': receipt.status })
         },
         desktopTiming: (phase, ms) => {
-          if (turn.computerTask || handler.computerTaskOnly)
+          if (handler.desktopTool)
             this.traceAttributes(toolTrace, { ['langfuse.observation.metadata.' + phase + 'Ms']: Math.round(ms) })
         },
         userRequest: turn.humanRequest,
@@ -2880,7 +2795,7 @@ export class Session {
         pushResult('Permission changed before execution', true, ERROR_CODES.permissionDenied)
         return {}
       }
-      if (turn.computerTask || handler.computerTaskOnly) turn.desktopToolCalls = (turn.desktopToolCalls ?? 0) + 1
+      if (handler.desktopTool) turn.desktopToolCalls = (turn.desktopToolCalls ?? 0) + 1
       startedAt = performance.now()
       const result = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
       const normalized = toolResultContent(result, call.id, turn.snapshot?.capabilities.vision)
@@ -2888,7 +2803,7 @@ export class Session {
       images = normalized.images
       // 对齐 wincu 原仓：不对截图交付做硬断言。图片未能附加时保留文本观察并说明，
       // 让模型改用元素 id/文本重试，而不是整轮失败。
-      if ((turn.computerTask || handler.computerTaskOnly) && typeof result !== 'string' && result.images?.length &&
+      if (handler.desktopTool && typeof result !== 'string' && result.images?.length &&
         normalized.images.length !== result.images.length)
         content += '\n[截图未能附加：图片超出通道限制或被拒绝，已省略；请改用文本观察或重新截图]'
       if (remember && permissionRequest) policy?.remember(permissionRequest)
@@ -2901,17 +2816,17 @@ export class Session {
       if (typeof candidate === 'string') errorCode = candidate
       // SP005 FR-06：工具失败必须带稳定错误码，失败位置才能被定位到具体步骤。
       errorCode = errorCode ?? ERROR_CODES.coreToolFailed
-      if (turn.computerTask || handler.computerTaskOnly) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
+      if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
     }
-    if (privateTurnClosed()) return {}
+    if (desktopClosed()) return {}
     // SP006 §9：PostToolUse 只旁听执行结果，失败走 PostToolUseFailure。
     await this.runHook(isError ? 'PostToolUseFailure' : 'PostToolUse', {
       tool_name: call.name,
       tool_input: visibleInput,
       tool_use_id: call.id,
-      tool_response: { content: turn.computerTask || handler.computerTaskOnly ? '[private desktop result]' : content, is_error: isError }
+      tool_response: { content: handler.desktopTool ? '[private desktop result]' : content, is_error: isError }
     })
-    if (privateTurnClosed()) return {}
+    if (desktopClosed()) return {}
     if (content.length > TOOL_OUTPUT_CAP) {
       const notice = `\n[truncated] Tool output exceeded ${TOOL_OUTPUT_CAP} characters.`
       content = sliceToolOutput(content, TOOL_OUTPUT_CAP - notice.length) + notice
@@ -2986,7 +2901,7 @@ export class Session {
     toolTrace?: TraceHandle,
     images: ToolImageBlock[] = []
   ): void {
-    if ((turn.computerTask || (turn.desktopToolCalls ?? 0) > 0) && images.length) {
+    if ((turn.desktopToolCalls ?? 0) > 0 && images.length) {
       // Retain receipts and user attachments, but not superseded desktop pixels.
       const ids = new Set(turn.messageIds)
       for (const old of this.messages) {
@@ -3093,7 +3008,7 @@ export class Session {
   }
 
   private injectQueued(turn: ActiveTurn): void {
-    if (turn.browserTask || turn.computerTask || this.queue.length === 0) return
+    if (turn.browserTask || this.queue.length === 0) return
     const nextTask = this.queue.findIndex(item => item.options?.browserTask || item.options?.computerTask)
     const items = this.queue.splice(0, nextTask < 0 ? this.queue.length : nextTask)
     for (const item of items) {
@@ -3177,30 +3092,7 @@ export class Session {
     this.pendingQuestionState?.resolve({ status: 'cancelled' })
 
     let restoreText: string | undefined
-    if (!turn.computerTask && !turn.browserTask && outcome === 'completed' && turn.humanRequest &&
-        turn.humanRequest.length <= 8000 && turn.computerContextEpoch === this.computerContextEpoch) {
-      const last = this.messages.findLast(m => m.role === 'assistant' && turn.messageIds.includes(m.id))
-      const draft = last?.blocks.filter(b => b.type === 'text').map(b => b.text).join('')
-      this.chatReference = {
-        providerKey: JSON.stringify([turn.snapshot?.modelId, turn.snapshot?.model, turn.snapshot?.baseUrlHost]),
-        value: { user: turn.humanRequest, ...(draft && draft.length <= 8000 && !draft.includes('/computer') ? { draft } : {}) }
-      }
-    }
-    if (turn.computerTask) {
-      const privateIds = new Set(turn.messageIds)
-      const reply = this.messages.filter(message => message.role === 'assistant' && privateIds.has(message.id))
-        .at(-1)?.blocks.filter(block => block.type === 'text').map(block => block.text).join('') ?? ''
-      this.computerContinuation = turn.computerContextEpoch !== this.computerContextEpoch ? undefined : {
-        reference: turn.desktopContext?.reference,
-        clarifications: turn.desktopContext?.clarifications ?? [],
-        goal: (this.computerContinuation?.goal ?? turn.userText).slice(0, 8000),
-        reply: reply.slice(0, 4000), outcome,
-        providerKey: JSON.stringify([turn.snapshot?.modelId, turn.snapshot?.model, turn.snapshot?.baseUrlHost]),
-        taskId: turn.computerTaskId,
-        awaitingHuman: outcome !== 'completed' || /请[^。\n]{0,100}(?:授权|开启|切到前台|解锁|点击|确认)/.test(reply)
-      }
-      this.messages.splice(0, this.messages.length, ...this.messages.filter(message => !privateIds.has(message.id)))
-    } else if (turn.decisionPrompt) {
+    if (turn.decisionPrompt) {
       this.keepCancelArtifacts(turn)
       this.recordDecisionPrompt(turn.decisionPrompt)
       outcome = 'blocking_limit'
@@ -3226,7 +3118,7 @@ export class Session {
 
     if (this.activeTurn === turn) this.activeTurn = undefined
     this.setState('idle')
-    if (turn.computerTask || (turn.desktopToolCalls ?? 0) > 0 || (turn.desktopToolErrors ?? 0) > 0) {
+    if ((turn.desktopToolCalls ?? 0) > 0 || (turn.desktopToolErrors ?? 0) > 0) {
       const receipts = turn.desktopReceipts ?? { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
       const errors = turn.desktopToolErrors ?? 0
       const execution = errors > 0 ? 'tool_failed'
@@ -3267,7 +3159,7 @@ export class Session {
       ts: new Date().toISOString(),
       turnId: turn.id,
       outcome,
-      ...(error && !turn.computerTask ? { error } : {}),
+      ...(error ? { error } : {}),
       ...(usage ? { usage } : {})
     })
     this.emit({

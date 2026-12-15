@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
 
-const computerTool = { name: 'Computer', computerTaskOnly: true, describe: () => 'Computer', execute: async () => 'fixture' }
-const snapshotTool = { name: 'windows_computer_use_snapshot', computerTaskOnly: true, describe: () => 'snapshot', execute: async () => 'tree' }
+const computerTool = { name: 'Computer', desktopTool: true, describe: () => 'Computer', execute: async () => 'fixture' }
+const snapshotTool = { name: 'windows_computer_use_snapshot', desktopTool: true, describe: () => 'snapshot', execute: async () => 'tree' }
 
 function fixture(prepare, capability = { supported: true, enabled: true, hasApplications: true }) {
   const events = []
@@ -17,7 +17,7 @@ function fixture(prepare, capability = { supported: true, enabled: true, hasAppl
     permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
     approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
-    tools: [{ ...computerTool }],
+    tools: [{ ...computerTool }, { name: 'HiddenTeam', availableForRequest: () => false, describe: () => 'hidden' }],
     resolveComputerCapability: () => capability,
     prepareComputerTools: prepare
   })
@@ -93,5 +93,37 @@ test('disabled or unready Computer Use never prepares tools and ordinary chat st
     assert.equal(outcome.outcome, 'completed')
     assert.equal(calls, 0)
     assert.equal(f.requests.at(-1).tools.some(tool => tool.name === 'Computer'), true)
+  } finally { f.session.dispose() }
+})
+
+test('prepared desktop handlers belong only to the eligible turn', async () => {
+  const capability = { supported: true, enabled: true, hasApplications: true }
+  let calls = 0
+  const f = fixture(async () => {
+    if (++calls > 1) throw Error('engine offline')
+    return [computerTool, snapshotTool]
+  }, capability)
+  try {
+    await f.submit('first')
+    capability.hasApplications = false
+    await f.submit('revoked')
+    capability.hasApplications = true
+    await f.submit('failed discovery')
+    await f.submit('restricted', { allowedSkillTools: ['Read'] })
+    assert.deepEqual(f.requests.map(r => r.tools?.map(t => t.name) ?? []),
+      [['Computer', snapshotTool.name], ['Computer'], ['Computer'], []])
+    assert.equal(calls, 2)
+  } finally { f.session.dispose() }
+})
+
+test('revocation during discovery discards the late catalog', async () => {
+  const capability = { supported: true, enabled: true, hasApplications: true }
+  const f = fixture(async () => {
+    capability.hasApplications = false
+    return [computerTool, snapshotTool]
+  }, capability)
+  try {
+    await f.submit('ordinary question')
+    assert.deepEqual(f.requests[0].tools.map(tool => tool.name), ['Computer'])
   } finally { f.session.dispose() }
 })

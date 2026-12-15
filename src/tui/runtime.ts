@@ -635,9 +635,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     keepInstructionWarnings(rules.warnings)
     return rules
   }
-  function resolveProjectContext(desktop = false): string | undefined {
+  function resolveProjectContext(): string | undefined {
     const instructions = readInstructions()
-    if (desktop) return instructions.content || undefined
     const modelSkills = skillCatalog.list()
       .filter((skill) => skill.valid && skill.meta?.disableModelInvocation !== true)
       .slice(0, 100)
@@ -660,7 +659,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     id: sessionId,
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
-    matchesDesktopApp: text => computerHost.permissions.mentionsApplication?.(text) ?? false,
     resolveComputerCapability: () => ({
       supported: computerHost.permissions.platformSupported,
       enabled: computerHost.permissions.enabled && computerProvisioning.state === 'ready',

@@ -79,7 +79,7 @@ P0 表示可直接挡住主流程或错误影响其他任务。P1 表示已确�
 - 01–04　[全局标记](../../../src/computer/action-state.ts#L8)、[初始化](../../../src/computer/windows-mcp.ts#L268)、[写入登记与完成](../../../src/computer/windows-mcp.ts#L523)、[点击前检查](../../../src/computer/windows-mcp.ts#L573)、[激活](../../../src/computer/windows-mcp.ts#L727)、[人工核对](../../../src/computer/windows-mcp.ts#L850)、[Core 终止](../../../src/core/session.ts#L3002)。
 - 05–07　[动作摘要与坐标](../../../src/computer/native-policy.ts)、[宿主回执](../../../src/computer/windows-mcp.ts#L612)、[本地证据提取](../../../src/computer/engine/scripts/windows-uia.ps1#L3628)、[视觉请求](../../../src/core/session.ts#L1428)。视觉请求额外使用两张局部图，限制 15 秒；宿主只在满足条件时才执行。
 - 08–09　[覆盖层物理输入](../../../src/computer/helper/Overlay.cs#L310)、[运行时停止](../../../src/tui/runtime.ts#L456)、[连接器](../../../src/tui/computer-mcp.ts#L19)、[MCP 退出](../../../src/tui/mcp/transport.ts#L132)。
-- 10–12　[恢复测试](../../../src/computer/test/native-recovery.test.mjs#L86)、[会话识别](../../../src/core/desktop-intent.ts)、[任务上下文](../../../src/core/session.ts#L1523)、[真实模型测试记录](live-chat-report.md)。
+- 10–12　[恢复测试](../../../src/computer/test/native-recovery.test.mjs#L86)、旧会话识别（见提交 `69d8432e` 的 `src/core/desktop-intent.ts`，现已移除）、[普通回合工具准备](../../../src/core/session.ts)、[真实模型测试记录](live-chat-report.md)。
 
 ## 五、能力与边界盘点
 
