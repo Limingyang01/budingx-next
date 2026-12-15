@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { existsSync } from 'node:fs'
 import { WINCU_NATIVE_TOOLS, WINCU_PREFIX } from '../dist/computer/wincu.js'
-import { createWincuConnector } from '../dist/tui/computer-mcp.js'
+import { computerEnginePath, createWincuConnector } from '../dist/tui/computer-mcp.js'
+import { McpClient } from '../dist/tui/mcp/client.js'
 
 test('desktop engine and notices are bundled without a registry dependency', async () => {
   for (const path of ['../package.json', '../../../package.json', '../../../package-lock.json']) {
@@ -14,6 +15,29 @@ test('desktop engine and notices are bundled without a registry dependency', asy
   for (const path of ['mcp/server.mjs', 'scripts/windows-uia.ps1', 'LICENSE', 'THIRD_PARTY.md', 'MPL-2.0.txt']) {
     assert.ok(existsSync(new URL('../dist/computer/engine/' + path, import.meta.url)), path)
   }
+})
+
+test('wincu wait succeeds with Computer Use enabled and no desktop worker available', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'budingx-wincu-wait-'))
+  const env = {
+    DSH_HOME: home,
+    WCU_COMPUTER_USE_ENABLED: '1',
+    WCU_BROWSER_ENABLED: '0',
+    WCU_TOOL_MODE: 'full',
+    WCU_SETTINGS_JSON: JSON.stringify({ computerUseEnabled: true, browserEnabled: false }),
+    WINDOWS_CU_POWERSHELL: join(home, 'missing-worker.exe')
+  }
+  let client
+  t.after(async () => {
+    await client?.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const refs = Object.fromEntries(Object.keys(env).map(key => [key, '${' + key + '}']))
+  client = await McpClient.connect({ name: 'wincu-wait-fixture', command: process.execPath, args: [computerEnginePath()], env: refs },
+    { env: { ...process.env, ...env } })
+  const result = await client.callTool(WINCU_PREFIX + 'wait', { milliseconds: 1 })
+  const { ok, action, milliseconds } = JSON.parse(result.content[0].text)
+  assert.deepEqual({ ok, action, milliseconds }, { ok: true, action: 'wait', milliseconds: 1 })
 })
 
 test('wincu backend spawns as an isolated MCP server and exposes the product tool surface', {

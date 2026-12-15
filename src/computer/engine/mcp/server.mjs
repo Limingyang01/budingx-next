@@ -1740,8 +1740,9 @@ async function callTool(name, args, request) {
     case "windows_computer_use_activate_window":
       return backendText("activate_window", args, undefined, request);
     case "windows_computer_use_wait":
-      if (!(request?.sessionScope ? request.sessionScope.computerUse : computerUseEnabled)) return nodeWait(args.milliseconds ?? 500, request);
-      return backendText("wait", args, Math.max(31000, Number(args?.milliseconds || 500) + 1000), request);
+      // Waiting does not observe or send input to a desktop. Keep it cancellable
+      // in the server so a delay alone never needs to start the Windows worker.
+      return nodeWait(args.milliseconds ?? 500, request);
     case "windows_computer_use_ocr": {
       if(args.region && (args.scope==='desktop' || !nativeTargetKeys.some(key=>args[key]!==undefined) || args.region[0]>=args.region[2] || args.region[1]>=args.region[3])) throw Error('INVALID_ARGUMENTS: OCR region needs an explicit window and normalized [left,top,right,bottom].');
       const result = await runBackend("ocr", request?.caseRegion ? {...args,_wcuInternalOcr:true} : args, 20000, request);

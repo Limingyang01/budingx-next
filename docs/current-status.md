@@ -1,4 +1,4 @@
-**0.13.4（SP013）已准备，尚未发布。** 首次运行 49457276270 在 Windows 验证阶段失败，未上传 npm；短路径和无交互桌面测试修复 320fbd8 已通过完整集成门禁，需从最新 master 新建发布运行。Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和启动。npm latest 仍为 0.13.3。[发行说明](../release-notes/v0.13.4.md) · [发布诊断](../SP/SP013/test-report.md)
+**0.13.4（SP013）已准备，尚未发布。** 第二次发布运行 49472399740 在 Windows 验证阶段遇到桌面 worker 启动超时，发布任务跳过。单纯等待已改用可取消的服务端计时。维护者需从最新 master 新建发布运行。npm latest 仍为 0.13.3。[发行说明](../release-notes/v0.13.4.md) · [发布诊断](../SP/SP013/test-report.md)
 
 **0.13.3 已发布。** Computer Use 开启即后台预装运行时、面板阶段进度条/loading/警示、能力门控到供给成功、/computer 回合独立准备态不再静默思考；全量单测1835项1833通过/0失败/2既有跳过、合并门禁GREEN、live 真实供给256s完成+上游MCP handshake通过。[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)
 
