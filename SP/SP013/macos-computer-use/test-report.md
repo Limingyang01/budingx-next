@@ -25,7 +25,7 @@
 ## 3. macOS CI 编译与协议冒烟
 
 - Run [49510047920](https://github.com/Limingyang01/budingx-next/actions/runs/49510047920)（branch `feature/SP013/macos-computer-use`，commit `0363382`）在 `macos-latest` 上完成 `swift --version`、`swift build -c release --package-path src/computer/macos/engine --product budingx-computer-helper`，全部步骤 success。该提交包含完整 vendored 源码、裁剪 manifest 与 `Helper/Sources/main.swift`。
-- 工作流与 `scripts/build-macos-helper.mjs` 新增了 `ping` 协议冒烟步骤；最新提交会再次触发一次 macOS 构建（临时检查 workflow 验证后移除，正式 `publish-tui.yml` 的 `native-macos` job 长期保留）。该次结果见最终 STATUS/交付提交记录。
+- Run [49512166206](https://github.com/Limingyang01/budingx-next/actions/runs/49512166206)（commit `4d6060a`）在 `macos-latest` 执行 `node scripts/build-macos-helper.mjs`（Swift release 构建、产出 `artifacts/computer-engine-macos/budingx-computer-helper` 与哈希 manifest）及 `ping` 协议冒烟，全部步骤 success。临时编译检查 workflow 在合入前移除，正式 `publish-tui.yml` 的 `native-macos` job 保留同样构建与冒烟步骤。
 - 注意：编译通过不代表 helper 能获得 TCC 或完成真实桌面操作；不代表 macOS 上的 Node 测试套件在该 runner 运行通过（verify matrix 仍为 Windows/Ubuntu，macOS 真机待验收）。
 
 ## 4. 本地自动化回归
@@ -33,7 +33,7 @@
 最终门禁结果见本轮交付时 `artifacts/merge-gate/` 报告；本节记录开发期结果并在交付前更新。
 
 - `npm run build`：通过（TypeScript 编译 + Windows 原生引擎校验 + 资源复制；非 macOS 开发构建提示需要 macOS helper artifact）。
-- `npm test`：通过。技能 10/10、规格 11/11、产品单元 1896 项（1894 通过 / 0 失败 / 2 既有跳过）、checks 82/82、langfuse 70/70、release 10/10、merge 10/10，退出码 0。
+- `npm test`（2026-12-15 最终本地运行，日志 `artifacts/macos-final-test.log`）：通过。技能 10/10、规格 11/11、产品单元 1896 项（1894 通过 / 0 失败 / 2 既有跳过）、checks 82/82、langfuse 70/70、release 10/10、merge 10/10，退出码 0。
 - 新增/更新定向：`src/computer/test/macos-engine.test.mjs` 9/9 通过（工具面、协议映射、错误、超时/中止、driver、宿主集成、`.app` 路径、应用清单、来源/许可）；`src/computer/test/native-policy.test.mjs` 接受 macOS `method=window` 截图元数据；`src/computer/test/native-recovery.test.mjs` 39/39 通过（公开中性工具名调整后）；`computer-wincu` 2/2；`workflow.test.mjs` 通过；`sp013-computer-permissions-ui.test.mjs` 17/17；`npm run spec:check`、`skills:check`、模块边界检查通过。
 - 这些证据只覆盖 Node 适配、fixture 协议、配置/路径/文案与 Windows 回归；不能证明 macOS 执行层效果。
 

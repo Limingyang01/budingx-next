@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Node 协议/授权/工具面/路径/清单/文案与 Windows 回归 | PASS | `npm test`：技能 10/10、规格 11/11、产品单元 1896 项（1894 通过 / 0 失败 / 2 既有跳过）、checks 82/82、langfuse 70/70、release 10/10、merge 10/10；macOS fixture 9/9、native-recovery 39/39 |
 | 源码进仓、许可、来源清单与构建/发布工作流 | PASS | `src/computer/macos/engine/` 源码与 4 份许可、`PROVENANCE.md`、`sources.json`；`workflow.test.mjs`、`scripts/build-macos-helper.mjs`；`publish-tui.yml` 新增 macOS 构建、协议冒烟与 artifact 传递 |
-| macOS CI 源码编译 | PASS | run [49510047920](https://github.com/Limingyang01/budingx-next/actions/runs/49510047920) 在 `macos-latest` 从进仓源码构建 `budingx-computer-helper` 成功（commit `0363382`）；最终提交复跑结果见功能 STATUS |
+| macOS CI 源码编译与协议冒烟 | PASS | run [49510047920](https://github.com/Limingyang01/budingx-next/actions/runs/49510047920)（commit `0363382`）直接 Swift 构建成功；run [49512166206](https://github.com/Limingyang01/budingx-next/actions/runs/49512166206)（commit `4d6060a`）经 `build-macos-helper.mjs` 构建、生成 artifact 清单并完成 `ping` 协议冒烟，全部 success |
 | macOS 15+ 真机 TCC、AX/截图/输入/OCR、Retina/多屏、崩溃/急停与真实模型 | UNVERIFIED | 当前环境为 Windows，无 macOS 真机；Node fixture 或 CI 编译不得当作真机通过 |
 | 0.13.5 正式发布与 npm 回执 | UNVERIFIED | 台账 prepared；等待维护者确认 master 后在 GitHub Actions 手动触发并核验 |
 
@@ -17,6 +17,12 @@
 - 在 macOS 15+ 真机以带 Swift 6.2+ 工具链（或发布包私有 helper）构建并运行 `ping`/`permissions` 冒烟；按 [功能验收报告 §5](macos-computer-use/test-report.md#5-unverified-与恢复条件) 逐项验证屏幕录制/辅助功能/事件合成授权、窗口捕获、AX 树、OCR、输入、急停/崩溃恢复和多屏/Retina。
 - 维护者在真实 macOS 桌面配置 Provider 后完成至少一组真实模型任务并留存回执；不把 fixture/编译结果当作 macOS 成功率。
 - 维护者确认最新 master 后在 GitHub Actions 手动以 `version=0.13.5`、`dry_run=false` 发布，并核验 npm 版本、integrity、provenance、签名与隔离安装回执。
+
+### 0.13.5 自审与风险
+
+- AC 逐条证据、分层边界、回退与风险见 [macOS Computer Use 验收报告](macos-computer-use/test-report.md)；本轮无旧仓源码/提示词/凭据迁入，第三方源码与许可已登记 `THIRD-PARTY-NOTICES.md` 与引擎 `PROVENANCE.md`/`sources.json`。
+- Windows 公开工具名改为 `computer_*` 属兼容变化，已在发行说明与 PRODUCT 说明；内部 wincu 引擎协议与授权/观察/停止不变量未改。
+- 回退方式：不装配 macOS helper 或回退 0.13.4；macOS 真机失败时优先修正适配层并保留证据，不以 fixture/编译冒充真机通过。
 
 ## 0.13.4 正式发布核验（2026-12-15）
 
