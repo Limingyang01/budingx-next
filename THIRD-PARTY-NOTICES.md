@@ -1,5 +1,12 @@
 # 第三方开发资产声明
 
+## 0.13.5 macOS 执行层源码
+
+- [openclaw/Peekaboo](https://github.com/openclaw/Peekaboo)，commit `67080734f7e5b18527092e284fcdb2f8b013c0dd`（v4.9.12），MIT，Copyright (c) 2025 Peter Steinberger：复制其 `PeekabooFoundation`、`PeekabooProtocols`、`PeekabooAutomationKit` 的生产源码并由本仓私有 helper 使用；不引入上游 App、CLI、AgentRuntime、Provider、Browser、daemon/Bridge、更新器或预编译二进制。上游许可保留在 [src/computer/macos/engine/LICENSE](src/computer/macos/engine/LICENSE)，裁剪与修改见 [PROVENANCE.md](src/computer/macos/engine/PROVENANCE.md)、逐文件来源见 [sources.json](src/computer/macos/engine/sources.json)。
+- [openclaw/AXorcist](https://github.com/openclaw/AXorcist)，commit `192906f44700948e29c3568d32c685c19516d190`，MIT，Copyright (c) 2025 Peter Steinberger：源码快照位于 `src/computer/macos/engine/Dependencies/AXorcist/`，保留许可证。
+- [apple/swift-algorithms](https://github.com/apple/swift-algorithms) 1.2.1、[apple/swift-log](https://github.com/apple/swift-log) 1.17.2，Apache-2.0：源码快照位于 `src/computer/macos/engine/Dependencies/`，保留各自许可证；`RandomSample.swift` 因依赖 swift-numerics 且未被使用而省略。
+- 上述源码由本仓在 macOS CI 用 SwiftPM 编译为私有 helper；用户机器不需要 Swift 工具链，不连接上游服务。副本不读写 `~/.peekaboo` 或上游应用支持目录。
+
 ## 0.13.4 内置 Windows 引擎
 
 [本仓维护的源码](src/computer/engine/PROVENANCE.md)源于 [dsh-computer-use-win v0.6.11](https://github.com/Yu-tao-Li/dsh-computer-use-win/tree/b734dfe51bead37d732823995e0b64b11aa7925e)，MIT，Copyright (c) 2026 Yu-tao-Li、Copyright (c) 2026 cgissing。保留[原许可](src/computer/engine/LICENSE)、[衍生说明](src/computer/engine/THIRD_PARTY.md)及[原始文件清单](src/computer/engine/sources.json)。Mozilla Public Suffix List 保留源码与 [MPL-2.0](src/computer/engine/MPL-2.0.txt)。上述声明随制品的 dist/computer/engine/ 分发。原生组件由本仓构建，未引入上游 DLL 或可选模型权重。

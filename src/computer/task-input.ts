@@ -27,7 +27,7 @@ export const computerParameters = {
   additionalProperties: false,
   properties: {
     action: { type: 'string', enum: [...actions] },
-    window: { type: 'string', description: 'HWND from windows' },
+    window: { type: 'string', description: '窗口标识 from windows' },
     target: { type: 'string', description: 'Copy target from the latest returned element. It includes its snapshot generation. For click/type/scroll use target instead of label plus generation.' },
     label: { type: 'string', description: 'Label from the latest snapshot; optional for typing into its uniquely focused editor' },
     generation: { type: 'integer', description: 'Numeric generation of the latest snapshot; required for a label or focused typing' },

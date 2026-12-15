@@ -1,0 +1,90 @@
+// Fixture line-JSON helper for Node tests of the macOS Computer Use protocol.
+// It never touches the desktop; it only mimics the private helper's wire contract.
+import { appendFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+
+const logFile = process.env.FIXTURE_LOG
+const failMode = process.env.FIXTURE_FAIL ?? ''
+const hangOp = process.env.FIXTURE_HANG ?? ''
+
+function send(value) {
+  process.stdout.write(JSON.stringify(value) + '\n')
+}
+
+function text(value) {
+  return { content: [{ type: 'text', text: JSON.stringify(value) }] }
+}
+
+const lineReader = createInterface({ input: process.stdin })
+lineReader.on('line', line => {
+  if (!line.trim()) return
+  let request
+  try { request = JSON.parse(line) } catch { return }
+  const { id, op, params = {} } = request
+  if (logFile) appendFileSync(logFile, JSON.stringify({ op, params }) + '\n')
+  if (op === 'ping') { send({ id, ok: true, result: text({ ok: true, version: 1 }) }); return }
+  if (op === hangOp) return
+  if (failMode && op !== 'ping') {
+    send({ id, ok: false, error: { code: failMode, message: 'fixture ' + failMode } })
+    return
+  }
+  if (op === 'windows') {
+    send({ id, ok: true, result: text({ windows: [{
+      windowId: 77, pid: 4242, processStartedAt: '123456', app: 'Notes',
+      path: '/Applications/Notes.app', bundleId: 'com.apple.Notes', title: 'Fixture',
+      bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: true, minimized: false
+    }] }) })
+    return
+  }
+  if (op === 'displays') {
+    send({ id, ok: true, result: text({ displays: [{
+      id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 },
+      workArea: { x: 0, y: 25, width: 1440, height: 875 }, primary: true, dpi: 144, scale: 2
+    }] }) })
+    return
+  }
+  if (op === 'applications') {
+    send({ id, ok: true, result: text({ applications: [
+      { name: 'Notes', bundleId: 'com.apple.Notes', path: '/Applications/Notes.app', pid: 4242, running: true }
+    ] }) })
+    return
+  }
+  if (op === 'hasProtectedContent') {
+    send({ id, ok: true, result: text({ ok: true, protected: false, windowObservation: { hwnd: '77', processId: 4242 } }) })
+    return
+  }
+  if (op === 'snapshot' || op === 'accessibility_tree') {
+    const meta = {
+      ok: true, snapshotId: 'ps1_' + 'a'.repeat(32),
+      windowObservation: { hwnd: '77', processId: 4242, app: 'Notes', title: 'Fixture' },
+      elements: [{ elementId: 'e1', role: 'AXButton', type: 'button', label: 'Save', title: 'Save',
+        bounds: { x: 30, y: 40, width: 60, height: 24 }, enabled: true, focused: false, isActionable: true, secure: false }],
+      truncated: false
+    }
+    if (op === 'snapshot' && params.includeScreenshot === true) {
+      meta.screenshot = { bounds: { x: 10, y: 20, width: 300, height: 200 }, width: 300, height: 200, method: 'window' }
+    }
+    send({ id, ok: true, result: text(meta) })
+    return
+  }
+  if (op === 'ocr') {
+    send({ id, ok: true, result: text({
+      ok: true, windowObservation: { hwnd: '77', processId: 4242 },
+      text: 'Hello', lines: [{ text: 'Hello', confidence: 0.9, bounds: { x: 20, y: 30, width: 40, height: 12 } }],
+      lineCount: 1, complete: true, source: 'ocr'
+    }) })
+    return
+  }
+  if (op === 'find') {
+    send({ id, ok: true, result: text({
+      ok: true, snapshotId: 'ps1_' + 'a'.repeat(32), query: params.query,
+      matches: [{ elementId: 'e1', role: 'AXButton', label: 'Save' }], count: 1, source: 'ax'
+    }) })
+    return
+  }
+  if (op === 'permissions') {
+    send({ id, ok: true, result: text({ screenRecording: true, accessibility: true, postEvent: true, ok: true }) })
+    return
+  }
+  send({ id, ok: true, result: text({ ok: true, action: op }) })
+})

@@ -107,10 +107,10 @@ export function createProvisioningController(options: ProvisioningOptions = {}):
   async function ensureReady(signal?: AbortSignal): Promise<WindowsMcpRuntime> {
     signal?.throwIfAborted()
     if (state === 'ready' && cached) return cached
-    if (state === 'failed') throw new Error(error ?? 'Windows-MCP 运行时准备失败')
+    if (state === 'failed') throw new Error(error ?? '桌面执行环境准备失败')
     if (state === 'idle') start()
     const pending = flight
-    if (!pending) throw new Error(error ?? 'Windows-MCP 运行时准备失败')
+    if (!pending) throw new Error(error ?? '桌面执行环境准备失败')
     return await new Promise<WindowsMcpRuntime>((resolve, reject) => {
       const onAbort = () => reject(signal?.reason ?? new Error('provisioning wait aborted'))
       signal?.addEventListener('abort', onAbort, { once: true })

@@ -76,7 +76,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
   /tasks                列出后台或未完成任务（别名 /bashes）
   /browser <任务描述>   让模型操作浏览器（全自动模式）
-  /computer <任务描述>  操作已授权的 Windows 窗口
+  /computer <任务描述>  操作已授权的应用窗口
   /computer stop        停止桌面操作
   /computer resolve     查看旧版未决标记说明（不再阻塞）
   /computer-permissions  管理 Computer Use 开关与窗口权限
@@ -121,7 +121,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /worktree [list|create <name>|remove <path>]  manage isolated worktrees
   /tasks                list background or unfinished tasks (alias /bashes)
   /browser <task>       ask the model to operate the browser in full auto mode
-  /computer <task>      operate an authorized Windows window
+  /computer <task>      operate an authorized application window
   /computer stop       stop desktop control
   /computer resolve    explain the deprecated unresolved marker
   /computer-permissions  manage Computer Use and window permissions
