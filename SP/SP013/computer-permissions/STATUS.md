@@ -1,5 +1,7 @@
 # computer-permissions 状态
 
+> 2026-12-15 · 0.13.4 已发布。当前版本采用内置 Windows 引擎和统一应用授权，权限页直接列出全部可识别应用。参见[应用授权状态](../application-access/STATUS.md)和[0.13.4 发布核验](../test-report.md)。以下为各阶段记录。
+
 生命周期：ACTIVE｜更新：2026-12-09｜负责人：Agent（自审）
 
 ## 当前范围与依据
