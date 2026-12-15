@@ -220,18 +220,23 @@ test('a small line range can be read in a file larger than the old range limit',
   assert.ok(result.fingerprint)
 })
 
-test('manual ignored and denied file mentions provide feedback and stay out of requests', async (t) => {
+test('ignored and denied file mentions retain diagnostics without editor notices or file content in requests', async (t) => {
   const f = fixture(t)
   f.writeSeedFile('.gitignore', 'ignored.txt\n')
   f.writeSeedFile('ignored.txt', 'ignored fixture content\n')
   f.writeSeedFile('denied.txt', 'denied fixture content\n')
   f.policy.setRules([{ id: 'fixture', action: 'deny', tool: 'Read', path: 'denied.txt' }])
   const { ui, calls } = await mount(t, f, [stop])
+  const diagnostics = []
+  t.after(ui.session.on(event => {
+    if (event.type === 'notice' && event.code === 'file_context') diagnostics.push(event.text)
+  }))
   await send(ui, 'Inspect @ignored.txt and @denied.txt')
   await ui.waitFor(() => calls.length === 1 && !ui.session.isBusy)
   assert.doesNotMatch(JSON.stringify(calls[0].messages), /fixture content|file_context/)
-  assert.match(ui.frames().join('\n'), /ignored by workspace ignore rules/)
-  assert.match(ui.frames().join('\n'), /Denied by rule fixture/)
+  assert.match(diagnostics.join('\n'), /ignored by workspace ignore rules/)
+  assert.match(diagnostics.join('\n'), /Denied by rule fixture/)
+  assert.doesNotMatch(ui.frames().join('\n'), /ignored by workspace ignore rules|Denied by rule fixture/)
 })
 
 test('a new target appearing while approval is open remains untouched', async (t) => {

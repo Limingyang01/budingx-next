@@ -22,7 +22,7 @@ test('panel is off by default and scopes discovery and input to explicit window 
   let windows = [first, second]
   const host = createComputerToolHost({
     home, platform: 'win32', getMode: () => 'full_access', checkPolicy: () => true,
-    inventory: async () => { scans++; return [{ id: 'registered', name: 'Registered app' }] },
+    inventory: async () => { scans++; return [{ id: 'registered', name: 'Registered app', path: 'C:\\registered.exe' }] },
     driver: () => ({
       windows: async () => { windowScans++; return windows },
       inspectWindow: async target => {

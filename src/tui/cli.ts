@@ -234,6 +234,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
     getConfig: () => current,
     approval: gateway,
     interactiveTeamChoices: true,
+    interactiveComputerPermissions: true,
     configStore: stores.configStore,
     persistPermissionMode: true,
     persistence: true,

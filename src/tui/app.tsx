@@ -2215,11 +2215,7 @@ export function App({
               {pick('● ', '* ')}{name}{pick(' · 接收参数…', ' · Receiving arguments…')}
             </Text>
           ))}
-          {frame.notices.map((notice, i) => (
-            <Text key={'notice-' + i} color={notice.level === 'error' ? 'red' : 'yellow'}>
-              {notice.text}
-            </Text>
-          ))}
+          {/* Keep passive notices out of the transcript/editor gap (AGENTS.md). */}
           {fullScreen && frame.error && <Text color="red">{frame.error}</Text>}
           {fullScreen && hint && <Text>{hint}</Text>}
           {expandedDetails.map((line, index) => <Text key={'expanded-' + index} dimColor>{line}</Text>)}

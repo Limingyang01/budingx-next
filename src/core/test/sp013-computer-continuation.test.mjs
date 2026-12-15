@@ -106,3 +106,16 @@ test('Computer preflight failures participate in the existing same-arguments cir
     assert.equal(result.error.code, ERROR_CODES.coreToolLoopDetected)
   } finally { session.dispose() }
 })
+
+test('first consent exposes native actions in this turn without leaking into the next one', async () => {
+  const native = { name: 'windows_computer_use_click', desktopTool: true, describe: () => 'click', execute: async () => 'clicked' }
+  const f = fixture(async (_, ctx) => {
+    ctx.desktopToolsReady([native])
+    return 'observed'
+  })
+  try {
+    await f.submit('observe')
+    await f.submit('next turn')
+    assert.deepEqual(f.requests.map(r => r.tools.some(tool => tool.name === native.name)), [false, true, false])
+  } finally { f.session.dispose() }
+})

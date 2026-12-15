@@ -18,6 +18,7 @@ export type ToolContext = {
   browserTask?: boolean
   /** An explicit false prevents opening a desktop capture for a text-only model. */
   vision?: boolean
+  desktopToolsReady?(tools: readonly ToolHandler[]): void
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void
   /** Metadata-only desktop action receipt; never includes input text or screen content. */
   desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown' }): void

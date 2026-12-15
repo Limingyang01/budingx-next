@@ -1,11 +1,12 @@
 import { stripVTControlCharacters } from 'node:util'
 import { Box, Text, useWindowSize } from 'ink'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { applicationPath, matchesApplication } from '../computer/application-inventory.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
 import { usePanelInput, type PanelInput } from './panels.js'
 
 type Inventory = Awaited<ReturnType<ComputerPermissionsPanelController['list']>>
-type View = keyof Inventory
+
 
 function displayName(text: string): string {
   return stripVTControlCharacters(text).replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
@@ -31,14 +32,14 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
   }))
   const ready = provision.state === 'ready'
   const [inventory, setInventory] = useState<Inventory>()
-  const [view, setView] = useState<View>('applications')
-  const [selected, setSelected] = useState<Partial<Record<View, string>>>({})
+  const [query, setQuery] = useState<string>()
+  const [selected, setSelected] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const pending = useRef<symbol | undefined>(undefined)
   const { rows } = useWindowSize()
 
-  const update = useCallback(async (change?: () => Promise<void>) => {
+  const update = useCallback(async (change?: () => Promise<void>, search = false) => {
     if (!controller?.platformSupported || pending.current) return
     const operation = Symbol()
     pending.current = operation
@@ -48,7 +49,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
       await change?.()
       if (pending.current !== operation) return
       setEnabled(controller.enabled)
-      const current = controller.enabled ? await controller.list() : undefined
+      const current = controller.enabled ? await controller.list(search ? undefined : 'granted') : undefined
       if (pending.current === operation) {
         setEnabled(controller.enabled)
         setInventory(controller.enabled ? current : undefined)
@@ -85,37 +86,61 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     })
   }, [controller, update])
 
-  const items = enabled && ready ? inventory?.[view] ?? [] : []
-  const index = Math.max(0, items.findIndex(item => item.id === selected[view]))
+  const searching = query !== undefined
+  const manualPath = searching && controller?.addLocalApp ? applicationPath(query.trim().replace(/^"(.+)"$/, '$1')) : undefined
+  const items = (enabled && ready ? inventory?.applications ?? [] : []).filter(app =>
+    app.path && (searching ? matchesApplication(app, query, true) : app.enabled))
+  const index = Math.max(0, items.findIndex(item => item.id === selected))
   const selectedItem = items[index]
-  const visible = Math.max(1, Math.min(10, rows - 14))
+  const visible = Math.max(1, Math.min(10, rows - 12))
   const first = Math.max(0, index - visible + 1)
-  const toggleLabel = (allowed: boolean) => allowed ? pick('开', 'on') : pick('关', 'off')
 
   usePanelInput(input, (text, key) => {
-    if (key.escape) return close()
-    if (!controller?.platformSupported || pending.current || key.ctrl || key.meta) return
-    if (text === ' ') {
-      // 0.13.3：准备期间忽略开关；准备失败时按 Space 直接重试安装，而不是关掉意图。
+    if (key.escape) {
+      if (!searching) return close()
+      setQuery(undefined)
+      setSelected(undefined)
+      return
+    }
+    if (!controller?.platformSupported || key.ctrl || key.meta) return
+    if (searching && !key.return && !key.upArrow && !key.downArrow) {
+      if (key.backspace || key.delete) setQuery(value => Array.from(value ?? '').slice(0, -1).join(''))
+      else if (text) setQuery(value => ((value ?? '') + displayName(text)).slice(0, 512))
+      setSelected(undefined)
+      return
+    }
+    if (pending.current) return
+    if (!searching && (text.toLowerCase() === 'g' || (text === ' ' && (!enabled || !ready)))) {
       if (provision.state === 'provisioning') return
-      if (provision.state === 'failed') { void controller.startProvisioning?.(); return }
+      if (provision.state === 'failed') { controller.startProvisioning?.(); return }
       return void update(() => controller.setEnabled(!controller.enabled))
     }
     if (!enabled || !controller.enabled) return
-    if (key.tab) return setView(view === 'windows' ? 'applications' : 'windows')
-    if (text === 'r') {
+    if (text === '/' && ready) {
+      setQuery('')
+      setSelected(undefined)
+      return void update(undefined, true)
+    }
+    if (text.toLowerCase() === 'r') {
       if (provision.state === 'failed') return void controller.startProvisioning?.()
       return void update()
     }
     if (key.upArrow || key.downArrow) {
       const next = items[index + (key.upArrow ? -1 : 1)]
-      if (next) setSelected(value => ({ ...value, [view]: next.id }))
+      if (next) setSelected(next.id)
       return
     }
-    if (selectedItem?.path && key.return) {
+    if (manualPath && key.return) {
+      setQuery(undefined)
+      setSelected(manualPath)
+      return void update(() => controller.addLocalApp!(manualPath))
+    }
+    if (selectedItem?.path && (key.return || text === ' ')) {
+      setSelected(selectedItem.id)
+      setQuery(undefined)
       void update(() => controller.setAppEnabled(selectedItem.path!, !selectedItem.enabled))
     }
-  }, [controller, close, enabled, index, items, update, view, selectedItem, provision.state])
+  }, [controller, close, enabled, index, items, update, selectedItem, provision.state, searching, ready, manualPath])
 
   const doneSteps = provision.phase
     ? (provision.phase.status === 'done' ? provision.phase.index : provision.phase.index - 1)
@@ -131,7 +156,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
       : provision.state === 'provisioning' ? pick('准备中 (PREPARING)', 'Preparing (PREPARING)')
       : pick('未就绪 (NOT READY)', 'Not ready (NOT READY)')) : pick('关闭 (OFF)', 'Disabled (OFF)')}</Text>
     {!supported && <Text dimColor>{pick('需要 Windows 交互会话', 'Requires an interactive Windows session')}</Text>}
-    {supported && !enabled && !loading && <Text dimColor>{pick('开启后才读取应用及窗口清单。', 'Enable Computer Use to list applications and windows.')}</Text>}
+    {supported && !enabled && !loading && <Text dimColor>{pick('开启后可管理已授权应用。', 'Enable Computer Use to manage allowed apps.')}</Text>}
     {supported && enabled && provision.state === 'provisioning' && <>
       <Text color="magenta">{provision.phase
         ? `${pick('准备中', 'Preparing')} [${bar}] ${provision.phase.index}/${provision.phase.total} ${provision.phase.label}`
@@ -145,30 +170,26 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     {loading && <Text dimColor>{pick('正在更新…', 'Updating…')}</Text>}
     {failed && <Text color="yellow">{pick('更新失败。请重试或按 r 刷新。', 'Update failed. Retry or press r to refresh.')}</Text>}
     {enabled && ready && <>
-      <Text>{view === 'windows' ? pick('[窗口]  应用清单', '[Windows]  Applications') : pick('窗口  [应用清单]', 'Windows  [Applications]')}</Text>
-      <Text dimColor>{pick('应用开启后允许观察、输入、点击和发送，重启后保留，直到手动关闭。', 'Enabled apps allow observation, input, clicks and sending until manually disabled, including after restart.')}</Text>
-      {!loading && !failed && items.length === 0 && <Text dimColor>{view === 'windows'
-        ? pick('当前没有可操作窗口。', 'No operable windows are open.')
-        : pick('应用清单为空。', 'No applications found.')}</Text>}
+      <Text>{searching ? pick('搜索应用或输入 .exe 路径：', 'App name or .exe path: ') + query : pick('已授权应用', 'Allowed apps') + ' · ' + items.length}</Text>
+      {manualPath && <Text>{pick('Enter 授权本地应用：', 'Enter to allow local app: ')}{manualPath}</Text>}
+      {!manualPath && !loading && !failed && !items.length && !!query && <Text dimColor>{pick('没有匹配的应用', 'No matching apps')}</Text>}
       {items.slice(first, first + visible).map((item, offset) => {
         const active = first + offset === index
         return <Box key={item.id} gap={1}>
           <Box flexGrow={1} flexBasis={0} minWidth={0}>
-            <Text wrap="truncate-end" inverse={active}>{active ? '> ' : '  '}{'title' in item
-              ? displayName(`${item.app} / ${item.title}`) : displayName(item.name)}</Text>
+            <Text wrap="truncate-end" inverse={active}>{active ? '> ' : '  '}{displayName(item.name)}</Text>
           </Box>
-          <Box flexShrink={0}><Text dimColor={!active}>{'title' in item &&
-            (item.minimized ? pick('已最小化  ', 'Minimized  ') : item.foreground ? pick('前台  ', 'Active  ') : pick('后台  ', 'Background  '))}
-            {item.path ? pick('应用 ', 'App ') + toggleLabel(Boolean(item.enabled)) : pick('先打开应用', 'Open app first')}</Text></Box>
+          <Text>{item.unavailable ? pick('需重新授权', 'Verify again') : item.running || inventory?.windows.some(w => w.path.toLowerCase() === item.path?.toLowerCase())
+            ? pick('运行中', 'Running') : pick('未运行', 'Closed')}</Text>
+          <Text color={item.enabled ? 'green' : 'gray'}>{item.enabled ? '[ON]' : '[OFF]'}</Text>
         </Box>
       })}
       {items.length > visible && <Text dimColor>{index + 1} / {items.length}</Text>}
     </>}
-    <Text dimColor>{supported && pick('Space 开关  ', 'Space toggle  ')}{enabled && ready && pick('Tab 切换  ↑↓ 选择  r 刷新  ', 'Tab switch  Up/Down select  r refresh  ')}
-      {pick('Esc 关闭', 'Esc close')}</Text>
-    {enabled && selectedItem?.path && <>
-      <Text dimColor wrap="truncate-end">{displayName(selectedItem.path)}</Text>
-      <Text dimColor>{pick('Enter 切换应用权限', 'Enter toggle application permission')}</Text>
-    </>}
+    {selectedItem?.path && <Text dimColor wrap="truncate-middle">{displayName(selectedItem.path)}</Text>}
+    <Text dimColor>{!supported ? pick('Esc 关闭', 'Esc close') : (enabled && ready
+      ? searching ? pick('↑↓ 选择  Enter 切换授权  Esc 返回', 'Up/Down select  Enter toggle  Esc back')
+        : pick('g 总开关  / 搜索添加  ↑↓ 选择  Space 撤销  r 刷新  Esc 关闭', 'G toggle  / add  Up/Down select  Space revoke  R refresh  Esc close')
+      : pick('Space 开关  Esc 关闭', 'Space toggle  Esc close'))}</Text>
   </Box>
 }

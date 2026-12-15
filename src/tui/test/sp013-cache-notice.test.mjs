@@ -58,3 +58,24 @@ test('Ink hides tool-prefix changes while preserving cache diagnostics and hit-r
   assert.equal(ui.session.usageTotals.cacheHitPercent, '85.00')
   assert.ok(ui.frames().every((frame) => !frame.includes('缓存前缀变更')), 'no terminal frame contains the diagnostic notice')
 })
+
+for (const fullScreen of [false, true]) {
+  test(`Ink keeps the space above the editor free of passive notices (fullScreen=${fullScreen})`, async t => {
+    const ui = await mountTty(t, {
+      fullScreen, strategy: 'ascii', config: { model: 'fixture' },
+      provider: { async *stream() {
+        yield { type: 'text_delta', text: 'answer-complete' }
+        yield { type: 'message_completed', finishReason: 'stop' }
+      } }
+    })
+    t.after(() => rmSync(ui.root, { recursive: true, force: true }))
+    await ui.send('hello\r')
+    await ui.waitFor(frame => frame.includes('answer-complete'))
+    for (const level of ['info', 'warning', 'warning', 'warning', 'error']) {
+      ui.session.emit({ type: 'notice', level, code: 'fixture', text: 'passive-notice-' + level })
+    }
+    await ui.send('next-draft')
+    await ui.waitFor(frame => frame.includes('next-draft'))
+    assert.ok(ui.frames().every(frame => !frame.includes('passive-notice-')))
+  })
+}

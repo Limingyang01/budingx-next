@@ -982,7 +982,7 @@ export class Session {
 
   async askQuestionOutcome(
     questions: Question[],
-    context: { turnId?: string; callId?: string; forwardCustomPrompt?: boolean } = {}
+    context: { turnId?: string; callId?: string; allowFreeText?: boolean; forwardCustomPrompt?: boolean } = {}
   ): Promise<QuestionOutcome> {
     const turn = this.activeTurn
     if (!turn) throw new Error('追问必须在进行中的回合内发起')
@@ -993,7 +993,7 @@ export class Session {
       questionId,
       callId,
       questions,
-      allowFreeText: true,
+      allowFreeText: context.allowFreeText ?? true,
       createdAt: Date.now()
     }
     this.emit({ type: 'question_requested', turnId: turn.id, callId, question: pending })
@@ -1390,6 +1390,17 @@ export class Session {
     this.emit({ type: 'status', state: next })
   }
 
+  private setDesktopTools(turn: ActiveTurn, prepared: readonly ToolHandler[]) {
+    if (this.activeTurn !== turn || turn.finalized || turn.controller.signal.aborted) return
+    const base = this.tools.filter(tool => !tool.desktopTool && tool.name !== 'Computer')
+    turn.tools = [...base, ...prepared]
+    for (const tool of prepared) {
+      if (!turn.humanRequest || tool.availableForRequest?.(turn.humanRequest) !== false)
+        turn.frozenToolNames?.add(tool.name)
+      else turn.frozenToolNames?.delete(tool.name)
+    }
+  }
+
   private async startTurn(
     userText: string,
     queued?: QueuedInput,
@@ -1477,14 +1488,7 @@ export class Session {
         }, text => this.emit({ type: 'notice', level: 'info', code: 'computer_provisioning', text }))
         if (turn.finalized || turn.controller.signal.aborted) return
         if (!computerReady()) throw new Error('桌面权限或运行状态已变化')
-        // Keep the base registry and its request-specific visibility intact.
-        const base = this.tools.filter(tool => !tool.desktopTool && tool.name !== 'Computer')
-        turn.tools = [...base, ...prepared]
-        for (const tool of prepared) {
-          if (!turn.humanRequest || tool.availableForRequest?.(turn.humanRequest) !== false)
-            turn.frozenToolNames.add(tool.name)
-          else turn.frozenToolNames.delete(tool.name)
-        }
+        this.setDesktopTools(turn, prepared)
       } catch (cause) {
         if (turn.finalized) return
         if (turn.controller.signal.aborted) {
@@ -1927,12 +1931,12 @@ export class Session {
         'budingx 已实现 Windows Computer Use，以下为宿主提供的当前状态，优先于历史回答。' +
         (computerCapability.supported
           ? (computerCapability.enabled
-              ? '当前已开启。Computer Use 工具与其他普通工具一同提供给模型时，由模型根据用户请求和工具描述自行决定是否调用；用户可以直接描述桌面任务，也可选用 /computer <任务>。'
+              ? '当前已开启。指定应用时先用 Computer observe 的 app 参数传应用名称，宿主可按需询问授权并启动已登记应用。Computer Use 工具与其他普通工具一同提供给模型时，由模型根据用户请求和工具描述自行决定是否调用；用户可以直接描述桌面任务，也可选用 /computer <任务>。'
               : computerCapability.intentEnabled && computerCapability.provisioningState === 'provisioning'
                 ? '正在准备桌面执行环境：后台安装运行时，完成后自动可用。引导用户查看 /computer-permissions 面板进度，准备期间不要操作桌面或重复开关。'
                 : computerCapability.intentEnabled && computerCapability.provisioningState === 'failed'
                   ? '桌面执行环境准备失败。引导用户在 /computer-permissions 面板按 r 重试准备；准备成功前能力不可用。'
-                  : '当前已关闭。引导使用 /computer-permissions 手动开启并授予目标窗口观察和输入权限，再用 /computer <任务>。') +
+                  : '当前已关闭。引导使用 /computer-permissions 手动开启并管理应用权限，再用 /computer <任务>。') +
             '执行还要求完全权限、支持工具调用的模型和解锁的 Windows 桌面。' +
             '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；Windows 仍可能拒绝置前。'
           : '当前宿主不支持 Windows 桌面操作，运行宿主需要 Windows 交互桌面。') +
@@ -2747,6 +2751,8 @@ export class Session {
       const toolContext: ToolContext = {
         browserTask: turn.browserTask,
         vision: turn.snapshot?.capabilities.vision,
+        desktopToolsReady: handler.desktopTool && handler.name === 'Computer'
+          ? tools => this.setDesktopTools(turn, tools.filter(tool => tool.desktopTool)) : undefined,
         desktopCheck: phase => {
           if (handler.desktopTool) this.traceAttributes(toolTrace, {
             'langfuse.observation.metadata.inputCheck': phase,

@@ -9,7 +9,7 @@ import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js
 
 const prefix = 'windows_computer_use_'
 const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
-async function fixture(t) {
+async function fixture(t, extra = {}) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const state = { enabled: true, protected: false, revision: 0, connections: 0, calls: [], writes: 0,
@@ -23,6 +23,7 @@ async function fixture(t) {
       getMode: () => 'full_access', checkPolicy: () => true,
       nativeDriver: () => ({ displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async () => state.window,
         hasProtectedContent: async () => state.protected, stop: async () => {}, close: async () => {} }),
+      ...extra,
       overlay: () => ({ show: async () => {}, close: async () => {} }),
       connect: async () => {
         state.connections++
@@ -503,4 +504,45 @@ test('native tool discovery reuses schemas after close, then observe reconnects 
   await call('Computer', { action: 'observe' }, { turnId: 'next' })
   assert.equal(state.connections, 2)
   assert.equal(state.calls.at(-1).name, prefix + 'snapshot')
+})
+
+test('first use asks before launching, observes the exact approved app and expires once at turn end', async t => {
+  const path = 'C:\\fixture.exe'
+  const decisions = ['once', 'deny']
+  let launches = 0
+  const { state, call, host } = await fixture(t, {
+    permissions: { enabled: true, isAppEnabled: () => false,
+      list: async () => ({ applications: [{ name: '编辑器', path, registered: true }], windows: [] }) },
+    requestApp: async () => decisions.shift(),
+    launchApp: async app => { assert.equal(app.path, path); launches++; state.windows = [state.window] }
+  })
+  state.windows = []
+  await call('Computer', { action: 'observe', app: '编辑器' })
+  assert.equal(launches, 1)
+  assert.equal(state.calls[0].name, prefix + 'snapshot')
+  await host.close()
+  await assert.rejects(call('Computer', { action: 'observe', app: '编辑器' }, { turnId: 'next' }))
+  assert.equal(decisions.length, 0)
+  assert.equal(launches, 1)
+  assert.equal(state.calls.length, 1)
+})
+
+test('no launch for ambiguous names, model paths, extra arguments, or a grant revoked during consent', async t => {
+  let revision = 0, prompts = 0, launches = 0
+  const apps = ['a', 'b'].map(folder => ({ name: 'Editor', path: 'C:\\' + folder + '\\editor.exe', registered: true }))
+  const { call, state } = await fixture(t, {
+    permissions: { enabled: true, isAppEnabled: () => false, get revision() { return revision },
+      list: async () => ({ applications: apps, windows: [] }) },
+    requestApp: async () => { prompts++; revision++; return 'once' },
+    launchApp: async () => { launches++ }
+  })
+  state.windows = []
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Editor' }))
+  apps.pop()
+  await assert.rejects(call('Computer', { action: 'observe', app: apps[0].path }))
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Editor', args: ['extra'] }))
+  assert.equal(prompts, 0)
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Editor' }))
+  assert.equal(prompts, 1)
+  assert.equal(launches, 0)
 })

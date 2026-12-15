@@ -11,7 +11,7 @@ test('/computer-permissions opens read-only and provides one persistent full-per
     { id: 'first', app: 'Fixture editor', path: 'C:\\Fixture.exe', title: 'Primary document', foreground: true, enabled: false },
     { id: 'second', app: 'Fixture editor', path: 'C:\\Fixture.exe', title: 'Secondary document', foreground: false, minimized: true, enabled: false }
   ]
-  let appEnabled = false
+  let appEnabled = false, closed = false
   const controller = {
     platformSupported: true,
     get enabled() { return enabled },
@@ -20,12 +20,13 @@ test('/computer-permissions opens read-only and provides one persistent full-per
       assert.equal(enabled, true)
       reads++
       return { applications: [{ id: 'fixture', name: 'Fixture editor', path: 'C:\\Fixture.exe', enabled: appEnabled },
-        { id: 'closed', name: 'Closed fixture app', path: 'C:\\Closed.exe', enabled: false }],
+        { id: 'closed', name: 'Closed fixture app', path: 'C:\\Closed.exe', enabled: closed }],
         windows: windows.map(window => ({ ...window })) }
     },
     async setAppEnabled(path, value) {
       operations.push([path, value])
-      appEnabled = value
+      if (path.endsWith('Closed.exe')) closed = value
+      else appEnabled = value
       for (const window of windows) if (window.path === path) window.enabled = value
     }
   }
@@ -42,28 +43,22 @@ test('/computer-permissions opens read-only and provides one persistent full-per
   assert.equal(reads, 0)
   assert.doesNotMatch(tty.last(), /Fixture editor/)
   await tty.send(' ')
-  await tty.waitFor(frame => frame.includes('开启 (ON)') && frame.includes('Closed fixture app'))
-  assert.doesNotMatch(tty.last(), /观察 开|输入 开|o 切换|i 切换/)
+  await tty.waitFor(frame => frame.includes('已授权应用') && !frame.includes('正在更新'))
+  assert.doesNotMatch(tty.last(), /Fixture editor|Closed fixture|Tab 切换|先打开应用/)
+  await tty.send('/')
+  await tty.send('editor')
+  await tty.waitFor(frame => /Fixture editor[^\n]*运行中/.test(frame))
+  assert.doesNotMatch(tty.last(), /Primary document|Secondary document|Closed fixture/)
   await tty.send('\r')
-  await tty.waitFor(frame => /Fixture editor[^\n]*应用 开/.test(frame))
-  await tty.send('\t')
-  await tty.waitFor(frame => frame.includes('Secondary document'))
-  assert.match(tty.last(), /Secondary document[^\n]*已最小化/)
-  assert.match(tty.last(), /Primary document[^\n]*应用 开/)
-  await tty.send('\x1b[B')
-  await tty.waitFor(frame => frame.includes('> Fixture editor / Secondary document'))
-  const beforeRefresh = reads
-  await tty.send('r')
-  await tty.waitFor(frame => reads > beforeRefresh && frame.includes('> Fixture editor / Secondary document'))
-  await tty.send('\r')
-  await tty.waitFor(frame => /Secondary document[^\n]*应用 关/.test(frame) && operations.length >= 3)
-  await tty.send('\t')
-  await tty.waitFor(frame => frame.includes('Closed fixture app') && frame.includes('[应用清单]'))
-  await tty.send('\x1b[B')
-  await tty.waitFor(frame => frame.includes('> Closed fixture app'))
-  await tty.send('\r')
-  await tty.waitFor(() => operations.length === 4)
+  await tty.waitFor(frame => /Fixture editor[^\n]*ON/.test(frame))
   await tty.send(' ')
+  await tty.waitFor(() => operations.length === 3)
+  await tty.send('/')
+  await tty.send('closed.exe')
+  await tty.waitFor(frame => /Closed fixture app[^\n]*未运行/.test(frame))
+  await tty.send('\r')
+  await tty.waitFor(frame => /Closed fixture app[^\n]*ON/.test(frame))
+  await tty.send('g')
   await tty.waitFor(frame => frame.includes('关闭 (OFF)') && !frame.includes('Closed fixture app'))
   await tty.send('\x1b')
   await tty.waitFor(frame => !frame.includes('Computer Use 权限'))
@@ -91,4 +86,38 @@ test('/computer-permissions explains unavailable platform without enabling or en
   await tty.send('\x1b')
   await tty.waitFor(frame => !frame.includes('Computer Use permissions'))
   assert.deepEqual(operations, [])
+})
+
+test('first-use consent shows the complete app identity without a free-text grant', async t => {
+  const question = '允许启动「编辑器」并观察、输入和发送？\nC:\\Program Files\\Long application name\\Editor\\editor.exe'
+  let tty, decision, requests = 0
+  tty = await mountTty(t, {
+    columns: 52, strategy: 'pixel', config: { model: 'fixture' },
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    tools: [{ name: 'Computer', desktopTool: true, capability: () => 'execute', describe: () => 'Computer',
+      async execute(_, ctx) {
+        decision = await tty.session.askQuestionOutcome([{ question, header: '应用授权', multiSelect: false,
+          options: ['拒绝', '仅本次', '始终允许'].map(label => ({ label, description: label }))
+        }], { callId: ctx.callId, allowFreeText: false })
+        return 'observed'
+      }
+    }],
+    provider: { async *stream() {
+      if (++requests === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'app', nameDelta: 'Computer', argsDelta: '{"action":"observe"}' }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+      } else {
+        yield { type: 'text_delta', text: 'done-app' }
+        yield { type: 'message_completed', finishReason: 'stop' }
+      }
+    } }
+  })
+  await tty.send('observe\r')
+  await tty.waitFor(frame => frame.includes('始终允许'))
+  assert.ok(tty.last().replace(/\r?\n/g, '').includes(question.split('\n')[1]))
+  assert.doesNotMatch(tty.last(), /自定义答案|custom answer/)
+  await tty.send('\x1b[B')
+  await tty.send('\r')
+  await tty.waitFor(frame => frame.includes('done-app'))
+  assert.equal(decision.answers[question], '仅本次')
 })

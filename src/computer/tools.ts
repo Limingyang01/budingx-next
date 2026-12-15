@@ -7,7 +7,7 @@ import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
 import { computerAppPath, loadComputerConfig, updateComputerConfig } from './config.js'
-import { listComputerApplications, type ComputerApplication } from './application-inventory.js'
+import { applicationPath, localFileIdentity, listComputerApplications, type ComputerApplication } from './application-inventory.js'
 import type { ComputerDriver, DesktopAction, DesktopElement, DesktopSnapshot, DesktopWindow, Screenshot } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
@@ -136,7 +136,8 @@ export function createComputerToolHost(options: Options) {
 
   function scopes(target: DesktopWindow, owner?: string) {
     const path = computerAppPath(target.path)
-    if (path && config.applicationPermissions.some(app => app.path === path && app.enabled))
+    if (path && config.applicationPermissions.some(app => app.path === path && app.enabled &&
+        (!app.localIdentity || localFileIdentity(path) === app.localIdentity)))
       return new Set<ComputerWindowGrant>(['observe', 'input'])
     const granted = panelGrants.get(targetId(target))
     return granted && (granted.owner === undefined || granted.owner === owner) ? granted.scopes : undefined
@@ -175,32 +176,58 @@ export function createComputerToolHost(options: Options) {
     },
     get hasApplications() { return supported() && config.applicationPermissions.some(app => app.enabled) },
     onRevoke(listener) { revokeListeners.add(listener); return () => revokeListeners.delete(listener) },
+    canAuthorize(value) {
+      const path = applicationPath(value)
+      return !!path && supported() && !denyPatterns.includes(path) && !denyPatterns.includes(path.split('\\').at(-1)!)
+    },
     isAppEnabled(value) {
       if (!supported()) return false
-      const path = computerAppPath(value)
+      const path = applicationPath(value)
       if (!path || !options.checkPolicy(value) || denyPatterns.includes(path) ||
           denyPatterns.includes(path.split('\\').at(-1)!)) return false
-      return config.applicationPermissions.some(app => app.path === path && app.enabled)
+      return config.applicationPermissions.some(app => app.path === path && app.enabled &&
+        (!app.localIdentity || localFileIdentity(path) === app.localIdentity))
     },
-    async setAppEnabled(value, enabled) {
+    async addLocalApp(value) {
+      const path = applicationPath(value)
+      const localIdentity = path && localFileIdentity(path)
+      if (!path || !localIdentity || !permissions.canAuthorize!(path)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+      const saved = await updateComputerConfig(config => {
+        if (!config.enabled || localFileIdentity(path) !== localIdentity) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+        const entry = config.applicationPermissions.find(app => app.path === path)
+        if (entry) Object.assign(entry, { enabled: true, localIdentity })
+        else config.applicationPermissions.push({ path, enabled: true, localIdentity })
+      }, options.home)
+      config.applicationPermissions = saved.config.applicationPermissions
+      applicationRevision = JSON.stringify(config.applicationPermissions)
+    },
+    async setAppEnabled(value, enabled, signal) {
       if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
       const path = computerAppPath(value)
       if (!path) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
       const latest = loadComputerConfig(options.home)
       const entry = latest.config.applicationPermissions.find(app => app.path === path)
-      // New grants must originate from an observed executable; saved apps can be revoked while closed.
+      let name = entry?.name
+      if (enabled && !permissions.canAuthorize!(path)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+      if (enabled && entry?.localIdentity && localFileIdentity(path) !== entry.localIdentity)
+        throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
       if (enabled && !entry) {
         const target = (await availableWindows()).find(window => computerAppPath(window.path) === path)
-        if (!target) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
-        permitted(target)
+        if (target) name = target.app
+        else {
+          const apps = await (options.inventory ?? listComputerApplications)()
+          name = apps.find(app => applicationPath(app.path) === path)?.name
+          if (!name) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        }
       }
       if (!supported()) throw new ComputerError(COMPUTER_ERROR.STOPPED)
       const current = await updateComputerConfig((config, raw) => {
+        signal?.throwIfAborted()
         if (!enabled) raw.revocation = randomUUID()
         if (!config.enabled) throw new ComputerError(COMPUTER_ERROR.STOPPED)
         const existing = config.applicationPermissions.find(app => app.path === path)
         if (existing) existing.enabled = enabled
-        else config.applicationPermissions.push({ path, enabled })
+        else config.applicationPermissions.push({ path, enabled, name })
       }, options.home)
       revocation = current.raw.revocation
       config.applicationPermissions = current.config.applicationPermissions
@@ -225,25 +252,34 @@ export function createComputerToolHost(options: Options) {
       else options.provisioning?.cancel()
       if (!enabled) { invalidatePermissions(); await interruptActive() }
     },
-    async list() {
+    async list(scope) {
       if (!supported()) return { applications: [], windows: [] }
       const [applications, windows] = await Promise.all([
-        (options.inventory ?? listComputerApplications)(),
+        scope === 'granted' ? [] : (options.inventory ?? listComputerApplications)(),
         availableWindows()
       ])
       if (!supported()) return { applications: [], windows: [] }
-      const running = new Map<string, { id: string; name: string; path: string; enabled: boolean }>()
-      for (const grant of config.applicationPermissions) running.set(grant.path,
-        { id: grant.path, name: grant.path.split('\\').at(-1)!, path: grant.path, enabled: grant.enabled })
+      const merged = new Map<string, ComputerApplication>()
+      const grants = new Map(config.applicationPermissions.map(grant => [grant.path, grant]))
+      for (const grant of grants.values()) if (grant.enabled) merged.set(grant.path, {
+        id: grant.path, path: grant.path, registered: !!grant.localIdentity && localFileIdentity(grant.path) === grant.localIdentity,
+        unavailable: !!grant.localIdentity && localFileIdentity(grant.path) !== grant.localIdentity, name: grant.name ?? grant.path.split('\\').at(-1)!, enabled: true
+      })
+      for (const app of applications) {
+        const path = applicationPath(app.path)
+        if (!path || denyPatterns.includes(path) || denyPatterns.includes(path.split('\\').at(-1)!)) continue
+        merged.set(path, { ...app, id: path, path, registered: true, enabled: !!grants.get(path)?.enabled })
+      }
       for (const window of windows) {
-        const path = computerAppPath(window.path)
-        if (path) running.set(path, { id: path, name: window.app, path, enabled: permissions.isAppEnabled(path) })
+        const path = applicationPath(window.path)
+        if (!path || (scope === 'granted' && !merged.has(path))) continue
+        const app = merged.get(path) ?? { id: path, name: window.app, path, enabled: false }
+        merged.set(path, { ...app, running: true })
       }
       const owner = options.owner?.()
-      const actionableNames = new Set([...running.values()].map(app => app.name.toLowerCase()))
       return {
-        applications: [...applications.filter(app => !actionableNames.has(app.name.toLowerCase())),
-          ...running.values()].sort((a, b) => a.name.localeCompare(b.name)),
+        applications: [...merged.values()].sort((a, b) => Number(!!b.enabled) - Number(!!a.enabled) ||
+          Number(!!b.running) - Number(!!a.running) || a.name.localeCompare(b.name)),
         windows: windows.map(window => ({
           id: targetId(window), hwnd: window.hwnd, app: window.app, path: window.path,
           enabled: permissions.isAppEnabled(window.path),
@@ -579,7 +615,7 @@ export function createComputerToolHost(options: Options) {
     }
     if (input.action === 'displays') return JSON.stringify(await current.driver.displays())
     if (input.action === 'launch') {
-      if (panelAuthorization) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '请在授权面板选择已打开的窗口')
+      if (panelAuthorization) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '请在授权面板选择应用')
       if (typeof input.app !== 'string' || !ctx.userApproved || approvedTarget !== 'launch:' + input.app || current.uncertain)
         throw new ComputerError(COMPUTER_ERROR.CONFIRM_REQUIRED)
       const step = current.steps
@@ -740,7 +776,7 @@ export function createComputerToolHost(options: Options) {
 
   function status(owner?: string): string {
     if (!platformSupported) return 'Computer Use 需要 Windows 交互会话'
-    if (!supported()) return 'Computer Use 已关闭。使用 /computer-permissions 手动开启并授权窗口。'
+    if (!supported()) return 'Computer Use 已关闭。使用 /computer-permissions 手动开启并授权应用。'
     if (owner && lastTakeoverOwner === owner)
       return '检测到用户接管，Computer Use 已停止。再次使用 /computer 可开始新任务。'
     if (!task || task.owner !== owner)
@@ -876,7 +912,7 @@ export function createComputerToolHost(options: Options) {
       return command === 'stop' ? '已停止 Computer Use' : '已撤销当前 Computer Use 授权'
     }
     if (command === 'allow') {
-      if (panelAuthorization) return '请使用 /computer-permissions 选择窗口并授权观察或输入。'
+      if (panelAuthorization) return '请使用 /computer-permissions 选择并授权应用。'
       if (!task || task.owner !== owner || (scope !== 'observe' && scope !== 'input'))
         return '用法 /computer allow <窗口句柄> observe|input，作用于当前任务'
       live(task)

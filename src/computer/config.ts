@@ -17,7 +17,7 @@ export type ComputerConfig = {
   schemaVersion: 1
   enabled: boolean
   allowedApps: ComputerAppGrant[]
-  applicationPermissions: { path: string; enabled: boolean }[]
+  applicationPermissions: { path: string; enabled: boolean; name?: string; localIdentity?: string }[]
   deniedApps: string[]
   highImpactPatterns: string[]
   screenshot: { maxWidth: number; format: 'png'; retentionDays: number }
@@ -114,7 +114,9 @@ function parseConfig(raw: Record<string, unknown>, warnings: string[]): Computer
       }
       const existing = config.applicationPermissions.find(app => app.path === path)
       if (existing) existing.enabled = existing.enabled && item.enabled
-      else config.applicationPermissions.push({ path, enabled: item.enabled })
+      else config.applicationPermissions.push({ path, enabled: item.enabled,
+        ...(typeof item.localIdentity === 'string' ? { localIdentity: item.localIdentity } : {}),
+        ...(typeof item.name === 'string' && item.name.length <= 512 ? { name: item.name } : {}) })
     }
   }
 

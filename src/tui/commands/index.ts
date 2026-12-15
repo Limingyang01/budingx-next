@@ -27,7 +27,7 @@ export type { CommandRegistry, ParsedCommandInput, ResolvedCommand } from './reg
 /** 注册本轮全部内置命令（22 条既有 + 后续新增）。 */
 export function registerBuiltinCommands(registry: CommandRegistry): CommandRegistry {
   registry.register({
-    name: 'computer', kind: 'local', summary: '操作已授权的 Windows 窗口，或查看状态与急停',
+    name: 'computer', kind: 'local', summary: '操作 Windows 应用，或查看状态与急停',
     async run(args, context) {
       const task = args.trim()
       if (!task || /^(?:status|stop|revoke|allow|resolve)(?:\s|$)/i.test(task)) {
@@ -53,7 +53,7 @@ export function registerBuiltinCommands(registry: CommandRegistry): CommandRegis
     }
   })
   registry.register({
-    name: 'computer-permissions', kind: 'local-jsx', summary: '管理 Computer Use 开关、应用清单与窗口权限',
+    name: 'computer-permissions', kind: 'local-jsx', summary: '管理 Computer Use 开关与应用授权',
     async run(_args, context) {
       return context.interactive
         ? { kind: 'text', value: '', outcome: { handled: true, openComputerPermissions: true } }

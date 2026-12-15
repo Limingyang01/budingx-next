@@ -289,6 +289,7 @@ export function setupTracing(options: {
 }
 
 export type AgentRuntimeOptions = {
+  interactiveComputerPermissions?: boolean
   interactiveTeamChoices?: boolean
   onTraceReceipt?: ReceiptReporter
   cwd: string
@@ -447,6 +448,21 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   const windowsMcpHost = createWindowsMcpToolHost({
     permissions: computerPermissionsHost.permissions, home: options.home,
+    requestApp: async (app, ctx) => {
+      if (!options.interactiveComputerPermissions || !app.path || ctx.signal.aborted) return 'deny'
+      const question = '允许 BudingX 启动「' + app.name + '」并观察、点击、输入和发送吗？\n' + app.path
+      const result = await session.askQuestionOutcome([{
+        header: '应用授权', question, multiSelect: false,
+        options: [
+          { label: '拒绝', description: '本轮不允许操作此应用' },
+          ...(computerBackend === 'wincu' ? [{ label: '仅本次', description: '仅允许当前回合，结束后失效' }] : []),
+          { label: '始终允许', description: '保存应用授权，可在 /computer-permissions 撤销' }
+        ]
+      }], { callId: ctx.callId, turnId: ctx.turnId, allowFreeText: false })
+      if (result.status !== 'answered' || ctx.signal.aborted) return 'deny'
+      if (result.answers[question] === '始终允许') return 'always'
+      return result.answers[question] === '仅本次' && computerBackend === 'wincu' ? 'once' : 'deny'
+    },
     connect: computerBackend === 'wincu'
       ? createWincuConnector(options.home)
       : createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),

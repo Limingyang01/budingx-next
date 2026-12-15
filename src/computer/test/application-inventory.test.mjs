@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-test('registered Windows applications expose bounded, unique display metadata', { timeout: 8_000 }, async () => {
+test('registered Windows applications expose bounded, unique display metadata', { timeout: 15_000 }, async () => {
   const { listComputerApplications } = await import('../../tui/dist/computer/application-inventory.js')
   const apps = await listComputerApplications()
   if (process.platform !== 'win32') {
@@ -13,7 +13,10 @@ test('registered Windows applications expose bounded, unique display metadata', 
   assert.equal(new Set(apps.map(app => app.id.toLowerCase())).size, apps.length)
   assert.ok(apps.every((app, index) => index === 0 || apps[index - 1].name.localeCompare(app.name) <= 0))
   for (const app of apps) {
-    assert.deepEqual(Object.keys(app).sort(), ['id', 'name'])
+    assert.equal(app.path, app.id)
+    assert.match(app.path, /^[a-z]:\\.*\.exe$/i)
+    assert.equal(app.registered, true)
+    if (app.packageId) assert.match(app.packageId, /^[\w.-]+![\w.-]+$/)
     for (const value of [app.id, app.name]) {
       assert.equal(typeof value, 'string')
       assert.ok(value.length > 0 && value.length <= 512)

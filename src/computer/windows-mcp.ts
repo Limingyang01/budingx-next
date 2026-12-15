@@ -1,3 +1,4 @@
+import { applicationPath, launchRegisteredApplication, matchesApplication, type ComputerApplication } from './application-inventory.js'
 import { actionKey } from './action-state.js'
 import { type DesktopFrame, pointerTools, scopedInput, visibleSchema, nativeReads, observesWindow } from './native-policy.js'
 import { validateObservation } from './observation-policy.js'
@@ -28,7 +29,10 @@ export type WindowsMcpConnection = {
 }
 type NativeDriver = Pick<ComputerDriver, 'windows' | 'inspectWindow' | 'hasProtectedContent' | 'stop' | 'close'> & Partial<Pick<ComputerDriver, 'displays'>>
 type Options = {
-  permissions: Pick<ComputerPermissionsPanelController, 'enabled' | 'isAppEnabled' | 'revision' | 'onRevoke' | 'hasApplications'>
+  permissions: Pick<ComputerPermissionsPanelController, 'enabled' | 'isAppEnabled' | 'revision' | 'onRevoke' | 'hasApplications'> &
+    Partial<Pick<ComputerPermissionsPanelController, 'canAuthorize' | 'list' | 'setAppEnabled'>>
+  requestApp?(app: ComputerApplication, ctx: ToolContext): Promise<'once' | 'always' | 'deny'>
+  launchApp?(app: ComputerApplication): Promise<void>
   home?: string
   getMode(): PermissionMode
   checkPolicy(path?: string): boolean
@@ -56,6 +60,9 @@ type Task = {
   abort: () => void
   timer: NodeJS.Timeout
   watch?: NodeJS.Timeout
+  once: Set<string>
+  denied: Set<string>
+  launched: Set<string>
   steps: number
   uncertain: boolean
   boundTarget?: DesktopWindow
@@ -269,6 +276,7 @@ export function createWindowsMcpToolHost(options: Options) {
           abort()
           options.onStop?.(ctx.sessionId!, 'watchdog')
         }, 8 * 60_000).unref(),
+        once: new Set(), denied: new Set(), launched: new Set(),
         steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
@@ -278,7 +286,7 @@ export function createWindowsMcpToolHost(options: Options) {
       task.watch = setInterval(() => {
         const selected = task.selected
         if (!supported() || task.revision !== options.permissions.revision || (options.owner && options.owner() !== task.owner) ||
-            (selected && (!options.permissions.isAppEnabled(selected.path) || !options.checkPolicy(selected.path)))) {
+            (selected && (!authorized(task, selected.path) || !options.checkPolicy(selected.path)))) {
           void close(task.owner, task.turn).catch(() => undefined)
           options.onStop?.(task.owner, 'revoked')
         }
@@ -292,9 +300,66 @@ export function createWindowsMcpToolHost(options: Options) {
       throw error
     }
   }
+  function authorized(task: Task, path: string) {
+    return options.permissions.isAppEnabled(path) ||
+      (task.once.has(path.toLowerCase()) && options.permissions.canAuthorize?.(path) !== false)
+  }
+
+  async function resolveApp(task: Task, name: string, ctx: ToolContext) {
+    if (!name || name.length > 256 || /[\\/:\p{Cc}]/u.test(name)) return invalid('请提供应用名称，不接受路径或命令')
+    const catalog = await options.permissions.list!()
+    live(task)
+    const matches = catalog.applications.filter(app => applicationPath(app.path) && matchesApplication(app, name))
+    if (matches.length !== 1) return invalid(matches.length
+      ? '存在多个同名应用，请在权限面板核对路径并打开所需应用后选择窗口'
+      : '没有找到可验证的应用，请在 /computer-permissions 搜索或手动打开应用')
+    const app = matches[0]
+    const path = applicationPath(app.path)!
+    const check = () => {
+      live(task)
+      if (!options.checkPolicy(path) || options.permissions.canAuthorize?.(path) === false)
+        throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+    }
+    check()
+    if (!authorized(task, path)) {
+      if (task.denied.has(path)) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
+      const choice = await options.requestApp?.(app, ctx)
+      check()
+      if (choice === 'always' && options.permissions.setAppEnabled) {
+        await options.permissions.setAppEnabled(path, true, task.signal)
+        check()
+      } else if (choice === 'once') task.once.add(path)
+      else {
+        task.denied.add(path)
+        throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED, '应用未获授权，本轮请勿重试')
+      }
+    }
+    if (!authorized(task, path)) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
+    const matching = async () => {
+      const windows = await task.native.windows()
+      check()
+      return windows.filter(window => window.path.toLowerCase() === path)
+    }
+    let windows = await matching()
+    if (!windows.length && app.registered && !task.launched.has(path) && !task.boundTarget) {
+      check()
+      if (!authorized(task, path)) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
+      task.launched.add(path)
+      await (options.launchApp ?? launchRegisteredApplication)(app)
+      for (let attempt = 0; attempt < 20 && !windows.length; attempt++) {
+        windows = await matching()
+        if (!windows.length) await delay(300, undefined, { signal: task.signal })
+      }
+    }
+    if (!windows.length) return invalid('未找到可操作窗口，请确认应用已打开，勿重复启动')
+    const visible = (await discover(task, false)).filter(window => window.path.toLowerCase() === path)
+    if (!visible.length) return invalid('窗口受保护或已关闭，无法操作')
+    return visible
+  }
+
   async function discover(task: Task, autoSelect = true) {
     const windows = (await task.native.windows()).filter(window =>
-      options.permissions.isAppEnabled(window.path) && options.checkPolicy(window.path) && !protectedTitle.test(window.title) &&
+      authorized(task, window.path) && options.checkPolicy(window.path) && !protectedTitle.test(window.title) &&
       (!task.boundTarget || identity(window) === identity(task.boundTarget)))
     live(task)
     task.windows = new Map(windows.map(window => [window.hwnd, window]))
@@ -305,7 +370,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (!task.selected) await discover(task)
     const expected = task.selected
     if (!expected) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请用 Computer windows/select 选择已授权窗口')
-    if (!options.permissions.isAppEnabled(expected.path) || !options.checkPolicy(expected.path))
+    if (!authorized(task, expected.path) || !options.checkPolicy(expected.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
     const actual = task.native.inspectWindow ? await task.native.inspectWindow(expected)
       : (await task.native.windows()).find(window => identity(window) === identity(expected))
@@ -314,7 +379,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (protectedTitle.test(actual.title)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '凭据窗口禁止自动操作')
     if (foreground && (actual.minimized || !actual.foreground))
       throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请先用 Computer activate 恢复已授权目标窗口')
-    if (!options.permissions.isAppEnabled(actual.path) || !options.checkPolicy(actual.path))
+    if (!authorized(task, actual.path) || !options.checkPolicy(actual.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
     task.selected = actual
     return actual
@@ -690,7 +755,7 @@ export function createWindowsMcpToolHost(options: Options) {
             live(task)
             if (siblings.some(w => w.foreground && w.hwnd !== window.hwnd && w.pid === window.pid &&
                 w.processStartedAt === window.processStartedAt && w.path.toLowerCase() === window.path.toLowerCase() &&
-                !protectedTitle.test(w.title) && options.permissions.isAppEnabled(w.path) && options.checkPolicy(w.path))) {
+                !protectedTitle.test(w.title) && authorized(task, w.path) && options.checkPolicy(w.path))) {
               task.needsObservation = true
               task.uncertain = verification === 'unconfirmed'
               finishWrite(task)
@@ -831,7 +896,7 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true,
-    summary: '操作 Windows 桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 可传进程名（如 微信/记事本），多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use 且授权目标应用（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/UAC/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
+    summary: '操作 Windows 桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/UAC/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }, app: { type: 'string' }
     }, required: ['action'] },
@@ -864,6 +929,8 @@ export function createWindowsMcpToolHost(options: Options) {
       }
       if (input.action === 'activate') return activate(task, ctx)
       if (input.action === 'observe') {
+        if (Object.keys(input).some(key => !['action', 'app', 'window'].includes(key)))
+          return invalid('observe 只接受 app 或 window，不允许指定启动参数')
         if (input.window !== undefined && input.app !== undefined) return invalid('请选择 window 或 app')
         if (input.window !== undefined) {
           const match = typeof input.window === 'string' && task.windows.get(input.window)
@@ -871,15 +938,19 @@ export function createWindowsMcpToolHost(options: Options) {
           task.selected = match
           task.needsObservation = true
         } else if (input.app !== undefined || !task.selected) {
+          if (input.app !== undefined && typeof input.app !== 'string') return invalid('应用名称无效')
           const candidates = await discover(task, false)
-          const app = typeof input.app === 'string' ? input.app.trim().toLowerCase().replace(/\.exe$/, '') : ''
-          const names = app === '微信' ? ['weixin', 'wechat'] : [app]
-          const matches = input.app === undefined ? candidates :
-            candidates.filter(item => names.includes(item.app.toLowerCase().replace(/\.exe$/, '')))
+          let matches = input.app === undefined ? candidates :
+            candidates.filter(item => matchesApplication({ name: item.app, id: item.path, path: item.path }, String(input.app)))
+          if (!matches.length && typeof input.app === 'string' && options.permissions.list) {
+            task.selected = undefined
+            task.needsObservation = true
+            matches = await resolveApp(task, input.app.trim(), ctx)
+          }
           if (matches.length !== 1) {
             task.selected = undefined
             task.needsObservation = true
-            return JSON.stringify({ selectionRequired: true, windows: windowList(candidates) })
+            return JSON.stringify({ selectionRequired: true, windows: windowList(matches.length ? matches : candidates) })
           }
           task.selected = matches[0]
           task.needsObservation = true
@@ -887,6 +958,7 @@ export function createWindowsMcpToolHost(options: Options) {
         const selected = await target(task, false)
         await prepare(task.signal)
         live(task)
+        ctx.desktopToolsReady?.(tools)
         const snapshot = peer?.tools.find(tool => tool.name === WINCU_PREFIX + 'snapshot' || tool.name === 'Snapshot')
         if (!snapshot) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
         if (selected.minimized || !selected.foreground) await activate(task, ctx)

@@ -2,6 +2,7 @@
 // 纯函数：只把 Frame 里的卡片数据变成文本行，不读时钟（时间由调用方传入）。
 // 交互键位在 app.tsx 处理，这样卡片可以在伪 TTY 与真实终端里复用同一份渲染。
 import stringWidth from 'string-width'
+import { renderTextLines } from './reducer.js'
 import type { CommandCard, PlanCard, QuestionCard, TodoCard } from './types.js'
 
 export type CardRenderOptions = {
@@ -274,7 +275,9 @@ export function questionCardLines(
     ].map((line) => truncateByWidth(line, width))
   }
   if (question === undefined) return lines
-  lines.push(truncateByWidth(`  ${question.header}: ${question.question}`, width))
+  const prompt = `  ${question.header}: ${question.question}`
+  if (card.allowFreeText) lines.push(truncateByWidth(prompt, width))
+  else lines.push(...renderTextLines(prompt, width))
   for (const [optionIndex, option] of question.options.entries()) {
     const marker = optionIndex === cursor ? '❯' : ' '
     const checked = picked.includes(option.label) ? '◉' : '○'

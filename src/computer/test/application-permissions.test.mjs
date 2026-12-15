@@ -12,7 +12,7 @@ import { computerConfigPath, loadComputerConfig } from '../../tui/dist/computer/
 const original = { hwnd: '41', pid: 41, processStartedAt: 'first', path: 'C:\\Apps\\Fixture.exe',
   app: 'Fixture.exe', title: 'Synthetic', foreground: true, bounds: { left: 0, top: 0, width: 80, height: 80 } }
 
-async function fixture(t) {
+async function fixture(t, inventory = async () => []) {
   const home = await mkdtemp(join(tmpdir(), 'budingx-app-permissions-'))
   const hosts = []
   let windows = [original]
@@ -20,7 +20,7 @@ async function fixture(t) {
   let pendingSnapshot
   const make = () => {
     const host = createComputerToolHost({ home, platform: 'win32', getMode: () => 'full_access', checkPolicy: () => true,
-      inventory: async () => [], driver: () => ({ windows: async () => windows,
+      inventory, driver: () => ({ windows: async () => windows,
         inspectWindow: async target => windows.find(window => window.hwnd === target.hwnd),
         snapshot: async window => { snapshots++; await pendingSnapshot; return { window, generation: snapshots, elements: [] } },
         perform: async () => {}, stop: async () => {}, close: async () => {} }),
@@ -254,4 +254,41 @@ test('a second host cannot miss a revoke followed by a regrant between polls', a
   await writer.setAppEnabled(original.path, true)
   assert.equal(reader.isAppEnabled(original.path), true)
   assert.notEqual(reader.revision, first)
+})
+
+test('offline app grants require a verified catalog path and home never scans installed apps', async t => {
+  let scans = 0
+  const f = await fixture(t, async () => {
+    scans++
+    return [{ name: '编辑器', id: 'fixture', path: original.path },
+      { name: 'Terminal', id: 'bad', path: 'C:\\Windows\\System32\\cmd.exe' }]
+  })
+  f.setWindows([])
+  const { permissions } = f.make()
+  await permissions.setEnabled(true)
+  assert.deepEqual((await permissions.list('granted')).applications, [])
+  assert.equal(scans, 0)
+  await permissions.setAppEnabled(original.path, true)
+  assert.equal(f.make().permissions.isAppEnabled(original.path), true)
+  await assert.rejects(permissions.setAppEnabled('C:\\Elsewhere\\Fixture.exe', true))
+  await assert.rejects(permissions.setAppEnabled('C:\\Windows\\System32\\cmd.exe', true))
+  f.setWindows([original, { ...original, hwnd: '43' }])
+  const apps = (await permissions.list()).applications
+  assert.equal(apps.length, 1)
+  assert.equal(apps[0].name, '编辑器')
+  assert.equal(apps[0].running, true)
+})
+
+test('manual local registration checks the executable and invalidates a replaced file', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t)
+  const host = f.make()
+  await host.permissions.setEnabled(true)
+  const file = join(f.home, 'portable.exe')
+  await assert.rejects(host.permissions.addLocalApp(file))
+  await writeFile(file, 'fixture-only')
+  await host.permissions.addLocalApp(file)
+  assert.equal(host.permissions.isAppEnabled(file), true)
+  await writeFile(file, 'different fixture')
+  assert.equal(host.permissions.isAppEnabled(file), false)
+  await host.permissions.setAppEnabled(file, false)
 })

@@ -1,3 +1,4 @@
+import type { ComputerApplication } from './application-inventory.js'
 import type { ProvisionEvent, ProvisionPhase, ProvisionState } from './provisioning.js'
 
 export type ComputerWindowGrant = 'observe' | 'input'
@@ -23,11 +24,13 @@ export type ComputerPermissionsPanelController = {
   mentionsApplication?(text: string): boolean
   onRevoke?(listener: () => void): () => void
   setEnabled(enabled: boolean): Promise<void>
-  list(): Promise<{
-    applications: { id: string; name: string; path?: string; enabled?: boolean }[]
+  list(scope?: 'granted'): Promise<{
+    applications: ComputerApplication[]
     windows: ComputerPermissionWindow[]
   }>
-  setAppEnabled(path: string, enabled: boolean): Promise<void>
+  addLocalApp?(path: string): Promise<void>
+  setAppEnabled(path: string, enabled: boolean, signal?: AbortSignal): Promise<void>
+  canAuthorize?(path: string): boolean
   isAppEnabled(path: string): boolean
   /** Legacy internal fixture API; the product panel uses the persistent application switch. */
   setGrant(windowId: string, permission: ComputerWindowGrant, allowed: boolean): Promise<void>
