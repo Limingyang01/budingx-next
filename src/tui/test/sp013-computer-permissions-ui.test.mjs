@@ -16,7 +16,8 @@ test('/computer-permissions opens read-only and provides one persistent full-per
     platformSupported: true,
     get enabled() { return enabled },
     async setEnabled(value) { operations.push(['switch', value]); enabled = value },
-    async list() {
+    async list(scope) {
+      assert.equal(scope, undefined)
       assert.equal(enabled, true)
       reads++
       return { applications: [{ id: 'fixture', name: 'Fixture editor', path: 'C:\\Fixture.exe', enabled: appEnabled },
@@ -43,19 +44,17 @@ test('/computer-permissions opens read-only and provides one persistent full-per
   assert.equal(reads, 0)
   assert.doesNotMatch(tty.last(), /Fixture editor/)
   await tty.send(' ')
-  await tty.waitFor(frame => frame.includes('已授权应用') && !frame.includes('正在更新'))
-  assert.doesNotMatch(tty.last(), /Fixture editor|Closed fixture|Tab 切换|先打开应用/)
+  await tty.waitFor(frame => frame.includes('Closed fixture app') && !frame.includes('正在更新'))
+  assert.doesNotMatch(tty.last(), /搜索|Tab 切换|先打开应用|Primary document|Secondary document/)
   await tty.send('/')
-  await tty.send('editor')
   await tty.waitFor(frame => /Fixture editor[^\n]*运行中/.test(frame))
-  assert.doesNotMatch(tty.last(), /Primary document|Secondary document|Closed fixture/)
+  assert.match(tty.last(), /Closed fixture app[^\n]*OFF/)
   await tty.send('\r')
   await tty.waitFor(frame => /Fixture editor[^\n]*ON/.test(frame))
   await tty.send(' ')
   await tty.waitFor(() => operations.length === 3)
-  await tty.send('/')
-  await tty.send('closed.exe')
-  await tty.waitFor(frame => /Closed fixture app[^\n]*未运行/.test(frame))
+  await tty.send('\x1b[B')
+  await tty.waitFor(frame => /> Closed fixture app[^\n]*未运行/.test(frame))
   await tty.send('\r')
   await tty.waitFor(frame => /Closed fixture app[^\n]*ON/.test(frame))
   await tty.send('g')
@@ -120,4 +119,30 @@ test('first-use consent shows the complete app identity without a free-text gran
   await tty.send('\r')
   await tty.waitFor(frame => frame.includes('done-app'))
   assert.equal(decision.answers[question], '仅本次')
+})
+
+test('all applications can be paged through without opening a search view', async t => {
+  const apps = Array.from({ length: 27 }, (_, i) => ({
+    id: String(i), name: 'Application-' + i, path: 'C:\\App' + i + '.exe', enabled: i === 0
+  }))
+  const ui = await mountTty(t, {
+    rows: 18, columns: 84, strategy: 'pixel', provider: { async *stream() {} },
+    commandOverrides: { lang: 'zh', computerPermissions: {
+      enabled: true, platformSupported: true,
+      async list() { return { applications: apps, windows: [] } },
+      async setAppEnabled(path, enabled) {
+        const item = apps.find(app => app.path === path)
+        item.enabled = enabled
+        apps.sort((a, b) => Number(b.enabled) - Number(a.enabled))
+      }
+    } }
+  })
+  await ui.send('/computer-permissions\r')
+  await ui.waitFor(frame => frame.includes('全部应用 · 27'))
+  for (let i = 0; i < 4; i++) await ui.send('\x1b[6~')
+  await ui.waitFor(frame => frame.includes('> Application-26'))
+  await ui.send(' ')
+  await ui.waitFor(frame => frame.includes('2 / 27') && /> Application-26[^\n]*ON/.test(frame))
+  await ui.send('\x1b[5~')
+  await ui.waitFor(frame => frame.includes('> Application-0'))
 })

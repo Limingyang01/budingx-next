@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { Box, Text, useWindowSize } from 'ink'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
-import { applicationPath, matchesApplication } from '../computer/application-inventory.js'
+import { applicationPath } from '../computer/application-inventory.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
 import { usePanelInput, type PanelInput } from './panels.js'
 
@@ -32,14 +32,14 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
   }))
   const ready = provision.state === 'ready'
   const [inventory, setInventory] = useState<Inventory>()
-  const [query, setQuery] = useState<string>()
+  const [pathInput, setPathInput] = useState<string>()
   const [selected, setSelected] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const pending = useRef<symbol | undefined>(undefined)
   const { rows } = useWindowSize()
 
-  const update = useCallback(async (change?: () => Promise<void>, search = false) => {
+  const update = useCallback(async (change?: () => Promise<void>) => {
     if (!controller?.platformSupported || pending.current) return
     const operation = Symbol()
     pending.current = operation
@@ -49,7 +49,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
       await change?.()
       if (pending.current !== operation) return
       setEnabled(controller.enabled)
-      const current = controller.enabled ? await controller.list(search ? undefined : 'granted') : undefined
+      const current = controller.enabled ? await controller.list() : undefined
       if (pending.current === operation) {
         setEnabled(controller.enabled)
         setInventory(controller.enabled ? current : undefined)
@@ -86,61 +86,61 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     })
   }, [controller, update])
 
-  const searching = query !== undefined
-  const manualPath = searching && controller?.addLocalApp ? applicationPath(query.trim().replace(/^"(.+)"$/, '$1')) : undefined
-  const items = (enabled && ready ? inventory?.applications ?? [] : []).filter(app =>
-    app.path && (searching ? matchesApplication(app, query, true) : app.enabled))
+  const enteringPath = pathInput !== undefined
+  const manualPath = enteringPath && controller?.addLocalApp ? applicationPath(pathInput.trim().replace(/^"(.+)"$/, '$1')) : undefined
+  const items = enabled && ready && !enteringPath ? inventory?.applications ?? [] : []
   const index = Math.max(0, items.findIndex(item => item.id === selected))
   const selectedItem = items[index]
-  const visible = Math.max(1, Math.min(10, rows - 12))
+  const visible = Math.max(1, rows - 10)
   const first = Math.max(0, index - visible + 1)
 
   usePanelInput(input, (text, key) => {
     if (key.escape) {
-      if (!searching) return close()
-      setQuery(undefined)
+      if (!enteringPath) return close()
+      setPathInput(undefined)
       setSelected(undefined)
       return
     }
     if (!controller?.platformSupported || key.ctrl || key.meta) return
-    if (searching && !key.return && !key.upArrow && !key.downArrow) {
-      if (key.backspace || key.delete) setQuery(value => Array.from(value ?? '').slice(0, -1).join(''))
-      else if (text) setQuery(value => ((value ?? '') + displayName(text)).slice(0, 512))
+    if (enteringPath) {
+      if (key.return) {
+        if (!manualPath || pending.current) return
+        setPathInput(undefined)
+        setSelected(manualPath)
+        return void update(() => controller.addLocalApp!(manualPath))
+      }
+      if (key.backspace || key.delete) setPathInput(value => Array.from(value ?? '').slice(0, -1).join(''))
+      else if (text) setPathInput(value => ((value ?? '') + displayName(text)).slice(0, 512))
       setSelected(undefined)
       return
     }
     if (pending.current) return
-    if (!searching && (text.toLowerCase() === 'g' || (text === ' ' && (!enabled || !ready)))) {
+    if (text.toLowerCase() === 'g' || (text === ' ' && (!enabled || !ready))) {
       if (provision.state === 'provisioning') return
       if (provision.state === 'failed') { controller.startProvisioning?.(); return }
       return void update(() => controller.setEnabled(!controller.enabled))
     }
     if (!enabled || !controller.enabled) return
-    if (text === '/' && ready) {
-      setQuery('')
+    if (text.toLowerCase() === 'p' && ready && controller.addLocalApp) {
+      setPathInput('')
       setSelected(undefined)
-      return void update(undefined, true)
+      return
     }
     if (text.toLowerCase() === 'r') {
       if (provision.state === 'failed') return void controller.startProvisioning?.()
       return void update()
     }
-    if (key.upArrow || key.downArrow) {
-      const next = items[index + (key.upArrow ? -1 : 1)]
+    if (key.upArrow || key.downArrow || key.pageUp || key.pageDown) {
+      const step = key.pageUp || key.pageDown ? visible : 1
+      const next = items[Math.max(0, Math.min(items.length - 1, index + (key.upArrow || key.pageUp ? -step : step)))]
       if (next) setSelected(next.id)
       return
     }
-    if (manualPath && key.return) {
-      setQuery(undefined)
-      setSelected(manualPath)
-      return void update(() => controller.addLocalApp!(manualPath))
-    }
     if (selectedItem?.path && (key.return || text === ' ')) {
       setSelected(selectedItem.id)
-      setQuery(undefined)
       void update(() => controller.setAppEnabled(selectedItem.path!, !selectedItem.enabled))
     }
-  }, [controller, close, enabled, index, items, update, selectedItem, provision.state, searching, ready, manualPath])
+  }, [controller, close, enabled, index, items, update, selectedItem, provision.state, enteringPath, ready, manualPath, visible])
 
   const doneSteps = provision.phase
     ? (provision.phase.status === 'done' ? provision.phase.index : provision.phase.index - 1)
@@ -170,9 +170,9 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     {loading && <Text dimColor>{pick('正在更新…', 'Updating…')}</Text>}
     {failed && <Text color="yellow">{pick('更新失败。请重试或按 r 刷新。', 'Update failed. Retry or press r to refresh.')}</Text>}
     {enabled && ready && <>
-      <Text>{searching ? pick('搜索应用或输入 .exe 路径：', 'App name or .exe path: ') + query : pick('已授权应用', 'Allowed apps') + ' · ' + items.length}</Text>
+      <Text>{enteringPath ? pick('本地 .exe 路径：', 'Local .exe path: ') + pathInput : pick('全部应用', 'All apps') + ' · ' + items.length + pick('  已授权 ', '  Allowed ') + items.filter(app => app.enabled).length}</Text>
       {manualPath && <Text>{pick('Enter 授权本地应用：', 'Enter to allow local app: ')}{manualPath}</Text>}
-      {!manualPath && !loading && !failed && !items.length && !!query && <Text dimColor>{pick('没有匹配的应用', 'No matching apps')}</Text>}
+      {!enteringPath && !loading && !failed && !items.length && <Text dimColor>{pick('未发现应用', 'No apps found')}</Text>}
       {items.slice(first, first + visible).map((item, offset) => {
         const active = first + offset === index
         return <Box key={item.id} gap={1}>
@@ -188,8 +188,8 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     </>}
     {selectedItem?.path && <Text dimColor wrap="truncate-middle">{displayName(selectedItem.path)}</Text>}
     <Text dimColor>{!supported ? pick('Esc 关闭', 'Esc close') : (enabled && ready
-      ? searching ? pick('↑↓ 选择  Enter 切换授权  Esc 返回', 'Up/Down select  Enter toggle  Esc back')
-        : pick('g 总开关  / 搜索添加  ↑↓ 选择  Space 撤销  r 刷新  Esc 关闭', 'G toggle  / add  Up/Down select  Space revoke  R refresh  Esc close')
+      ? enteringPath ? pick('Enter 授权  Esc 返回', 'Enter allow  Esc back')
+        : pick('g 总开关  ↑↓ 选择  Space/Enter 授权或撤销  p 本地路径  r 刷新  Esc 关闭', 'g toggle  ↑↓ select  Space/Enter allow/revoke  p path  r refresh  Esc close')
       : pick('Space 开关  Esc 关闭', 'Space toggle  Esc close'))}</Text>
   </Box>
 }
