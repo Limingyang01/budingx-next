@@ -152,7 +152,7 @@ export function createWindowsMcpToolHost(options: Options) {
       if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
       if (context && options.permissions.hasApplications === false) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
       let connected: WindowsMcpConnection
-      if (!options.connect) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 连接器未配置')
+      if (!options.connect) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '桌面引擎连接器未配置')
       connected = await options.connect(preparationSignal)
       if (preparationSignal.aborted || !supported() || revision !== options.permissions.revision) {
         await connected.close()
@@ -167,7 +167,7 @@ export function createWindowsMcpToolHost(options: Options) {
       if (native.length ? !['snapshot', 'screenshot', 'click', 'type_text'].every(n => nativeShorts.has(n)) : !legacyReady) {
         await peer.close()
         peer = undefined
-        throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 缺少必要工具')
+        throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '桌面引擎缺少必要工具')
       }
       const next = native.length
         ? native.map(descriptor => makeNativeTool(descriptor))
@@ -992,7 +992,7 @@ export function createWindowsMcpToolHost(options: Options) {
 /** Preserve MCP text and image blocks. Never parse rendered UI tree text back into a private schema. */
 export function windowsMcpResult(raw: unknown): ToolResult {
   const result = raw as { isError?: boolean; content?: unknown[] }
-  if (!Array.isArray(result?.content)) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 返回无效内容')
+  if (!Array.isArray(result?.content)) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '桌面引擎返回无效内容')
   const texts: string[] = [], images: { mediaType: 'image/png'; data: string; width: number; height: number }[] = []
   for (const block of result.content) {
     const item = block as { type?: string; text?: unknown; mimeType?: string; data?: unknown }
@@ -1003,7 +1003,7 @@ export function windowsMcpResult(raw: unknown): ToolResult {
       const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20)
       if (!width || !height || width > 16384 || height > 16384) throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED)
       images.push({ mediaType: 'image/png', data: item.data, width, height })
-    } else throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 返回不支持的内容块')
+    } else throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '桌面引擎返回不支持的内容块')
   }
   if (result.isError) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, texts.join('\n'))
   const text = texts.join('\n')

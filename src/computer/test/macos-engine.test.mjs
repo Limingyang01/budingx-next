@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COMPUTER_ERROR } from '../../tui/dist/computer/errors.js'
+import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
 import { computerAppPath } from '../../tui/dist/computer/config.js'
 import { applicationBaseName, applicationPath } from '../../tui/dist/computer/application-inventory.js'
 import { listMacApplications } from '../../tui/dist/computer/macos-inventory.js'
@@ -53,6 +53,8 @@ test('macOS tool surface uses the shared neutral names and schema shape', () => 
   }
   assert.deepEqual(descriptors.find(tool => tool.name === 'computer_click').inputSchema.properties.dispatch.enum,
     ['auto', 'foreground'])
+  assert.doesNotMatch(new ComputerError(COMPUTER_ERROR.UNSUPPORTED).message, /Windows/)
+  assert.doesNotMatch(new ComputerError(COMPUTER_ERROR.TARGET_DENIED).message, /UAC/)
 })
 
 test('helper protocol maps targets, paths and action results without an upstream dependency', async t => {

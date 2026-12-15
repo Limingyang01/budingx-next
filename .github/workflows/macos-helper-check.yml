@@ -18,5 +18,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - run: swift --version
-      - run: swift build -c release --package-path src/computer/macos/engine --product budingx-computer-helper
+      - run: node scripts/build-macos-helper.mjs
+      - name: Smoke test helper protocol
+        shell: bash
+        run: printf '%s\n' '{"id":1,"op":"ping"}' | artifacts/computer-engine-macos/budingx-computer-helper | grep -q '"ok":true'

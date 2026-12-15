@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dataRoot } from '../storage/paths.js'
-import { normalizeToolImages } from '../imaging/tool-png.js'
+import { applicationPath } from './application-inventory.js'
 import type {
   ComputerDriver, DesktopAction, DesktopSnapshot, DesktopWindow, Display, Screenshot, StopReceipt
 } from './driver.js'
@@ -470,12 +470,14 @@ function mapWindow(raw: unknown): DesktopWindow | undefined {
   const width = Number(bounds?.width), height = Number(bounds?.height)
   if (![x, pid, left, top, width, height].every(Number.isFinite) || x <= 0 || pid <= 0 || width <= 0 || height <= 0) return
   if (typeof item.app !== 'string' || typeof item.path !== 'string') return
+  const normalizedPath = applicationPath(item.path, 'darwin')
+  if (!normalizedPath) return
   return {
     hwnd: String(Math.trunc(x)),
     pid: Math.trunc(pid),
     processStartedAt: String(item.processStartedAt ?? '0'),
     app: item.app,
-    path: item.path,
+    path: normalizedPath,
     title: typeof item.title === 'string' ? item.title : '',
     bounds: { left: Math.round(left), top: Math.round(top), width: Math.round(width), height: Math.round(height) },
     foreground: item.foreground === true,
@@ -614,7 +616,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       if (name === 'ControlStatus') return { content: [] }
       if (name === 'BudingxActivate') {
         if (!target) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
-        return normalizeToolImages(await client.request('activate_window', windowParams({}, target), callSignal)) as HelperResult
+        return await client.request('activate_window', windowParams({}, target), callSignal)
       }
       const prefix = name.startsWith(COMPUTER_NATIVE_PREFIX) ? COMPUTER_NATIVE_PREFIX : 'windows_computer_use_'
       const short = name.startsWith(prefix) ? name.slice(prefix.length) : name
@@ -678,14 +680,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
         delete params.focusMode
         delete params.restoreClipboard
       }
-      let result = await client.request(op, params, callSignal, timeoutMs)
-      if (['snapshot', 'screenshot', 'ocr'].includes(short)) {
-        result = normalizeToolImages(result) as HelperResult
-        if (short === 'ocr' && raw.includeScreenshot === true) {
-          // already normalized above
-        }
-      }
-      return result
+      return await client.request(op, params, callSignal, timeoutMs)
     }
     return {
       tools: macDescriptors,

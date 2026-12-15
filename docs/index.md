@@ -1,5 +1,7 @@
 # 文档导航
 
+**0.13.5（SP013）已准备（prepared，尚未发布）。** macOS 15+ Computer Use 补充：私有 helper 由进仓 Peekaboo 自动化核心源码构建；工具名与文案平台无关，复用现有 `/computer*` 命令和权限页。[发行说明](../release-notes/v0.13.5.md) · [SP013 macOS Computer Use](../SP/SP013/macos-computer-use/STATUS.md)
+
 **0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)

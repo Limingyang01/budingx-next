@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { engineSources, helpers, nativeFiles } from './computer-engine-files.mjs'
-import { macComputerHelperFiles, macEngineDocs, macHelperName } from './computer-engine-files.mjs'
+import { macEngineDocs, macHelperName } from './computer-engine-files.mjs'
 import { buildMacHelper } from './build-macos-helper.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -61,6 +61,7 @@ if (existsSync(macBinary)) {
   if (manifest.helper !== macHelperName || manifest.sha256 !== hash(readFileSync(macBinary)))
     throw new Error('Invalid macOS helper artifact')
   copy(macStaging, macTarget, macHelperName)
+  chmodSync(join(macTarget, macHelperName), 0o755)
 } else {
   console.log('Non-macOS development build. Release packaging requires the macOS helper artifact.')
 }

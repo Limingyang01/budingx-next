@@ -3,7 +3,7 @@
 // Runs only on macOS with a Swift 6.2+ toolchain; produces artifacts/computer-engine-macos.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -29,6 +29,7 @@ export function buildMacHelper(targetRoot = root) {
   mkdirSync(stagingDir, { recursive: true })
   const destination = join(stagingDir, binaryName)
   copyFileSync(built, destination)
+  chmodSync(destination, 0o755)
   const bytes = execFileSync('node', ['-e',
     'const fs=require("node:fs");const c=require("node:crypto");const p=process.argv[1];' +
     'process.stdout.write(c.createHash("sha256").update(fs.readFileSync(p)).digest("hex"))', destination],

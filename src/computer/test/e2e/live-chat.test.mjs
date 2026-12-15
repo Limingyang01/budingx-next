@@ -71,7 +71,7 @@ test('live provider controls an owner-drawn isolated local chat from natural lan
       const body = JSON.parse(init.body)
       assert.equal(body.model, model)
       const tools = body.tools?.map(tool => tool.function.name) ?? []
-      assert.ok(tools.every(name => name === 'Computer' || name.startsWith('windows_computer_use_')))
+      assert.ok(tools.every(name => name === 'Computer' || name.startsWith('computer_')))
       if (!calls) assert.ok(tools.includes('Computer'))
       const images = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []).filter(p => p.type === 'image_url')
       body.max_completion_tokens = 512

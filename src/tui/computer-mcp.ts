@@ -13,6 +13,20 @@ import { McpError } from './mcp/types.js'
 import { ComputerError, COMPUTER_ERROR } from '../computer/errors.js'
 import { nativeReads } from '../computer/native-policy.js'
 
+/** macOS 后端连接包装：沿用产品图片通道，归一化 helper 返回的截图体积。 */
+export function createMacConnector(engine: ReturnType<typeof import('../computer/macos-engine.js')['createMacComputerEngine']>) {
+  return async (signal?: AbortSignal): Promise<WindowsMcpConnection> => {
+    const connection = await engine.connect(signal)
+    return {
+      tools: connection.tools,
+      async callTool(name, args, callSignal) {
+        return normalizeToolImages(await connection.callTool(name, args, callSignal)) as unknown as Awaited<ReturnType<typeof connection.callTool>>
+      },
+      async close() { await connection.close() },
+    }
+  }
+}
+
 export function computerEnginePath() {
   const server = fileURLToPath(new URL('../computer/engine/mcp/server.mjs', import.meta.url))
   if (!existsSync(server)) throw new Error('Computer Use 内置执行引擎缺失，请重新构建或安装 Budingx')

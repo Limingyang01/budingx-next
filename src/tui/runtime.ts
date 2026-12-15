@@ -4,7 +4,7 @@ import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
 import { createMacComputerEngine } from '../computer/macos-engine.js'
 import { createProvisioningController, formatProvisionEvent, type ProvisioningController } from '../computer/provisioning.js'
-import { computerEnginePath, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
+import { computerEnginePath, createMacConnector, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
 import { createComputerOverlay } from '../computer/overlay.js'
 import { ACCENT } from './render/header.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
@@ -475,7 +475,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
     ...(macComputer
       ? {
-          connect: macComputer.connect,
+          connect: createMacConnector(macComputer),
           nativeDriver: () => macComputer.driver(),
           launchApp: (app: { path?: string; name?: string }) => macComputer.launch(app),
         }

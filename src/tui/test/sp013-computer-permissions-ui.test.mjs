@@ -79,7 +79,7 @@ test('/computer-permissions explains unavailable platform without enabling or en
     } }
   })
   await tty.send('/computer-permissions\r')
-  await tty.waitFor(frame => frame.includes('Computer Use permissions') && frame.includes('Requires an interactive Windows session'))
+  await tty.waitFor(frame => frame.includes('Computer Use permissions') && frame.includes('Requires an interactive desktop session'))
   await tty.send(' ')
   await tty.send('r')
   await tty.send('\x1b')
