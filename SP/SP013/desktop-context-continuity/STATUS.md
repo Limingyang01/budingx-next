@@ -14,8 +14,8 @@
 - [x] 计划与自审
 - [x] 实施
 - [x] 测试收口（逻辑/协议 fixture 与全量单测；真实模型/应用由用户验收）
-- [x] 文档、索引与本地提交（待推送）
+- [x] 文档、索引、本地提交与推送（`a1a905a` → `origin/feature/SP013/0.13.4-provisioning-hotfix`）
 
 ## 当前状态
 
-已完成实现与回归：普通会话工具表暴露 `Computer`/桌面原生工具；模型自行决策；桌面工具调用及结果回到普通会话历史，后续消息（如“再发一条，主要介绍一下你自己的”）自然沿用上一轮上下文；移除 `requestsDesktop` 自动路由与私有 `computerTask` 回合实际触发；host 不再要求 `ctx.computerTask`，权限/授权/窗口/急停安全边界保留；工具描述补全。`npm test` 全绿（2055 项，2053 通过、0 失败、2 跳过），提交并推送到 `feature/SP013/0.13.4-provisioning-hotfix`，未合并 master；真实模型/应用由用户验收。
+已完成实现与回归：普通会话工具表暴露 `Computer`/桌面原生工具；模型自行决策；桌面工具调用及结果回到普通会话历史，后续消息（如“再发一条，主要介绍一下你自己的”）自然沿用上一轮上下文；移除 `requestsDesktop` 自动路由与私有 `computerTask` 回合实际触发；host 不再要求 `ctx.computerTask`，权限/授权/窗口/急停安全边界保留；工具描述补全。`npm test` 全绿（2055 项，2053 通过、0 失败、2 跳过），已提交并推送 `a1a905a` 到 `feature/SP013/0.13.4-provisioning-hotfix`，未合并 master；真实模型/应用由用户验收。
