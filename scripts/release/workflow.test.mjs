@@ -12,10 +12,22 @@ const workflow = parse(
 
 test('Linux release jobs consume the native helpers built on Windows', () => {
   assert.equal(workflow.jobs.native?.['runs-on'], 'windows-latest')
-  assert.equal(workflow.jobs.verify.needs, 'native')
+  assert.deepEqual(workflow.jobs.verify.needs, ['native', 'native-macos'])
   for (const job of [workflow.jobs.verify, workflow.jobs.publish])
     assert.ok(job.steps.some(step => step.uses?.startsWith('actions/download-artifact@') &&
       step.with.path === 'artifacts/computer-engine/scripts/native'))
+})
+
+test('release workflow builds the macOS helper from vendored source and carries its artifact', () => {
+  const job = workflow.jobs['native-macos']
+  assert.equal(job?.['runs-on'], 'macos-latest')
+  assert.ok(job.steps.some(step => step.run === 'node scripts/build-macos-helper.mjs'))
+  for (const target of [workflow.jobs.verify, workflow.jobs.publish]) {
+    assert.ok(target.steps.some(step => step.uses?.startsWith('actions/download-artifact@') &&
+      step.with.name === 'macos-engine' && step.with.path === 'artifacts/computer-engine-macos'))
+    const pub = target.steps.find(step => step.run?.includes('npm run publish'))
+    assert.equal(pub?.env?.BUDINGX_REQUIRE_MAC_HELPER, '1')
+  }
 })
 
 test('release workflow is manual, dry by default, serial and read-only outside publish', () => {

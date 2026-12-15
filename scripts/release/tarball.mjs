@@ -4,7 +4,7 @@
 // tarball may contain, so both use these helpers.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { engineFiles } from '../computer-engine-files.mjs'
+import { engineFiles, macComputerHelperFiles } from '../computer-engine-files.mjs'
 
 export const computerHelperFiles = Object.freeze([
   ...engineFiles.map(file => 'dist/computer/engine/' + file),
@@ -15,7 +15,7 @@ export const computerHelperFiles = Object.freeze([
   'dist/computer/helper/windows-mcp-shim.py',
   'dist/computer/helper/WINDOWS-MCP-LICENSE.md'
 ])
-const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...computerHelperFiles])
+const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...computerHelperFiles, ...macComputerHelperFiles])
 const credentialPattern =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|npm_[A-Za-z0-9]{30,}|sk-proj-[A-Za-z0-9_-]{25,}/
 

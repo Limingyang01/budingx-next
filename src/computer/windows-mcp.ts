@@ -10,7 +10,7 @@ import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
 import { computerConfigPath, loadComputerConfig } from './config.js'
-import { isNativeTool, WINCU_PREFIX } from './wincu.js'
+import { isNativeTool, nativeToolShortName, publicNativeToolName, WINCU_PREFIX } from './wincu.js'
 import type { ComputerDriver, DesktopWindow, Rectangle } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
@@ -81,7 +81,7 @@ const identity = (window: DesktopWindow) => [window.hwnd, window.pid, window.pro
 const sameBounds = (left: Rectangle, right: Rectangle) => left.left === right.left && left.top === right.top &&
   left.width === right.width && left.height === right.height
 const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail) }
-const protectedTitle = /password|credential|sign[ -]?in|log[ -]?in|windows security|密码|凭据|登录|支付|付款/i
+const protectedTitle = /password|credential|sign[ -]?in|log[ -]?in|windows security|keychain|system settings|密码|凭据|登录|支付|付款|钥匙串|系统设置/i
 
 /** Windows-MCP 0.9.1 performs all UIA, capture and input. This adapter owns product authorization. */
 export function createWindowsMcpToolHost(options: Options) {
@@ -163,7 +163,8 @@ export function createWindowsMcpToolHost(options: Options) {
       const names = new Set(peer.tools.map(tool => tool.name))
       const native = peer.tools.filter(tool => isNativeTool(tool.name))
       const legacyReady = names.has('Type') && names.has('Screenshot')
-      if (native.length ? !['snapshot', 'screenshot', 'click', 'type_text'].every(n => names.has(WINCU_PREFIX + n)) : !legacyReady) {
+      const nativeShorts = new Set(native.map(tool => nativeToolShortName(tool.name)))
+      if (native.length ? !['snapshot', 'screenshot', 'click', 'type_text'].every(n => nativeShorts.has(n)) : !legacyReady) {
         await peer.close()
         peer = undefined
         throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, 'Windows-MCP 缺少必要工具')
@@ -510,7 +511,7 @@ export function createWindowsMcpToolHost(options: Options) {
         const input = toolInput(descriptor, raw)
         const task = await begin(ctx)
         if (!reads.has(name) && task.needsObservation)
-          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标焦点已变化，请重新 windows/select 并用 Screenshot 或 Snapshot 观察')
+          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标焦点已变化，请重新选择目标窗口并观察')
         const window = await target(task)
         await unprotected(task, window)
         const observed = task.observedBounds
@@ -647,15 +648,16 @@ export function createWindowsMcpToolHost(options: Options) {
 
   function makeNativeTool(descriptor: WindowsMcpToolDescriptor): ToolHandler {
     const name = descriptor.name
-    const short = name.slice(WINCU_PREFIX.length)
+    const short = nativeToolShortName(name)!
+    const publicName = publicNativeToolName(short)
     const read = nativeReads.has(short)
-    const common = '\nComputer Use 工具与其他普通工具一起由模型按用户请求决定是否调用；需要完全权限、Computer Use 已开启并在 /computer-permissions 授权目标应用。只操作选中的已授权窗口，不操作终端、本产品自身、密码/UAC/凭据界面。先用 Computer observe 或 snapshot 观察目标再操作；结果未确认时先重新观察界面，不要盲目重复输入或提交。按 Esc、点击停止或调用 Computer stop 可急停。'
+    const common = '\nComputer Use 工具与其他普通工具一起由模型按用户请求决定是否调用；需要完全权限、Computer Use 已开启并在 /computer-permissions 授权目标应用。只操作选中的已授权窗口，不操作终端、本产品自身、密码/系统授权/凭据界面。先用 Computer observe 或 snapshot 观察目标再操作；结果未确认时先重新观察界面，不要盲目重复输入或提交。按 Esc、点击停止或调用 Computer stop 可急停。'
     return {
-      name, summary: short === 'type_text' ? '向最近一次点击/聚焦的授权窗口控件输入文字。只需传非空 text，应用联系人搜索框和消息输入框均相同；已核验的文字不要重复输入。' + common : (descriptor.description ?? name) + (pointerTools.has(short)
+      name: publicName, summary: short === 'type_text' ? '向最近一次点击/聚焦的授权窗口控件输入文字。只需传非空 text，应用联系人搜索框和消息输入框均相同；已核验的文字不要重复输入。' + common : (descriptor.description ?? short) + (pointerTools.has(short)
         ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '') + common,
       parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, desktopTool: true,
-      capability: () => 'execute', describe: () => name, redactInput: () => ({}),
+      capability: () => 'execute', describe: () => publicName, redactInput: () => ({}),
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
       async execute(raw, ctx) {
         const task = await begin(ctx)
@@ -896,9 +898,10 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true,
-    summary: '操作 Windows 桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/UAC/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
+    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
-      action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] }, window: { type: 'string' }, app: { type: 'string' }
+      action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] },
+      window: { type: 'string', description: '上一次 windows 返回的窗口标识' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
       try { return { action: record(raw).action } } catch { return {} }
@@ -913,7 +916,7 @@ export function createWindowsMcpToolHost(options: Options) {
         return '已停止 Computer Use'
       }
       const task = await begin(ctx)
-      if (input.action === 'status') return '内置 Windows 引擎' + (peer ? '已连接；' : '尚未连接；') +
+      if (input.action === 'status') return '内置 Computer Use 引擎' + (peer ? '已连接；' : '尚未连接；') +
         (task.uncertain ? '最近一次动作结果未确认，请先观察目标界面' : '任务运行中')
       if (input.action === 'windows') {
         return JSON.stringify(windowList(await discover(task)))
@@ -959,11 +962,12 @@ export function createWindowsMcpToolHost(options: Options) {
         await prepare(task.signal)
         live(task)
         ctx.desktopToolsReady?.(tools)
-        const snapshot = peer?.tools.find(tool => tool.name === WINCU_PREFIX + 'snapshot' || tool.name === 'Snapshot')
+        const snapshot = peer?.tools.find(tool => (isNativeTool(tool.name) && nativeToolShortName(tool.name) === 'snapshot') ||
+          tool.name === 'Snapshot' || tool.name === WINCU_PREFIX + 'snapshot')
         if (!snapshot) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
         if (selected.minimized || !selected.foreground) await activate(task, ctx)
         // Reuse the normal checks under the existing serial lock. Never coalesce user input.
-        return snapshot.name === 'Snapshot'
+        return !isNativeTool(snapshot.name)
           ? makeTool(snapshot).execute({ use_vision: ctx.vision !== false }, ctx)
           : makeNativeTool(snapshot).execute({ includeScreenshot: ctx.vision !== false }, ctx)
       }
@@ -980,7 +984,7 @@ export function createWindowsMcpToolHost(options: Options) {
         options.onStop?.(owner)
         return '已停止 Computer Use'
       }
-      return supported() ? 'Computer Use 使用内置 Windows 引擎；/computer <任务描述> 开始，/computer stop 停止。' : 'Computer Use 已关闭或需要完全权限。'
+      return supported() ? 'Computer Use 使用内置执行引擎；/computer <任务描述> 开始，/computer stop 停止。' : 'Computer Use 已关闭或需要完全权限。'
     }
   }
 }

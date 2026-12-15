@@ -13,6 +13,6 @@ export function validateObservation(result: ToolResult, vision?: boolean, target
   if (observed && target && (String(observed.hwnd) !== target.hwnd || observed.processId !== target.pid)) fail()
   const shot = data.screenshot
   if (shot && (shot.path || shot.occludedPossible || shot.minimized || shot.windowCaptureFailed ||
-      shot.method !== 'printwindow')) fail()
+      !['printwindow', 'window'].includes(shot.method))) fail()
   if (typeof result !== 'string' && result.images?.length && (!shot || vision === false)) fail()
 }
