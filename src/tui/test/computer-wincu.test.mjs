@@ -42,9 +42,11 @@ test('wincu backend spawns as an isolated MCP server and exposes the product too
   await assert.rejects(connection.callTool(WINCU_PREFIX + 'click', {
     x: 'not-a-number', y: 0, _budingx_target: { hwnd: '1', pid: 1 }
   }), { code: 'BUDINGX_COMPUTER_015' })
-  // The worker must reject an impossible target identity before any input.
+  // Protocol validation must reject an invalid focus request without requiring
+  // a desktop takeover listener (hosted Windows runners have no usable desktop).
+  // Window identity and process replacement are covered by native-recovery tests.
   await assert.rejects(connection.callTool(WINCU_PREFIX + 'focus', {
-    elementId: 'uia:active.0', _budingx_target: { hwnd: '1', pid: 1 }
+    elementId: '', _budingx_target: { hwnd: '1', pid: 1 }
   }), { code: 'BUDINGX_COMPUTER_015' })
   // ControlStatus release is a product-level no-op and must not reach upstream.
   assert.deepEqual(await connection.callTool('ControlStatus', { release: true }), { content: [] })

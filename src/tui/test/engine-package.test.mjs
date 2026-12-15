@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +18,7 @@ function fixture(t) {
 
 test('engine never falls back to an existing third-party data directory', t => {
   const env = fixture(t)
-  assert.equal(pluginDataRoot(env), join(env.DSH_HOME, 'dsh-computer-use-win'))
+  assert.equal(pluginDataRoot(env), join(realpathSync.native(join(env.DSH_HOME, '..')), 'private', 'dsh-computer-use-win'))
   assert.throws(() => pluginDataRoot({}), /DSH_HOME/)
 })
 

@@ -292,3 +292,21 @@ test('manual local registration checks the executable and invalidates a replaced
   assert.equal(host.permissions.isAppEnabled(file), false)
   await host.permissions.setAppEnabled(file, false)
 })
+
+test('manual registration accepts Windows short paths and rejects symbolic links', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t)
+  const file = join(f.home, 'portable.exe')
+  await writeFile(file, 'fixture-only')
+  const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command',
+    '[Console]::Write((New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:BX_ALIAS_ROOT).ShortPath)'],
+  { env: { ...process.env, BX_ALIAS_ROOT: f.home } })
+  const host = f.make()
+  await host.permissions.setEnabled(true)
+  const alias = join(stdout.trim(), 'portable.exe')
+  await host.permissions.addLocalApp(alias)
+  assert.equal(host.permissions.isAppEnabled(alias), true)
+  const { symlink } = await import('node:fs/promises')
+  const linked = join(f.home, 'linked')
+  await symlink(f.home, linked, 'junction')
+  await assert.rejects(host.permissions.addLocalApp(join(linked, 'portable.exe')))
+})

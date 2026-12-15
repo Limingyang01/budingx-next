@@ -1,4 +1,4 @@
-import { statSync, realpathSync } from 'node:fs'
+import { statSync, lstatSync, realpathSync } from 'node:fs'
 import { spawn, execFile } from 'node:child_process'
 import { win32 as path } from 'node:path'
 import { computerAppPath } from './config.js'
@@ -10,8 +10,19 @@ const excluded = new Set(('cmd powershell powershell_ise pwsh conhost openconsol
 excluded.add('code - insiders')
 
 export function applicationPath(value: unknown) {
-  const file = computerAppPath(value)
+  let file = computerAppPath(value)
   if (!file || !/^[a-z]:\\/.test(file) || /[:*?"<>|]/.test(file.slice(2))) return
+  if (process.platform === 'win32') {
+    try {
+      for (let current = file;; current = path.dirname(current)) {
+        if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return
+        if (current === path.dirname(current)) break
+      }
+      file = realpathSync.native(file).toLowerCase()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+    }
+  }
   const base = path.basename(file, '.exe')
   if (excluded.has(base) || /^(?:unins|uninstall|setup|installer|update)(?:[0-9_-].*)?$/.test(base)) return
   return file
@@ -21,7 +32,6 @@ export function localFileIdentity(value: string) {
   const file = applicationPath(value)
   if (!file || process.platform !== 'win32') return
   try {
-    if (realpathSync.native(file).toLowerCase() !== file) return
     const stat = statSync(file, { bigint: true })
     if (stat.isFile()) return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':')
   } catch { return undefined }
