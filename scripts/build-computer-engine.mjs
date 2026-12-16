@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { engineSources, helpers, nativeFiles } from './computer-engine-files.mjs'
+import { macEngineDocs, macHelperName } from './computer-engine-files.mjs'
+import { buildMacHelper } from './build-macos-helper.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const source = join(root, 'src/computer/engine')
@@ -43,4 +45,23 @@ if (existsSync(native)) {
   for (const file of nativeFiles) copy(native, join(target, 'scripts/native'), file)
 } else {
   console.log('Non-Windows development build. Release packaging requires the Windows native artifact.')
+}
+
+// macOS helper：macOS 上由本仓源码构建；其他平台只复制 CI 产物并校验清单。
+const macSource = join(root, 'src/computer/macos/engine')
+const macStaging = join(root, 'artifacts/computer-engine-macos')
+const macTarget = join(root, 'src/tui/dist/computer/macos')
+for (const file of macEngineDocs) copy(macSource, macTarget, file)
+if (process.platform === 'darwin') {
+  buildMacHelper(root)
+}
+const macBinary = join(macStaging, macHelperName)
+if (existsSync(macBinary)) {
+  const manifest = JSON.parse(readFileSync(join(macStaging, 'manifest.json'), 'utf8'))
+  if (manifest.helper !== macHelperName || manifest.sha256 !== hash(readFileSync(macBinary)))
+    throw new Error('Invalid macOS helper artifact')
+  copy(macStaging, macTarget, macHelperName)
+  chmodSync(join(macTarget, macHelperName), 0o755)
+} else {
+  console.log('Non-macOS development build. Release packaging requires the macOS helper artifact.')
 }

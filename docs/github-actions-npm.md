@@ -1,5 +1,7 @@
 # GitHub Actions + npm Trusted Publishing
 
+**0.13.5（SP013 补丁）已准备（prepared，尚未发布）。** 工作流新增 macOS helper 构建与协议冒烟并把产物带入验证/发布；待维护者在真机验收后手动触发。[发行说明](../release-notes/v0.13.5.md)
+
 **0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 **0.12.3 此前已发布。** 源码 `2e4e017` 通过 Windows、Ubuntu 和 OIDC 发布作业。[GitHub Actions #52](https://github.com/Limingyang01/budingx-next/actions/runs/47807245990) · [正式发布回执](../release-notes/v0.12.3.md#正式发布回执)

@@ -8,6 +8,7 @@ import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
 
 const prefix = 'windows_computer_use_'
+const publicPrefix = 'computer_'
 const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
 async function fixture(t, extra = {}) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
@@ -42,7 +43,7 @@ async function fixture(t, extra = {}) {
     })
     t.after(() => host.close())
     await host.prepare()
-    const call = (n, args = {}, extra = {}) => host.tools.find(tool => tool.name === (n === 'Computer' ? n : prefix + n))
+    const call = (n, args = {}, extra = {}) => host.tools.find(tool => tool.name === (n === 'Computer' ? n : publicPrefix + n))
       .execute(args, { ...ctx, ...extra })
     return { host, call }
   }
@@ -72,7 +73,7 @@ test('Computer Use tool descriptions explain permissions, observation, stop and 
   assert.match(computer.summary, /结果未确认/)
   assert.match(computer.summary, /stop 急停/)
   for (const name of ['snapshot', 'screenshot', 'click', 'type_text']) {
-    const tool = host.tools.find(candidate => candidate.name === prefix + name)
+    const tool = host.tools.find(candidate => candidate.name === publicPrefix + name)
     assert.ok(tool, name + ' tool is registered')
     assert.match(tool.summary, /完全权限/)
     assert.match(tool.summary, /观察/)

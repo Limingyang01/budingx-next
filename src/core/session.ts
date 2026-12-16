@@ -1472,7 +1472,7 @@ export class Session {
       ...(queued?.notice ? { display: queued.notice } : {})
     })
     const desktopAllowed = !turn.browserTask && (!options?.allowedSkillTools ||
-      options.allowedSkillTools.some(name => name.startsWith('Computer') || name.startsWith('windows_computer_use_')))
+      options.allowedSkillTools.some(name => name.startsWith('Computer') || name.startsWith('computer_') || name.startsWith('windows_computer_use_')))
     const computerReady = () => {
       const capability = this.options.resolveComputerCapability?.()
       return capability?.supported && capability.enabled && capability.hasApplications !== false &&
@@ -1928,7 +1928,7 @@ export class Session {
     const computerCapability = this.options.resolveComputerCapability?.()
     if (computerCapability) {
       request.messages.push({ role: 'system', content:
-        'budingx 已实现 Windows Computer Use，以下为宿主提供的当前状态，优先于历史回答。' +
+        'budingx 已实现 Computer Use，以下为宿主提供的当前状态，优先于历史回答。' +
         (computerCapability.supported
           ? (computerCapability.enabled
               ? '当前已开启。指定应用时先用 Computer observe 的 app 参数传应用名称，宿主可按需询问授权并启动已登记应用。Computer Use 工具与其他普通工具一同提供给模型时，由模型根据用户请求和工具描述自行决定是否调用；用户可以直接描述桌面任务，也可选用 /computer <任务>。'
@@ -1937,12 +1937,12 @@ export class Session {
                 : computerCapability.intentEnabled && computerCapability.provisioningState === 'failed'
                   ? '桌面执行环境准备失败。引导用户在 /computer-permissions 面板按 r 重试准备；准备成功前能力不可用。'
                   : '当前已关闭。引导使用 /computer-permissions 手动开启并管理应用权限，再用 /computer <任务>。') +
-            '执行还要求完全权限、支持工具调用的模型和解锁的 Windows 桌面。' +
-            '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；Windows 仍可能拒绝置前。'
-          : '当前宿主不支持 Windows 桌面操作，运行宿主需要 Windows 交互桌面。') +
+            '执行还要求完全权限、支持工具调用的模型和解锁的交互桌面。' +
+            '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；系统仍可能拒绝置前。'
+          : '当前宿主不支持电脑桌面操作，运行宿主需要可用的交互桌面会话。') +
         '用户可以直接提出桌面操作要求。若本轮没有提供桌面工具，不得假称已经操作。' +
         '工具描述列出了操作前置条件和安全要求；不要通过关键词猜测工具可用性，也不要绕过权限或声称未调用工具的操作。' +
-        '用户在普通聊天中描述不明确时，仅询问缺失的应用和动作，不要求重新输入指令；不要用 Shell、PowerShell、UIA、OCR 或自写脚本拼装桌面自动化，也不要启动 Windows-MCP 或其他外部桌面工具，不要先尝试脚本再解释。' +
+        '用户在普通聊天中描述不明确时，仅询问缺失的应用和动作，不要求重新输入指令；不要用 Shell 或自写脚本拼装桌面自动化，也不要启动其他外部桌面工具，不要先尝试脚本再解释。' +
         '当前权限档位为 ' + (this.options.permissionPolicy?.getMode() ?? '由宿主决定') + '。完全权限下，已授予观察及输入的窗口可直接执行任务范围内的动作，包括发送，不重复审批；禁止目标和显式拒绝规则继续生效。' +
         '询问能力时根据这些事实回答，说明 budingx 的入口，不把底层模型厂商或其他 Agent 当作当前产品。' +
         '能力询问只需说明可以直接描述任务，不主动举发送消息或删除数据的任务例子。' +

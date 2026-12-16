@@ -28,6 +28,7 @@ test('private observations cannot deliver a foreign frame, file or unverified im
   assert.throws(() => validateObservation({ text: '{}', images: [{}] }))
   assert.throws(() => validateObservation({ text: '{"screenshot":{"method":"printwindow"}}', images: [{}] }, false))
   assert.throws(() => validateObservation('{"ok":true,"windowObservation":{"hwnd":43,"processId":10}}', true, { hwnd: '42', pid: 10 }))
+  assert.doesNotThrow(() => validateObservation('{"ok":true,"screenshot":{"method":"window","bounds":{"x":1,"y":2,"width":3,"height":4}}}'))
   const cut = await budgetTree({ ok: true, tree: { name: 'A'.repeat(9000), children: [] } }, 512)
   assert.equal(cut.budget?.fullResultPath, undefined)
   const ps = readFileSync(new URL('../engine/scripts/windows-uia.ps1', import.meta.url), 'utf8')
