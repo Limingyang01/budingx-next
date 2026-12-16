@@ -211,22 +211,13 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         description = '观察授权窗口：返回可访问元素（elementId/role/label/bounds）并可附带窗口截图。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
           includeScreenshot: { type: 'boolean', default: true },
-          maxWidth: { type: 'integer', minimum: 0, maximum: 7680, default: 1600 },
           maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 6 },
           maxNodes: { type: 'integer', minimum: 1, maximum: 2000, default: 500 },
-          detailLevel: { type: 'string', enum: ['summary', 'compact', 'full'], default: 'compact' },
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
-          visualRegion: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } },
-          treeTimeoutMs: { type: 'integer', minimum: 100, maximum: 30000, default: 5000 },
-          maxBytes: { type: 'integer', minimum: 2000, maximum: 2000000 },
-          vision: { type: 'boolean' },
         } }
         break
       case 'screenshot':
         description = '截取授权窗口图像，不读取 UI 树。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
-          maxWidth: { type: 'integer', minimum: 0, maximum: 7680, default: 1600 },
         } }
         break
       case 'accessibility_tree':
@@ -234,12 +225,6 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         inputSchema = { type: 'object', additionalProperties: false, properties: {
           maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 6 },
           maxNodes: { type: 'integer', minimum: 1, maximum: 3000, default: 500 },
-          detailLevel: { type: 'string', enum: ['summary', 'compact', 'full'], default: 'compact' },
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
-          visualRegion: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } },
-          treeTimeoutMs: { type: 'integer', minimum: 100, maximum: 30000, default: 5000 },
-          maxBytes: { type: 'integer', minimum: 2000, maximum: 2000000 },
         } }
         break
       case 'find':
@@ -251,21 +236,12 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
           maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 8 },
           maxNodes: { type: 'integer', minimum: 1, maximum: 5000, default: 1200 },
           maxResults: { type: 'integer', minimum: 1, maximum: 200, default: 25 },
-          detailLevel: { type: 'string', enum: ['summary', 'compact', 'full'], default: 'compact' },
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
-          visualRegion: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } },
-          treeTimeoutMs: { type: 'integer', minimum: 100, maximum: 30000, default: 5000 },
-          maxBytes: { type: 'integer', minimum: 2000, maximum: 2000000 },
         } }
         break
       case 'element_info':
         description = '返回元素信息（elementId 或坐标命中元素）。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
           elementId: { type: 'string' }, ...windowTargetFields,
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
-          detailLevel: { type: 'string', enum: ['compact', 'full'], default: 'compact' },
         } }
         break
       case 'click':
@@ -273,7 +249,6 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         inputSchema = { type: 'object', additionalProperties: false, properties: {
           elementId: { type: 'string' }, ...windowTargetFields,
           button: { type: 'string', enum: ['left', 'right', 'middle'], default: 'left' },
-          modifiers: { type: 'array', items: { type: 'string', enum: ['Control', 'Shift', 'Alt'] }, maxItems: 3 },
           dispatch: dispatchField,
         } }
         break
@@ -281,22 +256,22 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         description = '双击授权窗口内的元素或坐标。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
           elementId: { type: 'string' }, ...windowTargetFields,
-          button: { type: 'string', enum: ['left', 'right', 'middle'], default: 'left' },
+          button: { type: 'string', enum: ['left'], default: 'left' },
           dispatch: dispatchField,
         } }
         break
       case 'move':
-        description = '移动指针到授权窗口内的元素或坐标。'
-        inputSchema = { type: 'object', additionalProperties: false, properties: {
-          elementId: { type: 'string' }, ...windowTargetFields,
+        description = '移动指针到授权窗口内的坐标。'
+        inputSchema = { type: 'object', additionalProperties: false, required: ['x', 'y'], properties: {
+          ...windowTargetFields,
         } }
         break
       case 'drag':
-        description = '在授权窗口内沿路径拖动。'
+        description = '在授权窗口内用左键从起点直线拖到终点。'
         inputSchema = { type: 'object', additionalProperties: false, required: ['path'], properties: {
-          path: { type: 'array', minItems: 2, items: { type: 'object', required: ['x', 'y'], additionalProperties: false,
+          path: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'object', required: ['x', 'y'], additionalProperties: false,
             properties: { x: { type: 'integer' }, y: { type: 'integer' } } } },
-          button: { type: 'string', enum: ['left', 'right', 'middle'], default: 'left' },
+          button: { type: 'string', enum: ['left'], default: 'left' },
         } }
         break
       case 'scroll':
@@ -311,28 +286,22 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         description = '向授权窗口当前焦点控件输入文字。'
         inputSchema = { type: 'object', additionalProperties: false, required: ['text'], properties: {
           text: { type: 'string' },
-          method: { type: 'string', enum: ['auto', 'clipboard', 'sendinput', 'background'], default: 'auto' },
-          focusMode: { type: 'string', enum: ['preserve', 'main'], default: 'preserve' },
-          restoreClipboard: { type: 'boolean', default: true },
         } }
         break
       case 'keypress':
         description = '向授权窗口发送按键或组合键。'
         inputSchema = { type: 'object', additionalProperties: false, required: ['keys'], properties: {
-          keys: { type: 'array', minItems: 1, items: { type: 'string' } },
+          keys: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' } },
           thenKeys: { type: 'array', minItems: 1, maxItems: 19,
             items: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' } } },
           intervalMs: { type: 'integer', minimum: 0, maximum: 500, default: 60 },
-          holdMs: { type: 'integer', minimum: 0, maximum: 10000, default: 0 },
-          dispatch: { type: 'string', enum: ['foreground', 'background'], default: 'foreground' },
+          dispatch: { type: 'string', enum: ['foreground'], default: 'foreground' },
         } }
         break
       case 'focus':
         description = '把键盘焦点设置到授权窗口中的元素。'
         inputSchema = { type: 'object', additionalProperties: false, required: ['elementId'], properties: {
           elementId: { type: 'string' },
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
         } }
         break
       case 'invoke':
@@ -340,9 +309,6 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         inputSchema = { type: 'object', additionalProperties: false, required: ['elementId'], properties: {
           elementId: { type: 'string' },
           action: { type: 'string', enum: ['default', 'expand', 'collapse', 'scroll_into_view'], default: 'default' },
-          fallbackClick: { type: 'boolean', default: true },
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
         } }
         break
       case 'set_value':
@@ -350,10 +316,6 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         inputSchema = { type: 'object', additionalProperties: false, required: ['elementId', 'value'], properties: {
           elementId: { type: 'string' },
           value: { type: 'string' },
-          fallbackType: { type: 'boolean', default: true },
-          restoreClipboard: { type: 'boolean', default: true },
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
         } }
         break
       case 'activate_window':
@@ -369,16 +331,12 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
       case 'ocr':
         description = '识别授权窗口内可见文字，不改变焦点。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
-          maxWidth: { type: 'integer', minimum: 0, maximum: 7680, default: 0 },
-          language: { type: 'string' },
-          resolveControl: { type: 'boolean', default: false },
           includeScreenshot: { type: 'boolean', default: false },
-          maxBytes: { type: 'integer', minimum: 2000, maximum: 2000000 },
           query: { type: 'string' },
         } }
         break
       case 'wait_for':
-        description = '等待授权窗口、元素或文字出现/消失。'
+        description = '仅在当前授权窗口内等待窗口标题、元素或文字出现/消失。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
           condition: { type: 'string', enum: ['window', 'element', 'text'], default: 'window' },
           query: { type: 'string' },
@@ -386,11 +344,8 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
           appear: { type: 'boolean', default: true },
           timeoutMs: { type: 'integer', minimum: 100, maximum: 60000, default: 5000 },
           intervalMs: { type: 'integer', minimum: 50, maximum: 5000, default: 250 },
-          treeTimeoutMs: { type: 'integer', minimum: 100, maximum: 30000, default: 1000 },
           maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 8 },
           maxNodes: { type: 'integer', minimum: 1, maximum: 5000, default: 1200 },
-          viewMode: { type: 'string', enum: ['control', 'content', 'raw'], default: 'control' },
-          includeOffscreen: { type: 'boolean', default: false },
         } }
         break
       case 'close_window':
@@ -626,6 +581,58 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       if (!target) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '缺少授权目标')
       const timeoutMs = options.requestTimeoutMs ?? 60_000
       const paramsFor = (extra: Record<string, unknown> = {}) => windowParams({ ...raw, ...extra }, target)
+      const schema = macDescriptors.find(tool => tool.name === COMPUTER_NATIVE_PREFIX + short)!.inputSchema as {
+        properties: Record<string, { enum?: unknown[] }>
+        required?: string[]
+      }
+      if (short === 'snapshot') delete raw.captureWindow // scopedInput forces this internally
+      const invalid = Object.keys(raw).some(key => {
+        if (!Object.hasOwn(schema.properties, key)) return true
+        const choices = schema.properties[key]?.enum
+        return choices && !choices.includes(raw[key])
+      })
+      if (invalid || schema.required?.some(key => raw[key] == null) ||
+          (short === 'drag' && (!Array.isArray(raw.path) || raw.path.length !== 2))) {
+        throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '不支持的工具参数，请按工具说明重新选择')
+      }
+      const selectedWindow = async () => {
+        const data = parseText(await client.request('windows', {}, callSignal))
+        if (!Array.isArray(data?.windows)) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)
+        return data.windows.map(mapWindow).find(item => item && item.hwnd === target.hwnd &&
+          item.pid === target.pid && item.processStartedAt === target.processStartedAt &&
+          item.path === target.path)
+      }
+      const keyboardTargetReady = async () => {
+        const current = await selectedWindow()
+        return current?.foreground && !current.minimized && current.title === target.title &&
+          current.bounds.left === target.bounds.left && current.bounds.top === target.bounds.top &&
+          current.bounds.width === target.bounds.width && current.bounds.height === target.bounds.height
+      }
+      if (short === 'type_text' && !await keyboardTargetReady()) {
+        throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+      }
+      if (short === 'keypress') {
+        const rest = raw.thenKeys ?? []
+        if (!Array.isArray(rest) || rest.length > 19 ||
+            [raw.keys, ...rest].some(keys => !Array.isArray(keys) || !keys.length || keys.length > 8 ||
+              keys.some(key => typeof key !== 'string' || !key.trim()))) {
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+        }
+        const interval = Math.max(0, Math.min(500, Number(raw.intervalMs ?? 60)))
+        let chordsSent = 0
+        for (const keys of [raw.keys, ...rest]) {
+          if (chordsSent) await delay(interval, undefined, { signal: callSignal })
+          if (!await keyboardTargetReady()) {
+            if (chordsSent) return textContent({ ok: true, chordsSent, verification: 'unconfirmed' })
+            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+          }
+          const result = parseText(await client.request('keypress', windowParams({ keys }, target), callSignal, timeoutMs))
+          if (result?.ok !== true || result.chordsSent !== 1)
+            return textContent({ ok: true, chordsSent, verification: 'unconfirmed' })
+          chordsSent++
+        }
+        return textContent({ ok: true, chordsSent })
+      }
       if (short === 'wait') {
         const milliseconds = Math.max(1, Math.min(30_000, Number(raw.milliseconds) || 500))
         await delay(milliseconds, undefined, { signal: callSignal })
@@ -641,23 +648,20 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
         let observed = false
         while (true) {
           callSignal?.throwIfAborted()
-          let matched = false
+          let matched: boolean | undefined
           if (condition === 'window') {
-            const data = parseText(await client.request('windows', {}, callSignal))
-            const windows = Array.isArray(data?.windows) ? data.windows as Record<string, unknown>[] : []
-            matched = query
-              ? windows.some(item => String(item.title ?? '').includes(query) || String(item.app ?? '').includes(query))
-              : windows.some(item => String(item.windowId) === String(target.hwnd))
+            const current = await selectedWindow()
+            matched = !!current && (!query || current.title.includes(query) || current.app.includes(query))
           } else if (condition === 'element') {
             if (!query) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, 'element 条件需要 query')
             const data = parseText(await client.request('find', paramsFor({
-              query, ...(raw.controlType ? { controlType: raw.controlType } : {})
+              query, ocrFallback: false, ...(raw.controlType ? { controlType: raw.controlType } : {})
             }), callSignal))
-            matched = Array.isArray(data?.matches) && data.matches.length > 0
+            if (Array.isArray(data?.matches)) matched = data.matches.length > 0
           } else if (condition === 'text') {
             if (!query) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, 'text 条件需要 query')
             const data = parseText(await client.request('ocr', paramsFor({ query }), callSignal))
-            matched = Array.isArray(data?.lines) && data.lines.length > 0
+            if (Array.isArray(data?.lines) && (data.lines.length || data.complete === true)) matched = data.lines.length > 0
           } else {
             throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '不支持的等待条件')
           }
@@ -672,15 +676,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
           ? { ok: true, condition, query, appear, verification: 'observed', timedOut: false }
           : { ok: true, condition, query, appear, timedOut: true, conclusive: false })
       }
-      const op = short
-      let params = paramsFor()
-      if (short === 'type_text') {
-        params = paramsFor({ clear: raw.clear === true })
-        delete params.method
-        delete params.focusMode
-        delete params.restoreClipboard
-      }
-      return await client.request(op, params, callSignal, timeoutMs)
+      return await client.request(short, paramsFor(), callSignal, timeoutMs)
     }
     return {
       tools: macDescriptors,

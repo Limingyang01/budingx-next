@@ -39,5 +39,12 @@ let package = Package(
             ],
             path: "Helper/Sources",
             swiftSettings: approachableConcurrencySettings),
+        .testTarget(
+            name: "HelperTests",
+            dependencies: [
+                "BudingxComputerHelper",
+                .product(name: "PeekabooAutomationKit", package: "PeekabooAutomationKit"),
+            ],
+            path: "Helper/Tests"),
     ],
     swiftLanguageModes: [.v6])

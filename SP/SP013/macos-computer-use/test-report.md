@@ -64,3 +64,11 @@
 - 功能分支 `feature/SP013/macos-computer-use`（提交 `0363382`、`4d6060a`、`6c19789`）已通过门禁 GREEN 并以合并提交 `1e8d9e15abcc98a35960ac6d38fcb8363a300e2a` 合入 `master`、推送远端；`origin/master` 与本地一致。
 - 门禁报告：功能分支 `artifacts/merge-gate/feature-SP013-macos-computer-use-2026-12-15T10-05-15-611Z.md`（GREEN，3 commits / 602 files，禁带路径 0，报告审计 FAIL 行 0、UNVERIFIED 行 11、恢复条件节有）；合入后 master 复跑 `artifacts/merge-gate/master-2026-12-15T10-13-40-635Z.md`（GREEN）。
 - 版本：`src/tui/package.json` 0.13.5，台账 prepared，发行说明 `release-notes/v0.13.5.md` 已填写；`npm run version:check` 通过。实际 npm 发布未触发，等待维护者在真机验收后通过 `publish-tui.yml` 手动运行。
+
+## 8. 2026-12-16 发布前修复与复审
+
+基于 master 445652e 在当前工作区复审。修复连续按键目标校验、窗口查询范围、过期元素隔离和快照回收，限制拖动与其他工具参数，避免用不完整 OCR 确认文字消失。复审追加文字输入目标校验，并修正 Find 回退 OCR 时丢失目标的问题。PRODUCT.md 与 0.13.5 发行说明已同步限制，版本仍为 prepared。
+
+- Windows / Node 22.22.0。新增协议回归先复现窗口身份不匹配、OCR 不完整、未支持参数仍派发、连续按键失焦、输入前进程代次变化。最终 TypeScript 编译通过。仓库根目录执行 node --test src/computer/test/*.test.mjs src/tui/test/sp013-computer-permissions-ui.test.mjs scripts/release/workflow.test.mjs 共 165 项，164 通过、0 失败、1 跳过（隔离 Windows 桌面浮层）。550 项源码清单哈希匹配。
+- npm run merge:gate 的 7 个步骤通过，报告 artifacts/merge-gate/master-2026-12-16T01-17-34-723Z.md。门禁在最后一项文字输入修复前启动，最终代码的验证以以上聚焦复测为准。当前 master 无 outgoing 提交，门禁的提交范围检查未涵盖工作区差异。
+- UNVERIFIED。macOS 构建脚本新增 Swift 快照测试。需在 macOS 15+ 运行 node scripts/build-macos-helper.mjs 并验证窗口切换、进程重启、同 ID 元素跨快照失效、受保护输入、按键中途失焦、长时间轮询内存与 OCR 回退。此前的 macOS 编译记录仅覆盖修复前源码。

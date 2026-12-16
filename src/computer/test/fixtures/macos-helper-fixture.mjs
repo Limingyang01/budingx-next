@@ -15,6 +15,7 @@ function text(value) {
   return { content: [{ type: 'text', text: JSON.stringify(value) }] }
 }
 
+let lostFocus = false
 const lineReader = createInterface({ input: process.stdin })
 lineReader.on('line', line => {
   if (!line.trim()) return
@@ -28,11 +29,16 @@ lineReader.on('line', line => {
     send({ id, ok: false, error: { code: failMode, message: 'fixture ' + failMode } })
     return
   }
+  if (op === 'keypress') {
+    lostFocus = process.argv.includes('--switch-focus')
+    send({ id, ok: true, result: text({ ok: true, chordsSent: 1 }) })
+    return
+  }
   if (op === 'windows') {
     send({ id, ok: true, result: text({ windows: [{
       windowId: 77, pid: 4242, processStartedAt: '123456', app: 'Notes',
       path: '/Applications/Notes.app', bundleId: 'com.apple.Notes', title: 'Fixture',
-      bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: true, minimized: false
+      bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: !lostFocus, minimized: false
     }] }) })
     return
   }
@@ -65,6 +71,10 @@ lineReader.on('line', line => {
       meta.screenshot = { bounds: { x: 10, y: 20, width: 300, height: 200 }, width: 300, height: 200, method: 'window' }
     }
     send({ id, ok: true, result: text(meta) })
+    return
+  }
+  if (op === 'ocr' && params.query === 'partial') {
+    send({ id, ok: true, result: text({ ok: true, lines: [], complete: false }) })
     return
   }
   if (op === 'ocr') {

@@ -566,9 +566,10 @@
     "Dependencies/swift-log/Sources/Logging/LoggingSystem.swift": "98e7cd8b68bd26b209c79835b3f9fe5f635dfca374a88d3c264403908352c1b6",
     "Dependencies/swift-log/Sources/Logging/LogHandler.swift": "cdaa8d45b24e4af06e5cb6271f3aa9d4fd705a1fb43c802ab5afea3c9e98b31e",
     "Dependencies/swift-log/Sources/Logging/MetadataProvider.swift": "5347986685be900033e0cdd9e81eec586fe732070af91fdd0527269a2191f514",
-    "Helper/Sources/main.swift": "2263e302e3186bcb7cbe51de9430d3579bb8bbf449c1d84210c1cd4e0dae187a",
+    "Helper/Sources/main.swift": "27e1d269c55b9f46dde290870ab8cfdaf4027729f16b44aacb0f650b96b0b116",
+    "Helper/Tests/ObservationTests.swift": "a5146354c5591cc35fb04550328d3c3eb84703b983745e0b4d3c16ea37a0094f",
     "LICENSE": "62316704df7426e5a79d2827ff8aca36e9abb3a73b8e68557030749ebefec667",
-    "Package.swift": "263df86c7fbb644d21d01ed5ed08bf848fc7288a0c444d84010a4d22ae6c941c",
+    "Package.swift": "0031de94e31c38c9818e2ae03b4d1cac1b2190e48cbdb5ee55378b01e94e9107",
     "PROVENANCE.md": "1af0cdb4ca24c97d9a73f70fc0d7fb24e33e87546f359477e61ebadcff10d2d6",
     "THIRD_PARTY.md": "6342ac287571ec0b4a5793f6932a4e6b2f8019af66061471aa97fd5d7007f530"
   }

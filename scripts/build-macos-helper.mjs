@@ -21,6 +21,9 @@ export function buildMacHelper(targetRoot = root) {
   const scratchDir = join(targetRoot, 'artifacts/macos-swift-build')
   const stagingDir = join(targetRoot, 'artifacts/computer-engine-macos')
   execFileSync('swift', [
+    'test', '-c', 'release', '--package-path', engineDir, '--scratch-path', scratchDir
+  ], { stdio: 'inherit' })
+  execFileSync('swift', [
     'build', '-c', 'release', '--package-path', engineDir, '--scratch-path', scratchDir,
     '--product', binaryName
   ], { stdio: 'inherit' })

@@ -206,7 +206,7 @@ test('macOS engine provenance, licenses and packaged file list are complete', as
     const data = await readFile(new URL(file, engineRoot))
     assert.ok(data.length > 100, file)
   }
-  for (const file of ['Package.swift', 'Helper/Sources/main.swift', 'LICENSE']) {
+  for (const file of ['Package.swift', 'Helper/Sources/main.swift', 'Helper/Tests/ObservationTests.swift', 'LICENSE']) {
     const hash = createHash('sha256').update(readFileSync(new URL(file, engineRoot))).digest('hex')
     assert.equal(manifest.files[file], hash, file)
   }
@@ -215,4 +215,67 @@ test('macOS engine provenance, licenses and packaged file list are complete', as
   assert.match(notices, /Peekaboo/)
   const files = readFileSync(new URL('../../../scripts/computer-engine-files.mjs', import.meta.url), 'utf8')
   assert.match(files, /budingx-computer-helper/)
+})
+
+test('window waits require the selected window and its process generation', async t => {
+  const peer = await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(() => peer.close())
+  const wait = async selection => JSON.parse((await peer.callTool('computer_wait_for', {
+    condition: 'window', query: 'Fixture', timeoutMs: 100, intervalMs: 50, _budingx_target: selection
+  })).content[0].text)
+  assert.equal((await wait(target)).verification, 'observed')
+  for (const change of [{ hwnd: '88' }, { pid: 42 }, { processStartedAt: '234' }, { path: '/Other.app' }]) {
+    assert.equal((await wait({ ...target, ...change })).timedOut, true)
+  }
+})
+
+test('incomplete OCR cannot establish disappearance', async t => {
+  const peer = await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(() => peer.close())
+  const result = await peer.callTool('computer_wait_for', {
+    condition: 'text', query: 'partial', appear: false, timeoutMs: 100, intervalMs: 50, _budingx_target: target
+  })
+  assert.equal(JSON.parse(result.content[0].text).conclusive, false)
+})
+
+test('unsupported actions are rejected before dispatch even without schema validation', async t => {
+  const peer = await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(() => peer.close())
+  const point = { x: 30, y: 40 }
+  for (const [op, args] of [
+    ['drag', { path: [point, point, point] }], ['drag', { path: [point, point], button: 'right' }],
+    ['double_click', { ...point, button: 'middle' }], ['click', { ...point, modifiers: ['Alt'] }],
+    ['move', { elementId: 'old' }], ['keypress', { keys: ['a'], holdMs: 10 }],
+    ['type_text', { text: 'a', method: 'clipboard' }]
+  ]) {
+    await assert.rejects(peer.callTool('computer_' + op, { ...args, _budingx_target: target }),
+      error => error.code === COMPUTER_ERROR.NOT_DISPATCHED, op)
+  }
+})
+
+test('chords stop on focus loss and report only acknowledged dispatches', async t => {
+  const home = await temp(t)
+  const log = join(home, 'keys.log')
+  process.env.FIXTURE_LOG = log
+  t.after(() => { delete process.env.FIXTURE_LOG })
+  const peer = await createMacComputerEngine(fixtureOptions(home, { helperArgs: [fixture, '--switch-focus'] })).connect()
+  t.after(() => peer.close())
+  const result = await peer.callTool('computer_keypress', {
+    keys: ['a'], thenKeys: [['b']], intervalMs: 0, _budingx_target: target
+  })
+  assert.deepEqual(JSON.parse(result.content[0].text), { ok: true, chordsSent: 1, verification: 'unconfirmed' })
+  const sent = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse).filter(row => row.op === 'keypress')
+  assert.equal(sent.length, 1)
+  assert.deepEqual(sent[0].params.keys, ['a'])
+  assert.equal(sent[0].params.thenKeys, undefined)
+})
+
+test('text input refuses a replaced window before sending text', async t => {
+  const peer = await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(() => peer.close())
+  await assert.rejects(peer.callTool('computer_type_text', {
+    text: 'fixture', _budingx_target: { ...target, processStartedAt: '234' }
+  }), error => error.code === COMPUTER_ERROR.NOT_DISPATCHED)
+  const result = await peer.callTool('computer_type_text', { text: 'fixture', _budingx_target: target })
+  assert.equal(JSON.parse(result.content[0].text).ok, true)
 })

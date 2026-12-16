@@ -132,27 +132,44 @@ struct TargetInfo {
     }
 }
 
+struct WindowObservation {
+    let target: TargetInfo
+    let id: String
+    let elements: [DetectedElement]
+
+    func matches(_ other: TargetInfo) -> Bool {
+        target.windowId == other.windowId && target.pid == other.pid &&
+            target.startedAt == other.startedAt && target.path == other.path &&
+            target.bounds == other.bounds && target.title == other.title
+    }
+
+    func token(_ element: DetectedElement) -> String { self.id + ":" + element.id }
+
+    func resolve(_ token: String, for target: TargetInfo) -> DetectedElement? {
+        guard self.matches(target) else { return nil }
+        return self.elements.first { self.token($0) == token }
+    }
+}
+
 @MainActor
 final class Helper {
     let apps: ApplicationService
     let windows: WindowManagementService
     let capture: ScreenCaptureService
     let automation: UIAutomationService
-    let snapshots: SnapshotManager
+    let snapshots: InMemorySnapshotManager
     let screens: ScreenService
     let permissions: PermissionsService
     let ocrService: OCRService
 
-    var lastSnapshot: [Int: String] = [:]
-    var elementSnapshot: [String: String] = [:]
-    var elementsById: [String: DetectedElement] = [:]
-    var elementsBySnapshot: [String: [DetectedElement]] = [:]
+    // The helper serves one selection. Never reuse engine-local IDs across observations.
+    private var observation: WindowObservation?
 
     init() {
         let logging = LoggingService(subsystem: "dev.budingx.computer")
         let feedback = NoopAutomationFeedbackClient()
         let apps = ApplicationService()
-        let snapshots = SnapshotManager()
+        let snapshots = InMemorySnapshotManager(options: .init(maxSnapshots: 1))
         self.apps = apps
         self.snapshots = snapshots
         self.capture = ScreenCaptureService(loggingService: logging, feedbackClient: feedback)
@@ -206,7 +223,7 @@ final class Helper {
             attributes["isPassword"] == "true" || attributes["secure"] == "true"
         let focused = element.isFocused == true || attributes["focused"] == "true"
         var row: [String: Any] = [
-            "elementId": element.id,
+            "elementId": self.observation?.token(element) ?? "",
             "role": role,
             "type": element.type.rawValue,
             "label": element.label ?? "",
@@ -225,18 +242,18 @@ final class Helper {
     }
 
     func remember(_ snapshotId: String, _ detection: ElementDetectionResult, target: TargetInfo) {
-        let all = detection.elements.all
-        self.lastSnapshot[target.windowId] = snapshotId
-        self.elementsBySnapshot[snapshotId] = all
-        for element in all {
-            self.elementsById[element.id] = element
-            self.elementSnapshot[element.id] = snapshotId
-        }
+        self.observation = WindowObservation(target: target, id: snapshotId, elements: detection.elements.all)
     }
 
-    func snapshotId(for target: TargetInfo, elementId: String?) -> String? {
-        if let elementId, let found = self.elementSnapshot[elementId] { return found }
-        return self.lastSnapshot[target.windowId]
+    private func checkedIdentity(_ target: TargetInfo) throws -> WindowMutationIdentity {
+        guard let identity = SystemIdentityResolver.windowMutationIdentity(windowID: CGWindowID(target.windowId)),
+              identity.ownerProcessIdentifier == target.pid,
+              String(identity.ownerProcessStartIdentity) == target.startedAt
+        else {
+            self.observation = nil
+            throw fail("not_found", "窗口身份已变化，请重新观察")
+        }
+        return identity
     }
 
     func listWindows() async throws -> [[String: Any]] {
@@ -274,6 +291,7 @@ final class Helper {
         let target = try self.requireTarget(params)
         let maxDepth = anyInt(params["maxDepth"]) ?? 6
         let maxNodes = anyInt(params["maxNodes"]) ?? 500
+        self.observation = nil
         let snapshotId = try await self.snapshots.createSnapshot()
         let capture = try await self.captureWindow(target)
         let context = self.windowContext(target, maxDepth: maxDepth, maxNodes: maxNodes)
@@ -370,6 +388,7 @@ final class Helper {
         guard !query.isEmpty else { throw fail("invalid", "query 不能为空") }
         let maxDepth = anyInt(params["maxDepth"]) ?? 8
         let maxNodes = anyInt(params["maxNodes"]) ?? 1200
+        self.observation = nil
         let snapshotId = try await self.snapshots.createSnapshot()
         let capture = try await self.captureWindow(target)
         let context = self.windowContext(target, maxDepth: maxDepth, maxNodes: maxNodes)
@@ -410,7 +429,7 @@ final class Helper {
             "source": "ax",
         ]
         if matches.isEmpty, anyBool(params["ocrFallback"]) ?? true {
-            let fallback = try await self.runOCR(["query": query, "includeScreenshot": false], includeImage: false)
+            let fallback = try await self.runOCR(params, includeImage: false)
             let blocks = array(fallback["content"])
             if let first = blocks.first as? [String: Any], let text = anyString(first["text"]),
                let data = text.data(using: .utf8),
@@ -428,7 +447,7 @@ final class Helper {
     func elementInfo(_ params: [String: Any]) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         if let elementId = anyString(params["elementId"]), !elementId.isEmpty {
-            guard let element = self.elementsById[elementId] else {
+            guard let element = self.observation?.elements.first(where: { $0.id == elementId }) else {
                 throw fail("not_found", "未找到该元素的当前快照")
             }
             let meta: [String: Any] = [
@@ -442,14 +461,10 @@ final class Helper {
             throw fail("invalid", "需要 elementId 或坐标 x/y")
         }
         let point = CGPoint(x: Double(x), y: Double(y))
-        var candidates = self.elementsBySnapshot[self.lastSnapshot[target.windowId] ?? ""] ?? []
-        var found = candidates.first { $0.bounds.contains(point) }
+        var found = self.observation?.elements.first { $0.bounds.contains(point) }
         if found == nil {
             _ = try await self.makeObservation(params, includeImage: false)
-            if let snapshotId = self.lastSnapshot[target.windowId] {
-                candidates = self.elementsBySnapshot[snapshotId] ?? []
-                found = candidates.first { $0.bounds.contains(point) }
-            }
+            found = self.observation?.elements.first { $0.bounds.contains(point) }
         }
         guard let element = found else { throw fail("not_found", "该位置未找到可访问元素") }
         let meta: [String: Any] = [
@@ -460,17 +475,21 @@ final class Helper {
         return contentBlocks(meta)
     }
 
-    func hasProtectedContent(_ params: [String: Any]) async throws -> [String: Any] {
-        let target = try self.requireTarget(params)
+    private func containsProtectedFields(_ target: TargetInfo) async throws -> Bool {
         let detection = try await self.automation.inspectAccessibilityTree(
             windowContext: self.windowContext(target, maxDepth: 8, maxNodes: 1200))
-        let secure = detection.elements.all.contains { element in
+        return detection.elements.all.contains { element in
             let attributes = element.attributes
             return attributes["role"] == "AXSecureTextField" ||
                 attributes["subrole"] == "AXSecureTextField" ||
                 attributes["isPassword"] == "true" ||
                 attributes["secure"] == "true"
         }
+    }
+
+    func hasProtectedContent(_ params: [String: Any]) async throws -> [String: Any] {
+        let target = try self.requireTarget(params)
+        let secure = try await self.containsProtectedFields(target)
         return contentBlocks([
             "ok": true,
             "protected": secure,
@@ -479,7 +498,7 @@ final class Helper {
     }
 
     func click(_ params: [String: Any], type: ClickType) async throws -> [String: Any] {
-        let target = try self.requireTarget(params)
+        _ = try self.requireTarget(params)
         let elementId = anyString(params["elementId"]) ?? ""
         let clickTarget: ClickTarget
         if !elementId.isEmpty {
@@ -489,7 +508,7 @@ final class Helper {
         } else {
             throw fail("invalid", "需要 elementId 或坐标 x/y")
         }
-        let snapshotId = self.snapshotId(for: target, elementId: elementId.isEmpty ? nil : elementId)
+        let snapshotId = self.observation?.id
         try await self.automation.click(target: clickTarget, clickType: type, snapshotId: snapshotId)
         return actionContent()
     }
@@ -515,8 +534,9 @@ final class Helper {
             guard let x = anyInt(point["x"]), let y = anyInt(point["y"]) else { return nil }
             return CGPoint(x: Double(x), y: Double(y))
         }
-        guard points.count >= 2, let first = points.first, let last = points.last else {
-            throw fail("invalid", "拖动至少需要两个坐标点")
+        guard points.count == 2, array(params["path"]).count == 2,
+              (anyString(params["button"]) ?? "left") == "left", let first = points.first, let last = points.last else {
+            throw fail("invalid", "仅支持左键两点直线拖动")
         }
         let request = DragOperationRequest(
             from: first,
@@ -535,7 +555,7 @@ final class Helper {
         let elementId = anyString(params["elementId"]) ?? ""
         let pointX = anyInt(params["x"])
         let pointY = anyInt(params["y"])
-        let dy = anyInt(params["deltaY"]) ?? 0
+        let dy = anyInt(params["deltaY"]) ?? (params["deltaX"] == nil ? 480 : 0)
         let dx = anyInt(params["deltaX"]) ?? 0
         let direction: ScrollDirection
         let magnitude: Int
@@ -549,7 +569,7 @@ final class Helper {
             return actionContent(["moved": false])
         }
         let amount = max(1, Int((Double(magnitude) / 120.0).rounded()))
-        let snapshotId = self.snapshotId(for: target, elementId: elementId.isEmpty ? nil : elementId)
+        let snapshotId = self.observation?.id
         if !elementId.isEmpty {
             let request = ScrollRequest(
                 direction: direction,
@@ -590,43 +610,41 @@ final class Helper {
         return actionContent()
     }
 
+    private func keyboardIdentity(_ target: TargetInfo) async throws -> WindowMutationIdentity {
+        if try await self.containsProtectedFields(target) {
+            throw fail("permission", "目标含受保护内容")
+        }
+        let front = try await self.apps.getFrontmostApplication()
+        guard front.processIdentifier == target.pid else { throw fail("not_found", "目标已失去焦点") }
+        return try self.checkedIdentity(target)
+    }
+
     func typeText(_ params: [String: Any]) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         guard let text = anyString(params["text"]), !text.isEmpty else {
             throw fail("invalid", "text 不能为空")
         }
-        let elementId = anyString(params["elementId"])
-        let snapshotId = self.snapshotId(for: target, elementId: elementId)
-        let clear = anyBool(params["clear"]) ?? false
-        try await self.automation.type(
-            text: text,
-            target: elementId,
-            clearExisting: clear,
-            typingDelay: 10,
-            snapshotId: snapshotId)
+        let identity = try await self.keyboardIdentity(target)
+        _ = try await self.automation.typeActions(
+            [.text(text)],
+            cadence: .fixed(milliseconds: 10),
+            snapshotId: self.observation?.id,
+            expectedWindowIdentity: identity,
+            expectedWindowBounds: identity.capturedBounds ?? target.bounds)
         return actionContent()
     }
 
     func keypress(_ params: [String: Any]) async throws -> [String: Any] {
-        _ = try self.requireTarget(params)
+        let target = try self.requireTarget(params)
         let keys = array(params["keys"]).compactMap { anyString($0) }
-        guard !keys.isEmpty else { throw fail("invalid", "keys 不能为空") }
-        let chord = keys.map(chordKey).joined(separator: ",")
-        try await self.automation.hotkey(keys: chord, holdDuration: 40)
-        var sent = 1
-        let thenKeys = array(params["thenKeys"])
-        let interval = max(0, min(500, anyInt(params["intervalMs"]) ?? 60))
-        for item in thenKeys {
-            let next = array(item).compactMap { anyString($0) }
-            if next.isEmpty { continue }
-            if interval > 0 {
-                try? await Task.sleep(for: .milliseconds(interval))
-            }
-            let nextChord = next.map(chordKey).joined(separator: ",")
-            try await self.automation.hotkey(keys: nextChord, holdDuration: 40)
-            sent += 1
-        }
-        return actionContent(["chordsSent": sent])
+        guard !keys.isEmpty, params["thenKeys"] == nil else { throw fail("invalid", "每次仅支持一组按键") }
+        let identity = try await self.keyboardIdentity(target)
+        try await self.automation.hotkey(
+            keys: keys.map(chordKey).joined(separator: ","),
+            holdDuration: 40,
+            expectedWindowIdentity: identity,
+            expectedWindowBounds: identity.capturedBounds ?? target.bounds)
+        return actionContent(["chordsSent": 1])
     }
 
     func focus(_ params: [String: Any]) async throws -> [String: Any] {
@@ -634,7 +652,7 @@ final class Helper {
         guard let elementId = anyString(params["elementId"]), !elementId.isEmpty else {
             throw fail("invalid", "需要 elementId")
         }
-        let snapshotId = self.snapshotId(for: target, elementId: elementId) ?? ""
+        let snapshotId = self.observation?.id ?? ""
         guard !snapshotId.isEmpty else { throw fail("not_found", "请先观察窗口") }
         guard let identity = SystemIdentityResolver.windowMutationIdentity(windowID: CGWindowID(target.windowId)) else {
             throw fail("not_found", "目标窗口身份不可用")
@@ -649,11 +667,11 @@ final class Helper {
     }
 
     func invoke(_ params: [String: Any]) async throws -> [String: Any] {
-        let target = try self.requireTarget(params)
+        _ = try self.requireTarget(params)
         guard let elementId = anyString(params["elementId"]), !elementId.isEmpty else {
             throw fail("invalid", "需要 elementId")
         }
-        let snapshotId = self.snapshotId(for: target, elementId: elementId)
+        let snapshotId = self.observation?.id
         guard let snapshotId else { throw fail("not_found", "请先观察窗口") }
         let action = (anyString(params["action"]) ?? "default").lowercased()
         let actionName: String
@@ -682,14 +700,14 @@ final class Helper {
     }
 
     func setValue(_ params: [String: Any]) async throws -> [String: Any] {
-        let target = try self.requireTarget(params)
+        _ = try self.requireTarget(params)
         guard let elementId = anyString(params["elementId"]), !elementId.isEmpty else {
             throw fail("invalid", "需要 elementId")
         }
         guard let value = anyString(params["value"]) else {
             throw fail("invalid", "需要字符串 value")
         }
-        let snapshotId = self.snapshotId(for: target, elementId: elementId)
+        let snapshotId = self.observation?.id
         guard let snapshotId else { throw fail("not_found", "请先观察窗口") }
         try await self.automation.setValue(
             target: elementId,
@@ -750,6 +768,22 @@ final class Helper {
     }
 
     func handle(op: String, params: [String: Any]) async throws -> [String: Any] {
+        var params = params
+        if params["windowId"] != nil {
+            let target = try self.requireTarget(params)
+            if let previous = self.observation, !previous.matches(target) {
+                self.observation = nil
+            }
+            if op != "activate_window" { _ = try self.checkedIdentity(target) }
+            if let token = anyString(params["elementId"]) {
+                guard let element = self.observation?.resolve(token, for: target)
+                else { throw fail("not_found", "元素已失效，请重新观察当前窗口") }
+                params["elementId"] = element.id
+            }
+            if ["activate_window", "close_window", "move_window", "screenshot"].contains(op) {
+                self.observation = nil
+            }
+        }
         switch op {
         case "ping":
             return actionContent(["version": 1])
@@ -798,9 +832,10 @@ final class Helper {
             let type: ClickType = button == "right" ? .right : button == "middle" ? .middle : .single
             return try await self.click(params, type: type)
         case "double_click":
-            let button = (anyString(params["button"]) ?? "left").lowercased()
-            let type: ClickType = button == "right" ? .right : button == "middle" ? .middle : .double
-            return try await self.click(params, type: type)
+            guard (anyString(params["button"]) ?? "left") == "left" else {
+                throw fail("invalid", "双击仅支持左键")
+            }
+            return try await self.click(params, type: .double)
         case "move":
             return try await self.move(params)
         case "drag":
