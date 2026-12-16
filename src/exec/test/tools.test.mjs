@@ -194,8 +194,12 @@ test('T5-8 非零退出码不被吞：exit_code 3 原样回填', async () => {
   const runner = makeRunner()
   const { bash } = makeTools(runner)
   const { context } = ctx()
-  const text = await bash.execute({ command: 'node -e "process.exit(3)"' }, context)
+  let receipt
+  const text = await bash.execute({ command: 'node -e "process.exit(3)"' }, {
+    ...context, commandReceipt: result => { receipt = result }
+  })
   assert.match(text, /exit_code: 3/)
+  assert.equal(receipt.exitCode, 3)
   runner.dispose()
 })
 

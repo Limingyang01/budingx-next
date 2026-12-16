@@ -7,14 +7,15 @@ const manifest = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8')
 )
 
-test('产品清单声明的运行时依赖恰为渲染白名单', () => {
-  // SP013 内置桌面引擎，不额外引入 npm 依赖。
+test('产品清单只包含渲染和 XLSX 结构校验依赖', () => {
   assert.deepEqual(Object.keys(manifest.dependencies).sort(), [
     'ink',
     'lowlight',
     'marked',
     'react',
-    'string-width'
+    'saxes',
+    'string-width',
+    'yauzl'
   ])
 })
 

@@ -1,5 +1,9 @@
 # SP013 · Computer Use
 
+0.13.5 · [受控下载与跨工具回执](controlled-downloads/STATUS.md) · [macOS 开发构建](macos-build-toolchain/STATUS.md) · 2026-12-16 · 功能分支验证，未发布。
+
+0.13.5 · [桌面上下文隔离与恢复](desktop-context-recovery/STATUS.md) · 模拟重放和本机 Langfuse 回查通过，待真实模型复测。
+
 0.13.5 · [Langfuse 工具诊断](langfuse-tool-diagnostics/STATUS.md) · 本机上报和回查通过，待真实模型复测。
 
 0.13.5 · [工具参数兼容与顶部提示](tool-arguments-navigation/STATUS.md) · 2026-12-16 · 本地定向回归 244 项通过，真实模型待验证。

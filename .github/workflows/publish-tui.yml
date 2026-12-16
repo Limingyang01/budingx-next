@@ -66,6 +66,8 @@ jobs:
           package-manager-cache: false
       - run: swift --version
       - run: node scripts/build-macos-helper.mjs
+        env:
+          BUDINGX_MACOS_HELPER_TESTS: require
       - name: Smoke test helper protocol
         shell: bash
         run: printf '%s\n' '{"id":1,"op":"ping"}' | artifacts/computer-engine-macos/budingx-computer-helper | grep -q '"ok":true'

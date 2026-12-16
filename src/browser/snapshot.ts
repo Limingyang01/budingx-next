@@ -170,7 +170,7 @@ export function installPageProbe(prefix: string) {
     const raw = anchor?.getAttribute('href')?.trim()
     if (!anchor || !raw || raw.startsWith('#') || !URL.canParse(raw, anchor.baseURI)) return
     const url = new URL(raw, anchor.baseURI)
-    if (['http:', 'https:'].includes(url.protocol) && url.origin === location.origin &&
+    if (['http:', 'https:', 'blob:'].includes(url.protocol) && url.origin === location.origin &&
       !url.username && !url.password) return url.href
   }
 
@@ -306,7 +306,8 @@ export function installPageProbe(prefix: string) {
   }
 
   return {
-    snapshot(input: Record<string, unknown>) {
+    snapshot(input: Record<string, unknown>, action = '') {
+      const filter = action === 'find' ? normalize(String(input.text)).toLowerCase() : ''
       const all = elements('*').filter(el => (el.matches(interactive) || pointerCard(el)) && visible(el))
       const text = input.include_text === false ? '' : (document.body?.innerText || '').slice(0, 8001)
       const info = {
@@ -318,13 +319,14 @@ export function installPageProbe(prefix: string) {
         untrusted: true
       }
       let room = 28000 - JSON.stringify(info).length
-      for (const el of all.slice(0, 200)) {
+      for (const el of all) {
+        if (info.refs.length >= 200) { info.truncated = true; break }
         const row = describe(el)
+        if (filter && !normalize(row.name).toLowerCase().includes(filter)) continue
         room -= JSON.stringify(row).length + 1
-        if (room < 0) break
+        if (room < 0) { info.truncated = true; break }
         info.refs.push(row)
       }
-      info.truncated ||= info.refs.length < all.length
       return info
     },
     resolve,
@@ -420,15 +422,26 @@ export function installPageProbe(prefix: string) {
         behavior: 'instant'
       })
     },
+    focused() { return document.visibilityState === 'visible' && document.hasFocus() },
+    download(input: Record<string, unknown>) {
+      const url = new URL(String(input.url))
+      if (url.origin !== location.origin || !['http:', 'https:', 'blob:'].includes(url.protocol))
+        throw Error('BROWSER_DOWNLOAD_DENIED')
+      const link = document.createElement('a')
+      link.href = url.href
+      link.download = typeof input.filename === 'string' ? input.filename : ''
+      link.click()
+    },
     file(input: Record<string, unknown>) {
       const el = resolve(input)
       if (!el.matches('input[type="file"]') || el.matches(':disabled')) throw Error('BROWSER_UPLOAD_DENIED')
       return el
     },
     link(input: Record<string, unknown>) {
-      const url = downloadLink(resolve(input))
+      const element = resolve(input)
+      const url = downloadLink(element)
       if (!url) throw Error('BROWSER_DOWNLOAD_LINK_REQUIRED')
-      return url
+      return { url, filename: element.closest('a[href]')?.getAttribute('download') ?? '' }
     }
   }
 }

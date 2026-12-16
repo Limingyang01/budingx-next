@@ -5,6 +5,8 @@ import { BrowserError } from './errors.js'
 import { createPage, type PageContext } from './page.js'
 import { createArtifactStore, pruneBrowserRoot } from './artifacts.js'
 import { dirname } from 'node:path'
+import { captureDownload, type DownloadReceipt } from './native-download.js'
+import type { ToolContext } from '../core/tools.js'
 
 type Driver = Awaited<ReturnType<typeof launchBrowser>>
 type Input = Record<string, unknown>
@@ -25,6 +27,8 @@ export class BrowserSession {
   private start?: Promise<void>
   private closing?: Promise<void>
   private store?: ReturnType<typeof createArtifactStore>
+  private downloads: DownloadReceipt[] = []
+  ownsProcess(pid: number) { return this.state === 'ready' && this.driver?.pid === pid }
   private blocked = new Set<string>()
   private timer?: NodeJS.Timeout
   private tail: Promise<unknown> = Promise.resolve()
@@ -223,6 +227,7 @@ export class BrowserSession {
       pageId: this.active,
       version: this.driver?.version,
       headless: this.config.headless,
+      ...(this.downloads.length ? { lastDownload: this.downloads[0] } : {}),
       pages: [...this.pages.values()].map((p) => ({
         pageId: p.pageId,
         openerId: this.openers.get(p.pageId),
@@ -238,11 +243,64 @@ export class BrowserSession {
     this.checkUrl(origin)
     this.grants.set(origin, Date.now() + this.config.interactGrantTtlMs)
   }
-  async run(action: string, input: Input, signal: AbortSignal, beforeDispatch: () => void, callId: string) {
+  async capture<T>(page: PageContext, callId: string, signal: AbortSignal, verify: () => void,
+    expect: boolean, perform: () => Promise<T>, notify?: ToolContext['downloadReceipt']) {
+    const driver = this.driver
+    const store = this.store
+    if (!driver || !store) throw new BrowserError('BROWSER_SESSION_CLOSED', 'Browser is closed')
+    const url = page.url
+    const origin = this.checkUrl(url).origin
+    const version = page.documentVersion
+    const response = await captureDownload({
+      cdp: driver.cdp, directory: this.directory, pageId: page.pageId, frameId: page.frameId,
+      origin, callId, enabled: this.config.downloads.enabled, limit: this.config.downloads.maxBytes,
+      timeout: this.config.actionTimeoutMs, expect, signal: AbortSignal.any([signal, this.controller.signal]),
+      checkUrl: this.checkUrl,
+      onResetFailure: () => { void this.close('crashed').catch(() => {}) },
+      verify: () => {
+        verify()
+        if (this.pages.get(page.pageId) !== page || page.documentVersion !== version || originOf(page.url) !== origin)
+          throw new BrowserError('BROWSER_STALE_REF', 'Download target changed')
+      },
+      record: artifact => store.record('download', page.pageId, url, callId, artifact).at
+    }, perform)
+    if (response.download) {
+      this.rememberDownload(response.download)
+      notify?.(response.download)
+    }
+    return response
+  }
+  private rememberDownload(receipt: DownloadReceipt) {
+    this.downloads.unshift(receipt)
+    this.downloads.length = Math.min(20, this.downloads.length)
+  }
+  async run(action: string, input: Input, signal: AbortSignal, beforeDispatch: () => void, callId: string,
+    notify?: ToolContext['downloadReceipt']) {
     const page = this.page(input)
     const abort = AbortSignal.any([signal, this.controller.signal])
     abort.throwIfAborted()
     beforeDispatch()
+    if (action === 'downloads') return JSON.stringify({ ok: true, action, sessionId: this.name,
+      downloads: this.downloads.filter(item => item.pageId === page.pageId) })
+    let filename: string | undefined
+    if (action === 'download' && typeof input.url !== 'string') {
+      const target = await page.downloadTarget(input, abort)
+      filename = target.filename
+      input = { ...input, url: target.url }
+    }
+    if (action === 'download' && typeof input.url === 'string' &&
+        (input.useSession === true || input.url.startsWith('blob:'))) {
+      if (!this.config.downloads.enabled) throw new BrowserError('BROWSER_DOWNLOAD_DENIED', 'Downloads are disabled')
+      const url = input.url
+      const target = url.startsWith('blob:') && URL.canParse(url) ? new URL(url) : this.checkUrl(url)
+      if (target.origin !== this.checkUrl(page.url).origin)
+        throw new BrowserError('BROWSER_DOWNLOAD_DENIED', 'Download requires the current page origin')
+      const { download } = await this.capture(page, callId, abort, beforeDispatch, true,
+        () => page.requestDownload(url, abort, filename), notify)
+      if (!download?.artifact) throw new BrowserError(download?.code ?? 'BROWSER_DOWNLOAD_FAILED',
+        download?.message ?? 'No file was saved')
+      return JSON.stringify({ ok: true, action, sessionId: this.name, download, artifact: download.artifact })
+    }
     if (action === 'navigate') this.checkUrl(String(input.url))
     if (
       (action === 'upload' || action === 'download' || action === 'screenshot') &&
@@ -259,7 +317,17 @@ export class BrowserSession {
         validateUpload: this.validateUpload,
         checkUrl: this.checkUrl,
         callId
+      }).catch(error => {
+        if (action === 'download') notify?.({ state: 'failed', source: 'direct',
+          code: error instanceof BrowserError ? error.code : 'BROWSER_DOWNLOAD_FAILED' })
+        throw error
       })
+      if (action === 'download') {
+        const receipt: DownloadReceipt = { id: callId, callId, source: 'direct', pageId: page.pageId,
+          state: 'completed', artifact: result.artifact as DownloadReceipt['artifact'] }
+        this.rememberDownload(receipt)
+        notify?.(receipt)
+      }
       return {
         text: JSON.stringify({
           ok: true,
@@ -272,7 +340,7 @@ export class BrowserSession {
       }
     }
     this.blocked.delete(page.sessionId)
-    const result = await page
+    const perform = () => page
       .run(
         action,
         {
@@ -289,11 +357,16 @@ export class BrowserSession {
           throw new BrowserError('BROWSER_URL_BLOCKED', 'Navigation blocked by browser URL policy')
         throw error
       })
+    const watch = action === 'click' || action === 'pressKey' || (action === 'type' && input.submit === true)
+    const { result, download } = watch
+      ? await this.capture(page, callId, abort, beforeDispatch, input.expectDownload === true, perform, notify)
+      : { result: await perform(), download: undefined }
     if (this.blocked.delete(page.sessionId))
       throw new BrowserError('BROWSER_URL_BLOCKED', 'Navigation blocked by browser URL policy')
     if (typeof result.url === 'string') result.url = safeUrl(result.url)
     await this.store?.record(action, page.pageId, safeUrl(page.url), callId)
-    return JSON.stringify({ ok: true, action, sessionId: this.name, ...result, pages: this.status().pages })
+    return JSON.stringify({ ok: !download || download.state === 'completed', action, sessionId: this.name, ...result,
+      ...(download ? { download, artifact: download.artifact } : {}), pages: this.status().pages })
   }
   close(reason = 'closed'): Promise<void> {
     if (this.closing) return this.closing

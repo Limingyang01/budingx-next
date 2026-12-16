@@ -1,0 +1,131 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { createBrowserHost } from '../../../tui/dist/browser/tools.js'
+import { CdpConnection } from '../../../tui/dist/browser/cdp.js'
+import { createWindowsMcpToolHost } from '../../../tui/dist/computer/windows-mcp.js'
+import { workbook, excelMime } from '../workbook.mjs'
+
+test('controlled native export, authenticated links and desktop download receipts', {
+  skip: process.env.BUDINGX_BROWSER_E2E !== '1', timeout: 60000
+}, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'bx-export-'))
+  const body = workbook()
+  const host = createBrowserHost({ home, getMode: () => 'full_access', checkPolicy: () => true, validateUpload: () => { throw Error() } })
+  let authenticated = 0
+  const server = createServer((req, res) => {
+    if (req.url.startsWith('/file')) {
+      if (req.headers.cookie !== 'session=fixture') { res.writeHead(401); return res.end() }
+      authenticated++
+      res.writeHead(200, { 'Content-Type': excelMime, 'Content-Disposition': 'attachment; filename="report.xlsx"' })
+      return res.end(body)
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'session=fixture; HttpOnly; SameSite=Strict' })
+    res.end(`<button id="save">Export</button><button id="bad">Fake</button><a id="file" href="/file">Report</a>
+      <a id="generated" download="100% complete.csv">Generated CSV</a>
+      <script>
+      generated.href = URL.createObjectURL(new Blob(['value,42'], {type:'text/csv'}))
+      function exportFile(bytes) {
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(new Blob([bytes], {type:'${excelMime}'}))
+        a.download = 'report.xlsx'
+        a.click()
+      }
+      save.onclick = () => setTimeout(() => exportFile(Uint8Array.from(atob('${body.toString('base64')}'), c=>c.charCodeAt(0))), 100)
+      bad.onclick = () => exportFile('not a workbook')
+      </script>`)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    await host.dispose()
+    server.closeAllConnections()
+    server.close()
+    await rm(home, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const receipts = []
+  const ctx = { sessionId: 'fixture', turnId: 'turn', permissionMode: 'full_access', browserTask: true, signal: new AbortController().signal,
+    downloadReceipt: receipt => receipts.push(receipt) }
+  const run = async input => {
+    const result = await host.tool.execute(input, ctx)
+    return JSON.parse(typeof result === 'string' ? result : result.text)
+  }
+  await run({ action: 'open', url: origin })
+  const search = await run({ action: 'find', text: 'Export' })
+  assert.equal(search.refs.length, 1)
+  const result = await run({ action: 'click', selector: '#save', expectDownload: true })
+  assert.equal(result.download?.state, 'completed')
+  assert.equal(result.download.source, 'blob')
+  const file = result.download.artifact
+  assert.deepEqual(await readFile(file.path), body)
+  assert.equal(file.sha256, createHash('sha256').update(body).digest('hex'))
+  assert.equal(file.bytes, body.length)
+  const next = await run({ action: 'click', selector: '#file' })
+  assert.equal(next.download.state, 'completed')
+  assert.notEqual(next.download.artifact.path, file.path)
+  await assert.rejects(run({ action: 'download', url: origin + '/file' }), { code: 'BROWSER_DOWNLOAD_AUTH_REQUIRED' })
+  const session = await run({ action: 'download', url: origin + '/file', useSession: true })
+  assert.equal(session.artifact.sha256, file.sha256)
+  assert.equal(authenticated, 2)
+  assert.ok(receipts.some(r => r.code === 'BROWSER_DOWNLOAD_AUTH_REQUIRED'))
+  const bad = await run({ action: 'click', selector: '#bad', expectDownload: true })
+  assert.equal(bad.download.state, 'failed')
+  assert.equal(bad.download.code, 'BROWSER_DOWNLOAD_DENIED')
+  assert.equal(bad.download.artifact, undefined)
+  const history = await run({ action: 'downloads' })
+  assert.equal(history.downloads.length, 4)
+  assert.equal((await readdir(dirname(file.path))).length, 3)
+  assert.doesNotMatch(JSON.stringify(history), /session=fixture|blob:http/)
+  const link = (await run({ action: 'find', text: 'Generated CSV' })).refs[0]
+  assert.equal(link.downloadLink, true)
+  const csv = await run({ action: 'download', ref: link.ref })
+  assert.ok(csv.artifact.path.endsWith('100% complete.csv'))
+  assert.equal(await readFile(csv.artifact.path, 'utf8'), 'value,42')
+  await assert.rejects(run({ action: 'download', useSession: true, url: 'https://other.invalid/file' }),
+    { code: 'BROWSER_DOWNLOAD_DENIED' })
+  const root = dirname(dirname(file.path))
+  const { browserPid } = JSON.parse(await readFile(join(root, '.active.json'), 'utf8'))
+  const [port, path] = (await readFile(join(root, 'profile', 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/)
+  const cdp = await CdpConnection.connect('ws://127.0.0.1:' + port + path, 3000)
+  try {
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: result.pageId, flatten: true })
+    const trigger = () => cdp.send('Runtime.evaluate', { expression: 'document.querySelector("#save").click()' }, sessionId)
+    const window = { hwnd: '1', pid: browserPid, processStartedAt: 'test', app: 'fixture', path: 'C:\\fixture.exe',
+      title: 'Browser', foreground: true, bounds: { left: 0, top: 0, width: 1200, height: 800 } }
+    let clicks = 0
+    const computer = createWindowsMcpToolHost({
+      home, permissions: { enabled: true, isAppEnabled: path => path === window.path }, checkPolicy: () => true,
+      getMode: () => 'full_access', watchDesktopDownload: host.watchDesktopDownload,
+      nativeDriver: () => ({ windows: async () => [window], inspectWindow: async () => window,
+        hasProtectedContent: async () => false, stop: async () => {}, close: async () => {} }),
+      overlay: () => ({ show: async () => {}, close: async () => {} }),
+      connect: async () => ({
+        tools: ['snapshot', 'screenshot', 'click', 'type_text'].map(name => ({ name: 'windows_computer_use_' + name })),
+        async callTool(name) {
+          if (name.endsWith('_click')) { clicks++; await trigger() }
+          return { content: [{ type: 'text', text: '{"ok":true}' }] }
+        },
+        async close() {}
+      })
+    })
+    let desktop
+    try {
+      await computer.prepare()
+      const tool = short => computer.tools.find(t => t.name === 'computer_' + short)
+      await tool('snapshot').execute({}, { ...ctx, callId: 'desktop-snapshot' })
+      desktop = JSON.parse(await tool('click').execute({ x: 20, y: 20, expectDownload: true }, { ...ctx, callId: 'desktop-click' }))
+    } finally { await computer.close() }
+    assert.equal(clicks, 1)
+    assert.equal(desktop.download.callId, 'desktop-click')
+    assert.equal(desktop.download.artifact.sha256, file.sha256)
+    assert.notEqual(desktop.download.artifact.path, file.path)
+    const check = await run({ action: 'downloads' })
+    assert.equal(check.downloads[0].id, desktop.download.id)
+    const other = await host.watchDesktopDownload(browserPid, { ...ctx, sessionId: 'other' }, async () => 'not owned')
+    assert.deepEqual(other, { result: 'not owned' })
+  } finally { cdp.close() }
+})

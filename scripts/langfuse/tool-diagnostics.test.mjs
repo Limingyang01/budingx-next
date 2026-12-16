@@ -23,3 +23,21 @@ test('tool diagnostics only fetch metadata and exclude private and unrelated att
   assert.equal(result[0].engineCalled, false)
   assert.doesNotMatch(JSON.stringify(result), /private/)
 })
+
+test('download and command receipts distinguish delivery, nonzero exit and pending state', () => {
+  const rows = toolDiagnostics([
+    { name: 'tool.Browser', metadata: { action: 'click', downloadState: 'completed', downloadSource: 'blob',
+      downloadBytes: 1339, path: 'private', url: 'private' } },
+    { name: 'tool.computer_click', metadata: { desktopReceipt: 'sent', downloadState: 'failed',
+      downloadCode: 'BROWSER_DOWNLOAD_DENIED', filename: 'private' } },
+    { name: 'tool.PowerShell', metadata: { commandExitCode: 3, commandOutcome: 'failed', command: 'private' } },
+    { name: 'tool.Bash', metadata: { commandPending: true, commandOutcome: 'running' } }
+  ])
+  assert.equal(rows[0].downloadBytes, 1339)
+  assert.equal(rows[1].desktopReceipt, 'sent')
+  assert.equal(rows[1].downloadCode, 'BROWSER_DOWNLOAD_DENIED')
+  assert.equal(rows[2].commandExitCode, 3)
+  assert.equal(rows[3].commandPending, true)
+  assert.equal(rows[3].commandExitCode, undefined)
+  assert.doesNotMatch(JSON.stringify(rows), /private/)
+})

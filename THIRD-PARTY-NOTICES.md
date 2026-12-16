@@ -1,5 +1,9 @@
 # 第三方开发资产声明
 
+## 0.13.5 浏览器 XLSX 校验
+
+通过 npm 依赖加载 [yauzl 3.4.0](https://github.com/thejoshwolfe/yauzl)（MIT，按条目读取 ZIP）和 [saxes 6.0.0](https://github.com/lddubeau/saxes)（ISC，流式解析 XML）。分别引入 pend 1.2.0 与 xmlchars 2.2.0（MIT）。构建使用 @types/yauzl 2.10.3（MIT）。版本及完整性见根锁文件，原许可证随依赖分发。未复制库源码或迁移旧项目实现。
+
 ## 0.13.5 macOS 执行层源码
 
 - [openclaw/Peekaboo](https://github.com/openclaw/Peekaboo)，commit `67080734f7e5b18527092e284fcdb2f8b013c0dd`（v4.9.12），MIT，Copyright (c) 2025 Peter Steinberger：复制其 `PeekabooFoundation`、`PeekabooProtocols`、`PeekabooAutomationKit` 的生产源码并由本仓私有 helper 使用；不引入上游 App、CLI、AgentRuntime、Provider、Browser、daemon/Bridge、更新器或预编译二进制。上游许可保留在 [src/computer/macos/engine/LICENSE](src/computer/macos/engine/LICENSE)，裁剪与修改见 [PROVENANCE.md](src/computer/macos/engine/PROVENANCE.md)、逐文件来源见 [sources.json](src/computer/macos/engine/sources.json)。

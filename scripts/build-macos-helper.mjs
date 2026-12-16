@@ -1,58 +1,112 @@
 #!/usr/bin/env node
-// Build the private macOS Computer Use helper from the vendored Swift source snapshot.
-// Runs only on macOS with a Swift 6.2+ toolchain; produces artifacts/computer-engine-macos.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const engine = join(root, 'src/computer/macos/engine')
-const scratch = join(root, 'artifacts/macos-swift-build')
-const staging = join(root, 'artifacts/computer-engine-macos')
 const binaryName = 'budingx-computer-helper'
+const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex')
 
-export function buildMacHelper(targetRoot = root) {
-  if (process.platform !== 'darwin') {
-    throw new Error('macOS helper can only be built on macOS')
+export function macBuildPolicy(env = process.env) {
+  const mode = env.BUDINGX_MACOS_HELPER_TESTS ?? 'auto'
+  if (!['auto', 'require'].includes(mode)) throw Error('Invalid BUDINGX_MACOS_HELPER_TESTS')
+  const strict = mode === 'require' || env.BUDINGX_REQUIRE_MAC_HELPER === '1' ||
+    env.GITHUB_ACTIONS === 'true' || Boolean(env.CI && !['false', '0'].includes(env.CI))
+  const skip = env.BUDINGX_SKIP_MACOS_HELPER === '1'
+  if (skip && strict) throw Error('Cannot skip macOS helper in a required build')
+  return { strict, skip }
+}
+
+function sourceHash(root) {
+  const engine = join(root, 'src/computer/macos/engine')
+  const digest = createHash('sha256')
+  function walk(dir) {
+    for (const entry of readdirSync(join(engine, dir), { withFileTypes: true }).sort((a,b) => a.name < b.name ? -1 : 1)) {
+      if (['.build', '.swiftpm', '.DS_Store'].includes(entry.name)) continue
+      const path = dir + entry.name
+      if (entry.isDirectory()) walk(path + '/')
+      else if (entry.isFile()) digest.update(JSON.stringify([path, hash(join(engine, path))]))
+      else throw Error('Unexpected Swift build input: ' + path)
+    }
   }
-  const engineDir = join(targetRoot, 'src/computer/macos/engine')
-  const scratchDir = join(targetRoot, 'artifacts/macos-swift-build')
-  const stagingDir = join(targetRoot, 'artifacts/computer-engine-macos')
-  const tests = spawnSync('swift', [
-    'test', '-c', 'release', '--package-path', engineDir, '--scratch-path', scratchDir
-  ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
-  if (tests.error) throw tests.error
-  process.stdout.write(tests.stdout)
-  process.stderr.write(tests.stderr)
-  const output = tests.stdout + '\n' + tests.stderr
-  if (tests.status !== 0 || !/Test Case .*testElementTokensRequireTheCurrentWindowAndSnapshot.* passed/.test(output)) {
-    throw new Error('Swift snapshot isolation test did not pass or was not executed')
+  walk('')
+  return digest.digest('hex')
+}
+
+export function verifyMacArtifact(targetRoot, strict, expectedSource = sourceHash(targetRoot)) {
+  const dir = join(targetRoot, 'artifacts/computer-engine-macos')
+  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+  const file = join(dir, binaryName)
+  if (strict && manifest.tests?.status !== 'passed') throw Error('macOS helper lacks passed XCTest evidence')
+  if (manifest.helper !== binaryName || manifest.sourceHash !== expectedSource ||
+      !manifest.size || manifest.size !== statSync(file).size || manifest.sha256 !== hash(file))
+    throw Error('Invalid macOS helper artifact or stale source fingerprint')
+  return manifest
+}
+
+export function buildMacHelper(targetRoot = root, { platform = process.platform, env = process.env, run = spawnSync } = {}) {
+  if (platform !== 'darwin') throw Error('macOS helper can only be built on macOS')
+  const { strict, skip } = macBuildPolicy(env)
+  if (skip) throw Error('Explicit helper builds cannot skip the helper')
+  const engine = join(targetRoot, 'src/computer/macos/engine')
+  const scratch = join(targetRoot, 'artifacts/macos-swift-build')
+  const staging = join(targetRoot, 'artifacts/computer-engine-macos')
+  const destination = join(staging, binaryName)
+  const manifest = join(staging, 'manifest.json')
+  const opts = { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }
+  function probe(command, args, input) {
+    const result = run(command, args, { ...opts, input })
+    if (result.error) throw result.error
+    return result
   }
-  execFileSync('swift', [
-    'build', '-c', 'release', '--package-path', engineDir, '--scratch-path', scratchDir,
-    '--product', binaryName
-  ], { stdio: 'inherit' })
-  const built = join(scratchDir, 'release', binaryName)
-  if (!existsSync(built)) throw new Error('Swift build did not produce ' + built)
-  mkdirSync(stagingDir, { recursive: true })
-  const destination = join(stagingDir, binaryName)
+  function checked(command, args) {
+    const result = probe(command, args)
+    if (result.status !== 0) throw Error(command + ' ' + args.join(' ') + ' failed: ' + result.stderr)
+    return result.stdout.trim()
+  }
+  const toolchain = { swift: checked('swift', ['--version']), sdk: checked('xcrun', ['--show-sdk-path']), arch: process.arch }
+  let status = 'passed'
+  if (probe('xcrun', ['--find', 'xctest']).status !== 0) {
+    if (strict) throw Error('XCTest is required. Select a full Xcode installation.')
+    const check = probe('swiftc', ['-typecheck', '-'], 'import XCTest\n')
+    if (check.status !== 0) {
+      if (!/(?:no such module|unable to resolve module dependency:)\s*['"]XCTest['"]/i.test(check.stderr ?? ''))
+        throw Error('Swift XCTest probe failed: ' + check.stderr)
+      status = 'skipped-no-xctest'
+      console.warn('Development only: XCTest unavailable, Swift tests skipped. Install full Xcode for verified builds.')
+    }
+  }
+  const fingerprint = sourceHash(targetRoot)
+  if (!strict && existsSync(destination) && existsSync(manifest)) {
+    let old
+    try { old = verifyMacArtifact(targetRoot, false, fingerprint) } catch { /* rebuild a damaged cache */ }
+    if (old?.tests?.status === status && JSON.stringify(old.toolchain) === JSON.stringify(toolchain)) {
+      console.log('Reusing macOS helper: ' + status)
+      return { destination, manifest }
+    }
+  }
+  const flags = ['-c', 'release', '--package-path', engine, '--scratch-path', scratch]
+  if (status === 'passed') {
+    const tests = probe('swift', ['test', ...flags])
+    const output = (tests.stdout ?? '') + '\n' + (tests.stderr ?? '')
+    console.log(output)
+    if (tests.status !== 0 || !/Test Case .*testElementTokensRequireTheCurrentWindowAndSnapshot.* passed/.test(output))
+      throw Error('Swift snapshot isolation test did not pass or was not executed')
+  }
+  const build = run('swift', ['build', ...flags, '--product', binaryName], { stdio: 'inherit' })
+  if (build.error || build.status !== 0) throw build.error ?? Error('Swift build failed')
+  const built = join(scratch, 'release', binaryName)
+  if (!existsSync(built) || !statSync(built).size) throw Error('Swift build did not produce ' + built)
+  mkdirSync(staging, { recursive: true })
   copyFileSync(built, destination)
   chmodSync(destination, 0o755)
-  const bytes = execFileSync('node', ['-e',
-    'const fs=require("node:fs");const c=require("node:crypto");const p=process.argv[1];' +
-    'process.stdout.write(c.createHash("sha256").update(fs.readFileSync(p)).digest("hex"))', destination],
-    { encoding: 'utf8' }).trim()
-  writeFileSync(join(stagingDir, 'manifest.json'), JSON.stringify({
-    helper: binaryName,
-    sha256: bytes,
-    size: statSync(destination).size,
-  }, null, 2) + '\n')
-  return { destination, manifest: join(stagingDir, 'manifest.json') }
+  writeFileSync(manifest, JSON.stringify({ helper: binaryName, sha256: hash(destination), size: statSync(destination).size,
+    sourceHash: fingerprint, toolchain, tests: { status } }, null, 2) + '\n')
+  return { destination, manifest }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const result = buildMacHelper(root)
-  console.log('macOS helper built:', result.destination)
+  console.log('macOS helper built:', buildMacHelper(root).destination)
 }

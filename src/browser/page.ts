@@ -46,6 +46,12 @@ function safeUrl(value: unknown) {
 export class PageContext {
   url = ''
   private frame = ''
+  get frameId() { return this.frame }
+  async focused() { return this.probe('focused', {}) as Promise<boolean> }
+  async requestDownload(url: string, signal: AbortSignal, filename?: string) {
+    this.check(signal)
+    await this.probe('download', { url, filename })
+  }
   private loader = ''
   private generation = 0
   get documentVersion() {
@@ -215,7 +221,7 @@ export class PageContext {
     if (reply.exceptionDetails) {
       const code = String(reply.exceptionDetails.exception?.description).match(/\bBROWSER_[A-Z_]+\b/)?.[0]
       if (code === 'BROWSER_DOWNLOAD_LINK_REQUIRED')
-        fail(code, 'No same-origin HTTP(S) link. path is upload-only. Do not retry. Use another downloadLink ref or direct file URL. If available, use Computer observe for authorized UI steps. Native downloads remain blocked.')
+        fail(code, 'No same-origin HTTP(S) link. path is upload-only. Do not retry download with this target. Use click with expectDownload=true on the export control, then inspect download.state and artifact.path.')
       if (code === 'BROWSER_INVALID_SELECTOR')
         fail(code, method === 'wait'
           ? 'Invalid CSS. Use a native CSS selector in value, or wait with for="text" and a literal value.'
@@ -261,6 +267,9 @@ export class PageContext {
     return { objectId: result.objectId }
   }
   async downloadUrl(input: Input, signal: AbortSignal): Promise<string> {
+    return (await this.downloadTarget(input, signal)).url
+  }
+  async downloadTarget(input: Input, signal: AbortSignal): Promise<{ url: string; filename?: string }> {
     this.check(signal)
     if (!input.ref && !input.selector)
       fail('BROWSER_DOWNLOAD_LINK_REQUIRED', 'Provide a same-origin file url or a snapshot ref marked downloadLink. path is upload-only.')
@@ -335,6 +344,11 @@ export class PageContext {
       return { pageId: this.pageId, url: this.url, state: 'navigated' }
     }
     if (action === 'snapshot') return { pageId: this.pageId, ...(await this.probe('snapshot', input)) }
+    if (action === 'find') {
+      const text = input.text ?? input.query
+      if (typeof text !== 'string' || !text.trim()) fail('BROWSER_INVALID_ARGUMENT', 'find requires text')
+      return { pageId: this.pageId, ...(await this.probe('snapshot', { text, include_text: false }, 'find')) }
+    }
     if (action === 'wait') {
       if (
         !['url', 'network_idle', 'selector', 'text'].includes(String(input.for)) ||
@@ -372,6 +386,8 @@ export class PageContext {
     if (!['click', 'type', 'select', 'scroll', 'hover', 'pressKey'].includes(action))
       fail('BROWSER_UNSUPPORTED')
     if (action === 'click') {
+      if ('x' in input || 'y' in input || 'coordinateSpace' in input)
+        fail('BROWSER_INVALID_ARGUMENT', 'Browser click needs a ref from find or snapshot, CSS selector or exact text. Use desktop coordinates only with computer_click.')
       const targets = [input.ref, input.selector, input.text].filter(value => value !== undefined)
       if (targets.length > 1 || (targets.length === 1 && (typeof targets[0] !== 'string' || !targets[0].trim())))
         fail('BROWSER_INVALID_ARGUMENT', 'Choose exactly one non-empty click target: ref, selector or text.')

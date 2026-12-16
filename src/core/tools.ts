@@ -14,12 +14,22 @@ export type ToolResult = string | { text: string; images?: readonly ToolImage[] 
 type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTask?: boolean }
 
 export type ToolContext = {
+  downloadReceipt?(receipt: {
+    source: 'blob' | 'http' | 'direct' | 'unknown'
+    state: 'completed' | 'failed' | 'cancelled' | 'timeout'
+    code?: string
+    artifact?: { bytes: number }
+  }): void
+  commandReceipt?(result: CommandResult): void
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean
   /** An explicit false prevents opening a desktop capture for a text-only model. */
   vision?: boolean
   desktopToolsReady?(tools: readonly ToolHandler[]): void
   desktopStage?(stage: 'window_check' | 'validation' | 'protection' | 'engine' | 'postcheck' | 'activation'): void
+  /** An authorized observation was validated, not just requested. */
+  desktopObserved?(): void
+  desktopRecovery?(kind: 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot'): void
   /** Project only allowlisted field names and types at the receiving handler. */
   traceToolInput?(name: string, input: unknown): void
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void

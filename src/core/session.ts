@@ -21,7 +21,7 @@ import type {
   TurnSnapshot,
   Usage
 } from './events.js'
-import { normalizeForApi } from './normalize.js'
+import { modelToolInput, normalizeForApi } from './normalize.js'
 import {
   billedInputTokens,
   cacheHitRate,
@@ -200,6 +200,9 @@ export type SubmitOptions = {
 type QueuedInput = { id: string; text: string; options?: SubmitOptions; notification?: boolean; notice?: string; shouldDeliver?: () => boolean }
 
 type ActiveTurn = {
+  // Original model input stays off Message, persistence, hooks, tracing and side questions.
+  desktopInputs?: WeakMap<MessageBlock, string>
+  desktopCorrection?: { scope: string; signature: string; stale: boolean } | 'used'
   tools?: ToolHandler[]
   desktopReceipts?: { observed: number; sent: number; unconfirmed: number; not_dispatched: number; unknown: number }
   desktopToolCalls?: number
@@ -1889,7 +1892,7 @@ export class Session {
               source.model === snapshot.model &&
               source.baseUrlHost === snapshot.baseUrlHost
           }
-        : undefined, snapshot.capabilities.vision)
+        : undefined, snapshot.capabilities.vision, turn.desktopInputs)
     )
     // SP007 MM-09：单请求媒体上限 100，超出丢最旧并可见提示（不静默丢弃）。
     {
@@ -1951,7 +1954,7 @@ export class Session {
             (computerCapability.enabled && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))
               ? '复合任务可交替使用 Browser 和 Computer。预计需要桌面接管网页时，新开浏览器用 headless=false；已有无头会话不能直接接管，也不要假定其他窗口共享登录态。' +
                 'Browser 无法定位或只有动态下载菜单时，不重复失败调用。用 Computer windows 和 observe 核对已授权的同一可见窗口与页面，再按用户目标操作。切回 Browser 先 snapshot。' +
-                '隔离浏览器禁止原生下载，桌面点击也不会解除。不得绕过站点权限、文件限制或读取凭据。动作结果不明先核实，避免重复提交。' +
+                '在已授权的隔离浏览器导出文件时，对实际触发导出的点击或按键传 expectDownload=true，支持同源 Blob、登录态和 XLSX。用 Browser downloads 核对此次调用的回执，只使用完成且已校验的路径。不要搜索浏览器历史数据库或凭据，不要复用旧文件或重复提交。' +
                 '跨应用传文件时只用已确认的实际文件，如下载成功的 artifact.path，核对用户指定的应用、收件人和附件后再发送，分步报告未完成项。'
               : '') +
             '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；系统仍可能拒绝置前。'
@@ -2278,12 +2281,17 @@ export class Session {
         for (const call of calls) {
           const parsed = parseToolArguments(call)
           const handler = (turn.tools ?? this.tools).find(tool => tool.name === call.name)
-          assistant.blocks.push({
+          const block: MessageBlock = {
             type: 'tool_use',
             id: call.id,
             name: call.name,
             input: handler?.redactInput ? handler.redactInput(parsed) : parsed
-          })
+          }
+          assistant.blocks.push(block)
+          if (handler?.desktopTool) {
+            turn.desktopInputs ??= new WeakMap()
+            turn.desktopInputs.set(block, JSON.stringify(modelToolInput(call.name, parsed)))
+          }
         }
       }
       if (assistant.blocks.length > 0) {
@@ -2782,9 +2790,21 @@ export class Session {
     let isError = false
     let errorCode: string | undefined
     let publicReason: string | undefined
+    let desktopObserved = false
     let startedAt: number | undefined
     try {
       const toolContext: ToolContext = {
+        commandReceipt: toolTrace && ['Bash', 'PowerShell'].includes(call.name) ? result => diagnostic({
+          commandOutcome: result.outcome, commandPending: result.outcome === 'running',
+          ...(Number.isInteger(result.exitCode) ? { commandExitCode: result.exitCode! } : {})
+        }) : undefined,
+        downloadReceipt: monitored ? receipt => diagnostic({
+          downloadState: receipt.state, downloadSource: receipt.source,
+          ...(receipt.code && /^BROWSER_[A-Z_]+$/.test(receipt.code) ? { downloadCode: receipt.code } : {}),
+          ...(receipt.artifact ? { downloadBytes: receipt.artifact.bytes } : {})
+        }) : undefined,
+        desktopObserved: handler.desktopTool ? () => { desktopObserved = true } : undefined,
+        desktopRecovery: handler.desktopTool ? kind => diagnostic({ desktopRecovery: kind }) : undefined,
         traceToolInput: monitored ? (name, args) => {
           if (name !== call.name) return // Computer.observe may call a snapshot internally
           const shape = fieldShape(args)
@@ -2872,6 +2892,15 @@ export class Session {
       if (monitored && /^BUDINGX_[A-Z_]+_[0-9]{3}$|^BROWSER_[A-Z_]+$/.test(errorCode))
         diagnostic(failureMetadata(error, errorCode))
       if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
+      if (handler.desktopTool && turn.desktopCorrection !== 'used') {
+        const scope = this.failureScope(call.name, call.arguments)
+        if (error instanceof Error && 'diagnosticReason' in error && error.diagnosticReason === 'history_metadata_only') {
+          turn.desktopCorrection = { scope, signature: this.toolSignature(call.name, call.arguments), stale: false }
+        } else if (errorCode === 'BUDINGX_COMPUTER_005' && turn.desktopCorrection?.scope === scope &&
+                   input && typeof input === 'object' && ('elementId' in input || ('x' in input && 'y' in input))) {
+          turn.desktopCorrection.stale = true
+        }
+      }
     }
     if (desktopClosed()) return {}
     // SP006 §9：PostToolUse 只旁听执行结果，失败走 PostToolUseFailure。
@@ -2907,6 +2936,21 @@ export class Session {
       // action's failures, but don't let an intervening snapshot clear clicks.
       this.repeatedToolFailures.delete(this.failureScope(call.name, call.arguments))
       this.toolFailureStreaks.delete(call.name)
+      // One credit per turn for correcting a metadata-only call, reaching a
+      // stale target and then obtaining a fresh observation. Never replay input.
+      const correction = turn.desktopCorrection
+      if (correction && correction !== 'used') {
+        if (correction.scope === this.failureScope(call.name, call.arguments)) turn.desktopCorrection = undefined
+        else if (desktopObserved && correction.stale) {
+          const failures = this.repeatedToolFailures.get(correction.scope)
+          const count = failures?.get(correction.signature)
+          if (failures && count) {
+            failures.set(correction.signature, count - 1)
+            turn.desktopCorrection = 'used'
+            diagnostic({ desktopRecovery: 'fresh_observation_credit' })
+          }
+        }
+      }
     }
     try {
       pushResult(content, isError, errorCode, toolTrace, images)
@@ -3130,6 +3174,8 @@ export class Session {
       return
     }
     turn.finalized = true
+    turn.desktopInputs = undefined
+    turn.desktopCorrection = undefined
     if (turn.traceRoot) {
       const assistantTexts = this.messages
         .filter((message) => message.role === 'assistant' && turn.messageIds.includes(message.id))

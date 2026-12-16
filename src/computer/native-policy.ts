@@ -16,8 +16,8 @@ const desktopSummaries: Record<string, string> = {
   snapshot: '读取已选窗口的控件和 elementId。无需参数，纯文本观察可传 includeScreenshot=false。',
   screenshot: '截取已选窗口。无需参数。按截图定位时，下一次点击使用 coordinateSpace="image"。',
   accessibility_tree: '读取已选窗口控件树，不截图。控件缺失时再用 screenshot 或 ocr。',
-  find: '传非空 query 查找控件，例如 {"query":"搜索"}。先核对结果再使用 elementId。',
-  ocr: '识别已选窗口可见文字。可传 query 查找原文，返回的屏幕坐标用 coordinateSpace="screen"。',
+  find: '传非空 query 查找控件，例如 {"query":"搜索"}。先核对结果再使用 elementId。查找不附截图，需要画面时单独用 computer_screenshot。',
+  ocr: '识别已选窗口可见文字。可传字符串 query 查找原文，返回的屏幕坐标用 coordinateSpace="screen"。优先使用默认语言。',
   element_info: '查看元素信息' + pointTarget,
   click: '单击' + pointTarget + '被遮挡后先用 Computer observe 核对窗口。',
   double_click: '双击一次' + pointTarget,
@@ -78,6 +78,8 @@ export function visibleSchema(schema: unknown, short = '') {
   // The product always preserves the selected field. Advertising "main" would
   // invite an implicit refocus that the authorization boundary must refuse.
   delete properties.focusMode
+  if (['click', 'double_click', 'keypress', 'invoke'].includes(short))
+    properties.expectDownload = { type: 'boolean', description: '在已授权的 Budingx 浏览器触发导出时设为 true。核对 download.state 和 download.artifact.path，不按文件名猜测。' }
   if (short === 'click') delete properties.modifiers
   if (short === 'keypress') delete properties.holdMs
   for (const key of ['method', 'dispatch']) {
@@ -101,6 +103,26 @@ export function visibleSchema(schema: unknown, short = '') {
   }
 }
 
+function validateReadOptions(short: string, input: Record<string, unknown>) {
+  const invalid = (detail: string): never => {
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, detail, 'invalid_read_option')
+  }
+  if (input.includeScreenshot !== undefined && typeof input.includeScreenshot !== 'boolean')
+    invalid('includeScreenshot 只能使用布尔值 true 或 false')
+  if (short === 'find') {
+    if (input.maxResults !== undefined && (!Number.isInteger(input.maxResults) ||
+        Number(input.maxResults) < 1 || Number(input.maxResults) > 200))
+      invalid('maxResults 须为 1 到 200 之间的整数')
+    return
+  }
+  if (input.query !== undefined && typeof input.query !== 'string') invalid('OCR 的 query 须为字符串')
+  const region = input.region
+  if (region !== undefined && (!Array.isArray(region) || region.length !== 4 ||
+      region.some(value => !Number.isFinite(value) || value < 0 || value > 1) ||
+      region[0] >= region[2] || region[1] >= region[3]))
+    invalid('region 须为窗口内的 [左,上,右,下]，使用 0 到 1 的比例，不能用像素')
+}
+
 export function scopedInput(short: string, raw: Record<string, unknown>, bounds: Rectangle, vision?: boolean, frame?: DesktopFrame) {
   const input = { ...raw }
   const deny = (): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '禁止扩大窗口范围或使用无效坐标', 'scope_denied') }
@@ -109,6 +131,7 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
     if (reserved.has(key) || key.startsWith('_')) deny()
   }
   const space = input.coordinateSpace ?? 'screen'
+  if (short === 'find' || short === 'ocr') validateReadOptions(short, input)
   if (short === 'wait_for' && input.condition === undefined) input.condition = 'window'
   if ((short === 'find' || (short === 'wait_for' && input.condition !== 'window')) &&
       (typeof input.query !== 'string' || !input.query.trim()))

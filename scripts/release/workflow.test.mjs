@@ -21,7 +21,8 @@ test('Linux release jobs consume the native helpers built on Windows', () => {
 test('release workflow builds the macOS helper from vendored source and carries its artifact', () => {
   const job = workflow.jobs['native-macos']
   assert.equal(job?.['runs-on'], 'macos-latest')
-  assert.ok(job.steps.some(step => step.run === 'node scripts/build-macos-helper.mjs'))
+  assert.ok(job.steps.some(step => step.run === 'node scripts/build-macos-helper.mjs' &&
+    step.env?.BUDINGX_MACOS_HELPER_TESTS === 'require'))
   for (const target of [workflow.jobs.verify, workflow.jobs.publish]) {
     assert.ok(target.steps.some(step => step.uses?.startsWith('actions/download-artifact@') &&
       step.with.name === 'macos-engine' && step.with.path === 'artifacts/computer-engine-macos'))

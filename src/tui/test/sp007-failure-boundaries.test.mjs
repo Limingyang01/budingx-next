@@ -678,12 +678,11 @@ test('FB-04 headless 输出格式纪律不变：text 只出增量，json 只出�
 // FB-05：依赖纪律 —— SP007 不得引入新的运行时依赖。
 // ---------------------------------------------------------------------------
 
-test('FB-05 依赖纪律：SP007 未新增运行时依赖', () => {
+test('FB-05 依赖纪律：仅渲染与 XLSX 校验进入运行时依赖', () => {
   const tui = JSON.parse(readFileSync(join(repoRoot, 'src/tui/package.json'), 'utf8'))
-  // SP013 内置桌面引擎，不额外引入 npm 依赖。
   assert.deepEqual(
     Object.keys(tui.dependencies).sort(),
-    ['ink', 'lowlight', 'marked', 'react', 'string-width'],
+    ['ink', 'lowlight', 'marked', 'react', 'saxes', 'string-width', 'yauzl'],
     '产品运行时依赖集合不得变化'
   )
   assert.equal(tui.dependencies.yaml, undefined, 'yaml 只能留在根 devDependencies')

@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { engineSources, helpers, nativeFiles } from './computer-engine-files.mjs'
 import { macEngineDocs, macHelperName } from './computer-engine-files.mjs'
-import { buildMacHelper } from './build-macos-helper.mjs'
+import { buildMacHelper, macBuildPolicy, verifyMacArtifact } from './build-macos-helper.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const source = join(root, 'src/computer/engine')
@@ -52,16 +52,17 @@ const macSource = join(root, 'src/computer/macos/engine')
 const macStaging = join(root, 'artifacts/computer-engine-macos')
 const macTarget = join(root, 'src/tui/dist/computer/macos')
 for (const file of macEngineDocs) copy(macSource, macTarget, file)
-if (process.platform === 'darwin') {
-  buildMacHelper(root)
-}
+const policy = macBuildPolicy()
+if (process.platform === 'darwin' && !policy.skip) buildMacHelper(root)
 const macBinary = join(macStaging, macHelperName)
-if (existsSync(macBinary)) {
-  const manifest = JSON.parse(readFileSync(join(macStaging, 'manifest.json'), 'utf8'))
-  if (manifest.helper !== macHelperName || manifest.sha256 !== hash(readFileSync(macBinary)))
-    throw new Error('Invalid macOS helper artifact')
+if (policy.skip) {
+  rmSync(join(macTarget, macHelperName), { force: true })
+  console.warn('Skipping macOS helper: Computer Use unavailable on macOS in this development build.')
+} else if (existsSync(macBinary)) {
+  verifyMacArtifact(root, policy.strict)
   copy(macStaging, macTarget, macHelperName)
   chmodSync(join(macTarget, macHelperName), 0o755)
 } else {
+  if (process.env.BUDINGX_REQUIRE_MAC_HELPER === '1') throw Error('Missing required macOS helper artifact')
   console.log('Non-macOS development build. Release packaging requires the macOS helper artifact.')
 }

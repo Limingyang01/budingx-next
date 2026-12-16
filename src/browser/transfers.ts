@@ -4,6 +4,7 @@ import { link, lstat, mkdir, open, readFile, rm, stat, type FileHandle } from 'n
 import { basename, extname, join, win32 } from 'node:path'
 import { ensurePrivateDirectory } from '../storage/private-file.js'
 import { BrowserError } from './errors.js'
+import { excelMime, validateWorkbook } from './xlsx.js'
 
 const extensions: Record<string, string> = {
   '.txt': 'text/plain',
@@ -25,7 +26,8 @@ function tooLarge(kind: Transfer): never {
 }
 
 function checkName(name: string, kind: Transfer, mime?: string | null): string {
-  const expected = extensions[extname(name).toLowerCase()]
+  const extension = extname(name).toLowerCase()
+  const expected = kind === 'DOWNLOAD' && extension === '.xlsx' ? excelMime : extensions[extension]
   const reported = mime?.split(';')[0]?.trim().toLowerCase()
   if (!expected || (reported && reported !== 'application/octet-stream' && reported !== expected)) {
     reject(kind, 'Unsupported or mismatched file type')
@@ -63,6 +65,10 @@ function safeFilename(url: URL, disposition: string | null): string {
   } catch {
     reject('DOWNLOAD', 'Invalid filename encoding')
   }
+  return cleanFilename(supplied)
+}
+
+function cleanFilename(supplied: string): string {
   const name = win32
     .basename(supplied)
     .replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_')
@@ -140,7 +146,7 @@ export async function downloadResource(options: {
     try {
       if (response.status === 401 || response.status === 403)
         throw new BrowserError('BROWSER_DOWNLOAD_AUTH_REQUIRED',
-          'HTTP ' + response.status + ': access denied. Direct downloads do not send browser cookies. Do not retry this URL or extract credentials. Report the access restriction.')
+          'HTTP ' + response.status + ': direct downloads omit browser cookies. For an authorized same-origin export use useSession=true once. Never extract credentials.')
       if (!response.ok || !response.body)
         throw new BrowserError('BROWSER_DOWNLOAD_FAILED', 'HTTP ' + response.status)
       if (Number(response.headers.get('content-length')) > options.limit) tooLarge('DOWNLOAD')
@@ -150,8 +156,11 @@ export async function downloadResource(options: {
       const summary = await writeLimited(handle, response.body, options.limit, 'DOWNLOAD', options.signal)
       await handle.close()
       handle = undefined
-      checkContent(await readFile(temp), mime, 'DOWNLOAD')
+      const bytes = await readFile(temp)
+      if (mime === excelMime) await validateWorkbook(bytes, options.signal)
+      else checkContent(bytes, mime, 'DOWNLOAD')
       options.signal.throwIfAborted()
+      options.beforeDispatch?.()
       const path = await publishDownload(temp, dir, name)
       return { path, ...summary }
     } finally {
@@ -161,6 +170,36 @@ export async function downloadResource(options: {
     }
   }
   reject('DOWNLOAD', 'Too many redirects')
+}
+
+export async function importNativeDownload(options: {
+  source: string; suggestedName: string; directory: string; signal: AbortSignal
+  limit: number; expected: number; verify: () => void
+}) {
+  // Chrome already decoded the suggested filename, including literal percent signs.
+  const name = cleanFilename(options.suggestedName)
+  const mime = checkName(name, 'DOWNLOAD')
+  const dir = ensurePrivateDirectory(options.directory)
+  const temp = join(dir, '.partial-' + randomUUID())
+  const info = await lstat(options.source)
+  if (!info.isFile() || info.size !== options.expected) reject('DOWNLOAD', 'Incomplete browser download')
+  if (info.size > options.limit) tooLarge('DOWNLOAD')
+  const output = await open(temp, 'wx', 0o600)
+  try {
+    const source = createReadStream(options.source, { signal: options.signal })
+    const summary = await writeLimited(output, source, options.limit, 'DOWNLOAD', options.signal)
+    await output.close()
+    if (summary.bytes !== info.size) reject('DOWNLOAD', 'Download size changed')
+    const bytes = await readFile(temp)
+    if (mime === excelMime) await validateWorkbook(bytes, options.signal)
+    else checkContent(bytes, mime, 'DOWNLOAD')
+    options.signal.throwIfAborted()
+    options.verify()
+    return { path: await publishDownload(temp, dir, name), ...summary }
+  } finally {
+    await output.close()
+    await rm(temp, { force: true })
+  }
 }
 
 export async function stageUpload(options: {

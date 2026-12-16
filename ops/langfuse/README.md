@@ -21,6 +21,11 @@ node scripts/langfuse/query-traces.mjs --diagnostics --trace <traceId> --json
 | 调度和工具入口 | hookRewritten、effectiveFields、effectiveTypes、toolFields、toolTypes | 比较解析、钩子处理和工具入口三处字段。none 表示没有白名单字段，须结合未知字段数量判断。 |
 | 执行 | action、stage、reason、requiredTarget、originalErrorCode | 例如 missing_target 对应缺少控件或坐标，password_control 对应密码控件保护。保留熔断前的原始错误码。 |
 | 桌面派发 | engineCalled、dispatchState、desktopReceipt | engine_requested 表示已向桌面引擎请求，不能证明操作生效。sent 只表示派发，observed 代表收到核验回执。窗口枚举等宿主操作可以不调用引擎。 |
+| 桌面恢复 | desktopRecovery | find_without_screenshot 表示已去掉查找不支持的截图选项，ocr_default_language 表示指定语言不可用后改用默认语言。frame_verified 和 frame_changed 表示画面复核结果，fresh_observation_credit 表示本回合已使用一次纠错机会。用 --json 查看。 |
+| 文件导出 | downloadState、downloadSource、downloadBytes、downloadCode | completed 表示校验完成。失败、取消、超时分别为 failed、cancelled、timeout。没有下载回执时，点击成功不能证明文件已保存。来源为 blob、http 或 direct。 |
+| 命令 | commandOutcome、commandExitCode、commandPending | Bash 和 PowerShell 工具调用成功不代表命令退出码为 0。running 表示已转后台，本次未获得终态，不标记成功。 |
+
+出现 `history_metadata_only` 时，工具只收到历史字段列表，没有真实操作参数。OCR 原因码可区分 `ocr_language`、`ocr_unavailable`、`ocr_capture` 和 `ocr_failed`。没有明确证据时保留通用错误码，不上传底层异常正文。
 
 新字段只描述结构，不记录字段值、任意未知字段名或原始错误正文。Computer Use 工具 span 继续禁止采集 I/O。Browser 和其他普通工具仍受原有正文开关控制。新记录不能还原旧 trace，也不能单凭空对象区分模型输出与上游网关改写。
 

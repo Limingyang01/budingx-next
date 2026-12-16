@@ -16,6 +16,7 @@ const actions = [
   'status',
   'navigate',
   'snapshot',
+  'find',
   'click',
   'type',
   'select',
@@ -29,6 +30,7 @@ const actions = [
   'diagnostics',
   'screenshot',
   'upload',
+  'downloads',
   'download'
 ]
 const interact = new Set(['click', 'type', 'select', 'scroll', 'pressKey', 'hover', 'upload', 'download'])
@@ -68,6 +70,7 @@ function publicInput(input: unknown): Input {
   if (typeof data.text === 'string') copy.text = '[length ' + data.text.length + ']'
   if (typeof data.selector === 'string') copy.selector = '[redacted]'
   if (data.action === 'download' && typeof data.url === 'string') copy.url = '[redacted]'
+  for (const key of ['expectDownload', 'useSession']) if (typeof data[key] === 'boolean') copy[key] = data[key]
   if (data.onDialog)
     copy.onDialog = { type: object(data.onDialog).type, accept: object(data.onDialog).accept }
   return copy
@@ -252,13 +255,13 @@ export function createBrowserHost(options: {
           }
         }
         verify()
-        const run = () => session.run(action, input, ctx.signal, verify, callId)
+        const run = () => session.run(action, input, ctx.signal, verify, callId, ctx.downloadReceipt)
         let result: ToolResult
         if (action === 'download' && ctx.turnId && !direct) {
           // Only the effective target matters. Changing path cannot turn a menu into a link.
           const target = typeof input.url === 'string' ? ['url', input.url]
             : typeof input.ref === 'string' ? ['ref', input.ref] : ['selector', input.selector]
-          const key = createHash('sha256').update(JSON.stringify(target)).digest('hex')
+          const key = createHash('sha256').update(JSON.stringify([target, input.useSession === true])).digest('hex')
           let rejected = rejectedDownloads.get(current.page)
           if (!rejected || rejected.turn !== ctx.turnId || rejected.version !== current.version) {
             rejected = { turn: ctx.turnId, version: current.version, targets: new Map() }
@@ -314,11 +317,13 @@ export function createBrowserHost(options: {
         action: { type: 'string', enum: actions },
         sessionId: { type: 'string', description: 'Browser session ID from a tool result. Omit to reuse the selected session.' },
         session: { type: 'string', description: 'Alias for sessionId.' },
-        url: { type: 'string', description: 'For download use a direct same-origin HTTP(S) file URL or a snapshot ref marked downloadLink. No browser cookies, scripted menu actions or blob URLs. Never retry a denied target or extract tokens.' },
+        url: { type: 'string', description: 'For download use a same-origin file URL or downloadLink ref. Use click with expectDownload for export buttons. Never extract cookies or tokens.' },
+        useSession: { type: 'boolean', description: 'download only: request the file in the isolated browser with its current login, including a same-origin blob URL. Default false uses a cookie-free direct download.' },
+        expectDownload: { type: 'boolean', description: 'Set true on the click or key that starts a file export. Wait for download.state=completed and use artifact.path. Check downloads for recent receipts before retrying. Never assume a click alone saved a file.' },
         pageId: { type: 'string' },
         ref: { type: 'string', description: 'Preferred target from the latest snapshot. Use before first site approval.' },
         selector: { type: 'string', description: 'Unique native CSS selector only, e.g. #save. No XPath, text= or :has-text(). [redacted] in history means a selector was supplied. Never reuse that placeholder.' },
-        text: { type: 'string', description: 'Text to type. For click only, omit ref and selector to match unique exact visible text with normalized whitespace.' },
+        text: { type: 'string', description: 'Text to type. For find use a name fragment to get matching refs. For click omit ref and selector to match unique exact visible text. Browser click does not accept image coordinates.' },
         value: { type: 'string', description: 'Option value for select. Required for wait except network_idle: exact URL, CSS selector or literal text.' },
         button: { type: 'string', enum: ['left', 'middle', 'right'] },
         timeout: { type: 'number', description: 'Page action timeout in milliseconds, 1 to 300000.' },
@@ -414,5 +419,24 @@ export function createBrowserHost(options: {
     }
     await Promise.allSettled(pending)
   }
-  return { tool, command, dispose }
+  async function watchDesktopDownload(pid: number, ctx: ToolContext, perform: () => Promise<unknown>, expect = false) {
+    const owned = ctx.sessionId && owners.get(ctx.sessionId)
+    const session = owned && [...owned.values()].find(item => item.ownsProcess(pid))
+    if (!session || !ctx.callId || !options.checkPolicy()) return { result: await perform() }
+    const callId = ctx.callId
+    return session.enqueue(async () => {
+      const focused = (await Promise.all([...session.pages.values()].map(async page =>
+        await page.focused().catch(() => false) ? page : undefined))).filter(page => !!page)
+      const page = focused[0]
+      if (focused.length !== 1 || !page || !URL.canParse(page.url)) return { result: await perform() }
+      const origin = new URL(page.url).origin
+      const authorized = () => ctx.browserTask || session.hasGrant(origin)
+      if (origin === 'null' || !authorized()) return { result: await perform() }
+      return session.capture(page, callId, ctx.signal, () => {
+        mustUseFull(ctx.permissionMode)
+        if (!authorized()) throw new BrowserError('BROWSER_APPROVAL_REQUIRED', 'Download permission expired')
+      }, expect, perform, ctx.downloadReceipt)
+    })
+  }
+  return { tool, command, dispose, watchDesktopDownload }
 }

@@ -457,6 +457,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     provisioning: computerProvisioning
   })
   const windowsMcpHost = createWindowsMcpToolHost({
+    watchDesktopDownload: browserHost.watchDesktopDownload,
     permissions: computerPermissionsHost.permissions, home: options.home,
     requestApp: async (app, ctx) => {
       if (!options.interactiveComputerPermissions || !app.path || ctx.signal.aborted) return 'deny'

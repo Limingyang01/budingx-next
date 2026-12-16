@@ -38,7 +38,7 @@ async function fixture(t, extra = {}) {
             await state.hook?.(name, signal)
             if (state.image && name.endsWith('screenshot')) return { content: [
               { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', imageScale: 1, bounds: state.image } }) },
-              { type: 'image', mimeType: 'image/png', data: encodePng(90, 40, Buffer.alloc(90 * 40 * 4)).toString('base64') }
+              { type: 'image', mimeType: 'image/png', data: encodePng(90, 40, Buffer.alloc(90 * 40 * 4, state.color ?? 0)).toString('base64') }
             ] }
             return { _meta: state.meta, content: [{ type: 'text', text: JSON.stringify(state.result ?? { ok: true, tree: { name: 'note' } }) }] }
           }, async close() {} }
@@ -191,6 +191,101 @@ test('find exposes the elementId expected by set_value without guessing missing 
     await assert.rejects(call(name, {}), { code: COMPUTER_ERROR.INVALID_INPUT })
   }
   assert.equal(state.calls.length, 3)
+})
+
+test('bad read options fail locally without invalidating an observed window', async t => {
+  const { state, call } = await fixture(t)
+  await call('snapshot')
+  for (const args of [{ region: [0.9, 0, 0.1, 1] }, { query: 5 }, { includeScreenshot: 'yes' }]) {
+    await assert.rejects(call('ocr', args), { code: COMPUTER_ERROR.INVALID_INPUT, diagnosticReason: 'invalid_read_option' })
+  }
+  await call('click', { x: 55, y: 55 })
+  assert.deepEqual(state.calls.map(c => c.name), [prefix + 'snapshot', prefix + 'click'])
+})
+
+test('find strips screenshot-only options and desktop calls never forward history markers', async t => {
+  const { state, call } = await fixture(t)
+  await call('snapshot')
+  state.result = { ok: true, results: [] }
+  const found = JSON.parse(await call('find', { query: 'Chart', includeScreenshot: true }))
+  assert.equal(state.calls.at(-1).args.includeScreenshot, undefined)
+  assert.equal(found.screenshotIncluded, false)
+  state.result = { ok: true, action: 'click' }
+  await call('click', { x: 48, y: 45, redactedFields: ['x', 'y'] })
+  assert.equal(state.calls.at(-1).args.redactedFields, undefined)
+  await assert.rejects(call('click', { redactedFields: ['x', 'y'] }), {
+    code: COMPUTER_ERROR.INVALID_INPUT, diagnosticReason: 'history_metadata_only'
+  })
+  assert.equal(state.calls.filter(c => c.name.endsWith('_click')).length, 1)
+})
+
+test('failed read-only queries preserve a verified frame only for the same unchanged window', async t => {
+  const { state, call } = await fixture(t)
+  state.image = { x: 20, y: 10, width: 200, height: 100 }
+  const click = () => call('click', { coordinateSpace: 'image', x: 40, y: 20 })
+  for (const op of ['find', 'ocr']) {
+    await call('screenshot')
+    state.hook = name => {
+      if (name === prefix + op) throw Object.assign(Error(op === 'ocr' ? 'OCR failed: fixture' : 'INVALID_ARGUMENTS: fixture'),
+        { code: 'BUDINGX_MCP_TOOL_ERROR' })
+    }
+    await assert.rejects(call(op, { query: 'fixture' }), {
+      code: op === 'ocr' ? COMPUTER_ERROR.ENGINE_ERROR : COMPUTER_ERROR.INVALID_INPUT
+    })
+    state.hook = undefined
+    await click()
+  }
+  assert.equal(state.calls.filter(c => c.name.endsWith('_click')).length, 2)
+  await call('screenshot')
+  state.hook = name => {
+    if (name.endsWith('_ocr')) {
+      state.color = 42
+      throw Object.assign(Error('OCR failed: fixture'), { code: 'BUDINGX_MCP_TOOL_ERROR' })
+    }
+  }
+  await assert.rejects(call('ocr'))
+  state.hook = undefined
+  await assert.rejects(click(), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await call('screenshot')
+  state.hook = () => {
+    state.window = { ...state.window, title: 'different document' }
+    throw Object.assign(Error('OCR failed: fixture'), { code: 'BUDINGX_MCP_TOOL_ERROR' })
+  }
+  await assert.rejects(call('ocr'), { diagnosticReason: 'ocr_failed' })
+  state.hook = undefined
+  await assert.rejects(click(), { code: COMPUTER_ERROR.STALE_ELEMENT })
+})
+
+test('OCR retries an unavailable language once on the same window and reports fallback', async t => {
+  const { state, call } = await fixture(t)
+  await call('snapshot')
+  let attempts = 0
+  state.hook = name => {
+    if (name.endsWith('_ocr') && ++attempts === 1)
+      throw Object.assign(Error("OCR language 'xx' is not installed."), { code: 'BUDINGX_MCP_TOOL_ERROR' })
+  }
+  state.result = { ok: true, lines: [] }
+  const result = JSON.parse(await call('ocr', { query: 'chart', language: 'xx' }))
+  assert.equal(result.languageFallback, true)
+  assert.equal(attempts, 2)
+  assert.equal(state.calls.at(-1).args.language, undefined)
+  assert.equal(state.calls.at(-1).args.query, 'chart')
+})
+
+test('a controlled browser download accompanies the desktop click receipt exactly once', async t => {
+  const { state, call } = await fixture(t, {
+    async watchDesktopDownload(pid, ctx, run, expect) {
+      assert.equal(pid, 8)
+      assert.equal(expect, true)
+      return { result: await run(), download: { state: 'completed', artifact: { path: 'fixture.xlsx' } } }
+    }
+  })
+  await call('snapshot')
+  state.result = { ok: true, action: 'click' }
+  const result = JSON.parse(await call('click', { x: 55, y: 50, expectDownload: true }))
+  assert.equal(state.calls.at(-1).args.expectDownload, undefined)
+  assert.equal(result.download.artifact.path, 'fixture.xlsx')
+  assert.equal(state.calls.filter(c => c.name.endsWith('_click')).length, 1)
 })
 
 test('desktop history distinguishes redacted parameters from missing ones without revealing values', async t => {

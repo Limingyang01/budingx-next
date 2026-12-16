@@ -131,8 +131,8 @@ const productManifest = JSON.parse(
   readFileSync(join(root, 'src', 'tui', 'package.json'), 'utf8')
 )
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-// SP013 内置桌面引擎，不额外引入 npm 依赖。
-const allowedDeps = ['ink', 'lowlight', 'marked', 'react', 'string-width']
+// 渲染依赖和浏览器 XLSX 的 ZIP、XML 校验依赖。
+const allowedDeps = ['ink', 'lowlight', 'marked', 'react', 'saxes', 'string-width', 'yauzl']
 const actualDeps = Object.keys(productManifest.dependencies ?? {}).sort()
 for (const dep of actualDeps) {
   if (!allowedDeps.includes(dep)) {

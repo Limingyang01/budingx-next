@@ -4,6 +4,18 @@ import type { Message, MessageBlock } from './events.js'
 
 const SYNTHETIC_TOOL_RESULT = '[tool call did not complete]'
 
+// The display projection is not a valid example of how to invoke the tool.
+// This also handles restored transcripts that predate the per-turn input cache.
+export function modelToolInput(name: string, input: unknown): unknown {
+  if ((name === 'Computer' || name.startsWith('computer_') || name.startsWith('windows_computer_use_')) &&
+      input && typeof input === 'object' && Object.hasOwn(input, 'redactedFields')) {
+    const copy = { ...input } as Record<string, unknown>
+    delete copy.redactedFields
+    return copy
+  }
+  return input ?? {}
+}
+
 function textOf(blocks: MessageBlock[]): string {
   return blocks
     .filter((block): block is Extract<MessageBlock, { type: 'text' }> => block.type === 'text')
@@ -14,7 +26,8 @@ function textOf(blocks: MessageBlock[]): string {
 export function normalizeForApi(
   messages: Message[],
   preserveToolReasoning?: (message: Message) => boolean,
-  vision = true
+  vision = true,
+  turnInputs?: WeakMap<MessageBlock, string>
 ): ApiMessage[] {
   const result: ApiMessage[] = []
   type ImageBlock = Extract<MessageBlock, { type: 'tool_image' }>
@@ -102,7 +115,7 @@ export function normalizeForApi(
         type: 'function',
         function: {
           name: block.name,
-          arguments: JSON.stringify(block.input ?? {})
+          arguments: turnInputs?.get(block) ?? JSON.stringify(modelToolInput(block.name, block.input))
         }
       })
     }

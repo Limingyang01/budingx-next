@@ -79,8 +79,9 @@ export function toolDiagnostics(observations) {
     'placeholderDropped', 'assembledBytes', 'argumentState', 'parsedFields', 'unknownFieldCount',
     'hookRewritten', 'effectiveFields', 'effectiveState', 'effectiveUnknownCount', 'stage', 'reason',
     'parsedTypes', 'effectiveTypes', 'toolFields', 'toolTypes', 'toolUnknownCount', 'requiredTarget', 'dispatchState',
-    'originalErrorCode', 'engineCalled', 'desktopReceipt', 'outcome']
-  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser)$/.test(o.name))
+    'commandExitCode', 'commandOutcome', 'commandPending', 'downloadState', 'downloadSource', 'downloadBytes', 'downloadCode',
+    'originalErrorCode', 'engineCalled', 'desktopReceipt', 'desktopRecovery', 'outcome']
+  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser|PowerShell|Bash)$/.test(o.name))
     .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
     .map(o => ({
       traceId: o.traceId, start: o.startTime, tool: o.name.slice(5), level: o.level,
@@ -107,7 +108,7 @@ async function main() {
     const rows = toolDiagnostics(observations)
     if (args.json) console.log(JSON.stringify(rows, null, 2))
     else console.table(rows, ['modelRequest', 'tool', 'action', 'argumentState', 'parsedFields',
-      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'reason', 'level'])
+      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'downloadState', 'commandExitCode', 'reason', 'level'])
     return
   }
   const summaries = summarizeTraces(observations)

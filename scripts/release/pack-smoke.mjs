@@ -82,6 +82,13 @@ async function main() {
     npm(['install', tarball, '--no-audit', '--no-fund'], installDir)
 
     const installed = join(installDir, 'node_modules', 'budingx')
+    const isolatedHome = join(workspace, 'home')
+    mkdirSync(isolatedHome, { recursive: true })
+    const validator = pathToFileURL(join(installed, 'dist/browser/xlsx.js')).href
+    const loaded = await runNode(['--input-type=module', '-e',
+      'const m=await import(process.argv[1]); if(typeof m.validateWorkbook!=="function")process.exit(1)', validator],
+      { cwd: installDir })
+    assert.equal(loaded.code, 0, loaded.err)
     if (process.platform === 'win32' && process.env.BUDINGX_COMPUTER_E2E === '1') {
       const driverModule = pathToFileURL(join(installed, 'dist/computer/windows-driver.js')).href
       const probe = await runNode(['--input-type=module', '-e', `
@@ -127,6 +134,9 @@ async function main() {
         cwd: installDir,
         env: {
           ...process.env,
+          HOME: isolatedHome,
+          USERPROFILE: isolatedHome,
+          BUDINGX_LANGFUSE_ENABLED: '0',
           BUDINGX_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`,
           BUDINGX_MODEL: 'installed-fixture',
           BUDINGX_API_KEY: ''

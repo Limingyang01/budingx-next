@@ -52,6 +52,48 @@ function waitFor(session, predicate) {
   })
 }
 
+for (const correct of [true, false]) test('one correction after valid target, stale frame and fresh observation: ' + correct, async t => {
+  const placeholder = { redactedFields: ['x', 'y', 'coordinateSpace'] }
+  const click = { x: 25, y: 33, coordinateSpace: 'image' }
+  const steps = [placeholder, click, 'snapshot', placeholder, placeholder, correct ? click : placeholder]
+  let index = 0
+  let writes = 0
+  let observed = false
+  const session = new Session({
+    provider: { async *stream() {
+      const step = steps[index++]
+      if (step) yield { type: 'tool_call_delta', index: 0, callId: 'step-' + index,
+        nameDelta: step === 'snapshot' ? 'computer_screenshot' : 'computer_click',
+        argsDelta: JSON.stringify(step === 'snapshot' ? {} : step) }
+      else yield { type: 'text_delta', text: 'done' }
+      yield { type: 'message_completed', finishReason: step ? 'tool_calls' : 'stop' }
+    } },
+    resolveSnapshot: () => SNAPSHOT,
+    approval: { async request() { return { outcome: 'allow', via: 'user' } } },
+    tools: [
+      { name: 'computer_click', desktopTool: true, describe: () => 'click', async execute(input) {
+        if (input.redactedFields) throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, undefined, 'history_metadata_only')
+        if (!observed) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        writes++
+        return 'sent'
+      } },
+      { name: 'computer_screenshot', desktopTool: true, describe: () => 'screenshot', async execute(_, ctx) {
+        observed = true
+        ctx.desktopObserved?.()
+        return 'observed'
+      } }
+    ]
+  })
+  t.after(() => session.dispose())
+  const finalized = waitFor(session, event => event.type === 'turn_finalized')
+  session.submit('fixture')
+  const event = await finalized
+  assert.equal(event.outcome, correct ? 'completed' : 'error')
+  assert.equal(writes, correct ? 1 : 0)
+  assert.equal(index, correct ? 7 : 6)
+  if (!correct) assert.equal(event.error.code, ERROR_CODES.coreToolLoopDetected)
+})
+
 for (const browser of [false, true]) {
   for (const recovered of [false, true]) {
     const name = browser ? 'Browser' : 'computer_click'

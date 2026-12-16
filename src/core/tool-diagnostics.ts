@@ -5,6 +5,7 @@ import type { ToolCall } from './provider.js'
 // keys, argument values, error messages or window identifiers may cross here.
 const known = new Set([
   'action', 'window', 'app', 'query', 'elementId', 'value', 'text', 'keys', 'thenKeys', 'button',
+  'language', 'region', 'maxWidth', 'maxResults', 'maxBytes', 'controlType', 'ocrFallback', 'resolveControl',
   'x', 'y', 'coordinateSpace', 'deltaX', 'deltaY', 'path', 'condition', 'timeoutMs', 'appear',
   'includeScreenshot', 'dispatch', 'method', 'modifiers', 'windowTitle', 'nativeWindowHandle',
   'processId', 'scope', 'browserTab', 'redactedFields', 'id', 'element_id', 'loc', 'arguments',
@@ -12,6 +13,7 @@ const known = new Set([
 ])
 
 const reasons = [
+  'history_metadata_only', 'invalid_read_option', 'ocr_language', 'ocr_unavailable', 'ocr_capture', 'ocr_failed',
   'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
   'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
   'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed',
