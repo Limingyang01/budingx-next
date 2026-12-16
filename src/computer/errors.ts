@@ -61,7 +61,8 @@ export class ComputerError extends Error {
     return MESSAGES[this.code]
   }
 
-  constructor(code: ComputerErrorCode, detail?: string) {
+  constructor(code: ComputerErrorCode, detail?: string,
+    readonly diagnosticReason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
     super(detail ? `${MESSAGES[code]}（${detail}）` : MESSAGES[code])
     this.name = 'ComputerError'
     this.code = code

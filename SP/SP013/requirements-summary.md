@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.5 · [Langfuse 工具诊断](langfuse-tool-diagnostics/STATUS.md) · 本机上报和回查通过，待真实模型复测。
+
 0.13.5 · [工具参数兼容与顶部提示](tool-arguments-navigation/STATUS.md) · 2026-12-16 · 本地定向回归 244 项通过，真实模型待验证。
 
 0.13.5 · [网页提交、桌面工具反馈与 macOS 真机报告跟进](tool-feedback/STATUS.md) · 2026-12-16 · 本地回归，待 macOS 重建 helper 和真机复测。

@@ -11,12 +11,13 @@ import type { ToolCall, ToolCallError, ToolFragment } from './provider.js'
  */
 export function assembleToolCalls(
   fragments: ToolFragment[],
-  retainInvalid = false
+  retainInvalid = false,
+  modelRequest?: number
 ): {
   calls: ToolCall[]
   errors: ToolCallError[]
 } {
-  type Slot = { id: string; name: string; args: string }
+  type Slot = { id: string; name: string; args: string; diagnostics?: ToolCall['diagnostics'] }
   const slots = new Map<number, Slot>()
   const order: number[] = []
   let next = 0
@@ -39,16 +40,29 @@ export function assembleToolCalls(
     let slot = slots.get(index)
     if (!slot) {
       slot = { id: '', name: '', args: '' }
+      if (modelRequest !== undefined) slot.diagnostics = {
+        modelRequest, argumentFragments: 0, argumentBytes: 0, argumentFormat: 'omitted', placeholderDropped: false
+      }
       slots.set(index, slot)
       order.push(index)
     }
     last = index
     if (fragment.callId) slot.id += fragment.callId
     if (fragment.nameDelta) slot.name += fragment.nameDelta
+    const stats = slot.diagnostics
+    if (stats && (fragment.argsDelta !== undefined || fragment.argumentFormat)) {
+      stats.argumentFragments++
+      stats.argumentBytes += Buffer.byteLength(fragment.argsDelta ?? (fragment.argumentFormat === 'null' ? 'null' : '{}'))
+      if (stats.argumentFormat === 'empty_object' && fragment.argsDelta) stats.placeholderDropped = true
+      stats.argumentFormat = fragment.argumentFormat ?? 'string'
+    }
     if (fragment.argsDelta) {
       // A gateway may emit {} on the tool-name frame ahead of the real JSON.
       // Keep genuinely empty calls and reject conflicting non-empty payloads.
-      if (slot.args === '{}' && fragment.argsDelta.trimStart().startsWith('{')) slot.args = ''
+      if (slot.args === '{}' && fragment.argsDelta.trimStart().startsWith('{')) {
+        if (stats) stats.placeholderDropped = true
+        slot.args = ''
+      }
       slot.args += fragment.argsDelta
     }
   }
@@ -81,11 +95,10 @@ export function assembleToolCalls(
         code: ERROR_CODES.providerToolArgumentsInvalid,
         message: 'Tool call arguments are not valid JSON'
       })
-      if (retainInvalid)
-        calls.push({ index, id: slot.id, name: slot.name, arguments: slot.args })
-      continue
+      if (!retainInvalid) continue
     }
-    calls.push({ index, id: slot.id, name: slot.name, arguments: slot.args })
+    calls.push({ index, id: slot.id, name: slot.name, arguments: slot.args,
+      ...(slot.diagnostics ? { diagnostics: slot.diagnostics } : {}) })
   }
   return { calls, errors }
 }

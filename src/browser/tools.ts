@@ -133,6 +133,7 @@ export function createBrowserHost(options: {
       mustUseFull(ctx.permissionMode)
       const owner = ctx.sessionId
       if (!owner) throw new BrowserError('BROWSER_NOT_OWNER', 'Missing owner identity')
+      ctx.traceToolInput?.('Browser', data)
       const input = object(data)
       const requestedAction = String(input.action ?? 'list')
       const reuseTab = requestedAction === 'newTab' && !direct && !requestsNewTab(ctx.userRequest)
@@ -304,6 +305,7 @@ export function createBrowserHost(options: {
   }
   const tool: ToolHandler = {
     name: 'Browser',
+    traceActions: actions,
     summary:
       'Operate an isolated browser in full auto mode. Use list to find sessions, open with headless=false for a visible window, navigate to reuse the tab. Use newTab only on explicit request. Target a tab with sessionId and pageId. Refresh snapshot after navigation, tab switches or a stale ref. For click choose ONE target: snapshot ref, unique CSS selector or exact visible text. For type pass text, for pressKey pass key. Both can target the focused editable field. For wait supply for and value except network_idle. Redacted history values are not arguments.',
     parameters: {

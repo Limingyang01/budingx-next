@@ -103,7 +103,7 @@ export function visibleSchema(schema: unknown, short = '') {
 
 export function scopedInput(short: string, raw: Record<string, unknown>, bounds: Rectangle, vision?: boolean, frame?: DesktopFrame) {
   const input = { ...raw }
-  const deny = (): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '禁止扩大窗口范围或使用无效坐标') }
+  const deny = (): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '禁止扩大窗口范围或使用无效坐标', 'scope_denied') }
   for (const key of Object.keys(input)) {
     if (key === 'scope' && input.scope === 'active_window' || key === 'captureWindow' && input.captureWindow === true) continue
     if (reserved.has(key) || key.startsWith('_')) deny()
@@ -112,14 +112,14 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
   if (short === 'wait_for' && input.condition === undefined) input.condition = 'window'
   if ((short === 'find' || (short === 'wait_for' && input.condition !== 'window')) &&
       (typeof input.query !== 'string' || !input.query.trim()))
-    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请提供非空 query，例如要查找的控件名称或界面原文')
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请提供非空 query，例如要查找的控件名称或界面原文', 'missing_query')
   if (short === 'click' && Array.isArray(input.modifiers) && input.modifiers.length)
-    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '桌面点击不支持 modifiers')
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '桌面点击不支持 modifiers', 'unsupported_modifiers')
   if ('coordinateSpace' in input && (!pointerTools.has(short) || !['image', 'screen'].includes(String(space)))) deny()
   const element = typeof input.elementId === 'string' && input.elementId.trim().length > 0
   if (pointerTools.has(short) && short !== 'drag' && !element && (input.x == null || input.y == null))
     throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
-      '缺少目标。请传最新 snapshot 的 elementId，或按最新截图传 coordinateSpace="image" 和顶层整数 x、y。历史参数已脱敏，不能照抄空对象。')
+      '缺少目标。请传最新 snapshot 的 elementId，或按最新截图传 coordinateSpace="image" 和顶层整数 x、y。历史参数已脱敏，不能照抄空对象。', 'missing_target')
   delete input.coordinateSpace
   if (space === 'image') {
     if (!frame || input.elementId != null) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请获取最新截图后再使用图片坐标')
@@ -141,14 +141,14 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
   if (input.dispatch === 'background' || input.method === 'background' || input.focusMode === 'main')
     throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '不允许后台输入或自动切换焦点，请先点击输入框再仅传 text')
   if (['set_value', 'focus', 'invoke'].includes(short) && !element)
-    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请先观察窗口并选择 elementId')
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请先观察窗口并选择 elementId', 'missing_element')
   if (short === 'set_value' && typeof input.value !== 'string')
-    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请提供字符串 value')
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请提供字符串 value', 'missing_value')
   if (short === 'type_text' && (typeof input.text !== 'string' || !input.text.length))
-    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '未执行输入。请传入非空 text，目标为刚才聚焦的输入框')
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '未执行输入。请传入非空 text，目标为刚才聚焦的输入框', 'missing_text')
   if (short === 'keypress' && (!Array.isArray(input.keys) || !input.keys.length ||
       input.keys.some(key => typeof key !== 'string' || !key.trim())))
-    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请用非空按键数组，如 keys:["enter"]')
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请用非空按键数组，如 keys:["enter"]', 'invalid_keys')
   if (short === 'move_window') {
     if (!Number.isSafeInteger(input.x) || !Number.isSafeInteger(input.y)) deny()
   } else if ('x' in input || 'y' in input) point(input)

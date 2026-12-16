@@ -19,6 +19,9 @@ export type ToolContext = {
   /** An explicit false prevents opening a desktop capture for a text-only model. */
   vision?: boolean
   desktopToolsReady?(tools: readonly ToolHandler[]): void
+  desktopStage?(stage: 'window_check' | 'validation' | 'protection' | 'engine' | 'postcheck' | 'activation'): void
+  /** Project only allowlisted field names and types at the receiving handler. */
+  traceToolInput?(name: string, input: unknown): void
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void
   /** Metadata-only desktop action receipt; never includes input text or screen content. */
   desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown' }): void

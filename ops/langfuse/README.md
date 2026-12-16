@@ -4,6 +4,26 @@
 
 设计依据：[SP004 agent-observability 设计 §4.7](../../SP/SP004/agent-observability/design/design.zh.md)。
 
+## 工具调用诊断
+
+启用追踪后重新启动 TUI。回合结束时批量上报。以下查询只请求元数据，不拉取输入和输出正文。去掉 `--trace` 可查询最近的记录，默认最多 200 条观测。选定回合建议使用 trace ID。
+
+```sh
+node scripts/langfuse/query-traces.mjs --diagnostics --trace <traceId>
+node scripts/langfuse/query-traces.mjs --diagnostics --trace <traceId> --json
+```
+
+| 检查点 | 主要字段 | 判读 |
+| --- | --- | --- |
+| 模型请求 | provider、modelRequest、toolFragments、assembledCalls、invalidArgumentCount、incompleteCallCount | 在同一 trace 内按请求序号关联。缺少工具名或调用 ID 时可在模型请求上看到不完整计数。 |
+| 适配器输出 | argumentFormat、argumentBytes、argumentFragments、placeholderDropped | 字节数按适配器解码或序列化后的参数片段计算，包含占位对象，不是 HTTP 字节数。 |
+| 参数组装 | assembledBytes、argumentState、parsedFields、parsedTypes、unknownFieldCount | omitted 表示没收到参数，empty_object 表示空对象，invalid_json 表示无法解析。无参截图可能完全正常。 |
+| 调度和工具入口 | hookRewritten、effectiveFields、effectiveTypes、toolFields、toolTypes | 比较解析、钩子处理和工具入口三处字段。none 表示没有白名单字段，须结合未知字段数量判断。 |
+| 执行 | action、stage、reason、requiredTarget、originalErrorCode | 例如 missing_target 对应缺少控件或坐标，password_control 对应密码控件保护。保留熔断前的原始错误码。 |
+| 桌面派发 | engineCalled、dispatchState、desktopReceipt | engine_requested 表示已向桌面引擎请求，不能证明操作生效。sent 只表示派发，observed 代表收到核验回执。窗口枚举等宿主操作可以不调用引擎。 |
+
+新字段只描述结构，不记录字段值、任意未知字段名或原始错误正文。Computer Use 工具 span 继续禁止采集 I/O。Browser 和其他普通工具仍受原有正文开关控制。新记录不能还原旧 trace，也不能单凭空对象区分模型输出与上游网关改写。
+
 ## 1. 环境要求
 
 - Node.js >= 22.18（初始化与验收脚本使用 Node 内置模块）。

@@ -1,0 +1,73 @@
+import type { TraceAttributes } from './observability.js'
+import type { ToolCall } from './provider.js'
+
+// OTLP attributes are exported even when content capture is off. No arbitrary
+// keys, argument values, error messages or window identifiers may cross here.
+const known = new Set([
+  'action', 'window', 'app', 'query', 'elementId', 'value', 'text', 'keys', 'thenKeys', 'button',
+  'x', 'y', 'coordinateSpace', 'deltaX', 'deltaY', 'path', 'condition', 'timeoutMs', 'appear',
+  'includeScreenshot', 'dispatch', 'method', 'modifiers', 'windowTitle', 'nativeWindowHandle',
+  'processId', 'scope', 'browserTab', 'redactedFields', 'id', 'element_id', 'loc', 'arguments',
+  'ref', 'selector', 'url', 'sessionId', 'pageId', 'key', 'submit', 'clear', 'for', 'wait', 'headless'
+])
+
+const reasons = [
+  'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
+  'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
+  'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed',
+  'missing_window', 'invalid_window', 'engine_refused', 'app_unavailable', 'app_ambiguous'
+] as const
+export type DiagnosticReason = typeof reasons[number]
+
+export function failureMetadata(error: unknown, code: string): TraceAttributes {
+  const reason = error instanceof Error && 'diagnosticReason' in error
+    ? reasons.find(item => item === error.diagnosticReason) : undefined
+  const required: Partial<Record<DiagnosticReason, string>> = {
+    missing_target: 'elementId|x+y', missing_query: 'query', missing_element: 'elementId',
+    missing_text: 'text', missing_value: 'value', invalid_keys: 'keys', invalid_window: 'window'
+  }
+  return { originalErrorCode: code, reason: reason ?? code,
+    ...(reason && required[reason] ? { requiredTarget: required[reason] } : {}) }
+}
+
+export function fieldShape(input: unknown) {
+  const object = input !== null && typeof input === 'object' && !Array.isArray(input)
+  const keys = object ? Object.keys(input) : []
+  const fields = keys.filter(key => known.has(key)).sort()
+  const types = fields.map(key => {
+    const value = Object.getOwnPropertyDescriptor(input, key)?.value
+    const type = value === null ? 'null' : Array.isArray(value) ? (value.length ? 'array' : 'empty_array')
+      : typeof value === 'string' && !value.trim() ? 'blank' : typeof value
+    return key + ':' + type
+  })
+  return {
+    fields: fields.join(',') || 'none',
+    types: types.join(',') || 'none',
+    unknown: keys.length - fields.length,
+    state: !object ? 'non_object' : keys.length ? 'object' : 'empty_object'
+  }
+}
+
+export function argumentMetadata(call: ToolCall, input: unknown, invalid = false): TraceAttributes {
+  const stats = call.diagnostics
+  const parsed = fieldShape(input)
+  const state = invalid ? 'invalid_json' : call.arguments ? parsed.state :
+    stats?.argumentFormat === 'empty_object' ? 'empty_object' :
+    stats?.argumentFormat === 'null' ? 'null' : stats?.argumentFragments ? 'empty_string' : 'omitted'
+  return {
+    ...stats,
+    assembledBytes: Buffer.byteLength(call.arguments),
+    argumentState: state,
+    parsedFields: parsed.fields,
+    parsedTypes: parsed.types,
+    unknownFieldCount: parsed.unknown,
+    effectiveFields: parsed.fields,
+    effectiveTypes: parsed.types,
+    hookRewritten: false
+  }
+}
+
+export function metadata(values: TraceAttributes): TraceAttributes {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) =>
+    ['langfuse.observation.metadata.' + key, value]))
+}

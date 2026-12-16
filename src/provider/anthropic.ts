@@ -430,7 +430,9 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
               index: payload.index,
               callId: block.id,
               nameDelta: block.name,
-              ...(args ? { argsDelta: args } : {})
+              ...(args ? { argsDelta: args, argumentFormat: 'object' as const }
+                : initial === '{}' ? { argumentFormat: 'empty_object' as const }
+                : block.input === null ? { argumentFormat: 'null' as const } : {})
             })
           }
           return
@@ -576,6 +578,7 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
   }
 
   return {
+    protocol: 'anthropic',
     async *stream(request: ChatRequest): AsyncGenerator<ProviderEvent> {
       let attemptNumber = 0
       while (attemptNumber < limits.maxAttempts) {

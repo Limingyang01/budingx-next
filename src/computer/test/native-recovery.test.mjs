@@ -6,6 +6,8 @@ import test from 'node:test'
 import { encodePng } from '../../tui/dist/imaging/png.js'
 import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
+import { Session } from '../../tui/dist/core/session.js'
+import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 
 const prefix = 'windows_computer_use_'
 const publicPrefix = 'computer_'
@@ -50,6 +52,91 @@ async function fixture(t, extra = {}) {
   }
   return { ...await open(), open, state, home }
 }
+
+test('desktop trace correlates incoming, parsed, rewritten and dispatched arguments without values', async t => {
+  const { host, state } = await fixture(t)
+  const spans = []
+  const tracer = {
+    begin(name, attrs) {
+      const handle = { id: String(spans.length), name, attrs: { ...attrs } }
+      spans.push(handle)
+      return handle
+    },
+    setAttributes(handle, attrs) { Object.assign(handle.attrs, attrs) },
+    setPayload(handle, key, value) { handle[key] = value },
+    end(handle, outcome, error) { Object.assign(handle, { outcome, error }) }
+  }
+  const steps = [
+    ['Computer', [{ action: 'windows' }]],
+    ['computer_snapshot', []],
+    ['computer_click', ['{}']],
+    ['computer_find', ['{"query":"private-query",', '"private-key":true}']],
+    ['computer_click', ['{}', '{"x":95,"y":55}']],
+    ['computer_click', ['{"x":']],
+    ['computer_screenshot', ['{}']]
+  ]
+  let iteration = 0
+  const provider = createOpenAiProvider({ baseUrl: 'http://localhost', fetchImpl: async () => {
+    const step = steps[iteration++]
+    state.protected = iteration === 7
+    const frames = step ? (step[1].length ? step[1] : [undefined]).map((args, index) => ({
+      delta: { tool_calls: [{ index: 0, ...(!index && { id: 't' + iteration }),
+        function: { ...(!index && { name: step[0] }), arguments: args } }] }
+    })) : [{ delta: { content: 'done' } }]
+    frames.push({ finish_reason: step ? 'tool_calls' : 'stop' })
+    return new Response(frames.map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n').join('') +
+      'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+  } })
+  const session = new Session({
+    provider, tracer, tools: host.tools,
+    hooks: { run: async (name, input) => name === 'PreToolUse' && input.tool_use_id === 't4' ? { updatedInput: {} } : {} },
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } })
+  })
+  t.after(() => session.dispose())
+  await new Promise(resolve => {
+    session.on(event => { if (event.type === 'turn_finalized') resolve() })
+    session.submit('fixture')
+  })
+  const tools = spans.filter(s => s.name.startsWith('tool.'))
+  assert.equal(tools.length, steps.length)
+  const attrs = tools.map(s => Object.fromEntries(Object.entries(s.attrs).map(([k, v]) => [k.split('.').at(-1), v])))
+  assert.equal(attrs[0].action, 'windows')
+  assert.equal(attrs[0].provider, 'openai-compatible')
+  assert.equal(attrs[0].argumentFormat, 'object')
+  assert.equal(attrs[1].argumentState, 'omitted')
+  assert.equal(attrs[2].argumentState, 'empty_object')
+  assert.equal(attrs[2].argumentBytes, 2)
+  assert.equal(attrs[2].reason, 'missing_target')
+  assert.equal(attrs[2].requiredTarget, 'elementId|x+y')
+  assert.equal(attrs[2].dispatchState, 'not_attempted')
+  assert.equal(attrs[2].stage, 'validation')
+  assert.equal(attrs[2].engineCalled, false)
+  assert.equal(attrs[3].parsedFields, 'query')
+  assert.equal(attrs[3].parsedTypes, 'query:string')
+  assert.equal(attrs[3].effectiveTypes, 'none')
+  assert.equal(attrs[3].unknownFieldCount, 1)
+  assert.equal(attrs[3].effectiveFields, 'none')
+  assert.equal(attrs[3].toolFields, 'none')
+  assert.equal(attrs[3].hookRewritten, true)
+  assert.equal(attrs[3].reason, 'missing_query')
+  assert.equal(attrs[4].engineCalled, true)
+  assert.equal(attrs[4].toolFields, 'x,y')
+  assert.equal(attrs[4].toolTypes, 'x:number,y:number')
+  assert.equal(attrs[4].dispatchState, 'sent')
+  assert.equal(attrs[4].desktopReceipt, 'sent')
+  assert.equal(attrs[4].modelRequest, 5)
+  assert.equal(attrs[4].argumentFragments, 2)
+  assert.equal(attrs[4].placeholderDropped, true)
+  assert.equal(attrs[5].stage, 'parse')
+  assert.equal(attrs[5].argumentState, 'invalid_json')
+  assert.equal(spans.filter(s => s.name === 'model.request')[5].attrs['langfuse.observation.metadata.invalidArgumentCount'], 1)
+  assert.equal(attrs[6].reason, 'password_control')
+  assert.equal(attrs[6].engineCalled, false)
+  assert.ok(tools.every(s => !s.input && !s.output))
+  assert.doesNotMatch(JSON.stringify(tools), /private-query|private-key|fixture.exe|密码控件/)
+})
 
 test('native directory hides launch and batch, rejects scope expansion and out-of-window paths', async t => {
   const { host, call, state } = await fixture(t)

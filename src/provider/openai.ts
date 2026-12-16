@@ -458,7 +458,9 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
             ...(typeof call.index === 'number' ? { index: call.index } : {}),
             callId: call.id,
             nameDelta: call.function?.name,
-            argsDelta
+            argsDelta,
+            ...(raw === null ? { argumentFormat: 'null' as const } :
+              typeof raw === 'object' ? { argumentFormat: 'object' as const } : {})
           })
         }
       }
@@ -578,6 +580,7 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
   }
 
   return {
+    protocol: 'openai-compatible',
     preserveToolReasoning: (model) => miniMaxModel(options.baseUrl, model),
     async *stream(request: ChatRequest): AsyncGenerator<ProviderEvent> {
       let attemptNumber = 0

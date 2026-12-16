@@ -58,9 +58,11 @@ import type {
   FinishReason,
   ModelProvider,
   ReasoningEffort,
+  ToolCall,
   ToolFragment
 } from './provider.js'
 import { assembleToolCalls, parseToolArguments } from './tool-calls.js'
+import { argumentMetadata, failureMetadata, fieldShape, metadata as traceMetadata } from './tool-diagnostics.js'
 import type { ToolSearchController } from './tool-search.js'
 import { sliceToolOutput } from './tools.js'
 import type {
@@ -73,7 +75,7 @@ import type {
 } from './tools.js'
 import type { CommandResult } from './exec.js'
 import type { CodingTaskTracker } from './coding.js'
-import type { TraceHandle, Tracer } from './observability.js'
+import type { TraceAttributes, TraceHandle, Tracer } from './observability.js'
 import type {
   PermissionMode,
   PermissionPolicy,
@@ -2010,6 +2012,7 @@ export class Session {
     let error: ErrorInfo | undefined
     let usage: Usage | undefined
     let iteration = 0
+    let modelRequest = 0
     // SP009 0.9.1：完成声明缺证据的有界重试计数（工具真正执行后清零）。
     let completionRejections = 0
     // SP005 FR-08：上下文溢出后最多再试一次（先压缩再重试）。
@@ -2062,11 +2065,14 @@ export class Session {
       const fragments: ToolFragment[] = []
       let finishReason: FinishReason = 'unknown'
       let providerFailure: ErrorInfo | undefined
+      modelRequest++
       const modelTrace = this.traceBegin(
         'model.request',
         {
           'langfuse.observation.type': 'generation',
           'gen_ai.request.model': snapshot.model,
+          'langfuse.observation.metadata.modelRequest': modelRequest,
+          'langfuse.observation.metadata.provider': turn.provider.protocol ?? 'custom',
           'session.id': this.id,
           'turn.id': turn.id
         },
@@ -2109,7 +2115,8 @@ export class Session {
                 index: event.index,
                 callId: event.callId,
                 nameDelta: event.nameDelta,
-                argsDelta: event.argsDelta
+                argsDelta: event.argsDelta,
+                argumentFormat: event.argumentFormat
               })
               if (this.toolPreviewListeners.size && (event.nameDelta || event.callId)) {
                 const names = assembleToolCalls(fragments, true).calls.map((call) => call.name)
@@ -2246,9 +2253,14 @@ export class Session {
       }
 
       if (modelUsage) this.traceUsage(modelTrace, modelUsage)
+      const { calls, errors } = assembleToolCalls(fragments, true, modelTrace ? modelRequest : undefined)
+      if (modelTrace && fragments.length) this.traceAttributes(modelTrace, traceMetadata({
+        toolFragments: fragments.length, assembledCalls: calls.length,
+        invalidArgumentCount: errors.filter(e => e.code === ERROR_CODES.providerToolArgumentsInvalid).length,
+        incompleteCallCount: errors.filter(e => e.code === ERROR_CODES.providerToolCallIncomplete).length
+      }))
       this.traceEnd(modelTrace, 'success')
 
-      const { calls, errors } = assembleToolCalls(fragments, true)
       const callErrors = errors.filter(
         (error) => error.code !== ERROR_CODES.providerToolArgumentsInvalid
       )
@@ -2387,7 +2399,7 @@ export class Session {
 
   private async dispatchTools(
     turn: ActiveTurn,
-    calls: { index: number; id: string; name: string; arguments: string }[]
+    calls: ToolCall[]
   ): Promise<{ cancelled?: boolean; error?: ErrorInfo }> {
     let index = 0
     while (index < calls.length) {
@@ -2440,7 +2452,7 @@ export class Session {
    */
   private async dispatchOne(
     turn: ActiveTurn,
-    call: { index: number; id: string; name: string; arguments: string },
+    call: ToolCall,
     sink?: (result: DispatchResult) => void
   ): Promise<{ cancelled?: boolean; error?: ErrorInfo }> {
     const handler = (turn.tools ?? this.tools).find(tool => tool.name === call.name)
@@ -2454,21 +2466,6 @@ export class Session {
     if (turn.controller.signal.aborted) return { cancelled: true }
     if (turn.allowedSkillTools && !turn.allowedSkillTools.has(call.name)) {
       pushResult(`Tool "${call.name}" is outside the active skill's allowed-tools scope`, true, ERROR_CODES.permissionDenied)
-      return {}
-    }
-    try {
-      JSON.parse(call.arguments || '{}')
-    } catch {
-      // SP007 PC-05：非法 JSON 以 InputValidationError 形状回灌，供模型自纠不中断。
-      pushResult('<tool_use_error>InputValidationError: Tool arguments are not valid JSON</tool_use_error>',
-        true,
-        ERROR_CODES.providerToolArgumentsInvalid
-      )
-      return {}
-    }
-    let input = parseToolArguments(call)
-    if (turn.humanRequest && handler?.availableForRequest?.(turn.humanRequest) === false) {
-      pushResult('This request uses task-scoped Agent tools for parallel work.', true, ERROR_CODES.permissionDenied)
       return {}
     }
     // 观测要能回答「工具被用什么参数调用」，否则无法判断调用是否合适。
@@ -2485,6 +2482,25 @@ export class Session {
     // Desktop tool spans stay metadata-only even when they run in an ordinary
     // chat turn, matching the previous Computer privacy boundary for tool I/O.
     if (toolTrace && handler?.desktopTool) this.desktopTraces.add(toolTrace)
+    const diagnostic = (values: TraceAttributes) => this.traceAttributes(toolTrace, traceMetadata(values))
+    const monitored = toolTrace && (handler?.desktopTool || call.name === 'Browser')
+    let input: unknown
+    try {
+      input = JSON.parse(call.arguments || '{}')
+    } catch {
+      if (monitored) diagnostic({ ...argumentMetadata(call, undefined, true), provider: turn.provider.protocol ?? 'custom',
+        stage: 'parse', reason: 'invalid_json', engineCalled: false, dispatchState: 'not_attempted' })
+      pushResult('<tool_use_error>InputValidationError: Tool arguments are not valid JSON</tool_use_error>',
+        true, ERROR_CODES.providerToolArgumentsInvalid, toolTrace)
+      return {}
+    }
+    if (monitored) diagnostic({ ...argumentMetadata(call, input), provider: turn.provider.protocol ?? 'custom',
+      stage: 'preflight', ...(handler?.desktopTool ? { engineCalled: false, dispatchState: 'not_attempted' } : {}) })
+    if (turn.humanRequest && handler?.availableForRequest?.(turn.humanRequest) === false) {
+      this.traceEnd(toolTrace, 'blocked')
+      pushResult('This request uses task-scoped Agent tools for parallel work.', true, ERROR_CODES.permissionDenied)
+      return {}
+    }
     let visibleInput = handler?.redactInput ? handler.redactInput(input) : input
     this.tracePayload(toolTrace, 'input', visibleInput)
     this.emit({
@@ -2547,6 +2563,11 @@ export class Session {
     }
     if (preTool?.updatedInput !== undefined) {
       input = preTool.updatedInput as Record<string, unknown>
+      if (monitored) {
+        const shape = fieldShape(input)
+        diagnostic({ hookRewritten: true, effectiveFields: shape.fields, effectiveTypes: shape.types, effectiveUnknownCount: shape.unknown,
+          effectiveState: shape.state })
+      }
       visibleInput = handler.redactInput ? handler.redactInput(input) : input
       const blocked = handler.preflight?.(input, owner)
       if (blocked) {
@@ -2764,6 +2785,14 @@ export class Session {
     let startedAt: number | undefined
     try {
       const toolContext: ToolContext = {
+        traceToolInput: monitored ? (name, args) => {
+          if (name !== call.name) return // Computer.observe may call a snapshot internally
+          const shape = fieldShape(args)
+          diagnostic({ toolFields: shape.fields, toolTypes: shape.types, toolUnknownCount: shape.unknown })
+        } : undefined,
+        desktopStage: handler.desktopTool && toolTrace ? stage => diagnostic({
+          stage, ...(stage === 'engine' || stage === 'activation' ? { engineCalled: true, dispatchState: 'engine_requested' } : {})
+        }) : undefined,
         browserTask: turn.browserTask,
         vision: turn.snapshot?.capabilities.vision,
         desktopToolsReady: handler.desktopTool && handler.name === 'Computer'
@@ -2779,7 +2808,7 @@ export class Session {
           if (!handler.desktopTool) return
           turn.desktopReceipts ??= { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
           turn.desktopReceipts[receipt.status]++
-          this.traceAttributes(toolTrace, { 'langfuse.observation.metadata.desktopReceipt': receipt.status })
+          diagnostic({ desktopReceipt: receipt.status, dispatchState: receipt.status })
         },
         desktopTiming: (phase, ms) => {
           if (handler.desktopTool)
@@ -2818,6 +2847,7 @@ export class Session {
       }
       if (handler.desktopTool) turn.desktopToolCalls = (turn.desktopToolCalls ?? 0) + 1
       startedAt = performance.now()
+      if (monitored) diagnostic({ stage: 'handler' })
       const result = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
       const normalized = toolResultContent(result, call.id, turn.snapshot?.capabilities.vision)
       content = normalized.text
@@ -2839,6 +2869,8 @@ export class Session {
       if (typeof candidate === 'string') errorCode = candidate
       // SP005 FR-06：工具失败必须带稳定错误码，失败位置才能被定位到具体步骤。
       errorCode = errorCode ?? ERROR_CODES.coreToolFailed
+      if (monitored && /^BUDINGX_[A-Z_]+_[0-9]{3}$|^BROWSER_[A-Z_]+$/.test(errorCode))
+        diagnostic(failureMetadata(error, errorCode))
       if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
     }
     if (desktopClosed()) return {}

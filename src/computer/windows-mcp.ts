@@ -82,7 +82,7 @@ const pathKey = (path: string) => path.startsWith('/') ? path : path.toLowerCase
 const identity = (window: DesktopWindow) => [window.hwnd, window.pid, window.processStartedAt, pathKey(window.path)].join(':')
 const sameBounds = (left: Rectangle, right: Rectangle) => left.left === right.left && left.top === right.top &&
   left.width === right.width && left.height === right.height
-const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail) }
+const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail, 'invalid_parameters') }
 const protectedTitle = /password|credential|sign[ -]?in|log[ -]?in|windows security|keychain|system settings|密码|凭据|登录|支付|付款|钥匙串|系统设置/i
 
 /** Windows-MCP 0.9.1 performs all UIA, capture and input. This adapter owns product authorization. */
@@ -313,9 +313,10 @@ export function createWindowsMcpToolHost(options: Options) {
     const catalog = await options.permissions.list!()
     live(task)
     const matches = catalog.applications.filter(app => applicationPath(app.path, task.native.platform) && matchesApplication(app, name))
-    if (matches.length !== 1) return invalid(matches.length
+    if (matches.length !== 1) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, matches.length
       ? '存在多个同名应用，请在权限面板核对路径并打开所需应用后选择窗口'
-      : '没有找到可验证的应用，请在 /computer-permissions 搜索或手动打开应用')
+      : '没有找到可验证的应用，请在 /computer-permissions 搜索或手动打开应用',
+      matches.length ? 'app_ambiguous' : 'app_unavailable')
     const app = matches[0]
     const path = applicationPath(app.path, task.native.platform)!
     const check = () => {
@@ -374,18 +375,18 @@ export function createWindowsMcpToolHost(options: Options) {
     if (!task.selected) await discover(task)
     const expected = task.selected
     if (!expected) throw new ComputerError(task.native.platform === 'darwin' ? COMPUTER_ERROR.NO_WINDOW : COMPUTER_ERROR.STALE_ELEMENT,
-      '请用 Computer windows/select 选择已授权窗口')
+      '请用 Computer windows/select 选择已授权窗口', 'missing_window')
     if (!authorized(task, expected.path) || !options.checkPolicy(expected.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
     const actual = task.native.inspectWindow ? await task.native.inspectWindow(expected)
       : (await task.native.windows()).find(window => identity(window) === identity(expected))
     live(task)
-    if (!actual || identity(actual) !== identity(expected)) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
-    if (protectedTitle.test(actual.title)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '凭据窗口禁止自动操作')
+    if (!actual || identity(actual) !== identity(expected)) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, undefined, 'window_changed')
+    if (protectedTitle.test(actual.title)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '凭据窗口禁止自动操作', 'protected_title')
     if (foreground && (actual.minimized || !actual.foreground)) {
       invalidateObservation(task)
       throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED,
-        '目标窗口在后台，本次未通过前台检查。不要重复按键或点击，请先用 Computer observe 恢复并观察已选窗口')
+        '目标窗口在后台，本次未通过前台检查。不要重复按键或点击，请先用 Computer observe 恢复并观察已选窗口', 'not_foreground')
     }
     if (!authorized(task, actual.path) || !options.checkPolicy(actual.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
@@ -396,7 +397,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (!task.native.hasProtectedContent) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED, '缺少密码保护检测')
     if (await task.native.hasProtectedContent(window)) {
       invalidateObservation(task)
-      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口包含密码控件，停止重试截图、激活和输入。请用户自行处理后重新观察')
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口包含密码控件，停止重试截图、激活和输入。请用户自行处理后重新观察', 'password_control')
     }
     live(task)
   }
@@ -615,6 +616,7 @@ export function createWindowsMcpToolHost(options: Options) {
         task.journal.write(task.steps, name, 'pending', evidence)
         if (!reads.has(name)) startWrite(task, name, key)
         try {
+          ctx.desktopStage?.('engine')
           const result = await peer!.callTool(name, { ...input, _budingx_target: {
             ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
           } }, task.signal)
@@ -746,21 +748,25 @@ export function createWindowsMcpToolHost(options: Options) {
       capability: () => 'execute', describe: () => publicName, redactInput: redactedFields,
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
       async execute(raw, ctx) {
+        ctx.traceToolInput?.(publicName, raw)
         const task = await begin(ctx)
         if (short === 'activate_window') {
           if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
           return activate(task, ctx)
         }
+        ctx.desktopStage?.('validation')
         const args = record(raw)
         // macOS window waits poll metadata for this exact process generation.
         // Never activate, capture, or implicitly select a different window.
         const windowWait = task.native.platform === 'darwin' && short === 'wait_for' &&
           (args.condition ?? 'window') === 'window'
         if (windowWait && !task.selected) throw new ComputerError(COMPUTER_ERROR.NO_WINDOW)
+        ctx.desktopStage?.('window_check')
         const window = observesWindow.has(short) && !pinnedObservation
           ? await observationTarget(task, false) : await target(task, !windowWait)
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
+        ctx.desktopStage?.('validation')
         const input = scopedInput(short, args, window.bounds, ctx.vision, frame)
         if (windowsKeys) normalizeWindowsKeys(input)
         if (short === 'move_window') {
@@ -770,6 +776,7 @@ export function createWindowsMcpToolHost(options: Options) {
               y >= bounds.top && y < bounds.top + bounds.height))
             throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口目标位置必须在显示器内')
         }
+        ctx.desktopStage?.('window_check')
         if (!read && (task.needsObservation || !task.observedBounds || !sameBounds(task.observedBounds, window.bounds)))
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请先观察当前窗口')
         if (observesWindow.has(short)) task.needsObservation = true
@@ -781,6 +788,7 @@ export function createWindowsMcpToolHost(options: Options) {
           state: task.uncertain ? 'paused' : state })
         const before = await target(task, !windowWait)
         if (!sameBounds(window.bounds, before.bounds)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        ctx.desktopStage?.('protection')
         if (!windowWait) await unprotected(task, before)
         live(task)
         ctx.emit?.({ type: 'computer_activity', turnId: task.turn, app: cleanDisplayText(window.app), action: name,
@@ -792,8 +800,10 @@ export function createWindowsMcpToolHost(options: Options) {
         try {
           const dispatch = performance.now()
           if (short === 'type_text') ctx.desktopCheck?.('submitted')
+          ctx.desktopStage?.('engine')
           const rawResult = await peer!.callTool(name, { ...input, _budingx_target: {
             ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
+          ctx.desktopStage?.('postcheck')
           if (short === 'type_text') ctx.desktopCheck?.('receipt')
           if (short === 'snapshot') ctx.desktopTiming?.('snapshotEngine', performance.now() - dispatch)
           live(task)
@@ -997,6 +1007,7 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   async function activate(task: Task, ctx: ToolContext, allowRelated = false) {
+    ctx.desktopStage?.('window_check')
     const started = performance.now()
     const window = await target(task, false)
     task.needsObservation = true
@@ -1015,6 +1026,7 @@ export function createWindowsMcpToolHost(options: Options) {
     ctx.desktopTiming?.('activationJournal', dispatch - checked)
     try {
       try {
+        ctx.desktopStage?.('activation')
         await peer!.callTool('BudingxActivate', { _budingx_target: {
           ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
         } }, task.signal)
@@ -1055,16 +1067,18 @@ export function createWindowsMcpToolHost(options: Options) {
     return '已恢复目标窗口，请用 snapshot/screenshot 观察'
   }
 
-  tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true,
+  const actions = ['observe', 'windows', 'select', 'activate', 'status', 'stop']
+  tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
     summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
-      action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] },
+      action: { type: 'string', enum: actions },
       window: { type: 'string', description: 'select 必填，使用 windows 返回的 hwnd 字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
       try { return { action: record(raw).action, ...redactedFields(raw) } } catch { return {} }
     },
     async execute(raw, ctx) {
+      ctx.traceToolInput?.('Computer', raw)
       const input = record(raw)
       if (input.action === 'stop') {
         if (!ctx.sessionId || !ctx.turnId) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
@@ -1080,6 +1094,7 @@ export function createWindowsMcpToolHost(options: Options) {
         return JSON.stringify(windowList(await discover(task)))
       }
       if (input.action === 'select') {
+        ctx.desktopStage?.('validation')
         if (input.window === undefined) {
           invalidateObservation(task)
           return JSON.stringify({
@@ -1092,6 +1107,7 @@ export function createWindowsMcpToolHost(options: Options) {
         if (!window) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
         if (!task.selected || identity(task.selected) !== identity(window)) invalidateObservation(task)
         task.selected = window
+        ctx.desktopStage?.('window_check')
         const selected = await target(task, false)
         const background = !selected.foreground || selected.minimized
         if (background) invalidateObservation(task)
@@ -1101,6 +1117,7 @@ export function createWindowsMcpToolHost(options: Options) {
       }
       if (input.action === 'activate') return activate(task, ctx)
       if (input.action === 'observe') {
+        ctx.desktopStage?.('validation')
         if (Object.keys(input).some(key => !['action', 'app', 'window'].includes(key)))
           return invalid('observe 只接受 app 或 window，不允许指定启动参数')
         if (input.window !== undefined && input.app !== undefined) return invalid('请选择 window 或 app')
@@ -1136,6 +1153,7 @@ export function createWindowsMcpToolHost(options: Options) {
           task.selected = matches[0]
           task.needsObservation = true
         }
+        ctx.desktopStage?.('window_check')
         const selected = input.window === undefined ? await observationTarget(task, true) : await target(task, false)
         await prepare(task.signal)
         live(task)
@@ -1149,7 +1167,7 @@ export function createWindowsMcpToolHost(options: Options) {
           ? makeTool(snapshot).execute({ use_vision: ctx.vision !== false }, ctx)
           : makeNativeTool(snapshot, input.window !== undefined).execute({ includeScreenshot: ctx.vision !== false }, ctx)
       }
-      return invalid('Computer 只支持 observe/windows/select/activate/status/stop；输入请使用独立工具')
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, 'Computer 只支持 observe/windows/select/activate/status/stop；输入请使用独立工具', 'invalid_action')
     }
   }))
   return {

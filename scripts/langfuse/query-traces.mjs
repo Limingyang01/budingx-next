@@ -2,7 +2,7 @@
 // 用 v2 Observations API 拉取观测并按 trace 汇总。Langfuse v4 events_only 模式下
 // 旧 /api/public/traces 端点不可用，必须用 v2 observations（或 Web UI）。
 //
-// 运行：node scripts/langfuse/query-traces.mjs [--trace <id>] [--limit N] [--json]
+// 运行：node scripts/langfuse/query-traces.mjs [--trace <id>] [--limit N] [--json] [--diagnostics]
 // 配置取自 .runtime/langfuse/agent.env，进程环境 LANGFUSE_* 可覆盖。
 // 纯函数 summarizeTraces 导出供测试；main 仅在直接执行时运行。
 
@@ -56,12 +56,12 @@ export function summarizeTraces(observations) {
 }
 
 /** 拉取观测（v2 API，Basic 认证，fields=core,basic,io,metadata）。 */
-export async function fetchObservations(config, { traceId, limit = 200 } = {}, fetchImpl = fetch) {
+export async function fetchObservations(config, { traceId, limit = 200, diagnostics = false } = {}, fetchImpl = fetch) {
   if (!config.publicKey || !config.secretKey) {
     throw new Error('Missing Langfuse keys; run scripts/langfuse/init-local.mjs first.')
   }
   const url = new URL('/api/public/v2/observations', config.baseUrl)
-  url.searchParams.set('fields', 'core,basic,io,metadata')
+  url.searchParams.set('fields', diagnostics ? 'core,basic,metadata' : 'core,basic,io,metadata')
   url.searchParams.set('limit', String(limit))
   if (traceId) url.searchParams.set('traceId', traceId)
   const auth = 'Basic ' + Buffer.from(`${config.publicKey}:${config.secretKey}`).toString('base64')
@@ -74,12 +74,27 @@ export async function fetchObservations(config, { traceId, limit = 200 } = {}, f
   return body.data ?? []
 }
 
+export function toolDiagnostics(observations) {
+  const keys = ['modelRequest', 'provider', 'action', 'argumentFormat', 'argumentFragments', 'argumentBytes',
+    'placeholderDropped', 'assembledBytes', 'argumentState', 'parsedFields', 'unknownFieldCount',
+    'hookRewritten', 'effectiveFields', 'effectiveState', 'effectiveUnknownCount', 'stage', 'reason',
+    'parsedTypes', 'effectiveTypes', 'toolFields', 'toolTypes', 'toolUnknownCount', 'requiredTarget', 'dispatchState',
+    'originalErrorCode', 'engineCalled', 'desktopReceipt', 'outcome']
+  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser)$/.test(o.name))
+    .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
+    .map(o => ({
+      traceId: o.traceId, start: o.startTime, tool: o.name.slice(5), level: o.level,
+      ...Object.fromEntries(keys.filter(k => o.metadata?.[k] !== undefined).map(k => [k, o.metadata[k]]))
+    }))
+}
+
 function parseArgs(argv) {
   const args = { limit: 200, json: false }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--trace') args.traceId = argv[++i]
     else if (argv[i] === '--limit') args.limit = Number(argv[++i])
     else if (argv[i] === '--json') args.json = true
+    else if (argv[i] === '--diagnostics') args.diagnostics = true
   }
   return args
 }
@@ -88,6 +103,13 @@ async function main() {
   const args = parseArgs(process.argv.slice(2))
   const config = loadLangfuseConfig()
   const observations = await fetchObservations(config, args)
+  if (args.diagnostics) {
+    const rows = toolDiagnostics(observations)
+    if (args.json) console.log(JSON.stringify(rows, null, 2))
+    else console.table(rows, ['modelRequest', 'tool', 'action', 'argumentState', 'parsedFields',
+      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'reason', 'level'])
+    return
+  }
   const summaries = summarizeTraces(observations)
   if (args.json) {
     console.log(JSON.stringify(summaries, null, 2))
