@@ -91,11 +91,12 @@ The active turn indicator sits above the input. Queued prompts appear below it. 
 - Shift+Enter — insert a line break
 - Shift+Tab — switch Allow edits and Full auto
 - Mouse wheel or PageUp / PageDown — scroll the conversation in full-screen mode
-- Ctrl+End — return to the latest message
+- Ctrl+Home or Ctrl+Up — jump to the top of the full-screen conversation. Ctrl+End returns to the latest message.
+- Drag over visible user or assistant text in full-screen mode, then press Ctrl+C or right-click to copy the highlighted text. Esc clears the selection. Screen line breaks are preserved.
 - Ctrl+O — open or close transcript view with expanded tool results. Press / to search the conversation
 - Ctrl+R — search input history and recall a draft
 - Home / End or Ctrl+A / Ctrl+E — move to the start or end of the current input line
-- Ctrl+C — interrupt a running turn. At an idle prompt, press twice to exit. If the session has saved messages, the terminal prints `budingx --resume <session ID>` before waiting for background cleanup.
+- Ctrl+C with no selection — interrupt a running turn. At an idle prompt, press twice to exit. If the session has saved messages, the terminal prints `budingx --resume <session ID>` before waiting for background cleanup.
 - ↑ / ↓ — recall earlier input, select completions, or scroll a diff
 - 1 / 2 / 3 — allow once, remember for this session, or deny a pending tool approval
 

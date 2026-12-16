@@ -4,6 +4,7 @@ import { Marked, type Token, type Tokens } from 'marked'
 import { Fragment, memo, useEffect, useState, type ReactNode } from 'react'
 import stringWidth from 'string-width'
 import { ACCENT } from './header.js'
+import { Selectable } from '../editor/selection.js'
 import { displayThinkingText, thinkingBody } from './thinking.js'
 import { toolResultDisplay } from './tool-summary.js'
 import type { ThinkingTranscriptEntry, ToolTranscriptEntry, TranscriptEntry } from './types.js'
@@ -321,17 +322,17 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   const text = stripVTControlCharacters(entry.text)
   if (entry.kind === 'user') {
     return (
-      <Box backgroundColor="#282231" paddingX={1} marginTop={1}>
+      <Selectable inset={3}><Box backgroundColor="#282231" paddingX={1} marginTop={1}>
         <Text color="#af87ff">{ascii ? '> ' : '› '}</Text>
         <Box flexShrink={1}><Text bold>{text}</Text></Box>
-      </Box>
+      </Box></Selectable>
     )
   }
   if (entry.kind === 'assistant') {
     return (
-      <Box marginTop={1} paddingX={1} flexDirection="column">
+      <Selectable inset={1}><Box marginTop={1} paddingX={1} flexDirection="column">
         {blocks(assistantTokens(entry, text), ascii, width - 2)}
-      </Box>
+      </Box></Selectable>
     )
   }
   if (entry.kind === 'meta') {

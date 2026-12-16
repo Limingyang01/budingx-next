@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.5 · [全屏对话复制和顶部导航](transcript-selection/STATUS.md) · 2026-12-16 · 本地伪终端验证通过，待 Windows Terminal 实机验收。
+
 0.13.5 · [浏览器定位和操作纠错](browser-targeting/STATUS.md) · 2026-12-16 · 功能分支已验证，未发布。
 
 0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · [npm latest 已发布](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)，真实模型由维护者验收。

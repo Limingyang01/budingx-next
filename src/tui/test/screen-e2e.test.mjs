@@ -324,6 +324,81 @@ test('full screen pins the prompt and mode hint through height and width resize'
   assert.deepEqual(ui.exitCalls, ['command', 'app'])
 })
 
+test('full-screen drag copies user and assistant cells without interrupting or editing the draft', async (t) => {
+  const copied = []
+  const ui = await mountTty(t, {
+    fullScreen: true, rows: 24, columns: 62,
+    config: { model: 'screen-fixture' },
+    commandOverrides: { diagnostics: { copyToClipboard: text => { copied.push(text); return true } } },
+    provider: { async *stream() {
+      yield { type: 'text_delta', text: '**回答** ABC\n\nNext line' }
+      yield done
+    } }
+  })
+  await ui.send('问题 A')
+  await ui.send('\r')
+  await ui.waitFor(frame => frame.includes('Next line') && !ui.session.isBusy)
+  await ui.send('draft')
+  assert.ok(ui.raw().includes('\x1b[?1002h'))
+  const row = label => ui.last().split('\n').findIndex(line => line.includes(label)) + 1
+  const drag = async (start, end, y) => {
+    assert.ok(y > 0)
+    ui.stdin.write(`\x1b[<0;${start};${y}M\x1b[<32;${end};${y}M\x1b[<0;${end};${y}m`)
+    await pause(100)
+  }
+  await drag(4, 7, row('问题 A'))
+  assert.match(ui.raw(), /\x1b\[7m问题/)
+  await ui.send('\x03')
+  assert.deepEqual(copied, ['问题'])
+  await drag(9, 2, row('回答 ABC'))
+  await ui.send('\x03')
+  assert.deepEqual(copied, ['问题', '回答 ABC'])
+  const first = row('回答 ABC')
+  const last = row('Next line')
+  ui.stdin.write('\x1b[<0;2;')
+  await pause(10)
+  ui.stdin.write(`${first}M\x1b[<32;5;${last}M\x1b[<0;5;${last}m`)
+  await pause(100)
+  ui.stdin.write(`\x1b[<2;5;${last}M\x1b[<2;5;${last}m`)
+  await pause(100)
+  assert.equal(copied[2], '回答 ABC' + '\n'.repeat(last - first) + 'Next')
+  await drag(2, 5, last)
+  await ui.send('\x1b')
+  ui.stdin.write(`\x1b[<2;5;${last}M`)
+  await pause(60)
+  assert.equal(copied.length, 3)
+  assert.match(ui.last(), /> draft/)
+  assert.deepEqual(ui.exitCalls, [])
+})
+
+test('copy from a scrolled streaming reply consumes Ctrl+C and lets the turn finish', async (t) => {
+  const copied = []
+  const { provider, release } = gatedStream([
+    { type: 'text_delta', text: Array.from({ length: 45 }, (_, i) => 'line ' + i).join('\n') },
+    '@gate', { type: 'text_delta', text: '\nfinished reply' }, done
+  ])
+  t.after(release)
+  const ui = await mountTty(t, {
+    fullScreen: true, rows: 24, columns: 62, provider, config: { model: 'screen-fixture' },
+    commandOverrides: { diagnostics: { copyToClipboard: text => { copied.push(text); return true } } }
+  })
+  await ui.send('continue')
+  await ui.send('\r')
+  await ui.waitFor(frame => frame.includes('line 44'))
+  await ui.send('\x1b[5~')
+  const lines = ui.last().split('\n')
+  const y = lines.findIndex(line => line.includes('line 2')) + 1
+  assert.ok(y > 0)
+  ui.stdin.write(`\x1b[<0;2;${y}M\x1b[<32;8;${y}M\x1b[<0;8;${y}m`)
+  await pause(100)
+  await ui.send('\x03')
+  assert.deepEqual(copied, [lines[y - 1].trim()])
+  assert.ok(ui.session.isBusy)
+  release()
+  await ui.send('\x1b[1;5F')
+  await ui.waitFor(frame => frame.includes('finished reply') && !ui.session.isBusy)
+})
+
 test('full-screen scrollback can read older output while leaving the prompt visible', async (t) => {
   const ui = await mountTty(t, {
     fullScreen: true, rows: 22, columns: 60,
@@ -340,6 +415,15 @@ test('full-screen scrollback can read older output while leaving the prompt visi
   assert.doesNotMatch(ui.last(), /Fixture transcript row 1\b/)
   assert.ok(ui.raw().includes('\x1b[?1006h'))
   await ui.send('draft')
+  await ui.send('\x1b[1;5H')
+  assert.match(ui.last(), /budingx v/)
+  assert.match(ui.last(), /Fixture transcript row 1\b/)
+  assert.match(ui.last(), /> draft/)
+  await ui.send('\x1b[1;5F')
+  await ui.waitFor(frame => frame.includes('Fixture transcript row 50'))
+  await ui.send('\x1b[1;5A')
+  assert.match(ui.last(), /budingx v/)
+  await ui.send('\x1b[1;5F')
   ui.stdin.write('\x1b[<64;5;')
   await pause(5)
   ui.stdin.write('8M'.concat('\x1b[<64;5;8M'.repeat(20)))

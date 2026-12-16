@@ -31,7 +31,8 @@ import type { InkApprovalGateway } from './approval.js'
 import { parseCommandInput } from './commands/registry.js'
 import { changePermissionMode, discoverSkillCommands, effortDisplayLabel, formatTokens, interactiveModeLabel, runCommand, type CommandContext, type CommandOutcome } from './commands.js'
 import { EditorBuffer, INPUT_LENGTH_LIMIT } from './editor/buffer.js'
-import { useWheel } from './editor/mouse.js'
+import { useMouse } from './editor/mouse.js'
+import { SelectionContext, useSelection } from './editor/selection.js'
 import { applyKey } from './editor/keys.js'
 import { formatDuration, reduceFrame, renderTextLines } from './render/reducer.js'
 import { ACCENT, renderHeader, sessionTopic, setupHint, terminalStrategy, terminalTitle } from './render/header.js'
@@ -272,6 +273,7 @@ export function App({
   const maxScroll = Math.max(0, contentHeight - viewport.clientHeight)
   const offset = Math.min(scrollTop ?? maxScroll, maxScroll)
   const scrolled = fullScreen && offset < maxScroll
+  const selection = useSelection(offset, viewport.clientHeight, width, commandContext.diagnostics?.copyToClipboard ?? copyToClipboard)
   const unseenMessages = scrolled && !transcriptMode ? Math.max(0, frame.transcript.length - historyCountAtScroll) : 0
   function scrollHistory(lines: number) {
     setThinkingTarget(undefined)
@@ -1162,6 +1164,7 @@ export function App({
     [session, gateway, editor, deliverEvent, refreshContextInfo, requestSuggestion, clearSuggestion]
   )
   usePaste((text) => {
+    selection.clear()
     if (mcpPrompt) return
     if (managerDone.current) {
       managerInput.current?.paste(text)
@@ -1205,6 +1208,14 @@ export function App({
     )
   })
   useInput((text, key) => {
+    if (selection.active()) {
+      if (key.ctrl && text.toLowerCase() === 'c') {
+        selection.copySelection()
+        return
+      }
+      selection.clear()
+      if (key.escape) return
+    }
     if (mcpPrompt) {
       if (text.toLowerCase() === 'y') mcpElicitation?.answer('accept')
       else if (text.toLowerCase() === 'n') mcpElicitation?.answer('decline')
@@ -1542,6 +1553,10 @@ export function App({
     }
     if (!transcriptMode && !frame.approval && key.ctrl && text === 'r') {
       setSearch({ text: '', index: 0 })
+      return
+    }
+    if (fullScreen && key.ctrl && (key.home || key.upArrow) && !commandConfirm && !frame.approval) {
+      scrollHistory(-maxScroll)
       return
     }
     if (fullScreen && key.ctrl && key.end) {
@@ -1891,12 +1906,15 @@ export function App({
     if (overlayDismissed && (text || key.backspace)) setOverlayDismissed(false)
     if (text || key.backspace || key.delete) markTyping()
   })
-  useWheel(fullScreen, (lines) => {
+  useMouse(fullScreen, (lines) => {
+    selection.clear()
     if (sideEntry) {
       scrollSide(lines)
       return
     }
     if (!modelManagerOpen && !rulesManagerOpen && !computerPermissionsOpen && !resumeOpen && !exportOpen && !rewindOpen && !contextOpen && !agentsOpen && !statusOpen && !statsOpen && !doctorOpen && !dialog) scrollHistory(lines)
+  }, event => {
+    if (!managerDone.current && !sideEntry && !dialog && !mcpPrompt && !frame.approval) selection.pointer(event)
   })
   const config = commandContext.getConfig()
   const footerHint = setupHint(config, strategy)
@@ -2201,15 +2219,17 @@ export function App({
               </Text>
             ))}
           </Box>
-          <HistoryWindow entries={displayedHistory} width={width} height={viewport.clientHeight}
-            offset={Math.max(0, offset - headerMetrics.height)} fullScreen={fullScreen}
-            ascii={!zh} expanded={transcriptMode && transcriptExpanded}
-            thinkingView={transcriptMode ? { toggledIds: toggledThinking, selectedId: selectedThinking } : undefined}
-            targetIndex={messageMatch ?? (transcriptMode ? thinkingTarget : undefined)}
-            onTargetOffset={revealHistory} onPriorRowsChanged={correctPriorRows} />
-          {liveEntry && (
-            <TranscriptMessage entry={liveEntry} ascii={!zh} width={width} />
-          )}
+          <SelectionContext.Provider value={fullScreen ? selection.registry : undefined}>
+            <HistoryWindow entries={displayedHistory} width={width} height={viewport.clientHeight}
+              offset={Math.max(0, offset - headerMetrics.height)} fullScreen={fullScreen}
+              ascii={!zh} expanded={transcriptMode && transcriptExpanded}
+              thinkingView={transcriptMode ? { toggledIds: toggledThinking, selectedId: selectedThinking } : undefined}
+              targetIndex={messageMatch ?? (transcriptMode ? thinkingTarget : undefined)}
+              onTargetOffset={revealHistory} onPriorRowsChanged={correctPriorRows} />
+            {liveEntry && (
+              <TranscriptMessage entry={liveEntry} ascii={!zh} width={width} />
+            )}
+          </SelectionContext.Provider>
           {previewTools.map((name, index) => (
             <Text key={index} color={ACCENT} wrap="truncate-end">
               {pick('● ', '* ')}{name}{pick(' · 接收参数…', ' · Receiving arguments…')}
@@ -2499,6 +2519,7 @@ export function App({
           </Box>
         )}
       </Box>
+      {selection.overlay}
     </Box>
   )
 }
