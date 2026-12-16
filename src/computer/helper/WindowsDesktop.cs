@@ -78,6 +78,8 @@ namespace Budingx
         [DllImport("user32.dll")]
         private static extern IntPtr GetAncestor(IntPtr window, uint flags);
         [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr window, uint command);
+        [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr window);
@@ -241,7 +243,12 @@ namespace Budingx
             public bool Minimized;
             public object Serialize(string layout)
             {
+                const uint GW_OWNER = 4;
+                var owner = GetWindow(Handle, GW_OWNER);
+                uint ownerPid;
+                var sameProcess = owner != IntPtr.Zero && GetWindowThreadProcessId(owner, out ownerPid) != 0 && ownerPid == Pid;
                 return new { hwnd = Handle.ToInt64().ToString(CultureInfo.InvariantCulture), pid = Pid,
+                    ownerHwnd = sameProcess ? owner.ToInt64().ToString(CultureInfo.InvariantCulture) : null,
                     app = App, path = Path, processStartedAt = Started, title = Title,
                     bounds = WindowsDesktop.Bounds(Bounds), foreground = !Minimized && Handle == GetForegroundWindow(),
                     minimized = Minimized, desktopLayout = layout };

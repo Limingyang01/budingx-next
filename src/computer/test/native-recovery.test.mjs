@@ -22,7 +22,7 @@ async function fixture(t, extra = {}) {
       home, permissions: { get enabled() { return state.enabled }, isAppEnabled: p => p === state.window.path,
         get revision() { return state.revision }, onRevoke(fn) { state.revoke = fn; return () => { state.revoke = undefined } } },
       getMode: () => 'full_access', checkPolicy: () => true,
-      nativeDriver: () => ({ displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async () => state.window,
+      nativeDriver: () => ({ displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async expected => state.inspect ? state.inspect(expected) : state.window,
         hasProtectedContent: async () => state.protected, stop: async () => {}, close: async () => {} }),
       ...extra,
       overlay: () => ({ show: async () => {}, close: async () => {} }),
@@ -290,6 +290,181 @@ test('one call observes a unique matching app after exactly one authorized activ
   assert.equal(state.calls[1].args.includeScreenshot, true)
   await call('Computer', { action: 'observe' })
   assert.equal(state.calls.filter(c => c.name === 'BudingxActivate').length, 1)
+})
+
+async function dialogFixture(t) {
+  const { call, state } = await fixture(t)
+  const main = state.window
+  const dialog = { ...main, hwnd: '8', ownerHwnd: main.hwnd, title: 'Choose file' }
+  const open = () => { state.windows = [{ ...main, foreground: false }, dialog] }
+  const close = () => { state.windows = [main] }
+  state.inspect = expected => {
+    const current = state.windows.find(w => w.hwnd === expected.hwnd)
+    if (!current) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+    return current
+  }
+  close()
+  await call('snapshot')
+  return { call, state, main, dialog, open, close, lastTarget: () => state.calls.at(-1).args._budingx_target.hwnd }
+}
+
+test('observe follows the owned foreground dialog and screenshot returns to its owner after close', async t => {
+  const { call, state, open, close, lastTarget } = await dialogFixture(t)
+  open()
+  await call('Computer', { action: 'windows' })
+  await call('Computer', { action: 'observe' })
+  assert.equal(lastTarget(), '8')
+  close()
+  await call('screenshot')
+  assert.equal(lastTarget(), '7')
+  assert.ok(!state.calls.some(c => c.name === 'BudingxActivate'))
+})
+
+test('dialog transitions preserve receipts but require a fresh observation before input', async t => {
+  const { call, state, open, close, lastTarget } = await dialogFixture(t)
+  state.hook = name => {
+    if (name.endsWith('_click')) open()
+    if (name.endsWith('_keypress')) close()
+  }
+  const click = JSON.parse(await call('click', { x: 80, y: 50 }))
+  assert.equal(click.observationRequired, true)
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await call('snapshot')
+  assert.equal(lastTarget(), '8')
+  const enter = JSON.parse(await call('keypress', { keys: ['enter'] }))
+  assert.equal(enter.observationRequired, true)
+  await call('screenshot')
+  assert.equal(lastTarget(), '7')
+  assert.equal(state.writes, 1)
+  assert.equal(state.calls.filter(c => c.name.endsWith('_click')).length, 1)
+})
+
+test('covered click rebinds the owned popup for observation without replaying input', async t => {
+  const { call, state, open, lastTarget } = await dialogFixture(t)
+  state.hook = () => {
+    open()
+    throw Object.assign(Error('POINT_COVERED: the selected window does not own this point.'), { code: 'BUDINGX_MCP_TOOL_ERROR' })
+  }
+  await assert.rejects(call('click', { x: 60, y: 30 }), { code: COMPUTER_ERROR.POINT_COVERED })
+  state.hook = undefined
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await call('screenshot')
+  assert.equal(lastTarget(), '8')
+  assert.equal(state.calls.filter(c => c.name.endsWith('_click')).length, 1)
+})
+
+test('window recovery excludes unrelated, protected, ambiguous and recycled windows', async t => {
+  const { call, state, main, dialog } = await dialogFixture(t)
+  for (const changes of [{ ownerHwnd: undefined }, { pid: 99 }, { processStartedAt: 'later' },
+    { title: 'Windows Security' }, { path: 'other.exe' }, { minimized: true }]) {
+    state.windows = [{ ...main, foreground: false }, { ...dialog, ...changes }]
+    await assert.rejects(call('screenshot'))
+  }
+  state.windows = [{ ...main, foreground: false }, dialog, { ...dialog, hwnd: '9' }]
+  await assert.rejects(call('screenshot'))
+  state.windows = [{ ...main, foreground: false, processStartedAt: 'later' }, dialog]
+  await assert.rejects(call('screenshot'))
+  assert.equal(state.calls.length, 1)
+})
+
+test('dialog arriving during activation is observed without another activation', async t => {
+  const { call, state, main, open, lastTarget } = await dialogFixture(t)
+  state.windows = [{ ...main, foreground: false }]
+  state.hook = name => { if (name === 'BudingxActivate') open() }
+  await call('Computer', { action: 'observe' })
+  assert.equal(lastTarget(), '8')
+  assert.equal(state.calls.filter(c => c.name === 'BudingxActivate').length, 1)
+})
+
+test('app observation follows nested dialogs and returns one owner at a time', async t => {
+  const { call, state, main, dialog, open, close, lastTarget } = await dialogFixture(t)
+  open()
+  await call('Computer', { action: 'observe', app: 'fixture' })
+  assert.equal(lastTarget(), '8')
+  const repeated = await call('Computer', { action: 'observe', app: 'fixture' })
+  assert.doesNotMatch(repeated, /selectionRequired/)
+  state.windows = [{ ...main, foreground: false }, { ...dialog, foreground: false },
+    { ...dialog, hwnd: '10', ownerHwnd: '8' }]
+  await call('snapshot')
+  assert.equal(lastTarget(), '10')
+  open()
+  await call('snapshot')
+  assert.equal(lastTarget(), '8')
+  close()
+  await call('snapshot')
+  assert.equal(lastTarget(), '7')
+})
+
+test('when a dialog closes during capture, discard stale output and retry only the read once', async t => {
+  const { state, call, open, close, lastTarget } = await dialogFixture(t)
+  open()
+  await call('snapshot')
+  let captures = 0
+  state.hook = name => {
+    if (!name.endsWith('_screenshot')) return
+    if (++captures === 1) close()
+    state.result = { ok: true, label: captures === 1 ? 'old-dialog' : 'main' }
+  }
+  const result = await call('screenshot')
+  assert.match(result, /main/)
+  assert.doesNotMatch(result, /old-dialog/)
+  assert.equal(lastTarget(), '7')
+  assert.equal(captures, 2)
+  assert.equal(state.writes, 0)
+})
+
+test('a second change during the recovery read stops instead of chasing windows', async t => {
+  const { state, call, open, close } = await dialogFixture(t)
+  open()
+  await call('snapshot')
+  let captures = 0
+  state.hook = name => {
+    if (!name.endsWith('_screenshot')) return
+    if (++captures === 1) close()
+    else open()
+  }
+  await assert.rejects(call('screenshot'), { code: COMPUTER_ERROR.FOCUS_CHANGED })
+  assert.equal(captures, 2)
+  assert.equal(state.writes, 0)
+})
+
+test('closing a verified dialog keeps the owner as the next observation target', async t => {
+  const { state, call, open, close, lastTarget } = await dialogFixture(t)
+  open()
+  await call('snapshot')
+  state.hook = name => { if (name.endsWith('_close_window')) close() }
+  state.result = { ok: true, action: 'close_window', posted: true, closed: true }
+  const receipt = JSON.parse(await call('close_window'))
+  assert.equal(receipt.closed, true)
+  assert.equal(receipt.observationRequired, true)
+  state.result = undefined
+  await call('snapshot')
+  assert.equal(lastTarget(), '7')
+  assert.equal(state.calls.filter(c => c.name.endsWith('_close_window')).length, 1)
+})
+
+test('explicit observe does not silently redirect, and protected dialog pixels never reach the engine', async t => {
+  const { call, state, open } = await dialogFixture(t)
+  open()
+  await call('Computer', { action: 'windows' })
+  await assert.rejects(call('Computer', { action: 'observe', window: '7' }), { code: COMPUTER_ERROR.FOCUS_CHANGED })
+  state.protected = true
+  await assert.rejects(call('screenshot'), { code: COMPUTER_ERROR.TARGET_DENIED })
+  assert.equal(state.calls.filter(c => c.name.endsWith('screenshot')).length, 0)
+})
+
+test('select without a handle returns fresh choices without guessing a window', async t => {
+  const { call, state, open } = await dialogFixture(t)
+  const pending = JSON.parse(await call('Computer', { action: 'select' }))
+  assert.equal(pending.selectionRequired, true)
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  open()
+  const result = JSON.parse(await call('Computer', { action: 'select' }))
+  assert.equal(result.selectionRequired, true)
+  assert.equal(result.windows.length, 2)
+  assert.equal(state.calls.length, 1)
+  await call('Computer', { action: 'select', window: '8' })
+  await assert.rejects(call('Computer', { action: 'select', window: '99' }))
 })
 
 test('observe does not guess ambiguous windows and never accepts an unlisted handle', async t => {

@@ -391,6 +391,71 @@ export function createWindowsMcpToolHost(options: Options) {
       throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口包含密码控件，请用户自行处理')
     live(task)
   }
+
+  function invalidateObservation(task: Task) {
+    task.needsObservation = true
+    task.nativeFrame = undefined
+    task.capture = undefined
+    task.observedBounds = undefined
+  }
+
+  // Only follow a verified owner/popup transition within one process instance.
+  // Neither a matching app name nor a single remaining window proves ownership.
+  async function recoverForeground(task: Task, previous: DesktopWindow, windows: DesktopWindow[]) {
+    if (task.boundTarget || !task.selected || identity(task.selected) !== identity(previous)) return
+    const foreground = windows.filter(w => w.foreground && !w.minimized)
+    if (foreground.length !== 1) return
+    const next = foreground[0]
+    const old = windows.find(w => w.hwnd === previous.hwnd)
+    if (next.hwnd === previous.hwnd || next.pid !== previous.pid ||
+        next.processStartedAt !== previous.processStartedAt ||
+        next.path.toLowerCase() !== previous.path.toLowerCase() ||
+        (old && identity(old) !== identity(previous))) return
+    const opened = old && next.ownerHwnd === old.hwnd
+    const returned = previous.ownerHwnd === next.hwnd && (!old || old.ownerHwnd === next.hwnd)
+    if (!opened && !returned) return
+    const actual = task.native.inspectWindow ? await task.native.inspectWindow(next) : next
+    live(task)
+    if (!actual || identity(actual) !== identity(next) || !actual.foreground || actual.minimized ||
+        actual.ownerHwnd !== next.ownerHwnd || protectedTitle.test(actual.title) ||
+        !authorized(task, actual.path) || !options.checkPolicy(actual.path)) return
+    await unprotected(task, actual)
+    invalidateObservation(task)
+    task.selected = actual
+    return actual
+  }
+
+  async function observationTarget(task: Task, allowBackground: boolean) {
+    const previous = task.selected
+    let current: DesktopWindow
+    try {
+      current = await target(task, false)
+    } catch (error) {
+      if (!previous?.ownerHwnd || !(error instanceof ComputerError) ||
+          (error.code !== COMPUTER_ERROR.TARGET_DENIED && error.code !== COMPUTER_ERROR.FOCUS_CHANGED)) throw error
+      const windows = await settledWindows(task)
+      if (windows.some(w => w.hwnd === previous.hwnd)) throw error
+      const owner = await recoverForeground(task, previous, windows)
+      if (owner) return owner
+      throw error
+    }
+    if (current.foreground && !current.minimized) return current
+    const windows = await settledWindows(task)
+    const recovered = await recoverForeground(task, current, windows)
+    if (recovered) return recovered
+    if (windows.some(w => w.foreground && identity(w) === identity(current))) return target(task)
+    if (allowBackground) return current
+    throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请用 Computer windows 核对前台窗口，再用 observe 指定 window')
+  }
+
+  async function settledWindows(task: Task) {
+    const windows = await discover(task, false)
+    if (windows.some(w => w.foreground)) return windows
+    // During dialog teardown Windows can briefly report no foreground window.
+    await delay(100, undefined, { signal: task.signal })
+    live(task)
+    return discover(task, false)
+  }
   function record(raw: unknown) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return invalid('工具参数必须为对象')
     const input = raw as Record<string, unknown>
@@ -618,8 +683,7 @@ export function createWindowsMcpToolHost(options: Options) {
     finishWrite(task)
     task.selected = undefined
     task.windows.clear()
-    task.needsObservation = true
-    task.observedBounds = undefined
+    invalidateObservation(task)
     return JSON.stringify({ ...(receipt ?? {}), ok: true, ...(closed ? { closed: true } : {}), selectionRequired: true,
       status: closed ? '已确认原窗口关闭' : '已出现同应用的新前台窗口，请重新选择并观察，不要重复上一步' })
   }
@@ -653,7 +717,7 @@ export function createWindowsMcpToolHost(options: Options) {
     return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail)
   }
 
-  function makeNativeTool(descriptor: WindowsMcpToolDescriptor): ToolHandler {
+  function makeNativeTool(descriptor: WindowsMcpToolDescriptor, pinnedObservation = false): ToolHandler {
     const name = descriptor.name
     const short = nativeToolShortName(name)!
     const publicName = publicNativeToolName(short)
@@ -671,7 +735,8 @@ export function createWindowsMcpToolHost(options: Options) {
           if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
           return activate(task, ctx)
         }
-        const window = await target(task)
+        const window = observesWindow.has(short) && !pinnedObservation
+          ? await observationTarget(task, false) : await target(task)
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
         const input = scopedInput(short, record(raw), window.bounds, ctx.vision, frame)
@@ -735,11 +800,27 @@ export function createWindowsMcpToolHost(options: Options) {
                     : verification === 'unconfirmed' ? '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复输入'
                     : '已派发，请观察目标界面核对结果，不要重复输入' }
               : { ...data, verification }
-            if (short === 'close_window' && data.posted === true && data.closed === true) {
-              task.uncertain = false
-              ctx.desktopReceipt?.({ status: verification })
-              return windowTransition(task, name, true, receipt)
+          }
+          const transitionReceipt = async (windows: DesktopWindow[]) => {
+            // The input has a receipt. A failed refresh must never cause a second dispatch.
+            const recovered = await recoverForeground(task, window, windows).catch(() => undefined)
+            live(task)
+            if (!recovered) return
+            task.uncertain = verification === 'unconfirmed'
+            task.journal.write(task.steps, name, 'observed')
+            finishWrite(task)
+            ctx.desktopReceipt?.({ status: verification! })
+            return JSON.stringify({ ...receipt, focusChanged: true, observationRequired: true,
+              status: '已切换到核实归属的前台窗口，请先用 Computer observe 观察当前界面，不要重复上一步' })
+          }
+          if (short === 'close_window' && data.posted === true && data.closed === true) {
+            if (window.ownerHwnd) {
+              const transition = await transitionReceipt(await settledWindows(task).catch(() => []))
+              if (transition) return transition
             }
+            task.uncertain = false
+            ctx.desktopReceipt?.({ status: verification! })
+            return windowTransition(task, name, true, receipt)
           }
           let after: DesktopWindow
           try {
@@ -748,6 +829,13 @@ export function createWindowsMcpToolHost(options: Options) {
             if (read || !(error instanceof ComputerError)) throw error
             // The action already returned a receipt; a changed target is a
             // next-step selection problem, not a failed previous action.
+            if (window.ownerHwnd) {
+              const windows = await discover(task, false).catch(() => [])
+              if (!windows.some(candidate => candidate.hwnd === window.hwnd)) {
+                const transition = await transitionReceipt(windows)
+                if (transition) return transition
+              }
+            }
             task.needsObservation = true
             task.uncertain = verification === 'unconfirmed'
             live(task)
@@ -758,10 +846,10 @@ export function createWindowsMcpToolHost(options: Options) {
           }
           if (!after.foreground || after.minimized) {
             if (read) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
-            // A modal opening after dispatch is a transition, not permission
-            // to follow it. Never hand the new window to the model.
-            const siblings = await task.native.windows()
+            const siblings = await discover(task, false)
             live(task)
+            const transition = await transitionReceipt(siblings)
+            if (transition) return transition
             if (siblings.some(w => w.foreground && w.hwnd !== window.hwnd && w.pid === window.pid &&
                 w.processStartedAt === window.processStartedAt && w.path.toLowerCase() === window.path.toLowerCase() &&
                 !protectedTitle.test(w.title) && authorized(task, w.path) && options.checkPolicy(w.path))) {
@@ -841,10 +929,22 @@ export function createWindowsMcpToolHost(options: Options) {
             task.abort()
             options.onStop?.(task.owner, 'stop')
           }
+          // A popup may close or open while a frame is being captured. Discard
+          // that result, verify the new foreground and make one pinned read.
+          if (!pinnedObservation && observesWindow.has(short) &&
+              (mapped.code === COMPUTER_ERROR.FOCUS_CHANGED ||
+                (mapped.code === COMPUTER_ERROR.TARGET_DENIED && window.ownerHwnd))) {
+            const candidates = await settledWindows(task)
+            if ((mapped.code !== COMPUTER_ERROR.TARGET_DENIED || !candidates.some(w => w.hwnd === window.hwnd)) &&
+                await recoverForeground(task, window, candidates)) {
+              return makeNativeTool(descriptor, true).execute(raw, ctx)
+            }
+          }
           if (mapped.code === COMPUTER_ERROR.POINT_COVERED) {
-            // Refresh candidates only. A covered point never authorizes a window switch or replay.
             const candidates = await discover(task, false).catch(() => [])
+            const recovered = await recoverForeground(task, window, candidates).catch(() => undefined)
             live(task)
+            if (recovered) throw new ComputerError(mapped.code, '已定位关联前台窗口，请先观察新界面，未重放操作')
             const handles = candidates.filter(candidate =>
               candidate.path.toLowerCase() === window.path.toLowerCase() && candidate.hwnd !== window.hwnd
             ).slice(0, 8).map(candidate => candidate.hwnd)
@@ -861,7 +961,7 @@ export function createWindowsMcpToolHost(options: Options) {
       ({ hwnd, app, title: cleanDisplayText(title), untrusted: true, minimized, foreground }))
   }
 
-  async function activate(task: Task, ctx: ToolContext) {
+  async function activate(task: Task, ctx: ToolContext, allowRelated = false) {
     const started = performance.now()
     const window = await target(task, false)
     task.needsObservation = true
@@ -898,8 +998,10 @@ export function createWindowsMcpToolHost(options: Options) {
           await unprotected(task, actual)
           break
         }
-        if (performance.now() >= deadline)
+        if (performance.now() >= deadline) {
+          if (allowRelated && await recoverForeground(task, window, await discover(task, false))) break
           throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请手动切换到已授权的目标窗口')
+        }
         await delay(50, undefined, { signal: task.signal })
       }
       task.journal.write(task.steps, 'activate', 'observed')
@@ -922,7 +1024,7 @@ export function createWindowsMcpToolHost(options: Options) {
     summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: ['observe', 'windows', 'select', 'activate', 'status', 'stop'] },
-      window: { type: 'string', description: '上一次 windows 返回的窗口标识' }, app: { type: 'string' }
+      window: { type: 'string', description: 'select 必填，使用 windows 返回的 hwnd 字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
       try { return { action: record(raw).action } } catch { return {} }
@@ -943,10 +1045,17 @@ export function createWindowsMcpToolHost(options: Options) {
         return JSON.stringify(windowList(await discover(task)))
       }
       if (input.action === 'select') {
-        if (typeof input.window !== 'string') invalid('select 必须提供 window')
-        const window = task.windows.get(input.window as string)
+        if (input.window === undefined) {
+          invalidateObservation(task)
+          return JSON.stringify({
+            selectionRequired: true, windows: windowList(await discover(task, false)),
+            status: '尚未选择。请用 observe 并将目标 hwnd 字符串传入 window。'
+          })
+        }
+        if (typeof input.window !== 'string') throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, 'window 必须是 hwnd 字符串')
+        const window = task.windows.get(input.window)
         if (!window) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
-        if (!task.selected || identity(task.selected) !== identity(window)) task.needsObservation = true
+        if (!task.selected || identity(task.selected) !== identity(window)) invalidateObservation(task)
         task.selected = window
         await target(task, false)
         return '已选择 ' + cleanDisplayText(window.app)
@@ -971,6 +1080,15 @@ export function createWindowsMcpToolHost(options: Options) {
             task.needsObservation = true
             matches = await resolveApp(task, input.app.trim(), ctx)
           }
+          const previous = task.selected
+          if (matches.length > 1 && previous && matches.some(w => identity(w) === identity(previous))) {
+            const active = matches.filter(w => w.foreground && !w.minimized)
+            if (active.length === 1 && identity(active[0]) === identity(previous)) matches = active
+            else {
+              const related = await recoverForeground(task, previous, matches)
+              if (related) matches = [related]
+            }
+          }
           if (matches.length !== 1) {
             task.selected = undefined
             task.needsObservation = true
@@ -979,18 +1097,18 @@ export function createWindowsMcpToolHost(options: Options) {
           task.selected = matches[0]
           task.needsObservation = true
         }
-        const selected = await target(task, false)
+        const selected = input.window === undefined ? await observationTarget(task, true) : await target(task, false)
         await prepare(task.signal)
         live(task)
         ctx.desktopToolsReady?.(tools)
         const snapshot = peer?.tools.find(tool => (isNativeTool(tool.name) && nativeToolShortName(tool.name) === 'snapshot') ||
           tool.name === 'Snapshot' || tool.name === WINCU_PREFIX + 'snapshot')
         if (!snapshot) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
-        if (selected.minimized || !selected.foreground) await activate(task, ctx)
+        if (selected.minimized || !selected.foreground) await activate(task, ctx, input.window === undefined)
         // Reuse the normal checks under the existing serial lock. Never coalesce user input.
         return !isNativeTool(snapshot.name)
           ? makeTool(snapshot).execute({ use_vision: ctx.vision !== false }, ctx)
-          : makeNativeTool(snapshot).execute({ includeScreenshot: ctx.vision !== false }, ctx)
+          : makeNativeTool(snapshot, input.window !== undefined).execute({ includeScreenshot: ctx.vision !== false }, ctx)
       }
       return invalid('Computer 只支持 observe/windows/select/activate/status/stop；输入请使用独立工具')
     }

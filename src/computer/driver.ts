@@ -4,6 +4,8 @@ export type Rectangle = { left: number; top: number; width: number; height: numb
 export type DesktopBounds = Rectangle
 
 export type DesktopWindow = FixtureWindow & {
+  /** Native owner of a top-level popup, when known to belong to the same process. */
+  ownerHwnd?: string | null
   processStartedAt: string
   app: string
   path: string

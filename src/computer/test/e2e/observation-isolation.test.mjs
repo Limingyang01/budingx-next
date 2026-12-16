@@ -7,6 +7,34 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { normalizeWindowsKeys } from '../../../tui/dist/computer/native-policy.js'
 
+test('Windows helper reports the native owner of a hidden owned form, not its siblings', {
+  skip: process.platform !== 'win32'
+}, () => {
+  const script = fileURLToPath(new URL('../../../tui/dist/computer/helper/WindowsDesktop.cs', import.meta.url))
+  const probe = [
+    "$ErrorActionPreference = 'Stop'",
+    '$refs = "System.Drawing","System.Windows.Forms","System.Web.Extensions","UIAutomationClient","UIAutomationTypes","WindowsBase"',
+    'Add-Type -AssemblyName $refs',
+    'Add-Type -Path $env:HELPER -ReferencedAssemblies $refs',
+    '$type = [Budingx.WindowsDesktop].GetNestedType("Window", [Reflection.BindingFlags]::NonPublic)',
+    '$record = [Activator]::CreateInstance($type, $true)',
+    '$record.Pid = [uint32]$PID',
+    '$parent = New-Object Windows.Forms.Form',
+    '$dialog = New-Object Windows.Forms.Form',
+    'try {',
+    '  $dialog.Owner = $parent',
+    '  $record.Handle = $dialog.Handle',
+    '  if ($record.Serialize("test").ownerHwnd -ne $parent.Handle.ToInt64().ToString()) { throw "missing owner" }',
+    '  $dialog.Owner = $null',
+    '  if ($record.Serialize("test").ownerHwnd) { throw "stale owner" }',
+    '} finally { $dialog.Dispose(); $parent.Dispose() }',
+    '"ok"'
+  ].join('\n')
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', probe],
+    { env: { ...process.env, HELPER: script }, windowsHide: true, encoding: 'utf8', timeout: 20000 })
+  assert.equal(output.trim(), 'ok')
+})
+
 test('packaged Windows key encoder maps browser arrow aliases without sending input', {
   skip: process.platform !== 'win32'
 }, () => {

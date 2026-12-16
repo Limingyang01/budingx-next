@@ -4,6 +4,8 @@ This README describes budingx **0.13.5**. Computer Use supports Windows and macO
 
 Set `BUDINGX_BROWSER_EXECUTABLE` for a nonstandard browser installation. Screenshots, downloads, and their manifest live under `~/.budingx/browser/`. Use `/browser diagnostics` to inspect page errors. Leaving full auto mode closes browser sessions.
 
+On Windows, Computer Use can follow a verified foreground dialog and return to its owner in the same authorized process. A window change invalidates previous coordinates. If a window changes during capture, the tool can retry the observation once. Clicks and keystrokes are never replayed automatically.
+
 With Computer Use enabled in full auto mode, a single chat or `/browser` request can combine browser work with authorized desktop applications. Request a visible browser for desktop interaction. The isolated browser blocks native downloads. Direct downloads require an eligible same-origin link and omit browser cookies. A successful download returns the actual file path for the desktop step.
 
 Teams are discovered from the user-wide `~/.budingx/teams` directory, including from another workspace. The agent can list existing teams and reuse a matching team by ID. Deleting a team previews member and review worktrees before confirmation. If the team is open, confirm closing it first. A local team whose owner process has exited can be closed without restarting its members.
