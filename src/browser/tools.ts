@@ -19,6 +19,7 @@ const actions = [
   'find',
   'click',
   'type',
+  'fill',
   'select',
   'scroll',
   'pressKey',
@@ -54,6 +55,37 @@ let globalCount = 0
 function object(value: unknown): Input {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Input) : {}
 }
+function canonicalAction(input: Input) {
+  const action = String(input.action ?? 'list')
+  if (action === 'fill') return 'type'
+  if (['keypress', 'press_key', 'presskey', 'keyPress'].includes(action)) return 'pressKey'
+  return action
+}
+
+function browserInput(raw: Input): Input {
+  const action = canonicalAction(raw)
+  if (action === 'type') {
+    if (['clear', 'submit'].some(k => raw[k] !== undefined && typeof raw[k] !== 'boolean') ||
+        (raw.action === 'fill' && raw.clear === false))
+      throw new BrowserError('BROWSER_INVALID_ARGUMENT', 'Use boolean clear and submit. fill replaces text; use type to insert.')
+    if (raw.action === 'fill') return { ...raw, action, clear: true }
+  }
+  if (action !== 'pressKey') return raw
+  const { keys, ...rest } = raw
+  if (keys !== undefined && raw.key !== undefined)
+    throw new BrowserError('BROWSER_INVALID_ARGUMENT', 'Choose key or keys, never both. Example: {"action":"pressKey","key":"Enter"}.')
+  const key = Array.isArray(keys) && keys.length === 1 ? keys[0] : keys === undefined ? raw.key : keys
+  const shortcut = Array.isArray(keys) && keys.length === 2 && keys.every(k => typeof k === 'string')
+    ? keys.join('+') : key
+  if (typeof shortcut === 'string' && /^(?:ctrl|control|cmd|command|meta)\+a$/i.test(shortcut.trim()))
+    return { ...rest, action, key: 'SelectAll' }
+  if (Array.isArray(keys) && keys.length !== 1)
+    throw new BrowserError('BROWSER_UNSUPPORTED', 'Use one key: {"action":"pressKey","key":"Enter"}. For replacement use type with clear:true or fill. Do not retry the shortcut.')
+  if (typeof key !== 'string' || !key.trim())
+    throw new BrowserError('BROWSER_INVALID_ARGUMENT', 'Use {"action":"pressKey","key":"Enter"} for a single key.')
+  return { ...rest, action, key }
+}
+
 function errorText(error: unknown) {
   return JSON.stringify({
     ok: false,
@@ -70,7 +102,7 @@ function publicInput(input: unknown): Input {
   if (typeof data.text === 'string') copy.text = '[length ' + data.text.length + ']'
   if (typeof data.selector === 'string') copy.selector = '[redacted]'
   if (data.action === 'download' && typeof data.url === 'string') copy.url = '[redacted]'
-  for (const key of ['expectDownload', 'useSession']) if (typeof data[key] === 'boolean') copy[key] = data[key]
+  for (const key of ['expectDownload', 'useSession', 'clear', 'submit']) if (typeof data[key] === 'boolean') copy[key] = data[key]
   if (data.onDialog)
     copy.onDialog = { type: object(data.onDialog).type, accept: object(data.onDialog).accept }
   return copy
@@ -137,12 +169,12 @@ export function createBrowserHost(options: {
       const owner = ctx.sessionId
       if (!owner) throw new BrowserError('BROWSER_NOT_OWNER', 'Missing owner identity')
       ctx.traceToolInput?.('Browser', data)
-      const input = object(data)
+      const input = browserInput(object(data))
       const requestedAction = String(input.action ?? 'list')
       const reuseTab = requestedAction === 'newTab' && !direct && !requestsNewTab(ctx.userRequest)
       const action = reuseTab ? 'open' : requestedAction
       if (!actions.includes(action) && !(direct && ['allow', 'revoke'].includes(action)))
-        throw new BrowserError('BROWSER_UNSUPPORTED', 'Unknown browser action')
+        throw new BrowserError('BROWSER_UNSUPPORTED', 'Unknown browser action. Use pressKey with key (one string), fill with ref and text to replace, submit:true for Enter, or click the Search button by ref. Check the action enum before retrying.')
       const callId = ctx.callId ?? randomUUID()
       if (action === 'list')
         return JSON.stringify({
@@ -310,7 +342,7 @@ export function createBrowserHost(options: {
     name: 'Browser',
     traceActions: actions,
     summary:
-      'Operate an isolated browser in full auto mode. Use list to find sessions, open with headless=false for a visible window, navigate to reuse the tab. Use newTab only on explicit request. Target a tab with sessionId and pageId. Refresh snapshot after navigation, tab switches or a stale ref. For click choose ONE target: snapshot ref, unique CSS selector or exact visible text. For type pass text, for pressKey pass key. Both can target the focused editable field. For wait supply for and value except network_idle. Redacted history values are not arguments.',
+      'Operate an isolated browser in full auto mode. Use list to find sessions, open with headless=false for a visible window, navigate to reuse the tab. Use newTab only on explicit request. Target a tab with sessionId and pageId. Refresh snapshot after navigation, tab switches or a stale ref. For click choose ONE target: snapshot ref, unique CSS selector or exact visible text. To search, use {"action":"fill","ref":"<current ref>","text":"<query>","submit":true} for Enter, OR omit submit and click the Search button once. Verify matching results via snapshot before export. find only inspects the current page. type inserts at the caret unless clear:true. For a single key use {"action":"pressKey","key":"Enter"}; never type key names as text. Both can target the focused editable field. For wait supply for and value except network_idle. Redacted history values are not arguments.',
     parameters: {
       type: 'object',
       properties: {
@@ -331,13 +363,13 @@ export function createBrowserHost(options: {
         limit: { type: 'number', description: 'Maximum diagnostics entries, 1 to 100.' },
         label: { type: 'string' },
         path: { type: 'string', description: 'Upload only. Downloads return their own artifact.path on success.' },
-        key: { type: 'string', description: 'pressKey: one of ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Enter, Escape, Tab, Backspace, Home, End, PageUp, PageDown, Delete, Space. Use ref or selector, or omit both for a focused editable field.' },
+        key: { type: 'string', description: 'pressKey: one of ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Enter, Escape, Tab, Backspace, Home, End, PageUp, PageDown, Delete, Space, SelectAll (Ctrl+A or Command+A in an editable field). Use ref or selector, or omit both for a focused editable field.' },
         direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
         amount: { type: 'number', description: 'Window scroll distance in positive viewport units, capped at 10.' },
         for: { type: 'string', enum: ['url', 'network_idle', 'selector', 'text'], description: 'Condition for the wait action.' },
         wait: { type: 'string', enum: ['load', 'domcontentloaded', 'networkidle'], description: 'Navigation completion condition.' },
-        clear: { type: 'boolean' },
-        submit: { type: 'boolean' },
+        clear: { type: 'boolean', description: 'type: true selects all before inserting text. Default false. fill always replaces. Pass empty text to clear.' },
+        submit: { type: 'boolean', description: 'fill/type: true sends Enter once after editing. Default false. For button-only search click the button instead. Confirm results before another action.' },
         full_page: { type: 'boolean' },
         headless: { type: 'boolean', description: 'For open only. False opens a visible browser window. Keep the returned session name for later actions.' },
         onDialog: {
@@ -359,7 +391,7 @@ export function createBrowserHost(options: {
         ? undefined
         : FULL_AUTO_REQUIRED,
     mandatoryApproval(input, owner) {
-      if (owner.browserTask || !interact.has(String(object(input).action))) return false
+      if (owner.browserTask || !interact.has(canonicalAction(object(input)))) return false
       try {
         const args = object(input)
         const t = target(lookup(owner.sessionId, args), args)
@@ -369,7 +401,7 @@ export function createBrowserHost(options: {
       }
     },
     prepareApproval(input, owner) {
-      const action = String(object(input).action)
+      const action = canonicalAction(object(input))
       const args = object(input)
       const t = interact.has(action) && owner ? target(lookup(owner.sessionId, args), args) : undefined
       const dynamicTarget = args.selector || action === 'pressKey' || (action === 'click' && typeof args.text === 'string')

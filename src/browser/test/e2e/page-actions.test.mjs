@@ -122,6 +122,7 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
     await run('pressKey', { key: 'esc' })
     assert.equal(await observe('out.textContent'), 'closed')
     await observe('password.focus()')
+    await assert.rejects(run('pressKey', { key: 'SelectAll' }), { code: 'BROWSER_PASSWORD_FIELD' })
     await assert.rejects(run('pressKey', { key: 'Enter' }), { code: 'BROWSER_PASSWORD_FIELD' })
     await observe('password.blur()')
     await assert.rejects(run('pressKey', { key: 'Enter' }), { code: 'BROWSER_ELEMENT_NOT_EDITABLE' })

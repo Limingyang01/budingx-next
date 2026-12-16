@@ -184,6 +184,8 @@ test('AC-PA-06 两个站点的拒绝、一次授权、复用、撤销、跨域�
   assert.equal(ambiguous.errorCode, 'BROWSER_STALE_REF')
   assert.equal((await h.call({ action: 'click', text: 'Record' })).errorCode, 'BROWSER_STALE_REF')
   assert.equal((await h.call({ action: 'pressKey', key: 'Enter' })).errorCode, 'BROWSER_STALE_REF')
+  assert.equal((await h.call({ action: 'keypress', keys: ['Enter'] })).errorCode, 'BROWSER_STALE_REF')
+  assert.equal((await h.call({ action: 'fill', selector: '#query', text: 'x' })).errorCode, 'BROWSER_STALE_REF')
   assert.equal(h.prompts.length, 0)
   assert.equal((await click(ref)).isError, true)
   assert.equal(h.prompts.length, 1)

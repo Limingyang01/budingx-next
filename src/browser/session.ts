@@ -357,7 +357,7 @@ export class BrowserSession {
           throw new BrowserError('BROWSER_URL_BLOCKED', 'Navigation blocked by browser URL policy')
         throw error
       })
-    const watch = action === 'click' || action === 'pressKey' || (action === 'type' && input.submit === true)
+    const watch = action === 'click' || (action === 'pressKey' && String(input.key).trim().toLowerCase() !== 'selectall') || (action === 'type' && input.submit === true)
     const { result, download } = watch
       ? await this.capture(page, callId, abort, beforeDispatch, input.expectDownload === true, perform, notify)
       : { result: await perform(), download: undefined }

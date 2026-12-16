@@ -2,17 +2,18 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
 
-test('browser task crosses to authorized desktop after a menu failure and returns to Browser', async t => {
+test('browser key failure guides desktop observation and one input step before returning to Browser', async t => {
   const seen = []
   const requests = []
   const capability = { supported: true, enabled: true, hasApplications: true }
-  const queue = [['Browser', 'download'], ['Computer', 'observe'], ['computer_snapshot', 'snapshot'], ['Browser', 'snapshot']]
+  const queue = [['Browser', 'keypress'], ['Computer', 'observe'], ['computer_snapshot', 'snapshot'], ['computer_keypress', 'keypress'], ['Browser', 'download'], ['Browser', 'snapshot']]
   const tool = (name, desktopTool = false) => ({
     name, desktopTool, describe: () => name,
     async execute(input, ctx) {
       seen.push([name, input.action])
+      if (name === 'Browser' && input.action === 'keypress') throw Object.assign(new Error('Unsupported shortcut'), { code: 'BROWSER_UNSUPPORTED' })
       if (input.action === 'download') throw Object.assign(new Error('No direct link'), { code: 'BROWSER_DOWNLOAD_LINK_REQUIRED' })
-      if (name === 'Computer') ctx.desktopToolsReady([computer, tool('computer_snapshot', true), tool('Shell')])
+      if (name === 'Computer') ctx.desktopToolsReady([computer, tool('computer_snapshot', true), tool('computer_keypress', true), tool('Shell')])
       return 'observed'
     }
   })
@@ -42,10 +43,15 @@ test('browser task crosses to authorized desktop after a menu failure and return
   assert.deepEqual(seen, expected)
   const names = req => req.tools.map(tool => tool.name)
   assert.deepEqual(names(requests[0]), ['Browser', 'Computer'])
-  assert.deepEqual(names(requests[2]), ['Browser', 'Computer', 'computer_snapshot'])
+  assert.match(JSON.stringify(requests[1].messages.at(-1)), /computer_keypress/)
+  assert.deepEqual(names(requests[2]), ['Browser', 'Computer', 'computer_snapshot', 'computer_keypress'])
+  assert.match(JSON.stringify(requests[2].messages.at(-1)), /computer_keypress/)
+  assert.doesNotMatch(JSON.stringify(requests[3].messages.at(-1)), /computer_keypress/)
   assert.match(JSON.stringify(requests[0].messages), /headless=false/)
+  queue.push(['Browser', 'keypress'])
   await run({ allowedSkillTools: ['Browser'] })
   assert.deepEqual(names(requests.at(-1)), ['Browser'])
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages.at(-1)), /computer_keypress/)
   capability.enabled = false
   await run()
   assert.deepEqual(names(requests.at(-1)), ['Browser'])

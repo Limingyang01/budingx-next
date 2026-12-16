@@ -202,6 +202,8 @@ type QueuedInput = { id: string; text: string; options?: SubmitOptions; notifica
 type ActiveTurn = {
   // Original model input stays off Message, persistence, hooks, tracing and side questions.
   desktopInputs?: WeakMap<MessageBlock, string>
+  computerOffered?: boolean
+  browserHandoff?: 'awaiting_observation' | 'observed'
   desktopCorrection?: { scope: string; signature: string; stale: boolean } | 'used'
   tools?: ToolHandler[]
   desktopReceipts?: { observed: number; sent: number; unconfirmed: number; not_dispatched: number; unknown: number }
@@ -1872,7 +1874,16 @@ export class Session {
         : undefined
     ]
     turn.dynamicBaseAttached = true
-    const dynamic = [...baseDynamic, hookContext].filter(Boolean).join('\n\n')
+    let handoff: string | undefined
+    if (turn.browserHandoff === 'observed') {
+      turn.browserHandoff = undefined
+      const actions = request.tools?.map(tool => tool.name).filter(name =>
+        ['computer_keypress', 'computer_click', 'computer_set_value'].includes(name))
+      if (actions?.length && this.options.permissionPolicy?.getMode() === 'full_access')
+        handoff = 'Browser 操作受阻后已获取桌面观察。先确认是同一授权窗口、页面、目标和焦点。若该步骤仍未执行，用 ' +
+          actions.join(' / ') + ' 中合适的工具完成原步骤，再核对结果。不要返回重试原失败参数，禁止重复提交或绕过权限。'
+    }
+    const dynamic = [...baseDynamic, handoff, hookContext].filter(Boolean).join('\n\n')
     if (dynamic) {
       const context: Message = {
         id: randomUUID(),
@@ -1953,7 +1964,7 @@ export class Session {
             '执行还要求完全权限、支持工具调用的模型和解锁的交互桌面。' +
             (computerCapability.enabled && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))
               ? '复合任务可交替使用 Browser 和 Computer。预计需要桌面接管网页时，新开浏览器用 headless=false；已有无头会话不能直接接管，也不要假定其他窗口共享登录态。' +
-                'Browser 无法定位或只有动态下载菜单时，不重复失败调用。用 Computer windows 和 observe 核对已授权的同一可见窗口与页面，再按用户目标操作。切回 Browser 先 snapshot。' +
+                'Browser 无法定位、按键不支持或只有动态下载菜单时，不重复失败调用。搜索优先用 fill 替换，按页面要求提交或点击搜索按钮，核对结果。用 Computer windows 和 observe 核对已授权的同一可见窗口与页面，再按用户目标操作。切回 Browser 先 snapshot。' +
                 '在已授权的隔离浏览器导出文件时，对实际触发导出的点击或按键传 expectDownload=true，支持同源 Blob、登录态和 XLSX。用 Browser downloads 核对此次调用的回执，只使用完成且已校验的路径。不要搜索浏览器历史数据库或凭据，不要复用旧文件或重复提交。' +
                 '跨应用传文件时只用已确认的实际文件，如下载成功的 artifact.path，核对用户指定的应用、收件人和附件后再发送，分步报告未完成项。'
               : '') +
@@ -2088,6 +2099,7 @@ export class Session {
 
       try {
         const request = this.buildRequest(snapshot, turn)
+        turn.computerOffered = request.tools?.some(tool => tool.name === 'Computer')
         for await (const event of turn.provider.stream(request)) {
           if (turn.finalized) break
           switch (event.type) {
@@ -2891,6 +2903,19 @@ export class Session {
       errorCode = errorCode ?? ERROR_CODES.coreToolFailed
       if (monitored && /^BUDINGX_[A-Z_]+_[0-9]{3}$|^BROWSER_[A-Z_]+$/.test(errorCode))
         diagnostic(failureMetadata(error, errorCode))
+      if (call.name === 'Browser' && turn.computerOffered && owner.permissionMode === 'full_access' &&
+          ['BROWSER_UNSUPPORTED', 'BROWSER_INVALID_SELECTOR', 'BROWSER_ELEMENT_NOT_FOUND'].includes(errorCode)) {
+        turn.browserHandoff = 'awaiting_observation'
+        const recovery = '不要重复原调用。若 Browser 无法完成，先用 Computer windows、select 和 observe 确认同一已授权可见页面及焦点。' +
+          '确认尚未执行后，用可用的 computer_keypress 或 computer_click 完成该步骤，再观察验证。只观察不算完成。禁止绕过权限或重复导出、发送。'
+        try {
+          const detail = JSON.parse(content)
+          if (detail?.ok === false) content = JSON.stringify({ ...detail, recovery })
+          else content += '\n' + recovery
+        } catch {
+          content += '\n' + recovery
+        }
+      }
       if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
       if (handler.desktopTool && turn.desktopCorrection !== 'used') {
         const scope = this.failureScope(call.name, call.arguments)
@@ -2932,6 +2957,14 @@ export class Session {
         return { error }
       }
     } else {
+      if (turn.browserHandoff) {
+        const action = (input as { action?: unknown } | null)?.action
+        if (handler.desktopTool && (call.name === 'Computer' && action === 'observe' ||
+            ['computer_snapshot', 'computer_screenshot'].includes(call.name)))
+          turn.browserHandoff = 'observed'
+        else if (call.name !== 'Computer' || !['windows', 'select', 'activate'].includes(String(action)))
+          turn.browserHandoff = undefined
+      }
       // A corrected call can succeed with different arguments. Clear the whole
       // action's failures, but don't let an intervening snapshot clear clicks.
       this.repeatedToolFailures.delete(this.failureScope(call.name, call.arguments))
@@ -3176,6 +3209,7 @@ export class Session {
     turn.finalized = true
     turn.desktopInputs = undefined
     turn.desktopCorrection = undefined
+    turn.browserHandoff = undefined
     if (turn.traceRoot) {
       const assistantTexts = this.messages
         .filter((message) => message.role === 'assistant' && turn.messageIds.includes(message.id))

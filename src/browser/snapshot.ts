@@ -352,11 +352,14 @@ export function installPageProbe(prefix: string) {
       const el = resolve(input)
       const point = check(el, action)
       if (!point) throw Error('BROWSER_ELEMENT_NOT_VISIBLE')
-      if (action === 'type') {
-        if (typeof input.text !== 'string') throw Error('BROWSER_INVALID_ARGUMENT')
+      const selectAll = action === 'pressKey' && input.selectAll === true
+      if (action === 'type' || selectAll) {
+        if (selectAll) editable(el)
+        const text = selectAll ? '' : input.text
+        if (typeof text !== 'string') throw Error('BROWSER_INVALID_ARGUMENT')
         if (input.selector === undefined && input.focusedTarget === true) assertFocused(el)
         else focus(el)
-        if (input.clear) {
+        if (selectAll || input.clear) {
           if (el.isContentEditable) {
             const range = el.ownerDocument.createRange()
             range.selectNodeContents(el)
@@ -365,9 +368,10 @@ export function installPageProbe(prefix: string) {
             selection?.addRange(range)
           } else (el as HTMLInputElement).select()
         }
-        if (input.text.length || input.clear) {
-          const operation = input.text.length ? 'insertText' : 'delete'
-          if (!el.ownerDocument.execCommand(operation, false, input.text))
+        if (selectAll) return point
+        if (text.length || input.clear) {
+          const operation = text.length ? 'insertText' : 'delete'
+          if (!el.ownerDocument.execCommand(operation, false, text))
             throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
         }
       } else if (action === 'select') {

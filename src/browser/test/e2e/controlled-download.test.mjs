@@ -25,7 +25,7 @@ test('controlled native export, authenticated links and desktop download receipt
       return res.end(body)
     }
     res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'session=fixture; HttpOnly; SameSite=Strict' })
-    res.end(`<button id="save">Export</button><button id="bad">Fake</button><a id="file" href="/file">Report</a>
+    res.end(`<form onsubmit="event.preventDefault(); result.textContent += query.value"><input id="query" value="old"><output id="result"></output></form><button id="save">Export</button><button id="bad">Fake</button><a id="file" href="/file">Report</a>
       <a id="generated" download="100% complete.csv">Generated CSV</a>
       <script>
       generated.href = URL.createObjectURL(new Blob(['value,42'], {type:'text/csv'}))
@@ -55,6 +55,24 @@ test('controlled native export, authenticated links and desktop download receipt
     return JSON.parse(typeof result === 'string' ? result : result.text)
   }
   await run({ action: 'open', url: origin })
+  const filled = await run({ action: 'fill', selector: '#query', text: 'a123' })
+  assert.equal(filled.inputMode, 'replace')
+  assert.equal(filled.enterSent, false)
+  await run({ action: 'keypress', keys: ['Ctrl+A'] })
+  await run({ action: 'keypress', keys: ['ctrl', 'a'] })
+  await run({ action: 'type', text: 'other' })
+  await run({ action: 'pressKey', key: 'Command+A' })
+  await run({ action: 'type', text: 'a123' })
+  await assert.rejects(run({ action: 'keypress', keys: ['ctrl', 'x'] }), /clear/)
+  await assert.rejects(run({ action: 'pressKey', key: 'Enter', keys: ['Escape'] }), /key/)
+  await assert.rejects(run({ action: 'unknown' }), /pressKey/)
+  await run({ action: 'keypress', keys: ['Return'] })
+  const submitted = (await run({ action: 'snapshot' })).text
+  assert.match(submitted, /a123/)
+  assert.doesNotMatch(submitted, /old|other|a123a123/)
+  const second = await run({ action: 'fill', selector: '#query', text: 'b456', submit: true })
+  assert.equal(second.enterSent, true)
+  assert.match((await run({ action: 'snapshot' })).text, /a123b456/)
   const search = await run({ action: 'find', text: 'Export' })
   assert.equal(search.refs.length, 1)
   const result = await run({ action: 'click', selector: '#save', expectDownload: true })

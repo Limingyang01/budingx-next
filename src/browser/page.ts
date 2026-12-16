@@ -29,6 +29,7 @@ const keyAliases = new Map(Object.keys(keys).map(key => [key.toLowerCase(), key]
 for (const direction of ['Up', 'Down', 'Left', 'Right']) keyAliases.set(direction.toLowerCase(), 'Arrow' + direction)
 keyAliases.set('esc', 'Escape')
 keyAliases.set('return', 'Enter')
+keyAliases.set('selectall', 'SelectAll')
 function fail(code: string, message = code): never {
   throw new BrowserError(code, message)
 }
@@ -394,7 +395,7 @@ export class PageContext {
     }
     const keyName = typeof input.key === 'string' ? keyAliases.get(input.key.trim().toLowerCase()) : undefined
     if (action === 'pressKey' && !keyName)
-      fail('BROWSER_UNSUPPORTED', 'Use one browser key: ' + Object.keys(keys).join(', '))
+      fail('BROWSER_UNSUPPORTED', 'For replacement use fill (type with clear:true). Use one browser key: ' + Object.keys(keys).join(', '))
     const rule = input.onDialog as DialogRule | undefined
     if (
       rule &&
@@ -437,7 +438,8 @@ export class PageContext {
     this.check(signal)
     beforeDispatch()
     if (generation !== this.generation) fail('BROWSER_STALE_REF')
-    const native = ['click', 'hover', 'pressKey'].includes(action) || (action === 'type' && input.submit)
+    const selectAll = action === 'pressKey' && keyName === 'SelectAll'
+    const native = (!selectAll && ['click', 'hover', 'pressKey'].includes(action)) || (action === 'type' && input.submit)
     const button = String(input.button ?? 'left')
     if (action === 'click' && !['left', 'middle', 'right'].includes(button)) fail('BROWSER_INVALID_ARGUMENT')
     // Chromium throttles native input on a background tab. Activate the page
@@ -461,11 +463,12 @@ export class PageContext {
       if (generation !== this.generation) fail('BROWSER_STALE_REF')
       const point = await this.probe(
         windowScroll ? 'scrollWindow' : 'perform',
-        { ...input, ref, focusedTarget },
+        { ...input, ref, focusedTarget, selectAll },
         action,
         true,
         context
       )
+      if (selectAll) return { pageId: this.pageId, url: this.url, state: 'completed', dialogs }
       if (action === 'click') {
         this.check(signal)
         beforeDispatch()
@@ -527,7 +530,7 @@ export class PageContext {
         if (!delivered) return { pageId: this.pageId, url: this.url, state: 'outcome_unknown', dialogs }
       }
       return { pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs,
-        ...(action === 'type' ? { enterSent: Boolean(input.submit) } : {}) }
+        ...(action === 'type' ? { enterSent: Boolean(input.submit), inputMode: input.clear ? 'replace' : 'insert' } : {}) }
     } catch (error) {
       if (
         error instanceof BrowserError &&
