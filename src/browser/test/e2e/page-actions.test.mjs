@@ -70,6 +70,69 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
   const observe = async (expression) =>
     (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, page.sessionId)).result.value
   await run('navigate', { url: origin, wait: 'domcontentloaded' })
+  await t.test('invalid wait selector returns a CSS diagnostic', async () => {
+    await assert.rejects(run('wait', { for: 'selector', value: 'button:has-text("OK")' }), {
+      code: 'BROWSER_INVALID_SELECTOR', message: /CSS/
+    })
+  })
+  await t.test('select cannot choose a disabled optgroup child', async () => {
+    await observe(`choice.insertAdjacentHTML('beforeend', '<optgroup disabled><option value="c">Cherry</option></optgroup>')`)
+    try {
+      await assert.rejects(run('select', { selector: '#choice', value: 'c' }), {
+        code: 'BROWSER_ELEMENT_NOT_EDITABLE'
+      })
+    } finally {
+      await observe("choice.lastChild.remove()")
+    }
+  })
+  await t.test('window scroll rejects negative distance instead of reporting success', async () => {
+    await assert.rejects(run('scroll', { direction: 'down', amount: -1 }), { code: 'BROWSER_INVALID_ARGUMENT' })
+  })
+  await t.test('click rejects conflicting targets without dispatch', async () => {
+    await assert.rejects(run('click', { selector: '#b', text: 'Other' }), { code: 'BROWSER_INVALID_ARGUMENT' })
+    assert.equal(await observe('count.textContent'), '0')
+  })
+  await t.test('text target changing on mouse move cancels click', async () => {
+    await observe(`{
+      const card = document.createElement('div')
+      card.id = 'changing'
+      card.textContent = 'Preview'
+      card.onmousemove = () => { card.textContent = 'Publish' }
+      card.onclick = () => { card.dataset.clicked = 'yes' }
+      document.body.prepend(card)
+    }`)
+    try {
+      await assert.rejects(run('click', { text: 'Preview' }), { code: 'BROWSER_STALE_REF' })
+      assert.equal(await observe('changing.dataset.clicked'), undefined)
+    } finally {
+      await observe('changing.remove()')
+    }
+  })
+  await t.test('click recovers from invalid CSS using exact text or a pointer card ref', async () => {
+    await observe(`{
+      const cards = document.createElement('section')
+      cards.id = 'cards'
+      cards.innerHTML = '<div style="cursor:pointer"><span>Chart   A01</span></div><div hidden>Chart A01</div><div>Chart A010</div>'
+      cards.addEventListener('click', e => { if (e.isTrusted) cards.dataset.clicked = e.target.innerText })
+      document.body.prepend(cards)
+    }`)
+    try {
+      await assert.rejects(run('click', { selector: 'text=Chart A01' }), {
+        code: 'BROWSER_INVALID_SELECTOR', message: /CSS.*ref.*text/
+      })
+      await run('click', { text: 'Chart A01' })
+      assert.equal(await observe('cards.dataset.clicked'), 'Chart A01')
+      const rows = (await run('snapshot')).refs.filter(row => row.name === 'Chart A01')
+      assert.equal(rows.length, 1)
+      await observe("cards.dataset.clicked = ''; cards.lastChild.textContent = 'Chart A01'")
+      await assert.rejects(run('click', { text: 'Chart A01' }), { code: 'BROWSER_ELEMENT_AMBIGUOUS' })
+      assert.equal(await observe('cards.dataset.clicked'), '')
+      await run('click', { ref: rows[0].ref })
+      assert.equal(await observe('cards.dataset.clicked'), 'Chart A01')
+    } finally {
+      await observe('cards.remove()')
+    }
+  })
   await t.test('AC-PA-01/02/03 unrelated mutation preserves ref, replacement blocks input', async () => {
     const snap = await run('snapshot')
     const ref = snap.refs.find((el) => el.name === 'Increment').ref

@@ -200,7 +200,8 @@ test(
     assert.equal(granted.handled, true)
     assert.equal(JSON.parse(granted.message).ok, true)
     script.push(
-      ['click', 'Browser', { action: 'click', selector: '#record' }],
+      ['bad-css', 'Browser', { action: 'click', selector: 'text=Record one' }],
+      ['click', 'Browser', { action: 'click', text: 'Record one' }],
       ['wait-state', 'Browser', { action: 'wait', for: 'text', value: 'Recorded on server: 1' }],
       ['new-dom', 'Browser', { action: 'snapshot' }],
       ['static-fetch', 'WebFetch', { url: newUrl }],
@@ -208,6 +209,8 @@ test(
       ['close', 'Browser', { action: 'close' }]
     )
     assert.equal((await submit(runtime.session, '点击一次，用页面和后端状态核对计数。')).outcome, 'completed')
+    assert.equal(outcomes.get('bad-css').errorCode, 'BROWSER_INVALID_SELECTOR')
+    assert.match(outcomes.get('bad-css').content, /CSS.*ref.*text/)
     for (const id of ['click', 'wait-state', 'new-dom', 'static-fetch', 'version', 'close']) result(id)
     const changed = JSON.parse(result('new-dom'))
     assert.match(changed.text, /Recorded on server: 1/)

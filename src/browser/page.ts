@@ -210,6 +210,14 @@ export class PageContext {
     })
     if (reply.exceptionDetails) {
       const code = String(reply.exceptionDetails.exception?.description).match(/\bBROWSER_[A-Z_]+\b/)?.[0]
+      if (code === 'BROWSER_INVALID_SELECTOR')
+        fail(code, method === 'wait'
+          ? 'Invalid CSS. Use a native CSS selector in value, or wait with for="text" and a literal value.'
+          : 'Invalid CSS. Use a snapshot ref or native CSS, not text=, :has-text() or XPath. For click, omit selector and pass exact visible text in text.')
+      if (code === 'BROWSER_ELEMENT_AMBIGUOUS')
+        fail(code, 'Multiple matches. Use a unique CSS selector or a fresh snapshot ref. For select, also check the option value.')
+      if (code === 'BROWSER_ELEMENT_NOT_FOUND')
+        fail(code, 'No matching target. Check the active tab and take a fresh snapshot. For click use a ref, native CSS selector or exact visible text.')
       fail(code ?? 'BROWSER_PAGE_ACTION_FAILED')
     }
     return byValue ? reply.result.value : reply.result
@@ -355,6 +363,11 @@ export class PageContext {
     }
     if (!['click', 'type', 'select', 'scroll', 'hover', 'pressKey'].includes(action))
       fail('BROWSER_UNSUPPORTED')
+    if (action === 'click') {
+      const targets = [input.ref, input.selector, input.text].filter(value => value !== undefined)
+      if (targets.length > 1 || (targets.length === 1 && (typeof targets[0] !== 'string' || !targets[0].trim())))
+        fail('BROWSER_INVALID_ARGUMENT', 'Choose exactly one non-empty click target: ref, selector or text.')
+    }
     if (action === 'pressKey' && !Object.hasOwn(keys, String(input.key)))
       fail('BROWSER_UNSUPPORTED', 'Unsupported browser key')
     const rule = input.onDialog as DialogRule | undefined
@@ -426,7 +439,7 @@ export class PageContext {
         if (generation !== this.generation) fail('BROWSER_STALE_REF')
         const mouse = { x: point.x, y: point.y, button, clickCount: 1 }
         await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
-        const refreshed = await this.probe('prepare', { ref }, action, true, context)
+        const refreshed = await this.probe('prepare', { ref, text: input.text }, action, true, context)
         if (!refreshed.point || generation !== this.generation) fail('BROWSER_STALE_REF')
         this.check(signal)
         beforeDispatch()

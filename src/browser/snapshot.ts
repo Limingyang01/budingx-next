@@ -62,7 +62,11 @@ export function installPageProbe(prefix: string) {
   function elements(selector: string) {
     const matches: HTMLElement[] = []
     function visit(root: Document | ShadowRoot, frames: boolean) {
-      for (const match of root.querySelectorAll<HTMLElement>(selector)) matches.push(match)
+      try {
+        for (const match of root.querySelectorAll<HTMLElement>(selector)) matches.push(match)
+      } catch {
+        throw Error('BROWSER_INVALID_SELECTOR')
+      }
       for (const element of root.querySelectorAll('*')) {
         if (element.shadowRoot) visit(element.shadowRoot, frames)
         if (frames && element.localName === 'iframe') {
@@ -100,12 +104,7 @@ export function installPageProbe(prefix: string) {
       return found
     }
     if (typeof input.selector !== 'string' || !input.selector.length) throw Error('BROWSER_ELEMENT_NOT_FOUND')
-    let found
-    try {
-      found = elements(input.selector)
-    } catch {
-      throw Error('BROWSER_INVALID_SELECTOR')
-    }
+    const found = elements(input.selector)
     if (found.length !== 1)
       throw Error(found.length ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
     return found[0]
@@ -114,7 +113,35 @@ export function installPageProbe(prefix: string) {
   function visible(el: HTMLElement) {
     const style = el.ownerDocument.defaultView!.getComputedStyle(el)
     const box = el.getBoundingClientRect()
-    return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.visibility !== 'collapse'
+    return box.width > 0 && box.height > 0 && style.visibility === 'visible' &&
+      el.checkVisibility({ opacityProperty: true })
+  }
+
+  function pointerCard(el: HTMLElement) {
+    const win = el.ownerDocument.defaultView!
+    return win.getComputedStyle(el).cursor === 'pointer' &&
+      (!el.parentElement || win.getComputedStyle(el.parentElement).cursor !== 'pointer')
+  }
+
+  const normalize = (value: string) => value.trim().replace(/\s+/g, ' ')
+
+  function clickByText(text: string) {
+    const target = normalize(text)
+    if (!target) throw Error('BROWSER_INVALID_ARGUMENT')
+    const matches = new Set<HTMLElement>()
+    // Keep the innermost matching label, not every wrapper with identical innerText.
+    for (const el of elements('*')) {
+      if (el.localName === 'body' || el.localName === 'html' || !visible(el)) continue
+      const label = el.innerText
+      if (typeof label !== 'string' || normalize(label) !== target) continue
+      for (let parent = el.parentElement; parent; parent = parent.parentElement) matches.delete(parent)
+      matches.add(el)
+    }
+    if (matches.size !== 1)
+      throw Error(matches.size ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
+    const [match] = matches
+    if (match.closest(':disabled,[aria-disabled="true"],[inert]')) throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+    return match
   }
 
   function describe(el: HTMLElement) {
@@ -244,7 +271,7 @@ export function installPageProbe(prefix: string) {
 
   return {
     snapshot(input: Record<string, unknown>) {
-      const all = elements(interactive).filter(visible)
+      const all = elements('*').filter(el => (el.matches(interactive) || pointerCard(el)) && visible(el))
       const text = input.include_text === false ? '' : (document.body?.innerText || '').slice(0, 8001)
       const info = {
         url: location.href.slice(0, 1024),
@@ -275,7 +302,10 @@ export function installPageProbe(prefix: string) {
       return false
     },
     prepare(input: Record<string, unknown>, action: string) {
-      const el = typingTarget(input, action)
+      const text = action === 'click' && typeof input.text === 'string' ? input.text : undefined
+      const el = text !== undefined && input.ref === undefined ? clickByText(text) : typingTarget(input, action)
+      if (text !== undefined && (normalize(el.innerText) !== normalize(text) ||
+        el.closest(':disabled,[aria-disabled="true"],[inert]'))) throw Error('BROWSER_STALE_REF')
       if (el.getClientRects().length)
         el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       return { ref: reference(el), point: check(el, action) }
@@ -310,7 +340,7 @@ export function installPageProbe(prefix: string) {
         )
         if (choices.length !== 1)
           throw Error(choices.length ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
-        if (choices[0].disabled) throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+        if (choices[0].matches(':disabled')) throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
         select.selectedIndex = choices[0].index
         select.dispatchEvent(new Event('input', { bubbles: true }))
         select.dispatchEvent(new Event('change', { bubbles: true }))
@@ -332,15 +362,17 @@ export function installPageProbe(prefix: string) {
     },
     scrollWindow(input: Record<string, unknown>) {
       const amount = Number(input.amount ?? 1)
-      const distance = Math.min(Math.max(Number.isFinite(amount) ? amount : 1, 0), 10)
+      if (!Number.isFinite(amount) || amount <= 0) throw Error('BROWSER_INVALID_ARGUMENT')
+      const distance = Math.min(amount, 10)
       const directions: Record<string, [number, number]> = {
         down: [0, 1],
         up: [0, -1],
         left: [-1, 0],
         right: [1, 0]
       }
-      const vector = directions[String(input.direction ?? 'down')]
-      if (!vector) throw Error('BROWSER_INVALID_ARGUMENT')
+      const direction = String(input.direction ?? 'down')
+      if (!Object.hasOwn(directions, direction)) throw Error('BROWSER_INVALID_ARGUMENT')
+      const vector = directions[direction]
       window.scrollBy({
         left: vector[0] * distance * innerWidth,
         top: vector[1] * distance * innerHeight,

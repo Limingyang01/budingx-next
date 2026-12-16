@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.5 · [浏览器定位和操作纠错](browser-targeting/STATUS.md) · 2026-12-16 · 功能分支已验证，未发布。
+
 0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · [npm latest 已发布](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)，真实模型由维护者验收。
 
 0.13.5（prepared）· [macOS Computer Use 补充](macos-computer-use/STATUS.md) · 2026-12-15 · 已合入 master `1e8d9e1` 并推送，门禁 GREEN；macOS 真机与正式发布待维护者验收/触发。

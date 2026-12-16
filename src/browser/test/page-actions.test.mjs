@@ -1,5 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createBrowserHost } from '../../tui/dist/browser/tools.js'
+
+test('Browser exposes runtime options and distinguishes navigation and DOM waits', () => {
+  const { tool } = createBrowserHost({ getMode: () => 'full_access' })
+  const fields = tool.parameters.properties
+  for (const key of ['button', 'timeout', 'include_text', 'limit']) assert.ok(fields[key], key)
+  assert.ok(fields.wait.enum.includes('networkidle'))
+  assert.ok(fields.for.enum.includes('network_idle'))
+})
+
+test('Browser describes click targeting and retains only safe selector metadata', () => {
+  const { tool } = createBrowserHost({ getMode: () => 'full_access' })
+  assert.match(tool.parameters.properties.selector.description, /CSS/)
+  assert.match(tool.parameters.properties.text.description, /click/)
+  assert.deepEqual(tool.redactInput({ action: 'click', selector: '#private' }), {
+    action: 'click', selector: '[redacted]'
+  })
+  assert.deepEqual(tool.redactInput({ action: 'click', text: 'private' }), {
+    action: 'click', text: '[length 7]'
+  })
+})
 
 function fakeConnection() {
   const listeners = new Map()

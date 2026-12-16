@@ -66,6 +66,7 @@ function publicInput(input: unknown): Input {
   for (const field of ['action', 'session', 'sessionId', 'pageId', 'ref', 'direction', 'button', 'wait', 'timeout'])
     if (field in data) copy[field] = data[field]
   if (typeof data.text === 'string') copy.text = '[length ' + data.text.length + ']'
+  if (typeof data.selector === 'string') copy.selector = '[redacted]'
   if (data.onDialog)
     copy.onDialog = { type: object(data.onDialog).type, accept: object(data.onDialog).accept }
   return copy
@@ -282,17 +283,21 @@ export function createBrowserHost(options: {
         session: { type: 'string', description: 'Alias for sessionId.' },
         url: { type: 'string' },
         pageId: { type: 'string' },
-        ref: { type: 'string' },
-        selector: { type: 'string' },
-        text: { type: 'string' },
-        value: { type: 'string' },
+        ref: { type: 'string', description: 'Preferred target from the latest snapshot. Use before first site approval.' },
+        selector: { type: 'string', description: 'Unique native CSS selector only, e.g. #save. No XPath, text= or :has-text(). [redacted] in history means a selector was supplied. Never reuse that placeholder.' },
+        text: { type: 'string', description: 'Text to type. For click only, omit ref and selector to match unique exact visible text with normalized whitespace.' },
+        value: { type: 'string', description: 'Option value for select. Required for wait except network_idle: exact URL, CSS selector or literal text.' },
+        button: { type: 'string', enum: ['left', 'middle', 'right'] },
+        timeout: { type: 'number', description: 'Page action timeout in milliseconds, 1 to 300000.' },
+        include_text: { type: 'boolean', description: 'Include body text in snapshot (default true).' },
+        limit: { type: 'number', description: 'Maximum diagnostics entries, 1 to 100.' },
         label: { type: 'string' },
         path: { type: 'string' },
         key: { type: 'string' },
-        direction: { type: 'string' },
-        amount: { type: 'number' },
-        for: { type: 'string' },
-        wait: { type: 'string' },
+        direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
+        amount: { type: 'number', description: 'Window scroll distance in positive viewport units, capped at 10.' },
+        for: { type: 'string', enum: ['url', 'network_idle', 'selector', 'text'], description: 'Condition for the wait action.' },
+        wait: { type: 'string', enum: ['load', 'domcontentloaded', 'networkidle'], description: 'Navigation completion condition.' },
         clear: { type: 'boolean' },
         submit: { type: 'boolean' },
         full_page: { type: 'boolean' },
@@ -329,7 +334,8 @@ export function createBrowserHost(options: {
       const action = String(object(input).action)
       const args = object(input)
       const t = interact.has(action) && owner ? target(lookup(owner.sessionId, args), args) : undefined
-      if (!owner?.browserTask && t && !t.session.hasGrant(t.origin) && args.selector && typeof args.ref !== 'string')
+      const dynamicTarget = args.selector || (action === 'click' && typeof args.text === 'string')
+      if (!owner?.browserTask && t && !t.session.hasGrant(t.origin) && dynamicTarget && typeof args.ref !== 'string')
         throw new BrowserError(
           'BROWSER_STALE_REF',
           'Take a snapshot and use the element ref before requesting approval'
