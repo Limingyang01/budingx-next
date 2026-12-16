@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build the private macOS Computer Use helper from the vendored Swift source snapshot.
 // Runs only on macOS with a Swift 6.2+ toolchain; produces artifacts/computer-engine-macos.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -20,9 +20,16 @@ export function buildMacHelper(targetRoot = root) {
   const engineDir = join(targetRoot, 'src/computer/macos/engine')
   const scratchDir = join(targetRoot, 'artifacts/macos-swift-build')
   const stagingDir = join(targetRoot, 'artifacts/computer-engine-macos')
-  execFileSync('swift', [
+  const tests = spawnSync('swift', [
     'test', '-c', 'release', '--package-path', engineDir, '--scratch-path', scratchDir
-  ], { stdio: 'inherit' })
+  ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
+  if (tests.error) throw tests.error
+  process.stdout.write(tests.stdout)
+  process.stderr.write(tests.stderr)
+  const output = tests.stdout + '\n' + tests.stderr
+  if (tests.status !== 0 || !/Test Case .*testElementTokensRequireTheCurrentWindowAndSnapshot.* passed/.test(output)) {
+    throw new Error('Swift snapshot isolation test did not pass or was not executed')
+  }
   execFileSync('swift', [
     'build', '-c', 'release', '--package-path', engineDir, '--scratch-path', scratchDir,
     '--product', binaryName
