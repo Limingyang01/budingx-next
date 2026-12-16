@@ -89,6 +89,33 @@ test('Computer Use tool descriptions explain permissions, observation, stop and 
   }
 })
 
+test('desktop history distinguishes redacted parameters from missing ones without revealing values', async t => {
+  const { host } = await fixture(t)
+  const redact = (name, args) => host.tools.find(tool => tool.name === name).redactInput(args)
+  assert.deepEqual(redact('Computer', { action: 'select', window: '123' }), { action: 'select', redactedFields: ['window'] })
+  assert.deepEqual(redact('computer_keypress', { keys: ['Secret'], privateField: 'private' }), { redactedFields: ['keys'] })
+  assert.deepEqual(redact('computer_click', { x: 100, y: 200 }), { redactedFields: ['x', 'y'] })
+  assert.deepEqual(redact('computer_click', {}), {})
+})
+
+test('selection reports background and protected windows invalidate previous input observations', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.window = { ...state.window, foreground: false }
+  await call('Computer', { action: 'windows' })
+  const selected = await call('Computer', { action: 'select', window: '7' })
+  assert.match(selected, /后台.*observe/)
+  await assert.rejects(call('keypress', { keys: ['escape'] }), { code: COMPUTER_ERROR.FOCUS_CHANGED, message: /observe/ })
+  state.window = { ...state.window, foreground: true }
+  await assert.rejects(call('keypress', { keys: ['escape'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await call('snapshot')
+  state.protected = true
+  await assert.rejects(call('keypress', { keys: ['escape'] }), { code: COMPUTER_ERROR.TARGET_DENIED, message: /密码控件.*停止重试/ })
+  state.protected = false
+  await assert.rejects(call('keypress', { keys: ['escape'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  assert.equal(state.writes, 0)
+})
+
 test('guard both sides of capture and reject stale permissions, geometry and degraded results', async t => {
   const { call, state } = await fixture(t)
   await assert.rejects(call('type_text', { text: 'no observation' }))
@@ -703,8 +730,10 @@ test('trusted activation and input preflight rejections allow a new observation 
   const { call, host, state } = await fixture(t)
   for (const n of ['activate_window', 'click']) {
     await call('snapshot')
-    state.hook = () => { throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED) }
-    await assert.rejects(call(n, n === 'click' ? { x: 56, y: 45 } : {}), { code: 'BUDINGX_COMPUTER_015' })
+    state.hook = () => { throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, 'arguments.x') }
+    await assert.rejects(call(n, n === 'click' ? { x: 56, y: 45 } : {}), {
+      code: 'BUDINGX_COMPUTER_015', message: /快照.*arguments\.x/
+    })
     state.hook = undefined
     assert.doesNotMatch(await host.command('s', 'status'), /未知/)
   }

@@ -477,7 +477,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       ? {
           connect: createMacConnector(macComputer),
           nativeDriver: () => macComputer.driver(),
-          launchApp: (app: { path?: string; name?: string }) => macComputer.launch(app),
+          launchApp: macComputer.launch,
         }
       : {
           connect: computerBackend === 'wincu'

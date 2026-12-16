@@ -27,12 +27,13 @@ export type WindowsMcpConnection = {
   callTool(name: string, args: unknown, signal?: AbortSignal): Promise<unknown>
   close(): Promise<void>
 }
-type NativeDriver = Pick<ComputerDriver, 'windows' | 'inspectWindow' | 'hasProtectedContent' | 'stop' | 'close'> & Partial<Pick<ComputerDriver, 'displays'>>
+type NativeDriver = Pick<ComputerDriver, 'windows' | 'inspectWindow' | 'hasProtectedContent' | 'stop' | 'close'> &
+  Partial<Pick<ComputerDriver, 'displays'>> & { readonly platform?: NodeJS.Platform }
 type Options = {
   permissions: Pick<ComputerPermissionsPanelController, 'enabled' | 'isAppEnabled' | 'revision' | 'onRevoke' | 'hasApplications'> &
     Partial<Pick<ComputerPermissionsPanelController, 'canAuthorize' | 'list' | 'setAppEnabled'>>
   requestApp?(app: ComputerApplication, ctx: ToolContext): Promise<'once' | 'always' | 'deny'>
-  launchApp?(app: ComputerApplication): Promise<void>
+  launchApp?(app: ComputerApplication, signal: AbortSignal): Promise<void>
   home?: string
   getMode(): PermissionMode
   checkPolicy(path?: string): boolean
@@ -77,7 +78,8 @@ type Task = {
 const upstreamNames = ['Snapshot', 'Screenshot', 'Click', 'Type', 'Shortcut', 'Scroll', 'Move', 'WaitFor'] as const
 const captures = new Set<string>(['Snapshot', 'Screenshot'])
 const reads = new Set<string>(['Snapshot', 'Screenshot', 'WaitFor'])
-const identity = (window: DesktopWindow) => [window.hwnd, window.pid, window.processStartedAt, window.path.toLowerCase()].join(':')
+const pathKey = (path: string) => path.startsWith('/') ? path : path.toLowerCase()
+const identity = (window: DesktopWindow) => [window.hwnd, window.pid, window.processStartedAt, pathKey(window.path)].join(':')
 const sameBounds = (left: Rectangle, right: Rectangle) => left.left === right.left && left.top === right.top &&
   left.width === right.width && left.height === right.height
 const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail) }
@@ -303,19 +305,19 @@ export function createWindowsMcpToolHost(options: Options) {
   }
   function authorized(task: Task, path: string) {
     return options.permissions.isAppEnabled(path) ||
-      (task.once.has(path.toLowerCase()) && options.permissions.canAuthorize?.(path) !== false)
+      (task.once.has(pathKey(path)) && options.permissions.canAuthorize?.(path) !== false)
   }
 
   async function resolveApp(task: Task, name: string, ctx: ToolContext) {
     if (!name || name.length > 256 || /[\\/:\p{Cc}]/u.test(name)) return invalid('请提供应用名称，不接受路径或命令')
     const catalog = await options.permissions.list!()
     live(task)
-    const matches = catalog.applications.filter(app => applicationPath(app.path) && matchesApplication(app, name))
+    const matches = catalog.applications.filter(app => applicationPath(app.path, task.native.platform) && matchesApplication(app, name))
     if (matches.length !== 1) return invalid(matches.length
       ? '存在多个同名应用，请在权限面板核对路径并打开所需应用后选择窗口'
       : '没有找到可验证的应用，请在 /computer-permissions 搜索或手动打开应用')
     const app = matches[0]
-    const path = applicationPath(app.path)!
+    const path = applicationPath(app.path, task.native.platform)!
     const check = () => {
       live(task)
       if (!options.checkPolicy(path) || options.permissions.canAuthorize?.(path) === false)
@@ -339,21 +341,22 @@ export function createWindowsMcpToolHost(options: Options) {
     const matching = async () => {
       const windows = await task.native.windows()
       check()
-      return windows.filter(window => window.path.toLowerCase() === path)
+      return windows.filter(window => pathKey(window.path) === pathKey(path))
     }
     let windows = await matching()
     if (!windows.length && app.registered && !task.launched.has(path) && !task.boundTarget) {
       check()
       if (!authorized(task, path)) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
       task.launched.add(path)
-      await (options.launchApp ?? launchRegisteredApplication)(app)
+      if (options.launchApp) await options.launchApp(app, task.signal)
+      else await launchRegisteredApplication(app)
       for (let attempt = 0; attempt < 20 && !windows.length; attempt++) {
         windows = await matching()
         if (!windows.length) await delay(300, undefined, { signal: task.signal })
       }
     }
-    if (!windows.length) return invalid('未找到可操作窗口，请确认应用已打开，勿重复启动')
-    const visible = (await discover(task, false)).filter(window => window.path.toLowerCase() === path)
+    if (!windows.length) throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
+    const visible = (await discover(task, false)).filter(window => pathKey(window.path) === pathKey(path))
     if (!visible.length) return invalid('窗口受保护或已关闭，无法操作')
     return visible
   }
@@ -370,7 +373,8 @@ export function createWindowsMcpToolHost(options: Options) {
   async function target(task: Task, foreground = true) {
     if (!task.selected) await discover(task)
     const expected = task.selected
-    if (!expected) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请用 Computer windows/select 选择已授权窗口')
+    if (!expected) throw new ComputerError(task.native.platform === 'darwin' ? COMPUTER_ERROR.NO_WINDOW : COMPUTER_ERROR.STALE_ELEMENT,
+      '请用 Computer windows/select 选择已授权窗口')
     if (!authorized(task, expected.path) || !options.checkPolicy(expected.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
     const actual = task.native.inspectWindow ? await task.native.inspectWindow(expected)
@@ -378,8 +382,11 @@ export function createWindowsMcpToolHost(options: Options) {
     live(task)
     if (!actual || identity(actual) !== identity(expected)) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
     if (protectedTitle.test(actual.title)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '凭据窗口禁止自动操作')
-    if (foreground && (actual.minimized || !actual.foreground))
-      throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请先用 Computer activate 恢复已授权目标窗口')
+    if (foreground && (actual.minimized || !actual.foreground)) {
+      invalidateObservation(task)
+      throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED,
+        '目标窗口在后台，本次未通过前台检查。不要重复按键或点击，请先用 Computer observe 恢复并观察已选窗口')
+    }
     if (!authorized(task, actual.path) || !options.checkPolicy(actual.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
     task.selected = actual
@@ -387,8 +394,10 @@ export function createWindowsMcpToolHost(options: Options) {
   }
   async function unprotected(task: Task, window: DesktopWindow) {
     if (!task.native.hasProtectedContent) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED, '缺少密码保护检测')
-    if (await task.native.hasProtectedContent(window))
-      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口包含密码控件，请用户自行处理')
+    if (await task.native.hasProtectedContent(window)) {
+      invalidateObservation(task)
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口包含密码控件，停止重试截图、激活和输入。请用户自行处理后重新观察')
+    }
     live(task)
   }
 
@@ -409,7 +418,7 @@ export function createWindowsMcpToolHost(options: Options) {
     const old = windows.find(w => w.hwnd === previous.hwnd)
     if (next.hwnd === previous.hwnd || next.pid !== previous.pid ||
         next.processStartedAt !== previous.processStartedAt ||
-        next.path.toLowerCase() !== previous.path.toLowerCase() ||
+        pathKey(next.path) !== pathKey(previous.path) ||
         (old && identity(old) !== identity(previous))) return
     const opened = old && next.ownerHwnd === old.hwnd
     const returned = previous.ownerHwnd === next.hwnd && (!old || old.ownerHwnd === next.hwnd)
@@ -575,10 +584,10 @@ export function createWindowsMcpToolHost(options: Options) {
       async execute(raw, ctx) {
         const input = toolInput(descriptor, raw)
         const task = await begin(ctx)
-        if (!reads.has(name) && task.needsObservation)
-          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标焦点已变化，请重新选择目标窗口并观察')
         const window = await target(task)
         await unprotected(task, window)
+        if (!reads.has(name) && task.needsObservation)
+          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标焦点已变化，请重新选择目标窗口并观察')
         const observed = task.observedBounds
         if (!reads.has(name) && (!observed || !sameBounds(observed, window.bounds))) {
           task.needsObservation = true
@@ -668,14 +677,14 @@ export function createWindowsMcpToolHost(options: Options) {
     live(task)
   }
 
-  function rejectWrite(task: Task, name: string, ctx?: ToolContext): never {
+  function rejectWrite(task: Task, name: string, ctx: ToolContext, error: ComputerError): never {
     // Only an explicit pre-dispatch receipt or a refused OS call can take this
     // path. A broken channel, cancellation or stale window is not a refusal.
-    task.needsObservation = true
+    invalidateObservation(task)
     task.journal.write(task.steps, name, 'rejected')
-    ctx?.desktopReceipt?.({ status: 'not_dispatched' })
+    ctx.desktopReceipt?.({ status: 'not_dispatched' })
     finishWrite(task)
-    throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+    throw error
   }
 
   function windowTransition(task: Task, name: string, closed: boolean, receipt?: Record<string, unknown>) {
@@ -717,6 +726,13 @@ export function createWindowsMcpToolHost(options: Options) {
     return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail)
   }
 
+  function redactedFields(raw: unknown) {
+    if (!raw || typeof raw !== 'object') return {}
+    const fields = ['window', 'app', 'elementId', 'x', 'y', 'coordinateSpace', 'keys', 'thenKeys',
+      'deltaX', 'deltaY', 'text', 'value', 'query', 'path'].filter(key => Object.hasOwn(raw, key))
+    return fields.length ? { redactedFields: fields } : {}
+  }
+
   function makeNativeTool(descriptor: WindowsMcpToolDescriptor, pinnedObservation = false): ToolHandler {
     const name = descriptor.name
     const short = nativeToolShortName(name)!
@@ -727,7 +743,7 @@ export function createWindowsMcpToolHost(options: Options) {
       name: publicName, summary: desktopSummary(short, name.startsWith(WINCU_PREFIX)),
       parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, desktopTool: true,
-      capability: () => 'execute', describe: () => publicName, redactInput: () => ({}),
+      capability: () => 'execute', describe: () => publicName, redactInput: redactedFields,
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
       async execute(raw, ctx) {
         const task = await begin(ctx)
@@ -735,11 +751,17 @@ export function createWindowsMcpToolHost(options: Options) {
           if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
           return activate(task, ctx)
         }
+        const args = record(raw)
+        // macOS window waits poll metadata for this exact process generation.
+        // Never activate, capture, or implicitly select a different window.
+        const windowWait = task.native.platform === 'darwin' && short === 'wait_for' &&
+          (args.condition ?? 'window') === 'window'
+        if (windowWait && !task.selected) throw new ComputerError(COMPUTER_ERROR.NO_WINDOW)
         const window = observesWindow.has(short) && !pinnedObservation
-          ? await observationTarget(task, false) : await target(task)
+          ? await observationTarget(task, false) : await target(task, !windowWait)
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
-        const input = scopedInput(short, record(raw), window.bounds, ctx.vision, frame)
+        const input = scopedInput(short, args, window.bounds, ctx.vision, frame)
         if (windowsKeys) normalizeWindowsKeys(input)
         if (short === 'move_window') {
           const screens = await task.native.displays?.()
@@ -757,9 +779,9 @@ export function createWindowsMcpToolHost(options: Options) {
         const state = read ? 'observing' : 'acting'
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
           state: task.uncertain ? 'paused' : state })
-        const before = await target(task)
+        const before = await target(task, !windowWait)
         if (!sameBounds(window.bounds, before.bounds)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
-        await unprotected(task, before)
+        if (!windowWait) await unprotected(task, before)
         live(task)
         ctx.emit?.({ type: 'computer_activity', turnId: task.turn, app: cleanDisplayText(window.app), action: name,
           state, step: task.steps, elapsedMs: 0 })
@@ -844,14 +866,14 @@ export function createWindowsMcpToolHost(options: Options) {
             return JSON.stringify({ ...receipt!, ok: true, selectionRequired: true, focusChanged: true,
               status: '动作已派发；目标窗口已变化，下一步请重新选择并观察' })
           }
-          if (!after.foreground || after.minimized) {
+          if (!windowWait && (!after.foreground || after.minimized)) {
             if (read) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
             const siblings = await discover(task, false)
             live(task)
             const transition = await transitionReceipt(siblings)
             if (transition) return transition
             if (siblings.some(w => w.foreground && w.hwnd !== window.hwnd && w.pid === window.pid &&
-                w.processStartedAt === window.processStartedAt && w.path.toLowerCase() === window.path.toLowerCase() &&
+                w.processStartedAt === window.processStartedAt && pathKey(w.path) === pathKey(window.path) &&
                 !protectedTitle.test(w.title) && authorized(task, w.path) && options.checkPolicy(w.path))) {
               task.needsObservation = true
               task.uncertain = verification === 'unconfirmed'
@@ -868,7 +890,7 @@ export function createWindowsMcpToolHost(options: Options) {
             return JSON.stringify({ ...receipt!, ok: true, selectionRequired: true, focusChanged: true,
               status: '动作已派发；前台窗口已变化，下一步请重新观察或恢复目标窗口' })
           }
-          await unprotected(task, after)
+          if (!windowWait) await unprotected(task, after)
           if (read) {
             if (short === 'wait_for' && (data.timedOut || data.conclusive === false || data.verification === 'unconfirmed'))
               throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
@@ -918,7 +940,7 @@ export function createWindowsMcpToolHost(options: Options) {
         } catch (error) {
           task.needsObservation = true
           if (!read && !task.signal.aborted && error instanceof ComputerError && error.code === COMPUTER_ERROR.NOT_DISPATCHED) {
-            return rejectWrite(task, name, ctx)
+            return rejectWrite(task, name, ctx, error)
           }
           if (!read) task.uncertain = true
           try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
@@ -946,7 +968,7 @@ export function createWindowsMcpToolHost(options: Options) {
             live(task)
             if (recovered) throw new ComputerError(mapped.code, '已定位关联前台窗口，请先观察新界面，未重放操作')
             const handles = candidates.filter(candidate =>
-              candidate.path.toLowerCase() === window.path.toLowerCase() && candidate.hwnd !== window.hwnd
+              pathKey(candidate.path) === pathKey(window.path) && candidate.hwnd !== window.hwnd
             ).slice(0, 8).map(candidate => candidate.hwnd)
             if (handles.length) throw new ComputerError(mapped.code, '同应用其他已授权窗口候选 ' + handles.join(', '))
           }
@@ -1011,7 +1033,7 @@ export function createWindowsMcpToolHost(options: Options) {
       ctx.desktopTiming?.('activationCheck', performance.now() - returned)
     } catch (error) {
       if (error instanceof ComputerError && error.code === COMPUTER_ERROR.NOT_DISPATCHED)
-        return rejectWrite(task, 'activate', ctx)
+        return rejectWrite(task, 'activate', ctx, error)
       task.uncertain = true
       task.journal.write(task.steps, 'activate', 'unknown')
       if (!task.signal.aborted) ctx.desktopReceipt?.({ status: 'unknown' })
@@ -1027,7 +1049,7 @@ export function createWindowsMcpToolHost(options: Options) {
       window: { type: 'string', description: 'select 必填，使用 windows 返回的 hwnd 字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
-      try { return { action: record(raw).action } } catch { return {} }
+      try { return { action: record(raw).action, ...redactedFields(raw) } } catch { return {} }
     },
     async execute(raw, ctx) {
       const input = record(raw)
@@ -1057,8 +1079,12 @@ export function createWindowsMcpToolHost(options: Options) {
         if (!window) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
         if (!task.selected || identity(task.selected) !== identity(window)) invalidateObservation(task)
         task.selected = window
-        await target(task, false)
-        return '已选择 ' + cleanDisplayText(window.app)
+        const selected = await target(task, false)
+        const background = !selected.foreground || selected.minimized
+        if (background) invalidateObservation(task)
+        return '已选择 ' + cleanDisplayText(selected.app) + (background
+          ? '，窗口仍在后台。请用 Computer observe 激活并观察，再操作'
+          : task.needsObservation ? '，窗口在前台，请先用 Computer observe 观察再操作' : '，窗口在前台')
       }
       if (input.action === 'activate') return activate(task, ctx)
       if (input.action === 'observe') {

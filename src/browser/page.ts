@@ -484,7 +484,8 @@ export class PageContext {
         this.check(signal)
         beforeDispatch()
         if (generation !== this.generation)
-          return { pageId: this.pageId, state: 'navigated', url: this.url, dialogs }
+          return { pageId: this.pageId, state: 'navigated', url: this.url, dialogs,
+            ...(action === 'type' ? { enterSent: false } : {}) }
         const name = action === 'pressKey' ? keyName! : 'Enter'
         const [keyCode, code] = keys[name]
         const key = name === 'Space' ? ' ' : name
@@ -509,7 +510,8 @@ export class PageContext {
         })
         if (!delivered) return { pageId: this.pageId, url: this.url, state: 'outcome_unknown', dialogs }
       }
-      return { pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs }
+      return { pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs,
+        ...(action === 'type' ? { enterSent: Boolean(input.submit) } : {}) }
     } catch (error) {
       if (
         error instanceof BrowserError &&

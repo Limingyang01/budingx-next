@@ -70,6 +70,51 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
   const observe = async (expression) =>
     (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, page.sessionId)).result.value
   await run('navigate', { url: origin, wait: 'domcontentloaded' })
+  await t.test('search input, submit button and results have distinct observable states', async () => {
+    await observe(`{
+      const form = document.createElement('form')
+      form.id = 'lookup'
+      form.innerHTML = '<input type="search" placeholder="Report"><input type="submit" value="Search reports"><output>Report233</output><button type="button"><svg><title>Reset filters</title></svg></button>'
+      window.searchSubmits = 0
+      window.submitClicks = []
+      window.addEventListener('click', window.trackSubmit = e => {
+        if (e.target.type === 'submit') window.submitClicks.push(e)
+      }, true)
+      form.onsubmit = e => { e.preventDefault(); window.searchSubmits++; form.querySelector('output').textContent = form.elements[0].value }
+      document.body.prepend(form)
+    }`)
+    try {
+      const { refs } = await run('snapshot')
+      const field = refs.find(row => row.name === 'Report')
+      const button = refs.find(row => row.name === 'Search reports')
+      const typed = await run('type', { ref: field.ref, text: 'Report C05' })
+      assert.equal(await observe("lookup.querySelector('output').textContent"), 'Report233')
+      assert.equal(field.role, 'searchbox')
+      assert.equal(typed.enterSent, false)
+      assert.equal(button.role, 'button')
+      assert.ok(refs.some(row => row.name === 'Reset filters'))
+      await run('click', { ref: button.ref })
+      assert.equal(await observe("lookup.querySelector('output').textContent"), 'Report C05')
+      const submitted = await run('type', { ref: field.ref, text: 'Report C06', clear: true, submit: true })
+      assert.equal(submitted.enterSent, true)
+      assert.deepEqual(await observe('window.submitClicks.map(e => [e.isTrusted, e.detail, e.defaultPrevented])'),
+        [[true, 1, false], [true, 0, false]])
+      assert.equal(await observe("lookup.querySelector('output').textContent"), 'Report C06')
+      assert.equal(await observe('window.searchSubmits'), 2)
+      await run('pressKey', { ref: field.ref, key: 'Enter' })
+      assert.equal(await observe('window.searchSubmits'), 3)
+      await observe(`lookup.elements[0].onkeydown = () => {
+        const substitute = document.createElement('button')
+        substitute.type = 'submit'
+        lookup.prepend(substitute)
+      }`)
+      const changed = await run('pressKey', { ref: field.ref, key: 'Enter' })
+      assert.equal(await observe('window.searchSubmits'), 3)
+      assert.equal(changed.state, 'outcome_unknown')
+    } finally {
+      await observe("window.removeEventListener('click', window.trackSubmit, true); lookup.remove()")
+    }
+  })
   await t.test('pressKey accepts desktop names and uses only the currently focused editable field', async () => {
     await observe('query.focus()')
     await run('pressKey', { key: 'down' })

@@ -759,10 +759,15 @@ final class Helper {
     }
 
     func launch(_ params: [String: Any]) async throws -> [String: Any] {
-        guard let path = anyString(params["path"]), path.hasPrefix("/") else {
-            throw fail("invalid", "需要应用绝对路径")
+        guard let path = anyString(params["path"]), path.hasPrefix("/"),
+              path.lowercased().hasSuffix(".app"),
+              FileManager.default.fileExists(atPath: path),
+              URL(fileURLWithPath: path).resolvingSymlinksInPath().path == path,
+              anyBool(params["activate"]) == true else {
+            throw fail("invalid", "需要已登记应用的真实 .app 路径及宿主启动请求")
         }
-        let request = ApplicationLaunchRequest(applicationIdentifier: path, activates: false)
+        // Non-activating launch only verifies an already running application.
+        let request = ApplicationLaunchRequest(applicationIdentifier: path, activates: true)
         let app = try await self.apps.launchApplication(request: request)
         return actionContent(["launched": true, "name": app.name, "pid": Int(app.processIdentifier)])
     }

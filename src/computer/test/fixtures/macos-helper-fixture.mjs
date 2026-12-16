@@ -1,6 +1,6 @@
 // Fixture line-JSON helper for Node tests of the macOS Computer Use protocol.
 // It never touches the desktop; it only mimics the private helper's wire contract.
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const logFile = process.env.FIXTURE_LOG
@@ -35,10 +35,12 @@ lineReader.on('line', line => {
     return
   }
   if (op === 'windows') {
+    if (process.argv.includes('--empty') || (process.argv.includes('--cold') &&
+      !existsSync(logFile + '.launched'))) return send({ id, ok: true, result: text({ windows: [] }) })
     send({ id, ok: true, result: text({ windows: [{
       windowId: 77, pid: 4242, processStartedAt: '123456', app: 'Notes',
       path: '/Applications/Notes.app', bundleId: 'com.apple.Notes', title: 'Fixture',
-      bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: !lostFocus, minimized: false
+      bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: !lostFocus && !process.argv.includes('--background'), minimized: false
     }] }) })
     return
   }
@@ -93,8 +95,19 @@ lineReader.on('line', line => {
     return
   }
   if (op === 'permissions') {
-    send({ id, ok: true, result: text({ screenRecording: true, accessibility: true, postEvent: true, ok: true }) })
+    send({ id, ok: true, result: text({ screenRecording: !process.argv.includes('--no-screen'),
+      accessibility: !process.argv.includes('--no-ax'), postEvent: !process.argv.includes('--no-post'), ok: true }) })
     return
+  }
+  if (op === 'launch' && process.argv.includes('--empty')) {
+    send({ id, ok: false, error: { code: 'failed', message: 'Cold background app launch is refused before dispatch' } })
+    return
+  }
+  if (op === 'launch' && process.argv.includes('--cold')) {
+    if (params.activate !== true || params.path !== '/Applications/Notes.app')
+      return send({ id, ok: false, error: { code: 'failed', message: 'Cold background app launch is refused before dispatch' } })
+    appendFileSync(logFile + '.launched', 'started')
+    return send({ id, ok: true, result: text({ ok: true, launched: true, pid: 4242 }) })
   }
   send({ id, ok: true, result: text({ ok: true, action: op }) })
 })

@@ -8,6 +8,9 @@ export function guardNativeInput() {
   win.__budingxInputGuard?.clear()
   let target: Element | undefined
   let expectedEvent = ''
+  let submitter: HTMLInputElement | HTMLButtonElement | undefined
+  let form: HTMLFormElement | null = null
+  let enterDown = false
   const events = [
     'pointerdown',
     'pointerup',
@@ -30,7 +33,18 @@ export function guardNativeInput() {
     if (!event.isTrusted) return
     if (target?.isConnected && event.composedPath().includes(target)) {
       if (event.type === expectedEvent) guard.received = true
+      if (expectedEvent === 'keydown' && event instanceof KeyboardEvent)
+        enterDown = event.type !== 'keyup' && event.key === 'Enter' && guard.received
       return
+    }
+    // Chromium activates the form's default button with a trusted, zero-detail
+    // click when Enter is pressed in a text field. Never follow a replacement.
+    if (enterDown && event.type === 'click' && event instanceof MouseEvent && event.detail === 0) {
+      enterDown = false
+      if (target instanceof HTMLInputElement && target.matches(':focus') && target.form === form &&
+          submitter && event.target === submitter && submitter.form === form &&
+          submitter.type === 'submit' && submitter.matches(':default:enabled')) return
+      guard.received = false
     }
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -43,6 +57,13 @@ export function guardNativeInput() {
     arm: (element, event) => {
       target = element
       expectedEvent = event
+      if (event === 'keydown' && element instanceof HTMLInputElement && element.form &&
+          ['text', 'search', 'email', 'url', 'tel', 'number'].includes(element.type)) {
+        form = element.form
+        submitter = Array.from(form.elements).find((control): control is HTMLInputElement | HTMLButtonElement =>
+          (control instanceof HTMLInputElement || control instanceof HTMLButtonElement) &&
+          control.type === 'submit' && control.matches(':default:enabled'))
+      }
     },
     received: false,
     clear
@@ -166,7 +187,8 @@ export function installPageProbe(prefix: string) {
           textarea: 'textbox',
           input:
             (
-              { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button' } as Record<
+              { checkbox: 'checkbox', radio: 'radio', search: 'searchbox', submit: 'button', button: 'button',
+                reset: 'button', image: 'button' } as Record<
                 string,
                 string
               >
@@ -183,7 +205,10 @@ export function installPageProbe(prefix: string) {
       el.getAttribute('aria-label') ||
       labelled ||
       input.labels?.[0]?.textContent ||
+      (tag === 'input' && ['submit', 'button', 'reset'].includes(input.type) && input.value) ||
+      (tag === 'input' && input.type === 'image' && input.alt) ||
       el.innerText ||
+      (role === 'button' && el.querySelector('svg > title')?.textContent) ||
       input.placeholder ||
       el.title ||
       ''

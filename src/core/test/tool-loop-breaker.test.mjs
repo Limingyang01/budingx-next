@@ -95,13 +95,19 @@ for (const browser of [false, true]) {
   }
 }
 
-test('desktop breaker retains safe cause but never copies private engine detail', async t => {
+for (const [code, reason] of [
+  [COMPUTER_ERROR.POINT_COVERED, /遮挡.*observe/],
+  [COMPUTER_ERROR.MAC_ACCESSIBILITY, /辅助功能.*宿主/],
+  [COMPUTER_ERROR.APP_NOT_AUTHORIZED, /尚未授权/],
+  [COMPUTER_ERROR.NO_WINDOW, /选定.*observe/],
+  [COMPUTER_ERROR.OPEN_MANUALLY, /手动打开/]
+]) test('desktop breaker retains safe cause without private engine detail: ' + code, async t => {
   const { provider, calls } = loopProvider(8)
   const session = new Session({
     provider, resolveSnapshot: () => SNAPSHOT,
     approval: { async request() { return { outcome: 'allow', via: 'user' } } },
     tools: [{ name: 'Read', desktopTool: true, describe: () => 'fixture',
-      async execute() { throw new ComputerError(COMPUTER_ERROR.POINT_COVERED, 'PRIVATE_TITLE') }
+      async execute() { throw new ComputerError(code, 'PRIVATE_TITLE') }
     }]
   })
   t.after(() => session.dispose())
@@ -109,7 +115,7 @@ test('desktop breaker retains safe cause but never copies private engine detail'
   session.submit('test blocked input')
   const event = await finalized
   assert.equal(event.error.code, ERROR_CODES.coreToolLoopDetected)
-  assert.match(event.error.message, /遮挡.*observe/)
+  assert.match(event.error.message, reason)
   assert.doesNotMatch(event.error.message, /PRIVATE_TITLE/)
   assert.equal(calls.length, 3)
 })

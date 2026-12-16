@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.5 · [网页提交、桌面工具反馈与 macOS 真机报告跟进](tool-feedback/STATUS.md) · 2026-12-16 · 本地回归，待 macOS 重建 helper 和真机复测。
+
 0.13.5 · [Windows 窗口切换与恢复](window-recovery/STATUS.md) · 2026-12-16 · 本地回归 258 项通过、1 项跳过，微信实机待验证。
 
 0.13.5 · [工具说明与失败计数](tool-guidance/STATUS.md) · 2026-12-16 · 本地回归 388 项通过、1 项跳过，真实模型调用效果待验收。

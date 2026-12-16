@@ -1,5 +1,7 @@
 # macOS Computer Use STATUS
 
+2026-12-16 · [真机报告跟进与工具修复](../tool-feedback/STATUS.md)。报告针对 `8b70ab4`，3 项通过、1 项失败、20 项未验证。当前修订修改了 Swift helper，需重新构建并按[验收清单](manual-test-0.13.5.md)复测。
+
 2026-12-15 · SP013 · 目标版本 0.13.5 · 功能分支 `feature/SP013/macos-computer-use`（基线 master `14bdd62`）
 
 - 授权：用户要求把 Peekaboo 调研方案设计进 0.13.5 作为 Computer Use 能力补充；不依赖上游、可照搬源码；macOS 不新增命令/权限页、复用 Windows；用户对平台无感知。

@@ -39,6 +39,81 @@ function fixtureOptions(home, extra = {}) {
   }
 }
 
+async function macHost(t, flag, authorized = true, decision = 'once') {
+  const home = await temp(t)
+  const log = join(home, 'events')
+  process.env.FIXTURE_LOG = log
+  t.after(() => { delete process.env.FIXTURE_LOG })
+  const engine = createMacComputerEngine(fixtureOptions(home, { helperArgs: [fixture, flag] }))
+  const host = createWindowsMcpToolHost({
+    home, getMode: () => 'full_access', checkPolicy: () => true, connect: engine.connect,
+    nativeDriver: () => engine.driver(), launchApp: engine.launch, requestApp: async () => decision,
+    overlay: () => ({ show: async () => {}, close: async () => {} }),
+    permissions: { enabled: true, isAppEnabled: () => authorized,
+      list: async () => ({ applications: [{ name: 'Notes', path: target.path, registered: true }], windows: [] }) }
+  })
+  t.after(() => host.close())
+  await host.prepare()
+  const ctx = { sessionId: 'mac', turnId: 'turn', permissionMode: 'full_access', signal: new AbortController().signal }
+  const call = (name, args = {}) => host.tools.find(tool => tool.name === name).execute(args, ctx)
+  return { call, ops: async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line).op) }
+}
+
+test('macOS missing AX is diagnosed before observing the window', async t => {
+  const { call, ops } = await macHost(t, '--no-ax')
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Notes' }), { code: 'BUDINGX_COMPUTER_019', message: /辅助功能/ })
+  assert.ok(!(await ops()).some(op => ['hasProtectedContent', 'activate_window', 'snapshot'].includes(op)))
+})
+
+test('macOS denied app request cannot launch, capture or input on a later attempt', async t => {
+  const { call, ops } = await macHost(t, '--cold', false, 'deny')
+  for (let i = 0; i < 2; i++)
+    await assert.rejects(call('Computer', { action: 'observe', app: 'Notes' }), { code: COMPUTER_ERROR.APP_NOT_AUTHORIZED })
+  assert.ok((await ops()).every(op => op === 'ping' || op === 'windows'))
+})
+
+test('macOS distinguishes screen recording from event posting and does not dispatch denied actions', async t => {
+  const home = await temp(t)
+  const engine = flag => createMacComputerEngine(fixtureOptions(home, { helperArgs: [fixture, flag] }))
+  for (const [flag, name, args, code] of [
+    ['--no-screen', 'computer_screenshot', {}, 'BUDINGX_COMPUTER_020'],
+    ['--no-post', 'computer_click', { x: 40, y: 50 }, 'BUDINGX_COMPUTER_021']
+  ]) {
+    const peer = await engine(flag).connect()
+    t.after(() => peer.close())
+    await assert.rejects(peer.callTool(name, { ...args, _budingx_target: target }), { code })
+  }
+})
+
+test('macOS background wait checks only the selected window without activating or enabling input', async t => {
+  const { call, ops } = await macHost(t, '--background')
+  await call('Computer', { action: 'windows' })
+  await call('Computer', { action: 'select', window: '77' })
+  const wait = query => call('computer_wait_for', { condition: 'window', query, timeoutMs: 100, intervalMs: 50 })
+  await assert.rejects(wait('Another document'), { code: COMPUTER_ERROR.ACTION_TIMEOUT })
+  assert.equal(JSON.parse(await wait('Fixture')).verification, 'observed')
+  await assert.rejects(call('computer_keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.FOCUS_CHANGED })
+  assert.ok(!(await ops()).some(op => ['activate_window', 'keypress', 'snapshot'].includes(op)))
+})
+
+test('macOS once approval matches mixed-case bundle and cold launch reports manual opening', async t => {
+  const { call, ops } = await macHost(t, '--empty', false)
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Notes' }), { code: 'BUDINGX_COMPUTER_023', message: /手动打开/ })
+  await assert.rejects(call('computer_snapshot'), { code: 'BUDINGX_COMPUTER_022' })
+  assert.equal((await ops()).filter(op => op === 'launch').length, 1)
+})
+
+test('macOS cold start is restricted to the approved bundle and rechecks its window', async t => {
+  const { call, ops } = await macHost(t, '--cold', false)
+  const result = await call('Computer', { action: 'observe', app: 'Notes' })
+  assert.equal(JSON.parse(result).windowObservation.hwnd, '77')
+  const actions = await ops()
+  assert.equal(actions.filter(op => op === 'launch').length, 1)
+  assert.ok(actions.lastIndexOf('windows') > actions.indexOf('launch'))
+  const engine = createMacComputerEngine(fixtureOptions(await temp(t)))
+  await assert.rejects(engine.launch({ path: '/Applications/Notes.app' }), { code: COMPUTER_ERROR.TARGET_DENIED })
+})
+
 test('macOS tool surface uses the shared neutral names and schema shape', () => {
   const descriptors = macComputerToolDescriptors()
   assert.equal(descriptors.length, 21)
@@ -92,7 +167,7 @@ test('helper errors map to stable product error codes and missing targets fail c
   const engine = createMacComputerEngine(fixtureOptions(home))
   const connection = await engine.connect()
   t.after(() => connection.close())
-  await assert.rejects(connection.callTool('computer_click', { x: 30, y: 40 }), { code: COMPUTER_ERROR.TARGET_DENIED })
+  await assert.rejects(connection.callTool('computer_click', { x: 30, y: 40 }), { code: COMPUTER_ERROR.NO_WINDOW })
   await assert.rejects(connection.callTool('computer_unknown', { _budingx_target: target }), { code: COMPUTER_ERROR.TARGET_DENIED })
   process.env.FIXTURE_FAIL = 'permission'
   const denied = await engine.connect()

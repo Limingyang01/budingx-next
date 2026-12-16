@@ -65,7 +65,15 @@ export function createWincuConnector(home: string = homedir()) {
     async function dispatch(name: string, input: unknown, signal?: AbortSignal) {
       try { return await client.callTool(name, input, signal) }
       catch (error) {
-        if (error instanceof McpError && error.notDispatched) throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+        if (error instanceof McpError && error.notDispatched) {
+          // Keep the validation category, never echo the raw MCP message or field values.
+          const field = /INVALID_ARGUMENTS: arguments\.(x|y|button|keys|thenKeys|elementId|dispatch|deltaX|deltaY|text|value|path)\b/.exec(error.message)?.[1]
+          const reason = field ? '参数格式有误 arguments.' + field
+            : error.message.includes('INVALID_ARGUMENTS') ? '引擎参数检查未通过'
+            : error.message.includes('BUDINGX_SCOPE_DENIED') ? '目标范围检查未通过'
+            : '引擎在派发前拒绝了操作'
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, reason + '。先用 Computer observe 重新观察，不要重用旧截图坐标')
+        }
         throw error
       }
     }

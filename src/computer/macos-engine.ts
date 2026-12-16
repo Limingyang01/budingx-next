@@ -34,15 +34,18 @@ function cleanText(value: unknown, max = 300): string {
 function helperError(error: { code?: unknown; message?: unknown } | null | undefined): ComputerError {
   const code = typeof error?.code === 'string' ? error.code : ''
   const detail = cleanText(error?.message)
+  if (detail.includes('Cold background app launch is refused')) return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
   switch (code) {
     case 'permission':
       return new ComputerError(COMPUTER_ERROR.PERMISSION_MODE, detail || '缺少系统授权（屏幕录制/辅助功能）')
     case 'timeout':
       return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT, detail || undefined)
     case 'invalid':
+      return new ComputerError(COMPUTER_ERROR.INVALID_INPUT, detail || undefined)
     case 'not_found':
+      return new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, detail || undefined)
     case 'unsupported':
-      return new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail || undefined)
+      return new ComputerError(COMPUTER_ERROR.UNSUPPORTED, detail || undefined)
     default:
       return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail || undefined)
   }
@@ -461,7 +464,17 @@ function mapDisplay(raw: unknown): Display | undefined {
   }
 }
 
+async function checkMacPermissions(client: MacHelperClient, screen: boolean, input: boolean, signal?: AbortSignal) {
+  const state = parseText(await client.request('permissions', {}, signal))
+  if (state?.accessibility === false) throw new ComputerError(COMPUTER_ERROR.MAC_ACCESSIBILITY)
+  if (screen && state?.screenRecording === false) throw new ComputerError(COMPUTER_ERROR.MAC_SCREEN_RECORDING)
+  if (input && state?.postEvent === false) throw new ComputerError(COMPUTER_ERROR.MAC_POST_EVENT)
+  if (state?.accessibility !== true || (screen && state.screenRecording !== true) || (input && state.postEvent !== true))
+    throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '权限检查回执不完整')
+}
+
 class MacComputerDriver implements ComputerDriver {
+  readonly platform = 'darwin'
   private client?: MacHelperClient
   private generation = 0
 
@@ -499,6 +512,7 @@ class MacComputerDriver implements ComputerDriver {
   }
 
   async hasProtectedContent(target: DesktopWindow): Promise<boolean> {
+    await checkMacPermissions(this.ensure(), false, false)
     const data = await this.request('hasProtectedContent', windowParams({}, target))
     if (data.ok !== true || typeof data.protected !== 'boolean')
       throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)
@@ -570,7 +584,8 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       delete raw._budingx_target
       if (name === 'ControlStatus') return { content: [] }
       if (name === 'BudingxActivate') {
-        if (!target) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+        if (!target) throw new ComputerError(COMPUTER_ERROR.NO_WINDOW)
+        await checkMacPermissions(client, false, false, callSignal)
         return await client.request('activate_window', windowParams({}, target), callSignal)
       }
       const prefix = name.startsWith(COMPUTER_NATIVE_PREFIX) ? COMPUTER_NATIVE_PREFIX : 'windows_computer_use_'
@@ -578,7 +593,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       if (!WINCU_NATIVE_TOOLS.has(short)) {
         throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '不支持的桌面工具')
       }
-      if (!target) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '缺少授权目标')
+      if (!target) throw new ComputerError(COMPUTER_ERROR.NO_WINDOW)
       const timeoutMs = options.requestTimeoutMs ?? 60_000
       const paramsFor = (extra: Record<string, unknown> = {}) => windowParams({ ...raw, ...extra }, target)
       const schema = macDescriptors.find(tool => tool.name === COMPUTER_NATIVE_PREFIX + short)!.inputSchema as {
@@ -595,6 +610,11 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
           (short === 'drag' && (!Array.isArray(raw.path) || raw.path.length !== 2))) {
         throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '不支持的工具参数，请按工具说明重新选择')
       }
+      const capture = short === 'screenshot' || short === 'ocr' || (short === 'snapshot' && raw.includeScreenshot !== false) ||
+        (short === 'wait_for' && raw.condition === 'text')
+      const inputEvent = ['click', 'double_click', 'move', 'drag', 'scroll', 'type_text', 'keypress'].includes(short)
+      if (short !== 'wait' && !(short === 'wait_for' && (raw.condition ?? 'window') === 'window'))
+        await checkMacPermissions(client, capture, inputEvent, callSignal)
       const selectedWindow = async () => {
         const data = parseText(await client.request('windows', {}, callSignal))
         if (!Array.isArray(data?.windows)) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)
@@ -709,14 +729,16 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
     return listMacApplications(options.home, running)
   }
 
-  async function launch(app: { path?: string; name?: string }): Promise<void> {
-    if (!app.path) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+  async function launch(app: { path?: string; registered?: boolean }, signal?: AbortSignal): Promise<void> {
+    if (!app.registered || !app.path || applicationPath(app.path, 'darwin') !== app.path)
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
     const { command, args } = ensureAvailable()
     const client = new MacHelperClient(command, args, helperEnvironment(options), options.requestTimeoutMs)
     try {
-      const result = await client.request('launch', { path: app.path })
+      await checkMacPermissions(client, false, false, signal)
+      const result = await client.request('launch', { path: app.path, activate: true }, signal)
       const data = parseText(result)
-      if (data?.ok !== true) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)
+      if (data?.ok !== true || data.launched !== true) throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
     } finally {
       await client.close().catch(() => undefined)
     }
