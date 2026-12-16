@@ -1,6 +1,6 @@
 import { applicationPath, launchRegisteredApplication, matchesApplication, type ComputerApplication } from './application-inventory.js'
 import { actionKey } from './action-state.js'
-import { type DesktopFrame, pointerTools, scopedInput, visibleSchema, nativeReads, observesWindow, normalizeWindowsKeys } from './native-policy.js'
+import { type DesktopFrame, desktopSummary, scopedInput, visibleSchema, nativeReads, observesWindow, normalizeWindowsKeys } from './native-policy.js'
 import { validateObservation } from './observation-policy.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -659,12 +659,8 @@ export function createWindowsMcpToolHost(options: Options) {
     const publicName = publicNativeToolName(short)
     const read = nativeReads.has(short)
     const windowsKeys = short === 'keypress' && name.startsWith(WINCU_PREFIX)
-    const common = '\nComputer Use 工具与其他普通工具一起由模型按用户请求决定是否调用；需要完全权限、Computer Use 已开启并在 /computer-permissions 授权目标应用。只操作选中的已授权窗口，不操作终端、本产品自身、密码/系统授权/凭据界面。先用 Computer observe 或 snapshot 观察目标再操作；结果未确认时先重新观察界面，不要盲目重复输入或提交。按 Esc、点击停止或调用 Computer stop 可急停。'
     return {
-      name: publicName, summary: windowsKeys
-        ? '向已确认焦点的前台窗口发送一组按键 keys，如 ["down"] 或 ["ctrl","a"]。连续按键用 thenKeys 如 [["enter"]]。方向键支持 ArrowDown 等别名。不可使用 Windows 键、后台输入或长按。点击受阻后先用 Computer observe 核对焦点。' + common
-        : short === 'type_text' ? '向最近一次点击/聚焦的授权窗口控件输入文字。只需传非空 text，应用联系人搜索框和消息输入框均相同；已核验的文字不要重复输入。' + common : (descriptor.description ?? short) + (pointerTools.has(short)
-        ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '') + common,
+      name: publicName, summary: desktopSummary(short, name.startsWith(WINCU_PREFIX)),
       parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, desktopTool: true,
       capability: () => 'execute', describe: () => publicName, redactInput: () => ({}),

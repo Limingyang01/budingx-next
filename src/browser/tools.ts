@@ -305,7 +305,7 @@ export function createBrowserHost(options: {
   const tool: ToolHandler = {
     name: 'Browser',
     summary:
-      'Operate an isolated local browser in full auto mode. Reuse the current tab across turns. Use list to check sessions and navigate to change URLs in the same tab. Open with headless=false when a visible browser is requested. Use newTab only when the user explicitly requests an additional tab. Use the returned sessionId and pageId to target a specific tab. Take a fresh snapshot after navigation, switching tabs or a stale ref, then use its ref to type or click. Type can also use the focused editable field without a target. A redacted text length in history is metadata.',
+      'Operate an isolated browser in full auto mode. Use list to find sessions, open with headless=false for a visible window, navigate to reuse the tab. Use newTab only on explicit request. Target a tab with sessionId and pageId. Refresh snapshot after navigation, tab switches or a stale ref. For click choose ONE target: snapshot ref, unique CSS selector or exact visible text. For type pass text, for pressKey pass key. Both can target the focused editable field. For wait supply for and value except network_idle. Redacted history values are not arguments.',
     parameters: {
       type: 'object',
       properties: {

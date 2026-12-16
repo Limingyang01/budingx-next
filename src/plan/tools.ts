@@ -91,7 +91,7 @@ export function createPlanModeTools(session: Session, draftPath?: string): ToolH
     {
       name: 'ExitPlanMode',
       parameters: EXIT_PARAMETERS,
-      summary: '退出计划模式并请求批准当前会话计划文件',
+      summary: '先将计划写入当前会话的计划文件，再调用此工具请求批准。无需在参数中重复传计划正文。',
       describe: () => '读取会话计划文件并请求批准',
       capability: () => 'read',
       target: () => ({ kind: 'none' }),

@@ -52,6 +52,49 @@ function waitFor(session, predicate) {
   })
 }
 
+for (const browser of [false, true]) {
+  for (const recovered of [false, true]) {
+    const name = browser ? 'Browser' : 'computer_click'
+    test(`${name}: ${recovered ? 'successful click clears earlier missing-target failures' : 'observation alone does not reset the click breaker'}`, async t => {
+      const click = x => [name, browser
+        ? { action: 'click', ...(x ? { ref: 'item-' + x } : {}) }
+        : x ? { x, y: 161 } : {}]
+      const steps = [click(), click()]
+      if (recovered) steps.push(click(157))
+      steps.push(browser ? ['Browser', { action: 'snapshot' }] : ['computer_screenshot', {}], click(), click(310))
+      const successes = []
+      let index = 0
+      const session = new Session({
+        provider: { async *stream() {
+          const step = steps[index++]
+          if (step) yield { type: 'tool_call_delta', index: 0, callId: 'step-' + index,
+            nameDelta: step[0], argsDelta: JSON.stringify(step[1]) }
+          else yield { type: 'text_delta', text: 'done' }
+          yield { type: 'message_completed', finishReason: step ? 'tool_calls' : 'stop' }
+        } },
+        resolveSnapshot: () => SNAPSHOT,
+        approval: { async request() { return { outcome: 'allow', via: 'user' } } },
+        tools: (browser ? ['Browser'] : ['computer_click', 'computer_screenshot']).map(tool => ({
+          name: tool, desktopTool: !browser, describe: () => tool, redactInput: () => ({}),
+          async execute(input) {
+            if (input.action === 'snapshot' || tool === 'computer_screenshot') return 'observed'
+            if (!input.x && !input.ref) throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT)
+            successes.push(input.ref ?? input.x)
+            return 'sent'
+          }
+        }))
+      })
+      t.after(() => session.dispose())
+      const finalized = waitFor(session, event => event.type === 'turn_finalized')
+      session.submit('click two different targets')
+      const event = await finalized
+      assert.equal(event.outcome, recovered ? 'completed' : 'error')
+      if (!recovered) assert.equal(event.error.code, ERROR_CODES.coreToolLoopDetected)
+      assert.deepEqual(successes, recovered ? (browser ? ['item-157', 'item-310'] : [157, 310]) : [])
+    })
+  }
+}
+
 test('desktop breaker retains safe cause but never copies private engine detail', async t => {
   const { provider, calls } = loopProvider(8)
   const session = new Session({

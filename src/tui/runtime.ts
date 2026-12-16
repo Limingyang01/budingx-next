@@ -580,7 +580,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   tools.push({
     name: 'Skill',
-    summary: 'Activate an available local skill by name for the current turn.',
+    summary: 'Activate a listed local skill for this turn. Pass its registered name, not a file path or the full command with arguments.',
     parameters: {
       type: 'object', properties: { name: { type: 'string' } },
       required: ['name'], additionalProperties: false

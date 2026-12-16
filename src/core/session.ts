@@ -413,7 +413,7 @@ export class Session {
    * SP005 FR-05：同一工具 + 同一参数的连续失败计数。
    * 达到上限后熔断，避免模型在同一个失败调用上空转。
    */
-  private readonly repeatedToolFailures = new Map<string, number>()
+  private readonly repeatedToolFailures = new Map<string, Map<string, number>>()
   /** SP005 FR-05：同一工具 + 同一错误码的连续失败计数（捕捉换参数瞎试）。 */
   private readonly toolFailureStreaks = new Map<string, { code: string | undefined; count: number }>()
   /** SP006 §9：hook 注入的附加上下文，只作用于下一次请求。 */
@@ -2862,7 +2862,6 @@ export class Session {
     // 二级：同一工具 + 同一错误码连续失败 —— 模型换参数瞎试同一件事，
     //       参数签名变了但错误类型没变，同样不会带来新信息。
     // 两种情况都只会让长任务空转到最大迭代次数，因此必须显式停下并给出稳定原因。
-    const signature = this.toolSignature(call.name, call.arguments)
     if (isError) {
       const error = this.recordToolFailure(call.name, call.arguments, errorCode, call.id)
       if (error) {
@@ -2872,7 +2871,9 @@ export class Session {
         return { error }
       }
     } else {
-      this.repeatedToolFailures.delete(signature)
+      // A corrected call can succeed with different arguments. Clear the whole
+      // action's failures, but don't let an intervening snapshot clear clicks.
+      this.repeatedToolFailures.delete(this.failureScope(call.name, call.arguments))
       this.toolFailureStreaks.delete(call.name)
     }
     try {
@@ -2883,16 +2884,25 @@ export class Session {
     return {}
   }
 
+  private failureScope(name: string, args: string | undefined): string {
+    if (name !== 'Browser' && name !== 'Computer') return name
+    const action = JSON.parse(args || '{}')?.action
+    return typeof action === 'string' ? name + '\0' + action : name
+  }
+
   private recordToolFailure(name: string, args: string | undefined, code?: string, callId?: string): ErrorInfo | undefined {
+    const scope = this.failureScope(name, args)
+    const failures = this.repeatedToolFailures.get(scope) ?? new Map<string, number>()
     const signature = this.toolSignature(name, args)
-    const count = (this.repeatedToolFailures.get(signature) ?? 0) + 1
-    this.repeatedToolFailures.set(signature, count)
+    const count = (failures.get(signature) ?? 0) + 1
+    failures.set(signature, count)
+    this.repeatedToolFailures.set(scope, failures)
     const previous = this.toolFailureStreaks.get(name)
     const streak = previous && previous.code === code ? previous.count + 1 : 1
     this.toolFailureStreaks.set(name, { code, count: streak })
     const sameArguments = count >= MAX_REPEATED_TOOL_FAILURES
     if (!sameArguments && streak < MAX_TOOL_FAILURE_STREAK) return undefined
-    this.repeatedToolFailures.delete(signature)
+    this.repeatedToolFailures.delete(scope)
     this.toolFailureStreaks.delete(name)
     const failure = sameArguments ? `failed ${count} times with the same arguments (${code ?? 'unknown'})`
       : `failed ${streak} times in a row with the same error (${code ?? 'unknown'})`

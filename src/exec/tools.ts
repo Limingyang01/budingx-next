@@ -31,11 +31,12 @@ const TOOL_PARAMETERS = {
   properties: {
     command: {
       type: 'string',
-      description: '要执行的命令文本（交给所选 shell 解释）。'
+      description: '非空命令，使用当前工具对应的 shell 语法。工作目录和环境由宿主提供，不传 cwd、env。后台任务用 run_in_background。'
     },
     timeout: {
       type: 'number',
-      description: '超时时间（毫秒）；缺省 120000，超过 600000 会被夹紧。'
+      minimum: 1,
+      description: '正数毫秒，默认 120000，最多 600000。'
     },
     description: {
       type: 'string',

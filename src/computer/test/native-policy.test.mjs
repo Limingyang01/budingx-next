@@ -7,6 +7,23 @@ import { budgetTree } from '../engine/mcp/observation-budget.mjs'
 import { McpClient } from '../../tui/dist/tui/mcp/client.js'
 
 const bounds = { left: -100, top: 20, width: 100, height: 50 }
+test('desktop wait and find require queries before engine dispatch and click hides browser-only modifiers', () => {
+  assert.throws(() => scopedInput('find', { query: ' ' }, bounds), { code: 'BUDINGX_COMPUTER_018' })
+  assert.throws(() => scopedInput('wait_for', { condition: 'text' }, bounds), { code: 'BUDINGX_COMPUTER_018' })
+  assert.deepEqual(scopedInput('wait_for', { condition: 'window' }, bounds), { condition: 'window' })
+  assert.equal(visibleSchema({ properties: { modifiers: {} } }, 'click').properties.modifiers, undefined)
+})
+test('point tool schemas explain the target alternatives and reject incomplete targets before dispatch', () => {
+  for (const name of ['click', 'double_click', 'move', 'element_info', 'scroll']) {
+    const schema = visibleSchema({ type: 'object', properties: {
+      x: { type: 'integer' }, y: { type: 'integer' }, elementId: { type: 'string' }
+    } }, name)
+    assert.equal(schema.minProperties, 1)
+    assert.match(schema.properties.elementId.description, /snapshot/)
+    for (const args of [{}, { x: -12 }, { y: 30 }, { coordinateSpace: 'image' }])
+      assert.throws(() => scopedInput(name, args, bounds), { code: 'BUDINGX_COMPUTER_018' })
+  }
+})
 test('only trusted parameters and complete physical points may cross the desktop boundary', () => {
   const fields = ['processId', 'nativeWindowHandle', 'windowTitle', 'desktop', 'browserTab', 'activate', 'steps',
     '_wcuApproval', 'experience', 'testCase', 'observationToken', 'treeDeltaBase']

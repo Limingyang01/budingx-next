@@ -28,7 +28,8 @@ async function fixture(t, extra = {}) {
       overlay: () => ({ show: async () => {}, close: async () => {} }),
       connect: async () => {
         state.connections++
-        return { tools: names.map(n => ({ name: prefix + n, inputSchema: { type: 'object', properties: {} } })),
+        return { tools: names.map(n => ({ name: prefix + n, description: 'engine-only browserTab nativeWindowHandle',
+          inputSchema: { type: 'object', properties: {} } })),
           async callTool(name, args, signal) {
             state.calls.push({ name, args, signal })
             if (name === prefix + 'type_text' || name === prefix + 'keypress') state.writes++
@@ -72,6 +73,12 @@ test('Computer Use tool descriptions explain permissions, observation, stop and 
   assert.match(computer.summary, /观察/)
   assert.match(computer.summary, /结果未确认/)
   assert.match(computer.summary, /stop 急停/)
+  const click = host.tools.find(tool => tool.name === 'computer_click')
+  assert.match(click.summary, /elementId.*x.*y.*脱敏/)
+  assert.equal(click.parameters.minProperties, 1)
+  for (const tool of host.tools) assert.doesNotMatch(tool.summary, /browserTab|nativeWindowHandle/)
+  assert.match(host.tools.find(tool => tool.name === 'computer_activate_window').summary, /\{\}/)
+  assert.match(host.tools.find(tool => tool.name === 'computer_wait_for').summary, /condition.*query/)
   for (const name of ['snapshot', 'screenshot', 'click', 'type_text']) {
     const tool = host.tools.find(candidate => candidate.name === publicPrefix + name)
     assert.ok(tool, name + ' tool is registered')

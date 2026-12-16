@@ -214,7 +214,7 @@ export function createWorkspaceTools(
 
   const read: ToolHandler = {
     name: 'Read',
-    summary: 'Read a numbered text file or Jupyter notebook inside the workspace. Text files support an optional line range.',
+    summary: 'Read one workspace file by file_path. Text lines are numbered from 1. For notebooks read cells, for images get metadata only. Use Glob to list files.',
     parameters: {
       type: 'object',
       properties: {
@@ -250,7 +250,7 @@ export function createWorkspaceTools(
 
   const write: ToolHandler = {
     name: 'Write',
-    summary: 'Create or overwrite a text file inside the workspace.',
+    summary: 'Create or overwrite a UTF-8 workspace file with its full content. Use Read first for an existing file and again if it changed. Use Edit for a small replacement.',
     parameters: {
       type: 'object',
       properties: {
@@ -273,7 +273,7 @@ export function createWorkspaceTools(
   const edit: ToolHandler = {
     name: 'Edit',
     summary:
-      'Replace an exact literal string in a file. The match must be unique unless replace_all is set.',
+      'Use Read first for an existing UTF-8 file and again if it changed. Match old_string literally, including whitespace but excluding Read line numbers. Include enough context for a unique match unless replace_all is true.',
     parameters: {
       type: 'object',
       properties: {
@@ -331,7 +331,7 @@ export function createWorkspaceTools(
   const grep: ToolHandler = {
     name: 'Grep',
     summary:
-      'Search file contents by regular expression inside the workspace. Supports output modes, context lines, type filters and pagination.',
+      'Search workspace text with a regex pattern. Defaults to file names. Set output_mode="content" for matching lines and context, or "count" for counts. Use glob to restrict files.',
     parameters: {
       type: 'object',
       properties: {

@@ -9,6 +9,40 @@ const reserved = new Set(['nativeWindowHandle', 'processId', 'windowTitle', 'act
 export const pointerTools = new Set(['click', 'double_click', 'move', 'drag', 'scroll', 'element_info'])
 export type DesktopFrame = { width: number; height: number; bounds: Rectangle }
 
+// The upstream descriptors also describe browser tabs, background actions and
+// arbitrary target windows. Only document the surface actually exposed here.
+const pointTarget = '。每次传最新桌面 snapshot 的 elementId 或顶层整数 x、y。截图示例 {"coordinateSpace":"image","x":120,"y":80}，按实际位置替换数字。OCR 坐标用 screen。历史参数已脱敏，不要照抄空对象。'
+const desktopSummaries: Record<string, string> = {
+  snapshot: '读取已选窗口的控件和 elementId。无需参数，纯文本观察可传 includeScreenshot=false。',
+  screenshot: '截取已选窗口。无需参数。按截图定位时，下一次点击使用 coordinateSpace="image"。',
+  accessibility_tree: '读取已选窗口控件树，不截图。控件缺失时再用 screenshot 或 ocr。',
+  find: '传非空 query 查找控件，例如 {"query":"搜索"}。先核对结果再使用 elementId。',
+  ocr: '识别已选窗口可见文字。可传 query 查找原文，返回的屏幕坐标用 coordinateSpace="screen"。',
+  element_info: '查看元素信息' + pointTarget,
+  click: '单击' + pointTarget + '被遮挡后先用 Computer observe 核对窗口。',
+  double_click: '双击一次' + pointTarget,
+  move: '移动鼠标指针' + pointTarget,
+  scroll: '滚动，deltaY 正数向下、负数向上' + pointTarget,
+  drag: '传 path 数组，包含起点和终点两个 {x,y}。截图坐标在顶层传 coordinateSpace="image"。',
+  type_text: '向最近聚焦的控件输入文字。传非空 text，先确认输入焦点。已核验的文字不要重复输入。',
+  keypress: '向当前焦点发一组 keys，如 ["down"] 或 ["ctrl","a"]。连续按键用 thenKeys 如 [["enter"]]。Windows 支持 ArrowDown 等别名，禁止 Windows 键。点击受阻后先重新观察。',
+  focus: '用最新快照的 elementId 聚焦控件。焦点不明时先观察。',
+  invoke: '传 elementId 执行控件默认动作。成功后不要对同一控件再补一次点击。',
+  set_value: '传 elementId 和字符串 value 设置可编辑控件的值，完成后观察结果。',
+  activate_window: '传 {} 恢复已选窗口到前台。切换目标请先用 Computer windows 和 observe。',
+  move_window: '传屏幕整数 x、y 移动已选窗口。移动后重新截图定位。',
+  close_window: '请求关闭已选窗口。传 {}，出现保存提示时先核对状态。',
+  wait: '传 milliseconds 短暂等待。需要确认界面变化时用 wait_for。',
+  wait_for: '等待已选窗口内的条件。condition 为 text 或 element 时必须传非空 query，等待消失加 appear=false。等待窗口用 condition="window"。'
+}
+
+export function desktopSummary(short: string, windows: boolean): string {
+  const action = short === 'move' && !windows
+    ? '移动鼠标指针，传整数 x 和 y。按截图定位时传 coordinateSpace="image"。'
+    : desktopSummaries[short] ?? short
+  return action + '\n需要完全权限、Computer Use 已开启并在 /computer-permissions 授权应用。先观察，只操作已选窗口。禁止操作终端、本产品、密码及系统授权界面。结果未确认时重新观察，不重复提交。Esc 或 Computer stop 急停。'
+}
+
 export function normalizeWindowsKeys(input: Record<string, unknown>) {
   const invalid = (): never => {
     throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
@@ -44,6 +78,7 @@ export function visibleSchema(schema: unknown, short = '') {
   // The product always preserves the selected field. Advertising "main" would
   // invite an implicit refocus that the authorization boundary must refuse.
   delete properties.focusMode
+  if (short === 'click') delete properties.modifiers
   if (short === 'keypress') delete properties.holdMs
   for (const key of ['method', 'dispatch']) {
     const field = properties[key] as { enum?: string[] } | undefined
@@ -53,10 +88,12 @@ export function visibleSchema(schema: unknown, short = '') {
   if (pointerTools.has(short)) {
     properties.coordinateSpace = { type: 'string', enum: ['image', 'screen'],
       description: 'image = 最新截图内像素（左上角 0,0），自动换算。screen = 屏幕物理像素（默认，适用于 OCR）。' }
+    if (properties.elementId) properties.elementId = { ...properties.elementId as object, minLength: 1,
+      description: 'Use an elementId from the latest desktop snapshot, not a Browser ref. Omit x and y for this target.' }
     for (const axis of ['x', 'y']) if (properties[axis])
-      properties[axis] = { ...properties[axis] as object, description: 'Pixel in the specified coordinateSpace' }
+      properties[axis] = { ...properties[axis] as object, description: 'Integer pixel in coordinateSpace. Always supply both x and y for a coordinate target.' }
   }
-  return { ...original, properties }
+  return { ...original, properties, ...(pointerTools.has(short) ? { minProperties: 1 } : {}) }
 }
 
 export function scopedInput(short: string, raw: Record<string, unknown>, bounds: Rectangle, vision?: boolean, frame?: DesktopFrame) {
@@ -67,7 +104,17 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
     if (reserved.has(key) || key.startsWith('_')) deny()
   }
   const space = input.coordinateSpace ?? 'screen'
+  if (short === 'wait_for' && input.condition === undefined) input.condition = 'window'
+  if ((short === 'find' || (short === 'wait_for' && input.condition !== 'window')) &&
+      (typeof input.query !== 'string' || !input.query.trim()))
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请提供非空 query，例如要查找的控件名称或界面原文')
+  if (short === 'click' && Array.isArray(input.modifiers) && input.modifiers.length)
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '桌面点击不支持 modifiers')
   if ('coordinateSpace' in input && (!pointerTools.has(short) || !['image', 'screen'].includes(String(space)))) deny()
+  const element = typeof input.elementId === 'string' && input.elementId.trim().length > 0
+  if (pointerTools.has(short) && short !== 'drag' && !element && (input.x == null || input.y == null))
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
+      '缺少目标。请传最新 snapshot 的 elementId，或按最新截图传 coordinateSpace="image" 和顶层整数 x、y。历史参数已脱敏，不能照抄空对象。')
   delete input.coordinateSpace
   if (space === 'image') {
     if (!frame || input.elementId != null) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请获取最新截图后再使用图片坐标')
@@ -88,9 +135,6 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
   if (typeof input.elementId === 'string' && /^uia:root(?:\.|$)/i.test(input.elementId)) deny()
   if (input.dispatch === 'background' || input.method === 'background' || input.focusMode === 'main')
     throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '不允许后台输入或自动切换焦点，请先点击输入框再仅传 text')
-  const element = typeof input.elementId === 'string' && input.elementId.trim().length > 0
-  if (['click', 'double_click', 'move'].includes(short) && !element && !('x' in input))
-    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请提供 elementId 或完整的 x、y 坐标')
   if (['set_value', 'focus', 'invoke'].includes(short) && !element)
     throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请先观察窗口并选择 elementId')
   if (short === 'set_value' && typeof input.value !== 'string')
