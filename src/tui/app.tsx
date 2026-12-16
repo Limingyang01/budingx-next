@@ -566,6 +566,14 @@ export function App({
   const [, bumpEditor] = useReducer((n: number) => n + 1, 0)
   const ctrlC = useRef(0)
   const pick = (a: string, b: string) => (zh ? a : b)
+  const topHint = pick('回到顶部 · Ctrl+Home', 'Jump to top · Ctrl+Home')
+  const endHint = pick('回到最新 · Ctrl+End', 'Jump to bottom · Ctrl+End')
+  const unread = unseenMessages > 0 ? pick(`${unseenMessages} 条新消息 · `, `${unseenMessages} new messages · `) : ''
+  const directions = offset > 0 ? topHint + '   ' + endHint : endHint
+  const shortcuts = offset > 0 ? 'Ctrl+Home  Ctrl+End' : 'Ctrl+End'
+  const scrollHint = [unread + directions, unread + shortcuts, shortcuts, 'Ctrl+End']
+    .find(label => stringWidth(label) <= width)
+  const borderHint = width >= stringWidth(topHint) + 4 ? topHint : 'Ctrl+Home'
   const effort = commandContext.effort
   const [effortIndex, setEffortIndex] = useState<number>()
   // 0.5.4：上下文占用用「饼图字形 + 百分比」显示（类似参考实现的状态栏），
@@ -2402,14 +2410,13 @@ export function App({
         )}
         {scrolled && (
           <Box justifyContent="flex-end">
-            <Text color={ACCENT} wrap="truncate-end">
-              {unseenMessages > 0 && pick(`${unseenMessages} 条新消息 · `, `${unseenMessages} new messages · `)}
-              {pick('回到最新 · Ctrl+End', 'Jump to bottom · Ctrl+End')}
-            </Text>
+            <Text color={ACCENT} wrap="truncate-end">{scrollHint}</Text>
           </Box>
         )}
         {fullScreen && completionMenu}
-        {fullScreen && (
+        {fullScreen && (maxScroll > 0 && !scrolled && !composerHidden && !search && !completionMenu && width >= 12 ? (
+          <Text color={ACCENT} wrap="truncate-end">{'─'.repeat(width - stringWidth(borderHint) - 1)} {borderHint}</Text>
+        ) : (
           <Box
             height={1}
             borderStyle="single"
@@ -2418,7 +2425,7 @@ export function App({
             borderRight={false}
             borderBottom={false}
           />
-        )}
+        ))}
         <Box ref={inputBox}>
           {composerHidden ? null : search ? (
             <Box flexDirection="column">

@@ -9,7 +9,7 @@ import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js
 
 const prefix = 'windows_computer_use_'
 const publicPrefix = 'computer_'
-const names = ['snapshot', 'screenshot', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
+const names = ['snapshot', 'screenshot', 'find', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
 async function fixture(t, extra = {}) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
   t.after(() => rm(home, { recursive: true, force: true }))
@@ -87,6 +87,23 @@ test('Computer Use tool descriptions explain permissions, observation, stop and 
     assert.match(tool.summary, /结果未确认/)
     assert.match(tool.summary, /Esc|停止/)
   }
+})
+
+test('find exposes the elementId expected by set_value without guessing missing targets', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.result = { ok: true, results: [{ id: 'uia:rt:42-1', name: 'Chart Name' }, { id: 'uia:root.1' }] }
+  const rows = JSON.parse(await call('find', { query: 'Chart Name' })).results
+  assert.equal(rows[0].elementId, 'uia:rt:42-1')
+  assert.equal(rows[0].id, rows[0].elementId)
+  assert.equal(rows[1].elementId, undefined)
+  state.result = { ok: true, action: 'set_value' }
+  await call('set_value', { elementId: rows[0].elementId, value: 'fixture' })
+  assert.equal(state.calls.at(-1).args.elementId, rows[0].id)
+  for (const name of ['find', 'set_value', 'click']) {
+    await assert.rejects(call(name, {}), { code: COMPUTER_ERROR.INVALID_INPUT })
+  }
+  assert.equal(state.calls.length, 3)
 })
 
 test('desktop history distinguishes redacted parameters from missing ones without revealing values', async t => {

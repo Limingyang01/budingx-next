@@ -84,7 +84,10 @@ export function normalizeForApi(
         if (!entry || entry.answered) continue
         entry.answered = true
         entry.images = message.blocks.filter((image): image is ImageBlock => image.type === 'tool_image' && image.callId === block.callId)
-        result.push({ role: 'tool', tool_call_id: block.callId, content: block.content })
+        const content = block.isError && !block.content.startsWith('<tool_use_error>')
+          ? '<tool_use_error>' + block.content + '</tool_use_error>'
+          : block.content
+        result.push({ role: 'tool', tool_call_id: block.callId, content })
       }
       continue
     }

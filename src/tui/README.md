@@ -98,6 +98,7 @@ The active turn indicator sits above the input. Queued prompts appear below it. 
 - Shift+Tab — switch Allow edits and Full auto
 - Mouse wheel or PageUp / PageDown — scroll the conversation in full-screen mode
 - Ctrl+Home or Ctrl+Up — jump to the top of the full-screen conversation. Ctrl+End returns to the latest message.
+- When there is scrollback, the upper input border shows Ctrl+Home at the bottom. The scroll indicator shows both shortcuts in the middle and Ctrl+End at the top.
 - Drag over visible user or assistant text in full-screen mode, then press Ctrl+C or right-click to copy the highlighted text. Esc clears the selection. Screen line breaks are preserved.
 - Ctrl+O — open or close transcript view with expanded tool results. Press / to search the conversation
 - Ctrl+R — search input history and recall a draft

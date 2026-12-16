@@ -93,7 +93,12 @@ export function visibleSchema(schema: unknown, short = '') {
     for (const axis of ['x', 'y']) if (properties[axis])
       properties[axis] = { ...properties[axis] as object, description: 'Integer pixel in coordinateSpace. Always supply both x and y for a coordinate target.' }
   }
-  return { ...original, properties, ...(pointerTools.has(short) ? { minProperties: 1 } : {}) }
+  const pointOrElement = pointerTools.has(short) && properties.elementId && properties.x && properties.y
+  return {
+    ...original, properties,
+    ...(pointerTools.has(short) ? { minProperties: 1 } : {}),
+    ...(pointOrElement ? { anyOf: [{ required: ['elementId'] }, { required: ['x', 'y'] }] } : {})
+  }
 }
 
 export function scopedInput(short: string, raw: Record<string, unknown>, bounds: Rectangle, vision?: boolean, frame?: DesktopFrame) {

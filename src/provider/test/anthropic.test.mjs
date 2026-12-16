@@ -3,8 +3,42 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAnthropicProvider, probeAnthropic, discoverModelsAnthropic } from '../../tui/dist/provider/anthropic.js'
 import { sseResponse, fakeFetch, collect, startFrame, textBlock, toolBlock, deltaFrame, stopFrame } from './anthropic-helpers.mjs'
+import { normalizeForApi } from '../../tui/dist/core/normalize.js'
 
 const BASE = 'https://api.anthropic.example'
+
+test('desktop validation failures reach the follow-up request as tool errors', async () => {
+  const messages = normalizeForApi([
+    { role: 'user', blocks: [{ type: 'text', text: 'find' }] },
+    { role: 'assistant', blocks: [{ type: 'tool_use', id: 'find', name: 'computer_find', input: {} }] },
+    { role: 'tool', blocks: [{ type: 'tool_result', callId: 'find', content: '请输入 query', isError: true }] }
+  ])
+  const fetchImpl = fakeFetch(() => sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 2), stopFrame]))
+  const provider = createAnthropicProvider({ baseUrl: BASE, fetchImpl })
+  await collect(provider, { model: 'm', messages })
+  const block = fetchImpl.calls[0].body.messages.at(-1).content[0]
+  assert.equal(block.is_error, true)
+  assert.match(block.content, /query/)
+})
+
+test('完整桌面参数可随 tool_use 首帧返回，空 input 不会覆盖分片', async () => {
+  const frames = [
+    startFrame(),
+    { type: 'content_block_start', index: 0, content_block: {
+      type: 'tool_use', id: 'find', name: 'computer_find', input: { query: 'Search' }
+    } },
+    { type: 'content_block_stop', index: 0 },
+    ...toolBlock(1, 'click', 'computer_click', ['{"x":3,', '"y":4}']),
+    deltaFrame('tool_use', 50), stopFrame
+  ]
+  frames[3].content_block.input = {}
+  const provider = createAnthropicProvider({ baseUrl: BASE, fetchImpl: fakeFetch(() => sseResponse(frames)) })
+  const events = await collect(provider, { model: 'm', messages: [{ role: 'user', content: 'go' }] })
+  const deltas = events.filter(event => event.type === 'tool_call_delta')
+  const args = index => deltas.filter(d => d.index === index).map(d => d.argsDelta).join('')
+  assert.equal(args(0), '{"query":"Search"}')
+  assert.equal(args(1), '{"x":3,"y":4}')
+})
 
 test('请求形状：system 顶层、x-api-key、anthropic-version、max_tokens 缺省 8192、tools input_schema', async () => {
   const fetchImpl = fakeFetch(() => sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 3), stopFrame]))

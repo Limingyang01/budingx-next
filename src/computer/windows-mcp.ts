@@ -901,6 +901,19 @@ export function createWindowsMcpToolHost(options: Options) {
             if (short !== 'wait') validateObservation(result, ctx.vision, after)
             live(task)
             task.journal.write(task.steps, name, 'observed')
+            if (short === 'find' && name.startsWith(WINCU_PREFIX)) {
+              // Windows returns UIA RuntimeIds as id. Consumers take elementId.
+              // Never promote tree positions, OCR labels or unrelated IDs.
+              const payload = JSON.parse(typeof result === 'string' ? result : result.text)
+              if (Array.isArray(payload.results)) {
+                for (const row of payload.results) {
+                  if (typeof row?.id === 'string' && /^uia:rt:-?\d+(?:--?\d+)+$/.test(row.id) && row.elementId === undefined)
+                    row.elementId = row.id
+                }
+                const text = JSON.stringify(payload)
+                return typeof result === 'string' ? text : { ...result, text }
+              }
+            }
             if (observesWindow.has(short)) {
               task.nativeFrame = undefined
               if (typeof result !== 'string' && result.images?.length === 1) {

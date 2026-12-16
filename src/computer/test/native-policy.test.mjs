@@ -19,6 +19,7 @@ test('point tool schemas explain the target alternatives and reject incomplete t
       x: { type: 'integer' }, y: { type: 'integer' }, elementId: { type: 'string' }
     } }, name)
     assert.equal(schema.minProperties, 1)
+    assert.deepEqual(schema.anyOf, [{ required: ['elementId'] }, { required: ['x', 'y'] }])
     assert.match(schema.properties.elementId.description, /snapshot/)
     for (const args of [{}, { x: -12 }, { y: 30 }, { coordinateSpace: 'image' }])
       assert.throws(() => scopedInput(name, args, bounds), { code: 'BUDINGX_COMPUTER_018' })

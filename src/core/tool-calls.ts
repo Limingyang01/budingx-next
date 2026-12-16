@@ -45,7 +45,12 @@ export function assembleToolCalls(
     last = index
     if (fragment.callId) slot.id += fragment.callId
     if (fragment.nameDelta) slot.name += fragment.nameDelta
-    if (fragment.argsDelta) slot.args += fragment.argsDelta
+    if (fragment.argsDelta) {
+      // A gateway may emit {} on the tool-name frame ahead of the real JSON.
+      // Keep genuinely empty calls and reject conflicting non-empty payloads.
+      if (slot.args === '{}' && fragment.argsDelta.trimStart().startsWith('{')) slot.args = ''
+      slot.args += fragment.argsDelta
+    }
   }
 
   const calls: ToolCall[] = []
