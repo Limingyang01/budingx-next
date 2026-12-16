@@ -72,11 +72,11 @@ test('wincu backend drives a real window end to end through the product host', {
   assert.ok(windows.some(window => window.hwnd === hwnd), 'fixture window must be authorized')
   await tool('Computer').execute({ action: 'select', window: hwnd }, ctx)
   await tool('Computer').execute({ action: 'activate' }, ctx)
-  const snapshot = await tool('computer_snapshot').execute({ includeScreenshot: true }, ctx)
+  const snapshot = await tool('windows_computer_use_snapshot').execute({ includeScreenshot: true }, ctx)
   assert.ok(snapshot.images?.length, 'snapshot must deliver a screenshot image')
   assert.ok(snapshot.images[0].width <= 1568 && snapshot.images[0].height <= 1568,
     'capture must fit the product image limit: ' + snapshot.images[0].width + 'x' + snapshot.images[0].height)
-  const ocr = await tool('computer_ocr').execute({}, ctx)
+  const ocr = await tool('windows_computer_use_ocr').execute({}, ctx)
   assert.match(typeof ocr === 'string' ? ocr : ocr.text, /note/i, 'OCR should read the synthetic window')
   const tree = JSON.parse(String(snapshot.text))
   const find = node => {
@@ -87,9 +87,9 @@ test('wincu backend drives a real window end to end through the product host', {
   const editor = find(tree.tree ?? tree)
   assert.ok(editor?.id, 'snapshot must expose the editor element id')
   await writeFile(join(root, 'armed.txt'), '')
-  await tool('computer_click').execute({ elementId: editor.id }, ctx)
+  await tool('windows_computer_use_click').execute({ elementId: editor.id }, ctx)
   const text = 'SP013 wincu 你好，我是budingx'
-  await tool('computer_type_text').execute({ text }, ctx)
+  await tool('windows_computer_use_type_text').execute({ text }, ctx)
   const typed = join(root, 'typed.txt')
   for (let attempt = 0; attempt < 200; attempt++) {
     if (existsSync(typed) && (await readFile(typed, 'utf8')) === text) return

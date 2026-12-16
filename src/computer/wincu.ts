@@ -5,8 +5,6 @@ export type WincuTarget = { hwnd: string; pid: number }
 export type WindowsMcpToolDescriptor = { name: string; description?: string; inputSchema?: unknown }
 
 export const WINCU_PREFIX = 'windows_computer_use_'
-// 平台无关的公开工具名前缀；模型和用户只看到这一套名称。
-export const COMPUTER_NATIVE_PREFIX = 'computer_'
 // 对齐原仓：Computer 回合暴露的原生桌面工具（排除本产品的窗口生命周期与工具管理）。
 export const WINCU_NATIVE_TOOLS = new Set([
   'snapshot', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'type_text',
@@ -14,20 +12,9 @@ export const WINCU_NATIVE_TOOLS = new Set([
   'accessibility_tree', 'activate_window', 'close_window', 'move_window'
 ])
 export function isNativeTool(name: string): boolean {
-  const short = nativeToolShortName(name)
-  return !!short && WINCU_NATIVE_TOOLS.has(short)
+  return name.startsWith(WINCU_PREFIX) && WINCU_NATIVE_TOOLS.has(name.slice(WINCU_PREFIX.length))
 }
 
-/** 同时兼容引擎内部前缀（Windows 引擎）与对外中性前缀。 */
-export function nativeToolShortName(name: string): string | undefined {
-  if (name.startsWith(COMPUTER_NATIVE_PREFIX)) return name.slice(COMPUTER_NATIVE_PREFIX.length)
-  if (name.startsWith(WINCU_PREFIX)) return name.slice(WINCU_PREFIX.length)
-  return undefined
-}
-
-export function publicNativeToolName(short: string): string {
-  return COMPUTER_NATIVE_PREFIX + short
-}
 
 const clickSchema = {
   type: 'object', additionalProperties: false, properties: {

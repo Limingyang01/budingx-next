@@ -2,9 +2,8 @@ import { createTeamDeletion } from '../team/delete.js'
 import { createBrowserHost } from '../browser/tools.js'
 import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
-import { createMacComputerEngine } from '../computer/macos-engine.js'
 import { createProvisioningController, formatProvisionEvent, type ProvisioningController } from '../computer/provisioning.js'
-import { computerEnginePath, createMacConnector, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
+import { computerEnginePath, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
 import { createComputerOverlay } from '../computer/overlay.js'
 import { ACCENT } from './render/header.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
@@ -431,18 +430,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   const computerBackend = options.computerBackend ??
     (process.env.BUDINGX_COMPUTER_BACKEND === 'upstream' ? 'upstream' : 'wincu')
-  const macComputer = process.platform === 'darwin' ? createMacComputerEngine({ home: options.home }) : undefined
   // 内置引擎随包安装，显式回退的 Windows-MCP 仍使用私有 uv 供给。
   const computerProvisioning = options.computerProvisioning ?? createProvisioningController({
     home: options.home,
-    ...(macComputer
-      ? { ensureRuntime: async () => {
-          const { command, args } = macComputer.ensureAvailable()
-          return { command, args, env: {} }
-        } }
-      : computerBackend === 'wincu'
-        ? { ensureRuntime: async () => ({ command: process.execPath, args: [computerEnginePath()], env: {} }) }
-        : {})
+    ...(computerBackend === 'wincu'
+      ? { ensureRuntime: async () => ({ command: process.execPath, args: [computerEnginePath()], env: {} }) }
+      : {})
   })
   const computerPermissionsHost = createComputerToolHost({
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
@@ -450,9 +443,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     owner: () => session.id,
     getMode: () => policy.getMode(),
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
-    ...(macComputer
-      ? { driver: () => macComputer.driver(), inventory: () => macComputer.inventory() }
-      : {}),
     onStop: owner => { if (owner === session.id && session.isBusy) session.interrupt('user') },
     provisioning: computerProvisioning
   })
@@ -473,17 +463,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       if (result.answers[question] === '始终允许') return 'always'
       return result.answers[question] === '仅本次' && computerBackend === 'wincu' ? 'once' : 'deny'
     },
-    ...(macComputer
-      ? {
-          connect: createMacConnector(macComputer),
-          nativeDriver: () => macComputer.driver(),
-          launchApp: (app: { path?: string; name?: string }) => macComputer.launch(app),
-        }
-      : {
-          connect: computerBackend === 'wincu'
-            ? createWincuConnector(options.home)
-            : createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
-        }),
+    connect: computerBackend === 'wincu'
+      ? createWincuConnector(options.home)
+      : createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
     owner: () => session.id, getMode: () => policy.getMode(),
     checkPolicy: path => !session.planMode.active && policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
     overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),

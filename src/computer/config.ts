@@ -1,7 +1,7 @@
 // SP013 §9：~/.budingx/computer.json 的读写与安全默认。
 // 配置损坏时返回安全默认（无授权）并给出警告，不阻断产品启动；未知字段保留。
 import { existsSync, readFileSync } from 'node:fs'
-import { join, posix, win32 } from 'node:path'
+import { join, win32 } from 'node:path'
 import { writeJsonAtomic, writeTextAtomic } from '../storage/atomic.js'
 import { ensurePrivateDirectory } from '../storage/private-file.js'
 import { dataRoot } from '../storage/paths.js'
@@ -58,20 +58,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Stable application identity; never accept a basename, PID or window handle as an app grant. */
-export function computerAppPath(value: unknown, platform: NodeJS.Platform = process.platform): string | undefined {
+/** Stable executable identity; never accept a basename, PID or window handle as an app grant. */
+export function computerAppPath(value: unknown): string | undefined {
   if (typeof value !== 'string' || /[\p{Cc}\p{Bidi_Control}]/u.test(value)) return undefined
-  if (platform === 'darwin') {
-    const trimmed = value.trim()
-    // 真实 macOS 只接受 POSIX 绝对路径；非 macOS 上的单元测试允许构造临时 .app 夹具路径。
-    const posixPath = trimmed.startsWith('/')
-    const fixturePath = process.platform !== 'darwin' && /^[A-Za-z]:[\\/]/.test(trimmed)
-    if ((!posixPath && !fixturePath) || !/\.app$/i.test(trimmed)) return undefined
-    if (fixturePath) return trimmed
-    const normalized = posix.normalize(trimmed)
-    if (!normalized.startsWith('/') || !/\.app$/i.test(normalized)) return undefined
-    return normalized === '/' ? undefined : normalized
-  }
   const path = win32.normalize(value)
   if (!/^(?:[a-z]:\\|\\\\[^\\]+\\[^\\]+\\)/i.test(path) || !/\.exe$/i.test(path)) return undefined
   return path.toLowerCase()

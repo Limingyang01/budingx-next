@@ -582,11 +582,6 @@
       "verificationSource": "public-registry-provenance-and-independent-install",
       "ciArtifactDownloaded": false,
       "workflowConclusion": "success"
-    },
-    {
-      "version": "0.13.5",
-      "iteration": "SP013",
-      "status": "prepared"
     }
   ]
 }

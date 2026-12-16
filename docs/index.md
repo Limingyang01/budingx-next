@@ -1,7 +1,5 @@
 # 文档导航
 
-**0.13.5（SP013）已准备（prepared，尚未发布）。** macOS 15+ Computer Use 补充：私有 helper 由进仓 Peekaboo 自动化核心源码构建；工具名与文案平台无关，复用现有 `/computer*` 命令和权限页。[发行说明](../release-notes/v0.13.5.md) · [SP013 macOS Computer Use](../SP/SP013/macos-computer-use/STATUS.md)
-
 **0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
@@ -32,7 +30,6 @@ budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式
 14. [Computer Use 开源调研](requirements/computer-use-research/research.md)：SP013 前置调研——开源 CU 能力上限、Codex CU 边界、Windows 执行层选型、效果门槛；不授权开发。
 15. [SP013 Computer Use](../SP/SP013/requirements-summary.md)：Windows 前台受控、日常可用中短任务；需求/设计/计划/STATUS 入口。
 16. [参考仓 Computer Use 实现盘点](requirements/computer-use-research/reference-implementation.md)：参考副本确有 vendor CU（Codex 风格 20 工具 + pyautogui/mss helper），但无 LICENSE、不可复制；只读机制。
-17. [macOS Computer Use 前置调研：Peekaboo 作为执行层来源](requirements/computer-use-research/macos-peekaboo.md)：MIT 自动化核心可源码进仓，但只裁剪 AutomationKit/AXorcist 等并自建 helper；沿用现有命令/权限页/平台无关工具面，不依赖上游，不授权开发。
 
 开发约定见 [AGENTS.md](../AGENTS.md)，开发技能入口见 [skills/README.md](../skills/README.md)，第三方许可见 [声明](../THIRD-PARTY-NOTICES.md)。
 

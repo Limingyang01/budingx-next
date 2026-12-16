@@ -36,5 +36,3 @@ SP012 同轮补丁 **0.12.2** 已登记为 `published`。[正式发布回执](..
 **0.12.3** 已登记为 `published`，此前 npm `latest` 指向 0.12.3。[正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
 
 **0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
-
-**0.13.5（SP013 补丁）已准备（prepared，尚未发布）。** macOS 15+ Computer Use 补充与平台无关工具/文案；等待维护者真机验收后在 GitHub Actions 触发发布。[发行说明](../release-notes/v0.13.5.md)

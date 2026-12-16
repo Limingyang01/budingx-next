@@ -155,7 +155,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     <Text>{enabled ? (ready ? pick('开启 (ON)', 'Enabled (ON)')
       : provision.state === 'provisioning' ? pick('准备中 (PREPARING)', 'Preparing (PREPARING)')
       : pick('未就绪 (NOT READY)', 'Not ready (NOT READY)')) : pick('关闭 (OFF)', 'Disabled (OFF)')}</Text>
-    {!supported && <Text dimColor>{pick('需要当前交互桌面会话', 'Requires an interactive desktop session')}</Text>}
+    {!supported && <Text dimColor>{pick('需要 Windows 交互会话', 'Requires an interactive Windows session')}</Text>}
     {supported && !enabled && !loading && <Text dimColor>{pick('开启后可管理已授权应用。', 'Enable Computer Use to manage allowed apps.')}</Text>}
     {supported && enabled && provision.state === 'provisioning' && <>
       <Text color="magenta">{provision.phase
@@ -170,7 +170,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     {loading && <Text dimColor>{pick('正在更新…', 'Updating…')}</Text>}
     {failed && <Text color="yellow">{pick('更新失败。请重试或按 r 刷新。', 'Update failed. Retry or press r to refresh.')}</Text>}
     {enabled && ready && <>
-      <Text>{enteringPath ? pick('本地应用路径：', 'Local application path: ') + pathInput : pick('全部应用', 'All apps') + ' · ' + items.length + pick('  已授权 ', '  Allowed ') + items.filter(app => app.enabled).length}</Text>
+      <Text>{enteringPath ? pick('本地 .exe 路径：', 'Local .exe path: ') + pathInput : pick('全部应用', 'All apps') + ' · ' + items.length + pick('  已授权 ', '  Allowed ') + items.filter(app => app.enabled).length}</Text>
       {manualPath && <Text>{pick('Enter 授权本地应用：', 'Enter to allow local app: ')}{manualPath}</Text>}
       {!enteringPath && !loading && !failed && !items.length && <Text dimColor>{pick('未发现应用', 'No apps found')}</Text>}
       {items.slice(first, first + visible).map((item, offset) => {

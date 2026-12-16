@@ -7,7 +7,7 @@ import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
 import { computerAppPath, loadComputerConfig, updateComputerConfig } from './config.js'
-import { applicationBaseName, applicationPath, localFileIdentity, listComputerApplications, type ComputerApplication } from './application-inventory.js'
+import { applicationPath, localFileIdentity, listComputerApplications, type ComputerApplication } from './application-inventory.js'
 import type { ComputerDriver, DesktopAction, DesktopElement, DesktopSnapshot, DesktopWindow, Screenshot } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
@@ -67,7 +67,7 @@ const effects = new Set(['click', 'type', 'key', 'scroll', 'drag', 'activate', '
 const deniedContent = /密码|密钥|凭据|付款|支付|购买|转账|登录|卸载|安全设置|password|credential|api[ _-]?key|pay(?:ment)?\b|checkout|sign[ -]?in|log[ -]?in|uninstall|security settings/i
 const lowImpactControls = /^(edit|document|list|listitem|treeitem|tabitem|text|scrollbar)$/i
 const navKeys = /^(tab|shift\+tab|left|right|up|down|home|end|pageup|pagedown|escape|ctrl\+a)$/i
-const deniedTarget = /^(?:open |save |choose )?(?:windows security|credential|sign in|log in|admin|task manager|keychain|system settings|登录|账户|凭据|任务管理器|windows 安全中心|钥匙串|系统设置)/i
+const deniedTarget = /^(?:open |save |choose )?(?:windows security|credential|sign in|log in|admin|task manager|登录|账户|凭据|任务管理器|windows 安全中心)/i
 
 function targetId(target: DesktopWindow): string {
   return [target.hwnd, target.pid, target.processStartedAt, target.path.toLowerCase()].join(':')
@@ -82,7 +82,7 @@ function sameControl(left: DesktopElement, right: DesktopElement): boolean {
 
 export function createComputerToolHost(options: Options) {
   const { config, warnings, raw } = loadComputerConfig(options.home)
-  const platformSupported = ['win32', 'darwin'].includes(options.platform ?? process.platform)
+  const platformSupported = (options.platform ?? process.platform) === 'win32'
   const panelAuthorization = options.authorization !== 'task'
   const panelGrants = new Map<string, { owner?: string; scopes: Set<ComputerWindowGrant> }>()
   let permissionRevision = 0
@@ -170,7 +170,7 @@ export function createComputerToolHost(options: Options) {
     get revision() { return permissionRevision },
     mentionsApplication(text) {
       return config.applicationPermissions.some(app => {
-        const file = applicationBaseName(app.path)
+        const file = app.path.split('\\').at(-1)?.replace(/\.exe$/i, '') ?? ''
         return app.enabled && file.length >= 3 && text.toLowerCase().includes(file.toLowerCase())
       })
     },
@@ -178,13 +178,13 @@ export function createComputerToolHost(options: Options) {
     onRevoke(listener) { revokeListeners.add(listener); return () => revokeListeners.delete(listener) },
     canAuthorize(value) {
       const path = applicationPath(value)
-      return !!path && supported() && !denyPatterns.includes(path) && !denyPatterns.includes(applicationBaseName(path))
+      return !!path && supported() && !denyPatterns.includes(path) && !denyPatterns.includes(path.split('\\').at(-1)!)
     },
     isAppEnabled(value) {
       if (!supported()) return false
       const path = applicationPath(value)
       if (!path || !options.checkPolicy(value) || denyPatterns.includes(path) ||
-          denyPatterns.includes(applicationBaseName(path))) return false
+          denyPatterns.includes(path.split('\\').at(-1)!)) return false
       return config.applicationPermissions.some(app => app.path === path && app.enabled &&
         (!app.localIdentity || localFileIdentity(path) === app.localIdentity))
     },
@@ -263,11 +263,11 @@ export function createComputerToolHost(options: Options) {
       const grants = new Map(config.applicationPermissions.map(grant => [grant.path, grant]))
       for (const grant of grants.values()) if (grant.enabled) merged.set(grant.path, {
         id: grant.path, path: grant.path, registered: !!grant.localIdentity && localFileIdentity(grant.path) === grant.localIdentity,
-        unavailable: !!grant.localIdentity && localFileIdentity(grant.path) !== grant.localIdentity, name: grant.name ?? applicationBaseName(grant.path), enabled: true
+        unavailable: !!grant.localIdentity && localFileIdentity(grant.path) !== grant.localIdentity, name: grant.name ?? grant.path.split('\\').at(-1)!, enabled: true
       })
       for (const app of applications) {
         const path = applicationPath(app.path)
-        if (!path || denyPatterns.includes(path) || denyPatterns.includes(applicationBaseName(path))) continue
+        if (!path || denyPatterns.includes(path) || denyPatterns.includes(path.split('\\').at(-1)!)) continue
         merged.set(path, { ...app, id: path, path, registered: true, enabled: !!grants.get(path)?.enabled })
       }
       for (const window of windows) {
@@ -775,7 +775,7 @@ export function createComputerToolHost(options: Options) {
   }
 
   function status(owner?: string): string {
-    if (!platformSupported) return 'Computer Use 需要当前交互桌面会话'
+    if (!platformSupported) return 'Computer Use 需要 Windows 交互会话'
     if (!supported()) return 'Computer Use 已关闭。使用 /computer-permissions 手动开启并授权应用。'
     if (owner && lastTakeoverOwner === owner)
       return '检测到用户接管，Computer Use 已停止。再次使用 /computer 可开始新任务。'

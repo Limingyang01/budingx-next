@@ -27,22 +27,22 @@ export type { CommandRegistry, ParsedCommandInput, ResolvedCommand } from './reg
 /** 注册本轮全部内置命令（22 条既有 + 后续新增）。 */
 export function registerBuiltinCommands(registry: CommandRegistry): CommandRegistry {
   registry.register({
-    name: 'computer', kind: 'local', summary: '操作已授权应用，或查看状态与急停',
+    name: 'computer', kind: 'local', summary: '操作 Windows 应用，或查看状态与急停',
     async run(args, context) {
       const task = args.trim()
       if (!task || /^(?:status|stop|revoke|allow|resolve)(?:\s|$)/i.test(task)) {
         return { kind: 'text', value: context.computer
           ? await context.computer(task)
-          : 'Computer Use 需要当前交互桌面会话' }
+          : 'Computer Use 需要 Windows 交互会话' }
       }
       if (!context.computer || context.computerPermissions?.platformSupported === false)
-        return { kind: 'text', value: 'Computer Use 需要当前交互桌面会话' }
+        return { kind: 'text', value: 'Computer Use 需要 Windows 交互会话' }
       if (context.computerPermissions && !context.computerPermissions.enabled)
         return { kind: 'text', value: context.lang === 'en'
           ? 'Computer Use is off. Enable it in /computer-permissions.'
           : 'Computer Use 已关闭，请在 /computer-permissions 开启' }
       if (!context.computerSupported)
-        return { kind: 'text', value: 'Computer Use 需要当前交互桌面会话' }
+        return { kind: 'text', value: 'Computer Use 需要 Windows 交互会话' }
       if (context.permission?.policy.getMode() !== 'full_access')
         return { kind: 'text', value: 'Computer Use 需要完全权限' }
       if (context.session.planMode.active)

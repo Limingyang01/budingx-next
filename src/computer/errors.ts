@@ -20,10 +20,10 @@ export const COMPUTER_ERROR = {
 export type ComputerErrorCode = (typeof COMPUTER_ERROR)[keyof typeof COMPUTER_ERROR]
 
 const MESSAGES: Record<ComputerErrorCode, string> = {
-  BUDINGX_COMPUTER_001: '当前平台或系统缺少 Computer Use 所需能力（需要可用的交互桌面会话）',
+  BUDINGX_COMPUTER_001: '当前平台或系统缺少 Computer Use 所需能力（仅支持 Windows 10/11）',
   BUDINGX_COMPUTER_002: 'Computer Use 需要“完全权限”档位；请先切换权限模式',
   BUDINGX_COMPUTER_003: '该应用尚未授权；请先允许该应用',
-  BUDINGX_COMPUTER_004: '该目标被禁止操作（终端、本产品自身、系统授权或凭据界面）',
+  BUDINGX_COMPUTER_004: '该目标被禁止操作（终端、本产品自身、UAC 或凭据界面）',
   BUDINGX_COMPUTER_005: '界面元素已失效；请重新截图/快照后再操作',
   BUDINGX_COMPUTER_006: '前台窗口或焦点已变化；动作已中止',
   BUDINGX_COMPUTER_007: '动作超时；未重试破坏性动作',
