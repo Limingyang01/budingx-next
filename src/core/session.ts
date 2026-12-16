@@ -2760,6 +2760,7 @@ export class Session {
     let images: ToolImageBlock[] = []
     let isError = false
     let errorCode: string | undefined
+    let publicReason: string | undefined
     let startedAt: number | undefined
     try {
       const toolContext: ToolContext = {
@@ -2829,6 +2830,8 @@ export class Session {
       if (remember && permissionRequest) policy?.remember(permissionRequest)
     } catch (error) {
       content = error instanceof Error ? error.message : 'Tool execution failed'
+      if (handler.desktopTool && error instanceof Error && 'publicReason' in error &&
+          typeof error.publicReason === 'string') publicReason = error.publicReason
       isError = true
       // Stable machine readable codes from WorkspaceError survive to the
       // model so it can self-correct (SP003 AC WT-14).
@@ -2863,6 +2866,7 @@ export class Session {
     if (isError) {
       const error = this.recordToolFailure(call.name, call.arguments, errorCode, call.id)
       if (error) {
+        if (publicReason) error.message = publicReason + '。' + error.message
         pushResult(error.message, true, error.code, toolTrace)
         this.lastToolElapsed = undefined
         return { error }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
+import { ComputerError, COMPUTER_ERROR } from '../../tui/dist/computer/errors.js'
 import { ERROR_CODES } from '../../tui/dist/core/constants.js'
 import { createSessionTranscript } from '../../tui/dist/storage/session-transcript.js'
 import { mkdtempSync } from 'node:fs'
@@ -50,6 +51,25 @@ function waitFor(session, predicate) {
     })
   })
 }
+
+test('desktop breaker retains safe cause but never copies private engine detail', async t => {
+  const { provider, calls } = loopProvider(8)
+  const session = new Session({
+    provider, resolveSnapshot: () => SNAPSHOT,
+    approval: { async request() { return { outcome: 'allow', via: 'user' } } },
+    tools: [{ name: 'Read', desktopTool: true, describe: () => 'fixture',
+      async execute() { throw new ComputerError(COMPUTER_ERROR.POINT_COVERED, 'PRIVATE_TITLE') }
+    }]
+  })
+  t.after(() => session.dispose())
+  const finalized = waitFor(session, event => event.type === 'turn_finalized')
+  session.submit('test blocked input')
+  const event = await finalized
+  assert.equal(event.error.code, ERROR_CODES.coreToolLoopDetected)
+  assert.match(event.error.message, /遮挡.*observe/)
+  assert.doesNotMatch(event.error.message, /PRIVATE_TITLE/)
+  assert.equal(calls.length, 3)
+})
 
 test('FR-05 同一工具同一参数连续失败达到上限后熔断，不再空转', async () => {
   const { provider, calls } = loopProvider(20)

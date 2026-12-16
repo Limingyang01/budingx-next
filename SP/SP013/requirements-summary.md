@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.5 · [浏览器与桌面输入可靠性](input-recovery/STATUS.md) · 2026-12-16 · 本地 240 项通过、1 项跳过，真实微信待验收。
+
 0.13.5 · [浏览器和桌面复合任务](browser-desktop/STATUS.md) · 2026-12-16 · 本地回归通过，真实应用联动待验证。
 
 0.13.5 · [全屏对话复制和顶部导航](transcript-selection/STATUS.md) · 2026-12-16 · 本地伪终端验证通过，待 Windows Terminal 实机验收。

@@ -5,6 +5,30 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { normalizeWindowsKeys } from '../../../tui/dist/computer/native-policy.js'
+
+test('packaged Windows key encoder maps browser arrow aliases without sending input', {
+  skip: process.platform !== 'win32'
+}, () => {
+  const input = { keys: ['ArrowDown'], thenKeys: [['Shift', 'ArrowLeft']] }
+  normalizeWindowsKeys(input)
+  const script = fileURLToPath(new URL('../../../tui/dist/computer/engine/scripts/windows-uia.ps1', import.meta.url))
+  const probe = [
+    "$ErrorActionPreference = 'Stop'",
+    '$tokens = $null; $errors = $null',
+    '$ast = [Management.Automation.Language.Parser]::ParseFile($env:ENGINE,[ref]$tokens,[ref]$errors)',
+    '$source = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "$" + "script:WcuCs" }, $true)',
+    'Add-Type -TypeDefinition $source.Right.Expression.Value',
+    '$inputKeys = ConvertFrom-Json $env:CHORDS',
+    '$down = [WindowsComputerUseNative]::KeyChordPacket($inputKeys.keys, 0)',
+    '$left = [WindowsComputerUseNative]::KeyChordPacket($inputKeys.thenKeys[0], 0)',
+    'if ($down.Length -ne 2 -or $down[0].U.ki.wVk -ne 40 -or $left.Length -ne 4 -or $left[1].U.ki.wVk -ne 37) { throw "wrong key packet" }',
+    '"ok"'
+  ].join('\n')
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', probe],
+    { env: { ...process.env, ENGINE: script, CHORDS: JSON.stringify(input) }, windowsHide: true, encoding: 'utf8', timeout: 20000 })
+  assert.equal(output.trim(), 'ok')
+})
 
 // Exercise the packaged PowerShell encoder with a synthetic surface only.
 // No desktop APIs are called and no real user pixels are available.

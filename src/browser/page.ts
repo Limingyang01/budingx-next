@@ -25,6 +25,10 @@ const keys: Record<string, [number, string]> = {
   Space: [32, 'Space']
 }
 const worldName = 'budingx-browser-operations'
+const keyAliases = new Map(Object.keys(keys).map(key => [key.toLowerCase(), key]))
+for (const direction of ['Up', 'Down', 'Left', 'Right']) keyAliases.set(direction.toLowerCase(), 'Arrow' + direction)
+keyAliases.set('esc', 'Escape')
+keyAliases.set('return', 'Enter')
 function fail(code: string, message = code): never {
   throw new BrowserError(code, message)
 }
@@ -372,8 +376,9 @@ export class PageContext {
       if (targets.length > 1 || (targets.length === 1 && (typeof targets[0] !== 'string' || !targets[0].trim())))
         fail('BROWSER_INVALID_ARGUMENT', 'Choose exactly one non-empty click target: ref, selector or text.')
     }
-    if (action === 'pressKey' && !Object.hasOwn(keys, String(input.key)))
-      fail('BROWSER_UNSUPPORTED', 'Unsupported browser key')
+    const keyName = typeof input.key === 'string' ? keyAliases.get(input.key.trim().toLowerCase()) : undefined
+    if (action === 'pressKey' && !keyName)
+      fail('BROWSER_UNSUPPORTED', 'Use one browser key: ' + Object.keys(keys).join(', '))
     const rule = input.onDialog as DialogRule | undefined
     if (
       rule &&
@@ -387,14 +392,22 @@ export class PageContext {
     const requested = this.requestedNav
     const startUrl = this.url
     let ref = input.ref
-    const focusedTarget = action === 'type' && ref === undefined && input.selector === undefined
+    const focusedTarget = (action === 'type' || action === 'pressKey') && ref === undefined && input.selector === undefined
     const windowScroll = action === 'scroll' && !ref && !input.selector
     if (!windowScroll) {
       let previous: string | undefined
+      const appearBy = Math.min(deadline - 60, Date.now() + 750)
       await this.until(
         async () => {
           if (generation !== this.generation) fail('BROWSER_STALE_REF')
-          const info = await this.probe('prepare', { ...input, ref }, action, true, context)
+          // Only wait for the initial lookup. Never re-resolve a pinned element or replay input.
+          const info = await this.probe('prepare', { ...input, ref }, action, true, context).catch(error => {
+            if (error instanceof BrowserError && error.code === 'BROWSER_ELEMENT_NOT_FOUND' &&
+                ref === undefined && (input.selector || (action === 'click' && input.text)) &&
+                Date.now() < appearBy) return undefined
+            throw error
+          })
+          if (!info) return undefined
           ref = info.ref
           const current = JSON.stringify(info.point)
           const stable = info.point && current === previous
@@ -472,7 +485,7 @@ export class PageContext {
         beforeDispatch()
         if (generation !== this.generation)
           return { pageId: this.pageId, state: 'navigated', url: this.url, dialogs }
-        const name = String(action === 'pressKey' ? input.key : 'Enter')
+        const name = action === 'pressKey' ? keyName! : 'Enter'
         const [keyCode, code] = keys[name]
         const key = name === 'Space' ? ' ' : name
         const base = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode }

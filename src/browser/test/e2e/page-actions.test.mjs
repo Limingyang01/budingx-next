@@ -70,6 +70,43 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
   const observe = async (expression) =>
     (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, page.sessionId)).result.value
   await run('navigate', { url: origin, wait: 'domcontentloaded' })
+  await t.test('pressKey accepts desktop names and uses only the currently focused editable field', async () => {
+    await observe('query.focus()')
+    await run('pressKey', { key: 'down' })
+    assert.equal(await observe('out.textContent'), 'highlighted')
+    await run('pressKey', { key: 'esc' })
+    assert.equal(await observe('out.textContent'), 'closed')
+    await observe('password.focus()')
+    await assert.rejects(run('pressKey', { key: 'Enter' }), { code: 'BROWSER_PASSWORD_FIELD' })
+    await observe('password.blur()')
+    await assert.rejects(run('pressKey', { key: 'Enter' }), { code: 'BROWSER_ELEMENT_NOT_EDITABLE' })
+  })
+  await t.test('click waits for a late menu without replaying the action', async () => {
+    await observe(`window.clicks = 0; setTimeout(() => {
+      const btn = document.createElement('button')
+      btn.id = 'late'
+      btn.textContent = 'Late menu'
+      btn.onclick = () => window.clicks++
+      document.body.prepend(btn)
+    }, 140)`)
+    try {
+      await run('click', { text: 'Late menu', timeout: 2000 })
+      assert.equal(await observe('window.clicks'), 1)
+    } finally {
+      await observe("document.getElementById('late')?.remove()")
+    }
+  })
+  await t.test('a focused key never follows a switch of input between lookup and dispatch', async () => {
+    await observe(`query.focus(); window.receivedKeys = 0
+      document.addEventListener('keydown', () => window.receivedKeys++, {once:true})`)
+    let change
+    await assert.rejects(page.run('pressKey', { key: 'Enter' }, signal, () => {
+      change ??= observe('password.focus()')
+    }), { code: 'BROWSER_STALE_REF' })
+    await change
+    assert.equal(await observe('window.receivedKeys'), 0)
+    await observe('password.blur()')
+  })
   await t.test('invalid wait selector returns a CSS diagnostic', async () => {
     await assert.rejects(run('wait', { for: 'selector', value: 'button:has-text("OK")' }), {
       code: 'BROWSER_INVALID_SELECTOR', message: /CSS/

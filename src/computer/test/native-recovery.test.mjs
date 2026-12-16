@@ -331,12 +331,72 @@ test('unconfirmed clipboard edit is returned to the model and does not trigger a
   assert.equal(state.writes, 3)
 })
 
+test('covered point refreshes same-app window choices without replay or keyboard fallback', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.windows = [state.window, { ...state.window, hwnd: '42', title: 'private window title' },
+    { ...state.window, hwnd: '99', path: 'other.exe' }]
+  state.hook = () => { throw Object.assign(new Error('MCP: POINT_COVERED: the selected window does not own this point.'),
+    { code: 'BUDINGX_MCP_TOOL_ERROR' }) }
+  await assert.rejects(call('click', { x: 80, y: 50 }), error => {
+    assert.equal(error.code, 'BUDINGX_COMPUTER_016')
+    assert.match(error.message, /observe.*42/)
+    assert.doesNotMatch(error.message, /99|private window title|禁止操作/)
+    return true
+  })
+  state.hook = undefined
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  assert.equal(state.calls.filter(c => c.name.endsWith('click')).length, 1)
+  assert.equal(state.writes, 0)
+  await call('snapshot')
+  await call('keypress', { keys: ['enter'] })
+  assert.equal(state.writes, 1)
+})
+
+test('desktop normalizes arrow chords and rejects invalid follow-up chords before sending any key', async t => {
+  const { call, state, host } = await fixture(t)
+  await call('snapshot')
+  await assert.rejects(call('keypress', { keys: ['Enter'], thenKeys: [['down', 'enter']] }),
+    { code: 'BUDINGX_COMPUTER_018', message: /thenKeys/ })
+  assert.equal(state.writes, 0)
+  await call('keypress', { keys: ['ArrowDown'], thenKeys: [['Shift', 'ArrowLeft']] })
+  assert.deepEqual(state.calls.at(-1).args.keys, ['down'])
+  assert.deepEqual(state.calls.at(-1).args.thenKeys, [['Shift', 'left']])
+  assert.equal(state.writes, 1)
+  assert.match(host.tools.find(tool => tool.name === 'computer_keypress').summary, /thenKeys/)
+})
+
+test('unclassified engine error is not falsely attributed to denied target', async t => {
+  const { call, state } = await fixture(t)
+  await call('snapshot')
+  state.hook = () => { throw Object.assign(new Error('internal backend failure'), { code: 'BUDINGX_MCP_TOOL_ERROR' }) }
+  await assert.rejects(call('keypress', { keys: ['enter'] }), { code: 'BUDINGX_COMPUTER_017' })
+  assert.equal(state.writes, 1)
+})
+
+test('known engine refusals retain specific recovery and never replay the click', async t => {
+  const { call, state } = await fixture(t)
+  for (const [detail, code] of [
+    ['The target window is no longer in front, so the requested input was stopped.', COMPUTER_ERROR.FOCUS_CHANGED],
+    ['ELEMENT_POINT_UNAVAILABLE: the element has no click point.', COMPUTER_ERROR.STALE_ELEMENT],
+    ['HOST_INPUT_DENIED: protected', COMPUTER_ERROR.TARGET_DENIED],
+    ['EMERGENCY STOP: failsafe', COMPUTER_ERROR.STOPPED]
+  ]) {
+    state.hook = undefined
+    await call('snapshot')
+    state.hook = () => { throw Object.assign(new Error('MCP fixture: ' + detail), { code: 'BUDINGX_MCP_TOOL_ERROR' }) }
+    await assert.rejects(call('click', { x: 80, y: 50 }), { code })
+  }
+  assert.equal(state.calls.filter(c => c.name.endsWith('click')).length, 4)
+  await assert.rejects(call('snapshot'), { code: COMPUTER_ERROR.STOPPED })
+})
+
 test('invalid arguments never reach a write and do not leave a global hold', async t => {
   const { call, state } = await fixture(t)
   await call('snapshot')
   for (const [name, args] of [['type_text', {}], ['type_text', { text: '' }], ['keypress', { keys: [] }],
     ['set_value', { elementId: 'x' }], ['click', {}], ['focus', {}], ['invoke', {}]]) {
-    await assert.rejects(call(name, args), { code: 'BUDINGX_COMPUTER_004' })
+    await assert.rejects(call(name, args), { code: 'BUDINGX_COMPUTER_018' })
   }
   assert.equal(state.calls.length, 1)
   await call('click', { x: 55, y: 55 })
@@ -446,10 +506,10 @@ test('a repeated edit with a new call ID is an intentional repeat; the same call
   assert.equal(state.writes, 2)
 })
 
-test('a partial key sequence returns a receipt requiring observation before another submit', async t => {
+for (const verification of ['sent', 'observed']) test('partial sequence overrides ' + verification + ' and requires observation', async t => {
   const { call, state } = await fixture(t)
   await call('snapshot')
-  state.result = { ok: true, action: 'keypress', chordsSent: 1, verification: 'sent' }
+  state.result = { ok: true, action: 'keypress', chordsSent: 1, verification }
   const receipt = JSON.parse(await call('keypress', { keys: ['ctrl', 'a'], thenKeys: [['enter']] }))
   assert.equal(receipt.verification, 'unconfirmed')
   await assert.rejects(call('keypress', { keys: ['enter'] }), { code: COMPUTER_ERROR.STALE_ELEMENT })

@@ -14,7 +14,10 @@ export const COMPUTER_ERROR = {
   LIMIT_EXCEEDED: 'BUDINGX_COMPUTER_012',
   BUSY: 'BUDINGX_COMPUTER_013',
   EFFECT_UNCONFIRMED: 'BUDINGX_COMPUTER_014',
-  NOT_DISPATCHED: 'BUDINGX_COMPUTER_015'
+  NOT_DISPATCHED: 'BUDINGX_COMPUTER_015',
+  POINT_COVERED: 'BUDINGX_COMPUTER_016',
+  ENGINE_ERROR: 'BUDINGX_COMPUTER_017',
+  INVALID_INPUT: 'BUDINGX_COMPUTER_018'
 } as const
 
 export type ComputerErrorCode = (typeof COMPUTER_ERROR)[keyof typeof COMPUTER_ERROR]
@@ -34,11 +37,19 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
   BUDINGX_COMPUTER_012: '超过本轮动作或输出限额',
   BUDINGX_COMPUTER_013: '桌面正被另一个会话占用',
   BUDINGX_COMPUTER_014: '无法确认桌面操作结果；请先观察目标界面，不要盲目重复操作',
-  BUDINGX_COMPUTER_015: '桌面动作未派发，请核对工具参数和目标窗口'
+  BUDINGX_COMPUTER_015: '桌面动作未派发，请核对工具参数和目标窗口',
+  BUDINGX_COMPUTER_016: '目标点被遮挡或不属于当前窗口。先用 Computer windows 核对窗口，再用 observe 观察正确窗口。不要重复点击或直接按键',
+  BUDINGX_COMPUTER_017: '桌面引擎未能完成操作，请先重新观察实际结果，勿重复提交',
+  BUDINGX_COMPUTER_018: '桌面操作参数无效，请按工具说明修正后再操作'
 }
 
 export class ComputerError extends Error {
   readonly code: ComputerErrorCode
+
+  // Only the fixed catalog entry is safe for the turn-level error summary.
+  get publicReason(): string {
+    return MESSAGES[this.code]
+  }
 
   constructor(code: ComputerErrorCode, detail?: string) {
     super(detail ? `${MESSAGES[code]}（${detail}）` : MESSAGES[code])

@@ -1,6 +1,6 @@
 import { applicationPath, launchRegisteredApplication, matchesApplication, type ComputerApplication } from './application-inventory.js'
 import { actionKey } from './action-state.js'
-import { type DesktopFrame, pointerTools, scopedInput, visibleSchema, nativeReads, observesWindow } from './native-policy.js'
+import { type DesktopFrame, pointerTools, scopedInput, visibleSchema, nativeReads, observesWindow, normalizeWindowsKeys } from './native-policy.js'
 import { validateObservation } from './observation-policy.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -630,9 +630,17 @@ export function createWindowsMcpToolHost(options: Options) {
     const code = typeof raw?.code === 'string' ? raw.code : ''
     const message = typeof raw?.message === 'string' ? raw.message : ''
     const detail = cleanDisplayText(message, 240)
-    if (message.includes('COMPUTER_USE_STOPPED_BY_USER')) return new ComputerError(COMPUTER_ERROR.STOPPED)
-    if (/INPUT_FOCUS_CHANGED|BUDINGX_FOREGROUND_CHANGED|BUDINGX_TARGET_CHANGED|BUDINGX_COMPUTER_006/.test(message))
-      return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+    if (/COMPUTER_USE_STOPPED_BY_USER|EMERGENCY STOP:/.test(message)) return new ComputerError(COMPUTER_ERROR.STOPPED)
+    if (code === 'BUDINGX_MCP_TOOL_ERROR' && /BUDINGX_COMPUTER_004|TARGET_DENIED|HOST_INPUT_DENIED|INPUT_TARGET_ACCESS_UNCONFIRMED/.test(message))
+      return new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+    if (code === 'BUDINGX_MCP_TOOL_ERROR' && /ELEMENT_POINT_UNAVAILABLE|INPUT_TARGET_UNAVAILABLE/.test(message))
+      return new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请重新选择并观察目标窗口')
+    if (code === 'BUDINGX_MCP_TOOL_ERROR' && /\b(?:ELEMENT_)?POINT_COVERED\b/.test(message))
+      return new ComputerError(COMPUTER_ERROR.POINT_COVERED)
+    if (code === 'BUDINGX_MCP_TOOL_ERROR' && /INVALID_ARGUMENTS|Unsupported key:|non-modifier key/.test(message))
+      return new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请检查参数格式，重新观察后再继续')
+    if (/INPUT_FOCUS_CHANGED|ELEMENT_FOCUS_UNCONFIRMED|BUDINGX_FOREGROUND_CHANGED|BUDINGX_TARGET_CHANGED|BUDINGX_COMPUTER_006|target window is no longer in front|Windows foreground lock/.test(message))
+      return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '用 Computer observe 核对当前目标，确认焦点后再操作')
     if (/INPUT_TEXT_INCOMPLETE|INPUT_WRITE_UNCONFIRMED/.test(message))
       return new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED, detail)
     if (code === 'BUDINGX_MCP_TIMEOUT' || /timed?\s*out|timeout|超时/i.test(message))
@@ -641,8 +649,7 @@ export function createWindowsMcpToolHost(options: Options) {
       return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail)
     if (/COMPUTER_USE_CANCELLED/.test(message))
       return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT, '动作已取消，请观察目标界面')
-    if (code === 'BUDINGX_MCP_TOOL_ERROR')
-      return new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail)
+    if (code === 'BUDINGX_MCP_TOOL_ERROR') return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR, detail)
     return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail)
   }
 
@@ -651,9 +658,12 @@ export function createWindowsMcpToolHost(options: Options) {
     const short = nativeToolShortName(name)!
     const publicName = publicNativeToolName(short)
     const read = nativeReads.has(short)
+    const windowsKeys = short === 'keypress' && name.startsWith(WINCU_PREFIX)
     const common = '\nComputer Use 工具与其他普通工具一起由模型按用户请求决定是否调用；需要完全权限、Computer Use 已开启并在 /computer-permissions 授权目标应用。只操作选中的已授权窗口，不操作终端、本产品自身、密码/系统授权/凭据界面。先用 Computer observe 或 snapshot 观察目标再操作；结果未确认时先重新观察界面，不要盲目重复输入或提交。按 Esc、点击停止或调用 Computer stop 可急停。'
     return {
-      name: publicName, summary: short === 'type_text' ? '向最近一次点击/聚焦的授权窗口控件输入文字。只需传非空 text，应用联系人搜索框和消息输入框均相同；已核验的文字不要重复输入。' + common : (descriptor.description ?? short) + (pointerTools.has(short)
+      name: publicName, summary: windowsKeys
+        ? '向已确认焦点的前台窗口发送一组按键 keys，如 ["down"] 或 ["ctrl","a"]。连续按键用 thenKeys 如 [["enter"]]。方向键支持 ArrowDown 等别名。不可使用 Windows 键、后台输入或长按。点击受阻后先用 Computer observe 核对焦点。' + common
+        : short === 'type_text' ? '向最近一次点击/聚焦的授权窗口控件输入文字。只需传非空 text，应用联系人搜索框和消息输入框均相同；已核验的文字不要重复输入。' + common : (descriptor.description ?? short) + (pointerTools.has(short)
         ? '\n看图定位请传 coordinateSpace="image" 并使用截图内坐标，不要自行缩放或加窗口偏移。OCR 坐标使用 screen。' : '') + common,
       parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, desktopTool: true,
@@ -669,6 +679,7 @@ export function createWindowsMcpToolHost(options: Options) {
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
         const input = scopedInput(short, record(raw), window.bounds, ctx.vision, frame)
+        if (windowsKeys) normalizeWindowsKeys(input)
         if (short === 'move_window') {
           const screens = await task.native.displays?.()
           const x = Number(input.x), y = Number(input.y)
@@ -716,7 +727,7 @@ export function createWindowsMcpToolHost(options: Options) {
               data.moved === false || data.posted === false || data.activated === false ||
               (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length > 0 &&
                 data.chordsSent !== input.thenKeys.length + 1)
-            verification = observed ? 'observed' : unconfirmed ? 'unconfirmed' : 'sent'
+            verification = unconfirmed ? 'unconfirmed' : observed ? 'observed' : 'sent'
             if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision === false ? 'no-vision' : 'no-evidence')
             if (short === 'type_text' && !data.verified) ctx.desktopCheck?.('recheck')
             // A control may echo its current contents. Keep input receipts minimal.
@@ -829,7 +840,21 @@ export function createWindowsMcpToolHost(options: Options) {
           try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
           if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
           if (!read) ctx.desktopReceipt?.({ status: 'unknown' })
-          throw mapNativeError(error)
+          const mapped = mapNativeError(error)
+          if (mapped.code === COMPUTER_ERROR.STOPPED) {
+            task.abort()
+            options.onStop?.(task.owner, 'stop')
+          }
+          if (mapped.code === COMPUTER_ERROR.POINT_COVERED) {
+            // Refresh candidates only. A covered point never authorizes a window switch or replay.
+            const candidates = await discover(task, false).catch(() => [])
+            live(task)
+            const handles = candidates.filter(candidate =>
+              candidate.path.toLowerCase() === window.path.toLowerCase() && candidate.hwnd !== window.hwnd
+            ).slice(0, 8).map(candidate => candidate.hwnd)
+            if (handles.length) throw new ComputerError(mapped.code, '同应用其他已授权窗口候选 ' + handles.join(', '))
+          }
+          throw mapped
         }
       }
     }

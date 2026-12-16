@@ -324,7 +324,7 @@ export function createBrowserHost(options: {
         limit: { type: 'number', description: 'Maximum diagnostics entries, 1 to 100.' },
         label: { type: 'string' },
         path: { type: 'string', description: 'Upload only. Downloads return their own artifact.path on success.' },
-        key: { type: 'string' },
+        key: { type: 'string', description: 'pressKey: one of ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Enter, Escape, Tab, Backspace, Home, End, PageUp, PageDown, Delete, Space. Use ref or selector, or omit both for a focused editable field.' },
         direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
         amount: { type: 'number', description: 'Window scroll distance in positive viewport units, capped at 10.' },
         for: { type: 'string', enum: ['url', 'network_idle', 'selector', 'text'], description: 'Condition for the wait action.' },
@@ -365,7 +365,7 @@ export function createBrowserHost(options: {
       const action = String(object(input).action)
       const args = object(input)
       const t = interact.has(action) && owner ? target(lookup(owner.sessionId, args), args) : undefined
-      const dynamicTarget = args.selector || (action === 'click' && typeof args.text === 'string')
+      const dynamicTarget = args.selector || action === 'pressKey' || (action === 'click' && typeof args.text === 'string')
       if (!owner?.browserTask && t && !t.session.hasGrant(t.origin) && dynamicTarget && typeof args.ref !== 'string')
         throw new BrowserError(
           'BROWSER_STALE_REF',

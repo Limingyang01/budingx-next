@@ -254,7 +254,8 @@ export function installPageProbe(prefix: string) {
   }
 
   function typingTarget(input: Record<string, unknown>, action: string): HTMLElement {
-    if (action !== 'type' || input.ref !== undefined || input.selector !== undefined) return resolve(input)
+    if ((action !== 'type' && action !== 'pressKey') || input.ref !== undefined || input.selector !== undefined)
+      return resolve(input)
     let target = document.activeElement
     if (target?.localName === 'iframe') {
       target = (target as HTMLIFrameElement).contentDocument?.activeElement ?? null
@@ -354,7 +355,12 @@ export function installPageProbe(prefix: string) {
         select.selectedIndex = choices[0].index
         select.dispatchEvent(new Event('input', { bubbles: true }))
         select.dispatchEvent(new Event('change', { bubbles: true }))
-      } else if (action === 'pressKey') focus(el)
+      } else if (action === 'pressKey') {
+        if (input.focusedTarget === true) {
+          editable(el)
+          assertFocused(el)
+        } else focus(el)
+      }
       else if (action === 'scroll')
         el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
       if (['click', 'hover', 'pressKey'].includes(action) || (action === 'type' && input.submit)) {

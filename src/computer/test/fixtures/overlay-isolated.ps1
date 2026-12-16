@@ -76,8 +76,13 @@ public static class IsolatedOverlayTest
             var expected = state == "paused" ? "budingx \u5df2\u6682\u505c" : "budingx \u6b63\u5728\u64cd\u4f5c\u4f60\u7684\u7535\u8111";
             Require(status.Text == expected, "Status must use the single visible task label");
             Require(stop.Text == "Esc \u505c\u6b62", "The clickable stop surface must show the Escape stop shortcut");
-            Require(status.BackColor.B > status.BackColor.R && status.BackColor.R > status.BackColor.G,
-                "The banner surface itself must be tinted by the violet theme");
+            using (var paint = new Bitmap(status.Width, status.Height))
+            {
+                status.DrawToBitmap(paint, status.ClientRectangle);
+                var tint = paint.GetPixel(status.Width / 2, status.Height / 8);
+                Require(tint.B > tint.R && tint.R > tint.G,
+                    "The painted banner surface must be tinted by the violet theme");
+            }
             Require(status.Height <= status.Width / 6, "Status surface is too tall for a single row");
             var area = Screen.FromRectangle(status.Bounds).WorkingArea;
             Require(Math.Abs(status.Left * 2 + status.Width - area.Left * 2 - area.Width) <= 2, "Status must be centered");
@@ -105,8 +110,19 @@ public static class IsolatedOverlayTest
 
     private static void CheckActiveBorder(Type type, object overlay, Color themeAccent)
     {
-        var surfaces = (Array)type.GetField("edges", Members).GetValue(overlay);
-        var dpi = (int)type.GetField("dpi", Members).GetValue(overlay);
+        var frames = (System.Collections.IList)type.GetField("frames", Members).GetValue(overlay);
+        var monitors = (System.Collections.IList)type.GetField("monitors", Members).GetValue(overlay);
+        Require(monitors.Count > 0 && frames.Count >= monitors.Count, "Missing monitor frame");
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            var dpi = (int)monitors[i].GetType().GetField("Dpi").GetValue(monitors[i]);
+            CheckMonitorEdges((Array)frames[i], dpi, themeAccent);
+        }
+    }
+
+    private static void CheckMonitorEdges(Array surfaces, int dpi, Color themeAccent)
+    {
+        Require(surfaces.Length == 4, "Each monitor must have four edges");
         var minimum = (4 * dpi + 48) / 96;
         for (int index = 0; index < surfaces.Length; index++)
         {
