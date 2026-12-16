@@ -210,6 +210,8 @@ export class PageContext {
     })
     if (reply.exceptionDetails) {
       const code = String(reply.exceptionDetails.exception?.description).match(/\bBROWSER_[A-Z_]+\b/)?.[0]
+      if (code === 'BROWSER_DOWNLOAD_LINK_REQUIRED')
+        fail(code, 'No same-origin HTTP(S) link. path is upload-only. Do not retry. Use another downloadLink ref or direct file URL. If available, use Computer observe for authorized UI steps. Native downloads remain blocked.')
       if (code === 'BROWSER_INVALID_SELECTOR')
         fail(code, method === 'wait'
           ? 'Invalid CSS. Use a native CSS selector in value, or wait with for="text" and a literal value.'
@@ -256,6 +258,8 @@ export class PageContext {
   }
   async downloadUrl(input: Input, signal: AbortSignal): Promise<string> {
     this.check(signal)
+    if (!input.ref && !input.selector)
+      fail('BROWSER_DOWNLOAD_LINK_REQUIRED', 'Provide a same-origin file url or a snapshot ref marked downloadLink. path is upload-only.')
     return this.probe('link', input)
   }
 

@@ -144,6 +144,15 @@ export function installPageProbe(prefix: string) {
     return match
   }
 
+  function downloadLink(el: HTMLElement) {
+    const anchor = el.closest('a[href]')
+    const raw = anchor?.getAttribute('href')?.trim()
+    if (!anchor || !raw || raw.startsWith('#') || !URL.canParse(raw, anchor.baseURI)) return
+    const url = new URL(raw, anchor.baseURI)
+    if (['http:', 'https:'].includes(url.protocol) && url.origin === location.origin &&
+      !url.username && !url.password) return url.href
+  }
+
   function describe(el: HTMLElement) {
     const input = el as HTMLInputElement
     const tag = el.localName
@@ -180,6 +189,7 @@ export function installPageProbe(prefix: string) {
       ''
     return {
       ref: reference(el),
+      ...(downloadLink(el) ? { downloadLink: true } : {}),
       role,
       name: label.trim().replace(/\s+/g, ' ').slice(0, 120),
       disabled: el.matches(':disabled,[aria-disabled="true"]'),
@@ -385,9 +395,9 @@ export function installPageProbe(prefix: string) {
       return el
     },
     link(input: Record<string, unknown>) {
-      const el = resolve(input)
-      if (!el.matches('a[href]')) throw Error('BROWSER_DOWNLOAD_DENIED')
-      return (el as HTMLAnchorElement).href
+      const url = downloadLink(resolve(input))
+      if (!url) throw Error('BROWSER_DOWNLOAD_LINK_REQUIRED')
+      return url
     }
   }
 }

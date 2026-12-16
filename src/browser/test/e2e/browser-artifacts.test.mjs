@@ -35,7 +35,8 @@ test(
         res.writeHead(200, { 'Content-Type': 'text/html' })
         res.end(
           '<!doctype html><title>Artifact fixture</title><input type="file" id="file">' +
-            '<button id="send">Upload</button><a id="download" href="/file.txt">Download</a>' +
+            '<button id="send">Upload</button><a id="download" href="/file.txt"><span role="menuitem" id="label">Download</span></a>' +
+            '<button role="menuitem" id="export" onclick="this.textContent=123">Export</button>' +
             '<output id="result"></output><div style="height:2400px;background:#530">End</div>' +
             '<script>send.onclick=async()=>{result.textContent=await (await fetch("/received",{method:"POST",body:file.files[0]})).text()}</script>'
         )
@@ -101,10 +102,25 @@ test(
       await page.run('wait', { for: 'text', value: 'OK' }, signal)
       assert.deepEqual(received, [hash(payload)])
     })
+    await t.test('dynamic menu item is not a download link and is never clicked implicitly', async () => {
+      const snapshot = () => page.run('snapshot', {}, signal)
+      const item = (await snapshot()).refs.find(row => row.name === 'Export')
+      await assert.rejects(store.run('download', { ref: item.ref, path: 'unused.txt' }, context), {
+        code: 'BROWSER_DOWNLOAD_LINK_REQUIRED', message: /path.*not retry/i
+      })
+      assert.ok((await snapshot()).refs.some(row => row.name === 'Export'))
+      await assert.rejects(store.run('download', { path: 'unused.txt' }, context), {
+        code: 'BROWSER_DOWNLOAD_LINK_REQUIRED', message: /url.*ref/i
+      })
+    })
     await t.test(
       'AC-BA-04/05 ref-resolved download stores the served bytes inside downloads and records manifest',
       async () => {
-        const result = await store.run('download', { selector: '#download' }, context)
+        const { refs } = await page.run('snapshot', {}, signal)
+        const label = refs.find(row => row.role === 'menuitem' && row.name === 'Download')
+        assert.equal(label.downloadLink, true)
+        assert.equal(refs.find(row => row.name === 'Export').downloadLink, undefined)
+        const result = await store.run('download', { ref: label.ref }, context)
         assert.equal(result.artifact.path, join(directory, 'downloads', 'file.txt'))
         assert.equal(hash(await readFile(result.artifact.path)), hash(payload))
         const events = (await readFile(join(directory, 'manifest.jsonl'), 'utf8'))

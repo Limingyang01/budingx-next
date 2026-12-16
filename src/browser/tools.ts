@@ -67,6 +67,7 @@ function publicInput(input: unknown): Input {
     if (field in data) copy[field] = data[field]
   if (typeof data.text === 'string') copy.text = '[length ' + data.text.length + ']'
   if (typeof data.selector === 'string') copy.selector = '[redacted]'
+  if (data.action === 'download' && typeof data.url === 'string') copy.url = '[redacted]'
   if (data.onDialog)
     copy.onDialog = { type: object(data.onDialog).type, accept: object(data.onDialog).accept }
   return copy
@@ -117,6 +118,11 @@ export function createBrowserHost(options: {
     return { session, page, origin, version: page.documentVersion }
   }
   type Target = ReturnType<typeof target>
+  const rejectedDownloads = new WeakMap<Target['page'], {
+    turn: string
+    version: number
+    targets: Map<string, string>
+  }>()
   async function execute(
     data: unknown,
     ctx: ToolContext,
@@ -245,7 +251,32 @@ export function createBrowserHost(options: {
           }
         }
         verify()
-        const result = await session.run(action, input, ctx.signal, verify, callId)
+        const run = () => session.run(action, input, ctx.signal, verify, callId)
+        let result: ToolResult
+        if (action === 'download' && ctx.turnId && !direct) {
+          // Only the effective target matters. Changing path cannot turn a menu into a link.
+          const target = typeof input.url === 'string' ? ['url', input.url]
+            : typeof input.ref === 'string' ? ['ref', input.ref] : ['selector', input.selector]
+          const key = createHash('sha256').update(JSON.stringify(target)).digest('hex')
+          let rejected = rejectedDownloads.get(current.page)
+          if (!rejected || rejected.turn !== ctx.turnId || rejected.version !== current.version) {
+            rejected = { turn: ctx.turnId, version: current.version, targets: new Map() }
+            rejectedDownloads.set(current.page, rejected)
+          }
+          const reason = rejected.targets.get(key)
+          if (reason) throw new BrowserError('BROWSER_DOWNLOAD_RETRY_BLOCKED', 'Duplicate not dispatched. ' + reason)
+          try {
+            result = await run()
+          } catch (error) {
+            if (error instanceof BrowserError && ['BROWSER_DOWNLOAD_LINK_REQUIRED', 'BROWSER_DOWNLOAD_DENIED',
+              'BROWSER_DOWNLOAD_TOO_LARGE', 'BROWSER_DOWNLOAD_AUTH_REQUIRED'].includes(error.code))
+              rejected.targets.set(key, error.message)
+            throw error
+          }
+        } else {
+          result = await run()
+          if (interact.has(action)) rejectedDownloads.delete(current.page)
+        }
         if (session.pages.has(current.page.pageId)) {
           session.active = current.page.pageId
           selected.set(owner, session)
@@ -281,7 +312,7 @@ export function createBrowserHost(options: {
         action: { type: 'string', enum: actions },
         sessionId: { type: 'string', description: 'Browser session ID from a tool result. Omit to reuse the selected session.' },
         session: { type: 'string', description: 'Alias for sessionId.' },
-        url: { type: 'string' },
+        url: { type: 'string', description: 'For download use a direct same-origin HTTP(S) file URL or a snapshot ref marked downloadLink. No browser cookies, scripted menu actions or blob URLs. Never retry a denied target or extract tokens.' },
         pageId: { type: 'string' },
         ref: { type: 'string', description: 'Preferred target from the latest snapshot. Use before first site approval.' },
         selector: { type: 'string', description: 'Unique native CSS selector only, e.g. #save. No XPath, text= or :has-text(). [redacted] in history means a selector was supplied. Never reuse that placeholder.' },
@@ -292,7 +323,7 @@ export function createBrowserHost(options: {
         include_text: { type: 'boolean', description: 'Include body text in snapshot (default true).' },
         limit: { type: 'number', description: 'Maximum diagnostics entries, 1 to 100.' },
         label: { type: 'string' },
-        path: { type: 'string' },
+        path: { type: 'string', description: 'Upload only. Downloads return their own artifact.path on success.' },
         key: { type: 'string' },
         direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
         amount: { type: 'number', description: 'Window scroll distance in positive viewport units, capped at 10.' },

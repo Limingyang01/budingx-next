@@ -4,12 +4,82 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { createServer } from 'node:http'
+import { createBrowserHost } from '../../../tui/dist/browser/tools.js'
+import { Session } from '../../../tui/dist/core/session.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ConfigStore } from '../../../tui/dist/storage/config-store.js'
 import { createAgentRuntime } from '../../../tui/dist/tui/runtime.js'
 import { runCommand } from '../../../tui/dist/tui/commands.js'
 
 const oldLine = 'const enableCounter = false'
+
+test('browser task hands the actual downloaded artifact to a desktop fixture and resumes the tab',
+  { skip: process.env.BUDINGX_BROWSER_E2E !== '1', timeout: 45000 }, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'budingx-handoff-'))
+    const browser = createBrowserHost({ home, getMode: () => 'full_access', checkPolicy: () => true,
+      validateUpload: () => { throw Error('unexpected upload') } })
+    const server = createServer((req, res) => {
+      if (req.url === '/chart.csv') {
+        res.writeHead(200, { 'content-type': 'text/csv' })
+        return res.end('month,count\nApril,7')
+      }
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<a href="/chart.csv">Export chart</a>')
+    })
+    t.after(async () => {
+      await browser.dispose()
+      server.closeAllConnections()
+      server.close()
+      await rm(home, { recursive: true, force: true, maxRetries: 5 })
+    })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const outputs = new Map()
+    const result = id => JSON.parse(outputs.get(id).content)
+    let attachment
+    const desktop = { name: 'Computer', desktopTool: true, describe: () => 'Computer',
+      async execute(input, ctx) {
+        ctx.desktopToolsReady([desktop, { name: 'computer_fixture_attach', desktopTool: true,
+          describe: () => 'test attachment', async execute(args) {
+            attachment = await readFile(args.path, 'utf8')
+            return 'attached to local fixture'
+          } }])
+        return 'fixture window'
+      } }
+    const script = [
+      ['open', 'Browser', () => ({ action: 'open', url: 'http://127.0.0.1:' + server.address().port })],
+      ['before', 'Browser', () => ({ action: 'snapshot' })],
+      ['file', 'Browser', () => ({ action: 'download', ref: result('before').refs.find(row => row.downloadLink).ref })],
+      ['observe', 'Computer', () => ({ action: 'observe', app: 'Fixture' })],
+      ['attach', 'computer_fixture_attach', () => ({ path: result('file').artifact.path })],
+      ['after', 'Browser', () => ({ action: 'snapshot' })]
+    ]
+    const session = new Session({
+      tools: [browser.tool, desktop], resolveComputerCapability: () => ({ supported: true, enabled: true }),
+      resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+      permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+      approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+      provider: { async *stream(request) {
+        const step = script.shift()
+        if (step) {
+          const [callId, nameDelta, args] = step
+          assert.ok(request.tools.some(tool => tool.name === nameDelta))
+          yield { type: 'tool_call_delta', index: 0, callId, nameDelta, argsDelta: JSON.stringify(args()) }
+        } else yield { type: 'text_delta', text: 'done' }
+        yield { type: 'message_completed', finishReason: step ? 'tool_calls' : 'stop' }
+      } }
+    })
+    t.after(() => session.dispose())
+    const finished = new Promise(resolve => session.on(event => {
+      if (event.type === 'tool_result') outputs.set(event.callId, event)
+      if (event.type === 'turn_finalized') resolve(event)
+    }))
+    session.submit('下载图表并交给本地测试窗口', { browserTask: true })
+    const end = await finished
+    assert.equal(end.outcome, 'completed', end.error?.message)
+    assert.equal(attachment, 'month,count\nApril,7')
+    assert.equal(result('before').pageId, result('after').pageId)
+  })
 const newLine = 'const enableCounter = true'
 const source = [
   oldLine,
@@ -200,6 +270,11 @@ test(
     assert.equal(granted.handled, true)
     assert.equal(JSON.parse(granted.message).ok, true)
     script.push(
+      ['menu', 'Browser', { action: 'snapshot' }],
+      ...['one', 'two'].map(id => ['download-' + id, 'Browser', () => ({
+        action: 'download', ref: JSON.parse(result('menu')).refs.find(row => row.name === 'Record one').ref,
+        path: id + '.txt'
+      })]),
       ['bad-css', 'Browser', { action: 'click', selector: 'text=Record one' }],
       ['click', 'Browser', { action: 'click', text: 'Record one' }],
       ['wait-state', 'Browser', { action: 'wait', for: 'text', value: 'Recorded on server: 1' }],
@@ -209,6 +284,9 @@ test(
       ['close', 'Browser', { action: 'close' }]
     )
     assert.equal((await submit(runtime.session, '点击一次，用页面和后端状态核对计数。')).outcome, 'completed')
+    assert.equal(outcomes.get('download-one').errorCode, 'BROWSER_DOWNLOAD_LINK_REQUIRED')
+    assert.equal(outcomes.get('download-two').errorCode, 'BROWSER_DOWNLOAD_RETRY_BLOCKED')
+    assert.match(outcomes.get('download-two').content, /not dispatched/i)
     assert.equal(outcomes.get('bad-css').errorCode, 'BROWSER_INVALID_SELECTOR')
     assert.match(outcomes.get('bad-css').content, /CSS.*ref.*text/)
     for (const id of ['click', 'wait-state', 'new-dom', 'static-fetch', 'version', 'close']) result(id)

@@ -63,6 +63,10 @@ test('capture once, derive exact screenshot and redact sensitive URL details in 
 test('stream download aborts before over-limit bytes reach disk; rejects mismatched types and redirects', async (t) => {
   const { dir, store, context } = await fixture(t)
   const server = createServer((req, res) => {
+    if (req.url === '/private.txt') {
+      res.writeHead(401)
+      return res.end()
+    }
     if (req.url === '/redirect.txt') {
       res.writeHead(302, { location: 'http://other.invalid/file.txt' })
       return res.end()
@@ -74,6 +78,9 @@ test('stream download aborts before over-limit bytes reach disk; rejects mismatc
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   context.page.url = 'http://127.0.0.1:' + server.address().port + '/'
+  await assert.rejects(store.run('download', { url: context.page.url + 'private.txt' }, context), {
+    code: 'BROWSER_DOWNLOAD_AUTH_REQUIRED', message: /401.*cookies/i
+  })
   for (const path of ['big.txt', 'mime.txt', 'redirect.txt']) {
     await assert.rejects(
       store.run('download', { url: context.page.url + path }, context),

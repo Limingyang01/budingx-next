@@ -138,6 +138,9 @@ export async function downloadResource(options: {
     const temp = join(dir, '.partial-' + randomUUID())
     let handle: FileHandle | undefined
     try {
+      if (response.status === 401 || response.status === 403)
+        throw new BrowserError('BROWSER_DOWNLOAD_AUTH_REQUIRED',
+          'HTTP ' + response.status + ': access denied. Direct downloads do not send browser cookies. Do not retry this URL or extract credentials. Report the access restriction.')
       if (!response.ok || !response.body)
         throw new BrowserError('BROWSER_DOWNLOAD_FAILED', 'HTTP ' + response.status)
       if (Number(response.headers.get('content-length')) > options.limit) tooLarge('DOWNLOAD')

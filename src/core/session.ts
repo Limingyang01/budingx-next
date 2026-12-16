@@ -1395,6 +1395,9 @@ export class Session {
     const base = this.tools.filter(tool => !tool.desktopTool && tool.name !== 'Computer')
     turn.tools = [...base, ...prepared]
     for (const tool of prepared) {
+      // Only the desktop coordinator can supply these handlers after observation.
+      if (turn.browserTask && turn.allowedSkillTools?.has('Computer') && tool.desktopTool)
+        turn.allowedSkillTools.add(tool.name)
       if (!turn.humanRequest || tool.availableForRequest?.(turn.humanRequest) !== false)
         turn.frozenToolNames?.add(tool.name)
       else turn.frozenToolNames?.delete(tool.name)
@@ -1504,7 +1507,12 @@ export class Session {
         })
       }
     }
-    this.limitSkillTools(turn, turn.browserTask ? ['Browser'] : options?.allowedSkillTools)
+    if (turn.browserTask) {
+      const capability = this.options.resolveComputerCapability?.()
+      const composite = !options?.allowedSkillTools && capability?.supported && capability.enabled &&
+        this.tools.some(tool => tool.name === 'Computer' && tool.desktopTool)
+      this.limitSkillTools(turn, composite ? ['Browser', 'Computer'] : ['Browser'])
+    } else this.limitSkillTools(turn, options?.allowedSkillTools)
     if (queued?.notification) userMessage.notificationDisplay = queued.notice ?? 'Background task finished'
     turn.messageIds.push(userMessage.id)
     this.messages.push(userMessage)
@@ -1938,6 +1946,12 @@ export class Session {
                   ? '桌面执行环境准备失败。引导用户在 /computer-permissions 面板按 r 重试准备；准备成功前能力不可用。'
                   : '当前已关闭。引导使用 /computer-permissions 手动开启并管理应用权限，再用 /computer <任务>。') +
             '执行还要求完全权限、支持工具调用的模型和解锁的交互桌面。' +
+            (computerCapability.enabled && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))
+              ? '复合任务可交替使用 Browser 和 Computer。预计需要桌面接管网页时，新开浏览器用 headless=false；已有无头会话不能直接接管，也不要假定其他窗口共享登录态。' +
+                'Browser 无法定位或只有动态下载菜单时，不重复失败调用。用 Computer windows 和 observe 核对已授权的同一可见窗口与页面，再按用户目标操作。切回 Browser 先 snapshot。' +
+                '隔离浏览器禁止原生下载，桌面点击也不会解除。不得绕过站点权限、文件限制或读取凭据。动作结果不明先核实，避免重复提交。' +
+                '跨应用传文件时只用已确认的实际文件，如下载成功的 artifact.path，核对用户指定的应用、收件人和附件后再发送，分步报告未完成项。'
+              : '') +
             '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；系统仍可能拒绝置前。'
           : '当前宿主不支持电脑桌面操作，运行宿主需要可用的交互桌面会话。') +
         '用户可以直接提出桌面操作要求。若本轮没有提供桌面工具，不得假称已经操作。' +
