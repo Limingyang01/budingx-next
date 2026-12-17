@@ -93,3 +93,16 @@ test('AC-PA-05 default dialog handling dismisses only events on the target page'
   assert.equal(handled[0].params.accept, false)
   assert.equal(handled[0].session, 'ours')
 })
+
+test('network idle drops orphaned requests from a previous document but preserves the committing request', async t => {
+  const { cdp, page } = await harness(t)
+  const url = 'http://localhost/'
+  const signal = new AbortController().signal
+  const wait = timeout => page.run('wait',{for:'network_idle',timeout},signal)
+  cdp.event('Network.requestWillBeSent',{frameId:'frame', loaderId:'doc', requestId:'old', request:{url}})
+  cdp.event('Network.requestWillBeSent',{frameId:'frame', loaderId:'new', requestId:'current', request:{url}})
+  cdp.event('Page.frameNavigated',{frame:{id:'frame',url,loaderId:'new'}})
+  await assert.rejects(wait(650),{code:'BROWSER_TIMEOUT'})
+  cdp.event('Network.loadingFinished',{requestId:'current'})
+  await wait(1800)
+})

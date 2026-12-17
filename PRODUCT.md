@@ -529,7 +529,7 @@ Browser 的网页快照会标明原生搜索框，并读取提交按钮的显示
 
 浏览器单键使用 `{"action":"pressKey","key":"Enter"}`，也兼容 `keypress` 和单元素 `keys` 数组。Ctrl+A 和 Command+A 只全选目标编辑框的内容，其他组合键不会被拆开执行。遇到不支持的操作或找不到元素时，若本轮可用 Computer，工具会引导模型核对同一授权可见窗口，在观察后继续未完成的操作。桌面输入仍需模型调用并通过权限和焦点检查。执行结果不明时先核实，不自动重放。
 
-点击可附加 verify 条件。expanded 核对目标的 aria-expanded，visibleText 核对精确可见文本，changed 核对结果区 ref 的内容变化。verification=unconfirmed 时先观察，不要重复点击。明确说“只用浏览器下载”时，该回合限制为 Browser，无法时不会回退到桌面或 Shell。只用桌面和下载后发微信的复合指令也按工具范围收窄。自然语言识别有边界，操作前请检查实际工具名称。
+跨页导航后，网络空闲等待会排除旧文档残留的请求，并保留新页面传输中的请求。点击可附加 verify 条件。expanded 核对目标的 aria-expanded，visibleText 核对精确可见文本，changed 核对结果区 ref 的内容变化。verification=unconfirmed 时先观察，不要重复点击。明确说“只用浏览器下载”时，该回合限制为 Browser，无法时不会回退到桌面或 Shell。只用桌面和下载后发微信的复合指令也按工具范围收窄。自然语言识别有边界，操作前请检查实际工具名称。
 
 #### 受控下载
 

@@ -75,3 +75,11 @@ test('auto never ignores an SDK or compiler failure', t => {
   assert.throws(() => build(), /Swift build failed/)
   assert.throws(() => build({ BUDINGX_MACOS_HELPER_TESTS: 'off' }), /Invalid/)
 })
+
+test('Swift failures annotate only repository sources, without runner paths or duplicate messages', async () => {
+  const { swiftAnnotations } = await import('../build-macos-helper.mjs')
+  const error = '/private/user/run/src/computer/macos/engine/Helper/Sources/TaskOverlay.swift:78:3: error: missing type 1%'
+  assert.deepEqual(swiftAnnotations([error,error,'/other/private.swift:12:3: error: hidden'].join('\n')), [
+    '::error file=src/computer/macos/engine/Helper/Sources/TaskOverlay.swift,line=78,col=3::missing type 1%25'
+  ])
+})

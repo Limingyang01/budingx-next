@@ -67,7 +67,8 @@ export class PageContext {
   private dropped = 0
   private lifecycle = new Set<string>()
   private networkActivity = Date.now()
-  private requests = new Map<string, string>()
+  private requests = new Map<string, { url: string; frameId?: string; loaderId?: string }>()
+  private previousLoader = ''
   private dialogRule?: DialogRule
   private dialogResults?: Array<{ type: string; accepted: boolean }>
   constructor(
@@ -88,6 +89,15 @@ export class PageContext {
   }
   private setFrame(frame: { id: string; url: string; loaderId: string }) {
     if (this.frame !== frame.id || this.loader !== frame.loaderId) {
+      // A navigation can abandon a request without a terminal Network event.
+      // The new document's request arrives before frameNavigated; keep it.
+      this.previousLoader = this.loader
+      if (this.previousLoader) {
+        for (const [id, request] of this.requests)
+          if (request.loaderId === this.previousLoader || (request.frameId && request.frameId !== frame.id &&
+              request.loaderId !== frame.loaderId)) this.requests.delete(id)
+        this.networkActivity = Date.now()
+      }
       this.generation++
       this.world = undefined
       this.lifecycle.clear()
@@ -133,22 +143,22 @@ export class PageContext {
         ...(accept && type === 'prompt' ? { promptText: rule?.promptText ?? '' } : {})
       }).catch(() => {})
     })
-    this.listen('Network.requestWillBeSent', ({ requestId, request }) => {
+    this.listen('Network.requestWillBeSent', ({ requestId, request, frameId, loaderId }) => {
+      if (loaderId && loaderId === this.previousLoader && loaderId !== this.loader) return
       if (this.requests.size >= 2048) this.requests.delete(this.requests.keys().next().value!)
       this.networkActivity = Date.now()
-      this.requests.set(requestId, safeUrl(request.url))
+      this.requests.set(requestId, { url: safeUrl(request.url), frameId, loaderId })
     })
     this.listen('Network.responseReceived', ({ response }) => {
       if (response.status >= 400)
         this.record({ kind: 'http_error', status: response.status, url: safeUrl(response.url) })
     })
     this.listen('Network.loadingFinished', ({ requestId }) => {
-      this.requests.delete(requestId)
-      this.networkActivity = Date.now()
+      if (this.requests.delete(requestId)) this.networkActivity = Date.now()
     })
     this.listen('Network.loadingFailed', ({ requestId }) => {
-      this.networkActivity = Date.now()
-      this.record({ kind: 'request_failed', url: this.requests.get(requestId) })
+      if (this.requests.has(requestId)) this.networkActivity = Date.now()
+      this.record({ kind: 'request_failed', url: this.requests.get(requestId)?.url })
       this.requests.delete(requestId)
     })
     this.listen('Runtime.exceptionThrown', ({ exceptionDetails }) => {

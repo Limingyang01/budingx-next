@@ -46,6 +46,19 @@ export function verifyMacArtifact(targetRoot, strict, expectedSource = sourceHas
   return manifest
 }
 
+export function swiftAnnotations(output) {
+  const messages = new Set()
+  for (const line of output.split(/\r?\n/)) {
+    const match = line.match(/(?:^|\/)(src\/computer\/macos\/engine\/[a-zA-Z0-9_./+-]+\.swift):(\d+):(\d+): error: (.+)$/)
+    if (!match || match[1].includes('..')) continue
+    const [, file, row, column, detail] = match
+    const safe = detail.replace(/\/Users\/[^ ]+/g, '[path]').slice(0, 500).replaceAll('%', '%25')
+    messages.add('::error file=' + file + ',line=' + row + ',col=' + column + '::' + safe)
+    if (messages.size >= 8) break
+  }
+  return [...messages]
+}
+
 export function buildMacHelper(targetRoot = root, { platform = process.platform, env = process.env, run = spawnSync } = {}) {
   if (platform !== 'darwin') throw Error('macOS helper can only be built on macOS')
   const { strict, skip } = macBuildPolicy(env)
@@ -92,6 +105,8 @@ export function buildMacHelper(targetRoot = root, { platform = process.platform,
     const tests = probe('swift', ['test', ...flags])
     const output = (tests.stdout ?? '') + '\n' + (tests.stderr ?? '')
     console.log(output)
+    if (env.GITHUB_ACTIONS === 'true' && tests.status !== 0)
+      for (const annotation of swiftAnnotations(output)) console.log(annotation)
     if (tests.status !== 0 || !/Test Case .*testElementTokensRequireTheCurrentWindowAndSnapshot.* passed/.test(output))
       throw Error('Swift snapshot isolation test did not pass or was not executed')
   }
