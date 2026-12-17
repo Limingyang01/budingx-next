@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 待用户审核，未实施。
+
 0.13.5 · [网页搜索和桌面接管](controlled-downloads/STATUS.md#网页搜索和桌面接管) · [受控下载与跨工具回执](controlled-downloads/STATUS.md) · [macOS 开发构建](macos-build-toolchain/STATUS.md) · 2026-12-16 · 功能分支验证，未发布。
 
 0.13.5 · [桌面上下文隔离与恢复](desktop-context-recovery/STATUS.md) · 模拟重放和本机 Langfuse 回查通过，待真实模型复测。
