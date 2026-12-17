@@ -24,7 +24,11 @@ export function outcome(download: DownloadReceipt) {
     verification: ok ? 'verified' : download.state === 'pending' ? 'pending' : 'failed',
     download, artifact: ok ? download.artifact : undefined,
     ...(download.state === 'pending' ? { pending: true, next: { action: 'waitDownload', downloadId: download.id } } : {}),
-    ...(ok && download.persistent && download.artifact ? { message: '已保存至 ' + download.artifact.path } : {})
+    ...(ok && download.persistent && download.artifact ? {
+      nextAction: 'report_saved_file',
+      message: '已校验并保存至 ' + download.artifact.path +
+        '。Chrome 的临时下载项可能显示已删除，正式文件已保留。直接报告此路径或继续用户要求的交付，无需再查询下载状态。'
+    } : {})
   }
 }
 

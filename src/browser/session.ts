@@ -352,6 +352,8 @@ export class BrowserSession {
     const active = this.downloads.active
     if (active && (action === 'download' || input.expectDownload === true) && active.task.pageId === page.pageId)
       return JSON.stringify({ action, sessionId: this.name, ...outcome(active.task) })
+    if (active && action === 'click')
+      throw new BrowserError('BROWSER_DOWNLOAD_BUSY', 'Wait for the current export before clicking. Use waitDownload with its downloadId.')
     let filename: string | undefined
     if (!trigger && action === 'download' && typeof input.url !== 'string') {
       const target = await page.downloadTarget(input, abort)
@@ -434,12 +436,22 @@ export class BrowserSession {
           throw new BrowserError('BROWSER_URL_BLOCKED', 'Navigation blocked by browser URL policy')
         throw error
       })
-    const watch = trigger || action === 'click' || (action === 'pressKey' && String(input.key).trim().toLowerCase() !== 'selectall') || (action === 'type' && input.submit === true)
+    const verifiedInteraction = action === 'click' && typeof input.verify === 'object' &&
+      input.verify !== null && 'type' in input.verify && input.verify.type !== 'download'
+    // Explicit UI-only clicks stay in deny mode. Ambiguous clicks retain the
+    // grace window for native downloads, including links without download=.
+    const monitorClick = action === 'click' && (input.expectDownload === true ||
+      (input.expectDownload !== false && !verifiedInteraction))
+    const watch = trigger || monitorClick ||
+      (action === 'pressKey' && String(input.key).trim().toLowerCase() !== 'selectall') ||
+      (action === 'type' && input.submit === true)
     const { result, download } = watch
       ? await this.capture(page, callId, abort, beforeDispatch, input.expectDownload === true, perform, notify, input.timeout)
       : { result: await perform(), download: undefined }
     if (this.blocked.delete(page.sessionId))
       throw new BrowserError('BROWSER_URL_BLOCKED', 'Navigation blocked by browser URL policy')
+    if (action === 'click' && result.metrics && typeof result.metrics === 'object')
+      Object.assign(result.metrics, { downloadWatch: watch })
     if (typeof result.url === 'string') result.url = safeUrl(result.url)
     if (!download) await this.store?.record(action, page.pageId, safeUrl(page.url), callId)
     return JSON.stringify({ ok: !download || download.state === 'completed', action, sessionId: this.name, ...result,

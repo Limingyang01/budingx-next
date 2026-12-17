@@ -8,7 +8,7 @@
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.76（0.13.5 下载交付、macOS 接管和会话恢复）
+> **说明书版本**：v1.77（0.13.5 下载结果、文件定位与网页点击）
 > **更新日期**：2026-12-15
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -532,6 +532,10 @@ Browser 的网页快照会标明原生搜索框，并读取提交按钮的显示
 跨页导航后，网络空闲等待会排除旧文档残留的请求，并保留新页面传输中的请求。点击可附加 verify 条件。expanded 核对目标的 aria-expanded，visibleText 核对精确可见文本，changed 核对结果区 ref 的内容变化。verification=unconfirmed 时先观察，不要重复点击。明确说“只用浏览器下载”时，该回合限制为 Browser，无法时不会回退到桌面或 Shell。只用桌面和下载后发微信的复合指令也按工具范围收窄。自然语言识别有边界，操作前请检查实际工具名称。
 
 #### 受控下载
+
+下载完成后，工具卡显示文件名、大小和可换行的完整路径。交互终端中使用 `/browser downloads` 查看当前会话的下载编号和状态，`/browser downloads {}` 返回原始 JSON。用 `/browser reveal` 打开最近一次下载的文件夹，`/browser openFile` 请求系统用默认应用打开文件。两条命令都可在末尾加列表中的 8 位编号。只在全自动模式下由用户主动调用，执行前复核文件；最新一项未完成、仅临时保存或已变化时不会改开旧文件。请只打开可信的文件。
+
+普通页面操作可以显式设置 `expectDownload:false`，或使用展开、文字、内容变化等页面验证条件，跳过下载等待。实际导出使用 `expectDownload:true` 或 `download` 的 trigger 模式。菜单返回的 menu.items 包含当前可操作项的引用，需核对名称和所属菜单。
 
 明确要求保留的下载经私有暂存、类型与内容检查后交付到系统下载目录下的 BudingX 子目录。也可在本机 browser.json 将 downloads.deliveryRoot 设为已存在、无链接的绝对目录，仍写入其 BudingX 子目录。正式文件不随会话清理。Chrome 可能显示 GUID 临时项已删除，请以 BudingX 的已保存路径为准。普通点击未声明导出时只保留会话制品。
 

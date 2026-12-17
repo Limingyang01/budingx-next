@@ -230,6 +230,7 @@ function ToolMessage({ entry, ascii, expanded }: { entry: ToolTranscriptEntry; a
     ? { pending: '*', success: '+', error: '!', interrupted: '-' }[entry.status]
     : '●'
   const detail = toolResultDisplay(entry, ascii, expanded)
+  const published = !expanded && detail.startsWith('下载完成 · ') && detail.includes('\n')
   return (
     <Box marginTop={1} paddingX={1} flexDirection="column">
       <Box>
@@ -239,8 +240,8 @@ function ToolMessage({ entry, ascii, expanded }: { entry: ToolTranscriptEntry; a
       </Box>
       {detail && (
         <Box paddingLeft={2}>
-          <Text color={entry.status === 'error' ? color : undefined} dimColor={entry.status !== 'error'}
-            wrap={expanded ? 'wrap' : 'truncate-end'}>
+          <Text color={published ? '#62c981' : entry.status === 'error' ? color : undefined}
+            dimColor={!published && entry.status !== 'error'} wrap={expanded || published ? 'wrap' : 'truncate-end'}>
             {(ascii ? '  ' : '└ ')}{detail}
           </Text>
         </Box>

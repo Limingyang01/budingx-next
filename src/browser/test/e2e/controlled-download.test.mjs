@@ -62,6 +62,8 @@ test('controlled native export, authenticated links and desktop download receipt
     return JSON.parse(typeof result === 'string' ? result : result.text)
   }
   await run({ action: 'open', url: origin })
+  const plain = await run({ action:'click',selector:'#query',expectDownload:false })
+  assert.equal(plain.metrics.downloadWatch, false)
   const filled = await run({ action: 'fill', selector: '#query', text: 'a123' })
   assert.equal(filled.inputMode, 'replace')
   assert.equal(filled.enterSent, false)
@@ -85,6 +87,14 @@ test('controlled native export, authenticated links and desktop download receipt
   const result = await run({ action: 'click', selector: '#save', expectDownload: true })
   assert.equal(result.download?.state, 'completed')
   assert.equal(result.download.source, 'blob')
+  assert.equal(result.download.persistent, true)
+  assert.match(result.message,/Chrome/)
+  assert.equal(result.nextAction,'report_saved_file')
+  const card = await host.command(ctx.sessionId, 'downloads')
+  assert.match(card,/report.xlsx/)
+  assert.match(card,/openFile/)
+  assert.ok(!host.tool.parameters.properties.action.enum.includes('openFile'))
+  await assert.rejects(run({action:'openFile'}), {code:'BROWSER_UNSUPPORTED'})
   const file = result.download.artifact
   assert.equal(dirname(file.path), join(home, 'Downloads', 'BudingX'))
   assert.equal(result.download.persistent, true)
@@ -193,6 +203,7 @@ test('controlled native export, authenticated links and desktop download receipt
   const pending = await run(trigger)
   assert.equal(pending.download.state, 'pending')
   const downloadId = pending.download.id
+  await assert.rejects(run({action:'click',selector:'#query',expectDownload:false}), {code:'BROWSER_DOWNLOAD_BUSY'})
   assert.equal((await run(trigger)).download.id, downloadId)
   assert.equal((await run({ action: 'downloadStatus', downloadId })).download.state, 'pending')
   assert.equal((await run({ action: 'waitDownload', downloadId, timeout: 5 })).download.state, 'pending')

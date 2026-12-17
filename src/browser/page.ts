@@ -471,9 +471,16 @@ export class PageContext {
     if (generation !== this.generation) fail('BROWSER_STALE_REF')
     elapsed('clickLocateMs')
     const verification = expected && expected.type !== 'download'
-      ? { ...expected, ref: expected.type === 'expanded' ? ref : expected.ref } : undefined
+      ? { ...expected, ref: expected.type === 'expanded' ? ref : expected.ref, trigger: ref } : undefined
+    const menuResult = async (existing = false) => {
+      if (action !== 'click' || input.expectDownload || generation !== this.generation ||
+          requested !== this.requestedNav || startUrl !== this.url) return {}
+      const menu = await this.probe('menu', { ref, existing }, action, true, context).catch(() => undefined)
+      return menu ? { menu, untrusted: true } : {}
+    }
     if (verification && await this.probe('verify', verification, 'before', true, context))
-      return { pageId: this.pageId, url: this.url, state: 'completed', dispatch: 'not_needed', verification: 'already_satisfied', metrics }
+      return { pageId: this.pageId, url: this.url, state: 'completed', dispatch: 'not_needed',
+        verification: 'already_satisfied', metrics, ...(await menuResult(true)) }
     const selectAll = action === 'pressKey' && keyName === 'SelectAll'
     const native = (!selectAll && ['click', 'hover', 'pressKey'].includes(action)) || (action === 'type' && input.submit)
     const button = String(input.button ?? 'left')
@@ -512,25 +519,34 @@ export class PageContext {
         this.check(signal)
         beforeDispatch()
         if (generation !== this.generation) fail('BROWSER_STALE_REF')
+        const measure = async <T>(key: string, operation: () => Promise<T>) => {
+          const start = performance.now()
+          try { return await operation() }
+          finally { metrics[key] = (metrics[key] ?? 0) + Math.round(performance.now() - start) }
+        }
         const mouse = { x: point.x, y: point.y, button, clickCount: 1 }
-        await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
-        const refreshed = await this.probe('prepare', { ref, text: input.text }, action, true, context)
+        await measure('mouseMoveMs', () => this.send('Input.dispatchMouseEvent', {
+          type: 'mouseMoved', x: point.x, y: point.y
+        }))
+        const refreshed = await measure('clickRecheckMs', () =>
+          this.probe('prepare', { ref, text: input.text }, action, true, context))
         if (!refreshed.point || generation !== this.generation) fail('BROWSER_STALE_REF')
         this.check(signal)
         beforeDispatch()
         mouse.x = refreshed.point.x
         mouse.y = refreshed.point.y
         onDispatch?.()
-        await this.send('Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed' })
+        await measure('mouseDownMs', () => this.send('Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed' }))
         if (generation === this.generation) {
           // Focusing or hovering a control may change layout between down and up.
-          const release = await this.probe('prepare', { ref }, action, true, context).catch(() => undefined)
-          await this.send('Input.dispatchMouseEvent', {
+          const release = await measure('clickRecheckMs', () =>
+            this.probe('prepare', { ref }, action, true, context).catch(() => undefined))
+          await measure('mouseUpMs', () => this.send('Input.dispatchMouseEvent', {
             ...mouse,
             x: release?.point?.x ?? mouse.x,
             y: release?.point?.y ?? mouse.y,
             type: 'mouseReleased'
-          })
+          }))
         }
       }
       if (action === 'hover') {
@@ -589,12 +605,14 @@ export class PageContext {
           await delay(60)
         } while (Date.now() < until)
         elapsed('clickVerifyMs')
-        return { pageId: this.pageId, url: this.url, dialogs, metrics, dispatch: 'sent',
+        return { pageId: this.pageId, url: this.url, dialogs, metrics, dispatch: 'sent', ...(await menuResult()),
           state: verified ? 'completed' : 'outcome_unknown', verification: verified ? 'verified' : 'unconfirmed',
           ...(!verified ? { hint: 'Observe before continuing. Do not repeat this click automatically.' } : {}) }
       }
       elapsed('clickVerifyMs')
-      return { ...(action === 'click' ? { metrics, dispatch: 'sent', verification: 'not_requested' } : {}), pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs,
+      return { ...(await menuResult()),
+        ...(action === 'click' ? { metrics, dispatch: 'sent', verification: 'not_requested' } : {}),
+        pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs,
         ...(action === 'type' ? { enterSent: Boolean(input.submit), inputMode: input.clear ? 'replace' : 'insert' } : {}) }
     } catch (error) {
       if (
@@ -608,6 +626,7 @@ export class PageContext {
         pageId: this.pageId,
         url: this.url,
         state: 'outcome_unknown',
+        ...(action === 'click' ? { metrics, verification: 'unconfirmed' } : {}),
         dialogs,
         hint: 'Inspect the page before considering another action.'
       }

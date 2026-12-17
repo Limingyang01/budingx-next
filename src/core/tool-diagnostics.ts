@@ -79,7 +79,7 @@ export function browserMetrics(input: unknown): TraceAttributes {
   const result: TraceAttributes = {}
   if (!input || typeof input !== 'object') return result
   for (const key of ['clickLocateMs', 'clickActivateMs', 'clickGuardMs', 'clickDispatchMs', 'clickVerifyMs',
-    'clickCleanupMs', 'beginMs', 'firstByteMs', 'downloadMs', 'validationMs', 'publishMs', 'viewportWidth',
+    'clickCleanupMs', 'mouseMoveMs', 'mouseDownMs', 'mouseUpMs', 'clickRecheckMs', 'downloadWatch', 'beginMs', 'firstByteMs', 'downloadMs', 'validationMs', 'publishMs', 'viewportWidth',
     'viewportHeight', 'viewportScale', 'downloadBegin', 'originMatched', 'frameMatched']) {
     const value = Object.getOwnPropertyDescriptor(input, key)?.value
     if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value) && value >= 0))

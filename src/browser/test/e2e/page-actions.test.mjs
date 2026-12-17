@@ -106,6 +106,27 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
       await observe("b.textContent='Increment';b.onclick=e=>{ if(e.isTrusted) count.textContent=+count.textContent+1 }")
     }
   })
+  await t.test('menu click returns scoped live refs without a second lookup or guessing among old menus', async () => {
+    await observe(`{
+      const section = document.createElement('section')
+      section.id = 'quick'
+      section.innerHTML = '<button aria-haspopup="menu" aria-controls="new-menu" id="more">More</button><div role="menu"><button role="menuitem">Download</button></div><div role="menu" id="new-menu" hidden><button role="menuitem">Download</button><button role="menuitem">Download History</button></div>'
+      document.body.prepend(section)
+      document.getElementById('more').onclick = () => setTimeout(() => { document.getElementById('new-menu').hidden = false }, 80)
+    }`)
+    try {
+      const menu = await run('click', {selector:'#more',verify:{type:'visibleText',value:'Download'}})
+      assert.equal(menu.dispatch,'sent')
+      const repeated = await run('click', {selector:'#more',verify:{type:'visibleText',value:'Download'}})
+      assert.equal(repeated.dispatch, 'not_needed')
+      assert.equal(repeated.menu.items[0].ref, menu.menu.items[0].ref)
+      assert.deepEqual(menu.menu.items.map(item=>item.name),['Download','Download History'])
+      assert.equal(menu.menu.untrusted,true)
+      for(const key of ['mouseMoveMs','mouseDownMs','mouseUpMs','clickRecheckMs']) assert.ok(menu.metrics[key] >= 0)
+      const clicked = await run('click',{ref:menu.menu.items[0].ref})
+      assert.equal(clicked.dispatch,'sent')
+    } finally { await observe("document.getElementById('quick').remove()") }
+  })
   await t.test('search input, submit button and results have distinct observable states', async () => {
     await observe(`{
       const form = document.createElement('form')

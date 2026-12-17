@@ -1901,7 +1901,7 @@ export class Session {
     const toolSearch = this.options.toolSearch
     const hookContext = this.hookContext.splice(0, this.hookContext.length).join('\n\n')
     const baseDynamic = turn.dynamicBaseAttached ? [] : [
-      turn.automation === 'browser' ? '本任务只允许 Browser。用 downloadStatus 或 waitDownload 查询同一任务，不要重复点击、调用 Shell 或桌面。只将 completed 且已校验的正式文件报告给用户。'
+      turn.automation === 'browser' ? '本任务只允许 Browser。搜索、展开、打开菜单时用 verify 或 expectDownload=false。直接使用 menu.items 中匹配的 ref，实际导出用 download 的 mode=trigger。pending 才用 waitDownload。completed 且 persistent=true 时直接报告文件名和完整保存路径，不要重复查询、点击、调用 Shell 或桌面。'
         : turn.automation === 'desktop' ? '本任务仅允许已授权桌面操作。'
         : turn.automation === 'combined' ? '仅使用 Browser 和已授权桌面工具。优先用受管网页下载。微信文件传输助手必须在文件选择框填写完整回执路径。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
       turn.allowedSkillTools ? undefined : toolSearch?.notice(),
@@ -2001,7 +2001,7 @@ export class Session {
             (computerCapability.enabled && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))
               ? '复合任务可交替使用 Browser 和 Computer。预计需要桌面接管网页时，新开浏览器用 headless=false；已有无头会话不能直接接管，也不要假定其他窗口共享登录态。' +
                 'Browser 无法定位、按键不支持或只有动态下载菜单时，不重复失败调用。搜索优先用 fill 替换，按页面要求提交或点击搜索按钮，核对结果。用 Computer list_windows 和 observe 核对已授权的同一可见窗口与页面，再按用户目标操作。切回 Browser 先 snapshot。' +
-                '在已授权的隔离浏览器导出文件时，对实际触发导出的点击或按键传 expectDownload=true，支持同源 Blob、登录态和 XLSX。用 Browser downloads 核对此次调用的回执，只使用完成且已校验的路径。不要搜索浏览器历史数据库或凭据，不要复用旧文件或重复提交。' +
+                '在已授权的隔离浏览器导出文件时，对实际触发导出的点击或按键传 expectDownload=true，支持同源 Blob、登录态和 XLSX。pending 时用 waitDownload，已验证的完成回执直接使用 artifact.path，无需重复查状态。不要搜索浏览器历史数据库或凭据，不要复用旧文件或重复提交。' +
                 '跨应用传文件时只用已确认的实际文件，如下载成功的 artifact.path，核对用户指定的应用、收件人和附件后再发送，分步报告未完成项。'
               : '') +
             '目标窗口允许最小化，/computer 可以尝试恢复获授权窗口并切到前台；系统仍可能拒绝置前。'

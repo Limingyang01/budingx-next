@@ -86,7 +86,13 @@ function textRows(text: string, columns: number): number {
 function estimate(entry: TranscriptEntry, width: number, expanded: boolean, ascii: boolean): number {
   const columns = Math.max(1, width - 4)
   if (entry.kind === 'tool') {
-    if (!expanded) return 2 + Number(Boolean(entry.result) || entry.status === 'interrupted')
+    if (!expanded) {
+      if (entry.result?.includes('"download"')) {
+        const detail = toolResultDisplay(entry, ascii, false)
+        if (detail.startsWith('下载完成 · ')) return 2 + textRows(detail, Math.max(1, columns - 2))
+      }
+      return 2 + Number(Boolean(entry.result) || entry.status === 'interrupted')
+    }
     const detail = toolResultDisplay(entry, ascii, true)
     return 2 + (detail ? textRows(detail, Math.max(1, columns - 2)) : 0)
   }

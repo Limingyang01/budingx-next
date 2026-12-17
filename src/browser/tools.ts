@@ -4,6 +4,7 @@ import { dataRoot } from '../storage/paths.js'
 import type { PermissionMode } from '../core/permissions.js'
 import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { BrowserError, FULL_AUTO_REQUIRED } from './errors.js'
+import { downloadList, openPublished } from './download-view.js'
 import { BrowserSession } from './session.js'
 import { loadBrowserConfig } from './config.js'
 
@@ -40,7 +41,7 @@ const actions = [
 const interact = new Set(['click', 'type', 'select', 'scroll', 'pressKey', 'hover', 'upload', 'download'])
 /** Preserve the old action syntax while routing ordinary text (including English verbs) to the model. */
 export function isBrowserActionCommand(args: string): boolean {
-  if (!args.trim()) return true
+  if (!args.trim() || /^(?:openFile|reveal)(?:\s|$)/.test(args.trim())) return true
   const [, action, rest] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args.trim())!
   if (!actions.includes(action) && action !== 'allow' && action !== 'revoke') return false
   return !rest || rest.startsWith('{') ||
@@ -381,7 +382,7 @@ export function createBrowserHost(options: {
     name: 'Browser',
     traceActions: actions,
     summary:
-      'Operate an isolated browser in full auto mode. Use list to find sessions, open with headless=false for a visible window, navigate to reuse the tab. Use newTab only on explicit request. Target a tab with sessionId and pageId. Refresh snapshot after navigation, tab switches or a stale ref. For click choose ONE target: snapshot ref, unique CSS selector or exact visible text. To search, use {"action":"fill","ref":"<current ref>","text":"<query>","submit":true} for Enter, OR omit submit and click the Search button once. Verify matching results via snapshot before export. find only inspects the current page. type inserts at the caret unless clear:true. For a single key use {"action":"pressKey","key":"Enter"}; never type key names as text. Both can target the focused editable field. For wait supply for and value except network_idle. Redacted history values are not arguments.',
+      'Operate an isolated browser in full auto mode. Use list to find sessions, open with headless=false for a visible window, navigate to reuse the tab. Use newTab only on explicit request. Target a tab with sessionId and pageId. Refresh snapshot after navigation, tab switches or a stale ref. For click choose ONE target: snapshot ref, unique CSS selector or exact visible text. To search, use {"action":"fill","ref":"<current ref>","text":"<query>","submit":true} for Enter, OR omit submit and click the Search button once. Check the exact result before export. For UI-only clicks pass expectDownload:false. Use verify:{type:"expanded"} or verify:{type:"visibleText",value:"Download"} to check the result in the same call. Reuse menu.items refs directly; when the receipt is verified do not repeat find/snapshot/screenshot. Use find only for missing refs. On the exact export item use download with mode=trigger. For pending use waitDownload with downloadId; completed + persistent is final: report the exact saved path, no downloadStatus or shell check. type inserts at the caret unless clear:true. For a single key use {"action":"pressKey","key":"Enter"}; never type key names as text. Both can target the focused editable field. For wait supply for and value except network_idle. Redacted history values are not arguments.',
     parameters: {
       type: 'object',
       properties: {
@@ -396,7 +397,7 @@ export function createBrowserHost(options: {
           value: {}, ref: { type: 'string' }
         }, required: ['type'], description: 'click: expanded checks target aria-expanded boolean (default true); visibleText requires exact visible text value; changed needs results region ref; download requires expectDownload true. Check verification before further actions.' },
         useSession: { type: 'boolean', description: 'download only: request the file in the isolated browser with its current login, including a same-origin blob URL. Default false uses a cookie-free direct download.' },
-        expectDownload: { type: 'boolean', description: 'Set true on the click or key that starts a file export. Wait for download.state=completed and use artifact.path. Check downloads for recent receipts before retrying. Never assume a click alone saved a file.' },
+        expectDownload: { type: 'boolean', description: 'Set false for UI-only clicks to avoid waiting. Set true on the click or key that starts a file export. Wait for download.state=completed and use artifact.path. Check downloads for recent receipts before retrying. Never assume a click alone saved a file.' },
         pageId: { type: 'string' },
         ref: { type: 'string', description: 'Preferred target from the latest snapshot. Use before first site approval.' },
         selector: { type: 'string', description: 'Unique native CSS selector only, e.g. #save. No XPath, text= or :has-text(). [redacted] in history means a selector was supplied. Never reuse that placeholder.' },
@@ -466,6 +467,14 @@ export function createBrowserHost(options: {
     if (options.getMode() !== 'full_access') return FULL_AUTO_REQUIRED
     const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(args.trim())
     const action = match?.[1] ?? 'list'
+    if (action === 'openFile' || action === 'reveal') {
+      const session = readySession(owner)
+      if (!session) return '没有可用的浏览器会话。'
+      try {
+        return await openPublished(session.downloads.recent, match?.[2]?.trim() ?? '', action === 'reveal',
+          () => session.state === 'ready' && options.getMode() === 'full_access' && options.checkPolicy())
+      } catch { return '系统未能打开文件，请用 /browser downloads 查看保存路径。' }
+    }
     let input: Input = {}
     if (match?.[2]) {
       if (['open', 'newTab', 'navigate'].includes(action) && /^https?:\/\//i.test(match[2])) input.url = match[2]
@@ -482,7 +491,12 @@ export function createBrowserHost(options: {
       { sessionId: owner, permissionMode: 'full_access', signal: new AbortController().signal },
       true
     )
-    return typeof result === 'string' ? result : result.text
+    const text = typeof result === 'string' ? result : result.text
+    if (action === 'downloads' && !match?.[2]) {
+      const { downloads } = JSON.parse(text)
+      if (Array.isArray(downloads)) return downloadList(downloads)
+    }
+    return text
   }
   async function dispose(owner?: string) {
     const tables = owner ? [owners.get(owner)] : [...owners.values()]

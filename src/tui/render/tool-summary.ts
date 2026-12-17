@@ -2,6 +2,7 @@
 // Shared by the live reducer and the restored transcript so a resumed
 // session shows the same one-line tool summary as the original run.
 import { stripVTControlCharacters } from 'node:util'
+import { displayPath, displaySize } from '../../browser/download-format.js'
 import { agentCompletionSummary } from './agent-card.js'
 import type { ToolTranscriptEntry } from './types.js'
 
@@ -49,17 +50,21 @@ export function toolResultDisplay(entry: ToolTranscriptEntry, ascii: boolean, ex
   }
   if (!result) return entry.status === 'interrupted' ? (ascii ? 'Interrupted' : '已中断') : ''
   if (expanded) return result
-  if (entry.text.startsWith('Browser(') && result.startsWith('{')) {
+  if (/^(?:Browser\(|computer_[a-z_]+(?: · (?:Windows|macOS))?\()/.test(entry.text) && result.startsWith('{')) {
     try {
       const file = JSON.parse(result).download
+      if (file?.recoverable) return '交付失败，可用 retryDelivery 重试保存，无需重新导出'
+      if (file?.state === 'failed' || file?.state === 'cancelled' || file?.state === 'unconfirmed')
+        return '下载未确认，请先核对文件，勿重复点击'
       if (file?.state === 'pending') return '等待文件导出，请查询同一下载任务'
       if (file?.state === 'timeout') return '下载超时，尚未确认文件，请勿重复点击'
       if (file?.availability === 'missing') return '已保存的文件已移除'
       if (file?.availability === 'changed') return '文件已变化，请重新核对'
       if (file?.state === 'completed' && file.persistent && typeof file.artifact?.path === 'string' &&
           Number.isSafeInteger(file.artifact.bytes)) {
-        const path = stripVTControlCharacters(file.artifact.path).replace(/[\p{Cc}\p{Cf}]/gu, '')
-        return '已保存至 ' + path + '（' + file.artifact.bytes + ' 字节）'
+        const path = displayPath(file.artifact.path)
+        const name = path.split(/[\\/]/).at(-1)
+        return '下载完成 · ' + name + ' · ' + displaySize(file.artifact.bytes) + '\n' + path
       }
     } catch { /* Ordinary or truncated tool output. */ }
   }

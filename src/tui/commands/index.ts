@@ -73,6 +73,8 @@ export function registerBuiltinCommands(registry: CommandRegistry): CommandRegis
           handled: true, prompt: { text: args, options: { browserTask: true } }
         } }
       }
+      if (/^(?:openFile|reveal)(?:\s|$)/.test(args.trim()) && !context.interactive)
+        return { kind: 'text', value: '请在交互终端中打开已下载文件。' }
       const value = context.browser ? await context.browser(args) : FULL_AUTO_REQUIRED
       return { kind: 'text', value }
     }

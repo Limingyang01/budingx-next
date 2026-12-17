@@ -57,6 +57,8 @@ export async function launchBrowser(directory: string, config: BrowserConfig, si
       '--no-first-run',
       '--no-default-browser-check',
       ...(windowsEdge ? ['--edge-skip-compat-layer-relaunch'] : []),
+      // The controlled window can be occluded by the user's terminal.
+      ...(!config.headless ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] : []),
       '--disable-background-networking',
       '--disable-sync',
       '--disable-extensions',

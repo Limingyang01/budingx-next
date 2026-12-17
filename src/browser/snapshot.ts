@@ -307,12 +307,26 @@ export function installPageProbe(prefix: string) {
   }
 
   // Keep the comparison inside the isolated world. No page text leaves this probe.
+  const menuSelector = '[role="menu"],[role="listbox"]'
+  let visibleMenus = new Set<Element>()
+  let menuScope: { document: Document; id: string } | undefined
   let previousRegion: { ref: string; content: string } | undefined
   function verify(input: Record<string, unknown>, before: boolean) {
     const { type, value } = input
     if (type === 'visibleText') {
       const text = normalize(String(value))
-      return elements('*').some(el => !['SCRIPT','STYLE','NOSCRIPT'].includes(el.tagName) &&
+      // Pin the relationship before dispatch; the trigger may be replaced on click.
+      if (before) {
+        const trigger = resolve({ ref: input.trigger })
+        const id = trigger.getAttribute('aria-controls')
+        const doc = trigger.ownerDocument
+        menuScope = id && (trigger.getAttribute('aria-haspopup') === 'menu' ||
+          doc.getElementById(id)?.matches(menuSelector)) ? { document: doc, id } : undefined
+      }
+      const nodes = menuScope
+        ? Array.from(menuScope.document.getElementById(menuScope.id)?.querySelectorAll<HTMLElement>('*') ?? [])
+        : elements('*')
+      return nodes.some(el => !['SCRIPT','STYLE','NOSCRIPT'].includes(el.tagName) &&
         normalize(el.textContent ?? '') === text && visible(el) && normalize(el.innerText ?? '') === text)
     }
     const element = resolve(input)
@@ -327,6 +341,21 @@ export function installPageProbe(prefix: string) {
       element.getAttribute('aria-busy') !== 'true' && !!content
   }
   return {
+    menu(input: Record<string, unknown>) {
+      const trigger = resolve(input)
+      const id = trigger.getAttribute('aria-controls')
+      const controlled = id && trigger.ownerDocument.getElementById(id)
+      const candidates = id
+        ? (controlled && controlled.matches(menuSelector) && visible(controlled) ? [controlled] : [])
+        : input.existing ? [] : Array.from(trigger.ownerDocument.querySelectorAll<HTMLElement>(menuSelector))
+            .filter(menu => !visibleMenus.has(menu) && visible(menu))
+      if (candidates.length !== 1) return null
+      const menu = candidates[0]
+      const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"],[role="option"],button,a[href]'))
+        .filter(el => visible(el) && !el.parentElement?.closest('[role="menuitem"],[role="option"]'))
+        .slice(0, 12).map(describe)
+      return items.length ? { items, untrusted: true } : null
+    },
     verify(input: Record<string, unknown>, phase: string) {
       if (phase === 'before') previousRegion = undefined
       return verify(input, phase === 'before')
@@ -369,7 +398,10 @@ export function installPageProbe(prefix: string) {
       const el = text !== undefined && input.ref === undefined ? clickByText(text) : typingTarget(input, action)
       if (text !== undefined && (normalize(el.innerText) !== normalize(text) ||
         el.closest(':disabled,[aria-disabled="true"],[inert]'))) throw Error('BROWSER_STALE_REF')
-      if (el.getClientRects().length)
+      const rect = el.getBoundingClientRect()
+      const win = el.ownerDocument.defaultView!
+      if (action === 'scroll' || rect.left < 0 || rect.top < 0 || rect.bottom > win.innerHeight ||
+          rect.right > win.innerWidth || win.frameElement)
         el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
       return { ref: reference(el), point: check(el, action),
         viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, viewportScale: window.devicePixelRatio }
@@ -378,6 +410,8 @@ export function installPageProbe(prefix: string) {
       const el = resolve(input)
       const point = check(el, action)
       if (!point) throw Error('BROWSER_ELEMENT_NOT_VISIBLE')
+      if (action === 'click' && !input.expectDownload)
+        visibleMenus = new Set(Array.from(el.ownerDocument.querySelectorAll<HTMLElement>(menuSelector)).filter(visible))
       const selectAll = action === 'pressKey' && input.selectAll === true
       if (action === 'type' || selectAll) {
         if (selectAll) editable(el)

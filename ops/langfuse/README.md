@@ -218,3 +218,5 @@ npm run langfuse:smoke   # { sent: true, hierarchyOk: true, ... ok: true }
 ### 0.13.5 下载与输入诊断
 
 使用 query-traces.mjs 的 --diagnostics。按 downloadKey 关联本回合的导出与查询，用 downloadPhase、downloadBegin、frameMatched、originMatched 区分等待和事件过滤，beginMs、firstByteMs、downloadMs、validationMs、publishMs 分别反映开始、首字节、传输完成和校验、发布用时。clickLocateMs、clickActivateMs、clickGuardMs、clickDispatchMs、clickVerifyMs、clickCleanupMs 与 viewportWidth、viewportHeight、viewportScale 用于拆分页面动作。businessFailure 标记结构化下载失败和命令非零退出。pending 和 verification=unconfirmed 都不能当作交付成功。文件路径不写入这些字段。桌面和文件回执不记录工具输出正文。
+
+点击诊断中 mouseMoveMs、mouseDownMs、mouseUpMs 和 clickRecheckMs 分别记录移动、按下、释放及两次目标复核的耗时，均包含在 clickDispatchMs 里，不应重复相加。downloadWatch 标记是否开启了原生下载监听。请分别比较明确无下载的点击和实际导出的耗时。
