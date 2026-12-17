@@ -566,7 +566,7 @@
     "Dependencies/swift-log/Sources/Logging/LoggingSystem.swift": "98e7cd8b68bd26b209c79835b3f9fe5f635dfca374a88d3c264403908352c1b6",
     "Dependencies/swift-log/Sources/Logging/LogHandler.swift": "cdaa8d45b24e4af06e5cb6271f3aa9d4fd705a1fb43c802ab5afea3c9e98b31e",
     "Dependencies/swift-log/Sources/Logging/MetadataProvider.swift": "5347986685be900033e0cdd9e81eec586fe732070af91fdd0527269a2191f514",
-    "Helper/Sources/BudingxComputerHelper.swift": "e9a90c5664a4589a2d4046ae695c88a008474a3945001ae36d1b011d0acef7b7",
+    "Helper/Sources/BudingxComputerHelper.swift": "f605933308626edf9c988886a6cbf32186341bf309e1f2a03541ae4e2ff9a0b9",
     "Helper/Sources/TaskOverlay.swift": "371b8cc9fcdfebf690b702445765249284a9c21f04bd522491d225a08d615d92",
     "Helper/Tests/ObservationTests.swift": "4e4e0c4d315f01884fc0d8e0fa66b112fd72d990ec41810099475c2ae9f94cbb",
     "Helper/Tests/OverlayTests.swift": "67de4d9d1de76400945b78836ca267d02a4b3eab3e648fa6e11e6602bb30f856",

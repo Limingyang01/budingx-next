@@ -590,7 +590,7 @@ final class Helper {
         let pointY = anyInt(params["y"])
         let dy = anyInt(params["deltaY"]) ?? (params["deltaX"] == nil ? 480 : 0)
         let dx = anyInt(params["deltaX"]) ?? 0
-        let direction: ScrollDirection
+        let direction: PeekabooFoundation.ScrollDirection
         let magnitude: Int
         if abs(dy) >= abs(dx), dy != 0 {
             direction = dy > 0 ? .down : .up

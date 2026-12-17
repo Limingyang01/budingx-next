@@ -20,3 +20,5 @@
 - UNVERIFIED：真实登录站点的视口与图表质量、真实模型工具次数和微信收发、macOS 真机权限/多屏/停止响应、重定向目录和非本机文件系统。未执行真实外发。全量门禁与 macOS CI 结果另见交付回执。
 
 - 补充复测：连续导航后 Chromium 已报告 networkIdle，宿主仍积压一个请求并等待超时。用 CDP 回放复现旧文档请求残留，按文档与框架区分在途请求后，页面单测和真实 Chromium 生命周期回归 13/13。首次 macOS CI 未通过，添加源码级 Swift 错误标注以定位，未放宽编译及 XCTest 要求。
+
+- GitHub macOS 检查 49989861048 报告 AXorcist 与 PeekabooFoundation 的 ScrollDirection 重名。按 ScrollRequest.direction 定义显式指定 PeekabooFoundation.ScrollDirection，同步来源哈希。Windows 构建启动返回 0.13.5，第二次全量测试 2161 项通过、2 项跳过，网络等待修复后 Chrome 与构建相关回归 67 项通过、1 项跳过，生命周期三次重跑 24 项通过。
