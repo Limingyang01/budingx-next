@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { dataRoot } from '../storage/paths.js'
 import { isPrivateHost } from '../provider/web-fetch.js'
 import { BrowserError } from './errors.js'
@@ -18,7 +18,7 @@ const defaults = {
   allowPrivateHosts: false,
   allowedOrigins: [] as string[],
   interactGrantTtlMs: 1_800_000,
-  downloads: { enabled: true, maxBytes: 67_108_864 },
+  downloads: { deliveryRoot: null as string | null, enabled: true, maxBytes: 67_108_864 },
   uploads: { maxBytes: 26_214_400 },
   artifacts: { retentionDays: 7, maxScreenshotBytes: 8_388_608 },
   screenshot: { modelMaxEdge: 1568, modelMaxBytes: 1_572_864 }
@@ -35,7 +35,9 @@ function mergeConfig(base: Record<string, unknown>, input: unknown, path = ''): 
     if (!Object.hasOwn(base, key)) continue
     const current = base[key]
     const field = path + key
-    if (key === 'executablePath') {
+    if (field === 'downloads.deliveryRoot') {
+      if (value !== null && (typeof value !== 'string' || !isAbsolute(value))) invalid(field)
+    } else if (key === 'executablePath') {
       if (value !== null && typeof value !== 'string') invalid(field)
     } else if (Array.isArray(current)) {
       if (

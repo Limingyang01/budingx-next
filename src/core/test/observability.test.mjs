@@ -488,3 +488,25 @@ test('tool observation carries input and output payloads so calls can be judged'
   assert.ok(tracer.calls.indexOf(output) < endIndex)
   assert.equal(ends(tracer, tool.handle)[0].outcome, 'success')
 })
+
+test('download telemetry projects safe phases and separates failed business results from dispatch', async () => {
+  const tracer = recordingTracer()
+  const { session } = makeSession({ tracer, script: [[
+    { type:'tool_call_delta', index:0, callId:'c', nameDelta:'Browser', argsDelta:'{"action":"click"}' },
+    { type:'message_completed', finishReason:'tool_calls' }
+  ]], tools: [toolHandler({ name:'Browser', traceActions:['click'], execute: async (_, ctx) => {
+    ctx.downloadReceipt({ state:'timeout', source:'unknown', code:'BROWSER_DOWNLOAD_TIMEOUT', phase:'waiting',
+      metrics:{frameMatched:false, raw:'PRIVATE_FILENAME'} })
+    return JSON.stringify({ ok:false, metrics:{ clickDispatchMs:22, raw:'PRIVATE_FILENAME' },
+      download:{ state:'timeout', artifact:{ path:'PRIVATE_FILENAME' } } })
+  } })] })
+  await submitAndWait(session, 'test')
+  const handle = begins(tracer,'tool.Browser')[0].handle
+  const calls = tracer.calls.filter(c=>c.handle === handle)
+  assert.equal(calls.find(c=>c.op==='end').outcome,'error')
+  const meta = Object.assign({},...calls.map(c=>c.attributes))
+  assert.equal(meta['langfuse.observation.metadata.clickDispatchMs'],22)
+  assert.equal(meta['langfuse.observation.metadata.downloadPhase'],'waiting')
+  assert.equal(meta['langfuse.observation.metadata.frameMatched'],false)
+  assert.doesNotMatch(JSON.stringify(calls), /PRIVATE_FILENAME/)
+})

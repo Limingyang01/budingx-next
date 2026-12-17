@@ -9,6 +9,7 @@ const known = new Set([
   'x', 'y', 'coordinateSpace', 'deltaX', 'deltaY', 'path', 'condition', 'timeoutMs', 'appear',
   'includeScreenshot', 'dispatch', 'method', 'modifiers', 'windowTitle', 'nativeWindowHandle',
   'processId', 'scope', 'browserTab', 'redactedFields', 'id', 'element_id', 'loc', 'arguments',
+  'attachmentConfirmation', 'expectDownload', 'downloadId', 'mode', 'verify', 'useSession',
   'ref', 'selector', 'url', 'sessionId', 'pageId', 'key', 'submit', 'clear', 'for', 'wait', 'headless'
 ])
 
@@ -72,4 +73,17 @@ export function argumentMetadata(call: ToolCall, input: unknown, invalid = false
 export function metadata(values: TraceAttributes): TraceAttributes {
   return Object.fromEntries(Object.entries(values).map(([key, value]) =>
     ['langfuse.observation.metadata.' + key, value]))
+}
+
+export function browserMetrics(input: unknown): TraceAttributes {
+  const result: TraceAttributes = {}
+  if (!input || typeof input !== 'object') return result
+  for (const key of ['clickLocateMs', 'clickActivateMs', 'clickGuardMs', 'clickDispatchMs', 'clickVerifyMs',
+    'clickCleanupMs', 'beginMs', 'firstByteMs', 'downloadMs', 'validationMs', 'publishMs', 'viewportWidth',
+    'viewportHeight', 'viewportScale', 'downloadBegin', 'originMatched', 'frameMatched']) {
+    const value = Object.getOwnPropertyDescriptor(input, key)?.value
+    if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value) && value >= 0))
+      result[key] = value
+  }
+  return result
 }

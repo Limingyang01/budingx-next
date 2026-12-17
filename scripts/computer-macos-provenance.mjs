@@ -42,7 +42,7 @@ const manifest = {
   },
   modifications: [
     'Trimmed SwiftPM manifests to the production library targets required by the private helper; upstream tests, test support, CLI, App, AgentRuntime, Provider, MCP, Browser, daemon/Bridge and visualizer are excluded.',
-    'Added Helper/Sources/main.swift (Budingx original helper entrypoint; not upstream source).',
+    'Added Budingx original Helper/Sources/BudingxComputerHelper.swift, TaskOverlay.swift and Helper/Tests/ (not upstream source).',
     'Added Core/PeekabooAutomationKit/Sources/Utilities/BudingxDataPaths.swift and redirected snapshot/lane/file storage to BUDINGX_COMPUTER_DATA_DIR instead of ~/.peekaboo.',
     'Renamed ScreenCaptureKit coordination files under the temporary directory from boo.peekaboo to budingx.computer.',
     'Removed swift-algorithms RandomSample.swift because it requires swift-numerics and is unused by the helper.',

@@ -12,7 +12,8 @@ export type Input = Record<string, unknown> & { action: string }
 
 export function parseComputerInput(raw: unknown): Input {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
-  const input = raw as Input
+  const source = raw as Input
+  const input = source.action === 'list_windows' ? { ...source, action: 'windows' } : source
   if (!actions.has(input.action) || Object.keys(input).some(key => !fields.has(key)))
     throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
   return input
@@ -26,8 +27,8 @@ export const computerParameters = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    action: { type: 'string', enum: [...actions] },
-    window: { type: 'string', description: '窗口标识 from windows' },
+    action: { type: 'string', enum: [...actions, 'list_windows'] },
+    window: { type: 'string', description: '候选窗口标识' },
     target: { type: 'string', description: 'Copy target from the latest returned element. It includes its snapshot generation. For click/type/scroll use target instead of label plus generation.' },
     label: { type: 'string', description: 'Label from the latest snapshot; optional for typing into its uniquely focused editor' },
     generation: { type: 'integer', description: 'Numeric generation of the latest snapshot; required for a label or focused typing' },

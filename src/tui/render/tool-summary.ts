@@ -7,8 +7,14 @@ import type { ToolTranscriptEntry } from './types.js'
 
 /** Summarize a tool input into a single short line. */
 export function toolArgument(input: unknown, name?: string): string {
+  if (name?.startsWith('computer_') || (name === 'Computer' && typeof input !== 'object')) return ''
   if (input && typeof input === 'object') {
     const values = input as Record<string, unknown>
+    if (name === 'Computer') {
+      return typeof values.action === 'string' && /^[a-z_]{1,32}$/.test(values.action)
+        ? values.action === 'windows' ? 'list_windows' : values.action
+        : ''
+    }
     const targets = name === 'Agent' ? [values.description] : [values.path, values.pattern, values.query, values.url]
     const target = targets.find(
       (value): value is string => typeof value === 'string' && value.length > 0
@@ -43,6 +49,20 @@ export function toolResultDisplay(entry: ToolTranscriptEntry, ascii: boolean, ex
   }
   if (!result) return entry.status === 'interrupted' ? (ascii ? 'Interrupted' : '已中断') : ''
   if (expanded) return result
+  if (entry.text.startsWith('Browser(') && result.startsWith('{')) {
+    try {
+      const file = JSON.parse(result).download
+      if (file?.state === 'pending') return '等待文件导出，请查询同一下载任务'
+      if (file?.state === 'timeout') return '下载超时，尚未确认文件，请勿重复点击'
+      if (file?.availability === 'missing') return '已保存的文件已移除'
+      if (file?.availability === 'changed') return '文件已变化，请重新核对'
+      if (file?.state === 'completed' && file.persistent && typeof file.artifact?.path === 'string' &&
+          Number.isSafeInteger(file.artifact.bytes)) {
+        const path = stripVTControlCharacters(file.artifact.path).replace(/[\p{Cc}\p{Cf}]/gu, '')
+        return '已保存至 ' + path + '（' + file.artifact.bytes + ' 字节）'
+      }
+    } catch { /* Ordinary or truncated tool output. */ }
+  }
   const lines = result.split(/\r?\n/)
   return lines[0] + (lines.length > 1 ? (ascii ? ' (+' + (lines.length - 1) + ' lines)' : '（另有 ' + (lines.length - 1) + ' 行）') : '')
 }

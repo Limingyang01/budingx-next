@@ -23,7 +23,14 @@ lineReader.on('line', line => {
   try { request = JSON.parse(line) } catch { return }
   const { id, op, params = {} } = request
   if (logFile) appendFileSync(logFile, JSON.stringify({ op, params }) + '\n')
-  if (op === 'ping') { send({ id, ok: true, result: text({ ok: true, version: 1 }) }); return }
+  if (op === 'ping') { send({ id, ok: true, result: text({ ok: true, version: 2, overlay: !process.argv.includes('--legacy') }) }); return }
+  if (op === 'overlayShow' && process.argv.includes('--stop')) {
+    const { taskId, generation, seq } = params
+    globalThis.stopEvent = { event: 'stop', source: process.argv.includes('--takeover') ? 'takeover' : 'button', taskId, generation, seq }
+    send({ ...globalThis.stopEvent, generation: generation - 1 })
+    if (process.argv.includes('--malformed')) globalThis.stopEvent.secret = 'forbidden'
+  }
+  if (op === 'snapshot' && globalThis.stopEvent) return send(globalThis.stopEvent)
   if (op === hangOp) return
   if (failMode && op !== 'ping') {
     send({ id, ok: false, error: { code: failMode, message: 'fixture ' + failMode } })
@@ -100,12 +107,12 @@ lineReader.on('line', line => {
     return
   }
   if (op === 'launch' && process.argv.includes('--empty')) {
-    send({ id, ok: false, error: { code: 'failed', message: 'Cold background app launch is refused before dispatch' } })
+    send({ id, ok: false, error: { code: 'manual', message: 'Cold background app launch is refused before dispatch' } })
     return
   }
   if (op === 'launch' && process.argv.includes('--cold')) {
     if (params.activate !== true || params.path !== '/Applications/Notes.app')
-      return send({ id, ok: false, error: { code: 'failed', message: 'Cold background app launch is refused before dispatch' } })
+      return send({ id, ok: false, error: { code: 'manual', message: 'Cold background app launch is refused before dispatch' } })
     appendFileSync(logFile + '.launched', 'started')
     return send({ id, ok: true, result: text({ ok: true, launched: true, pid: 4242 }) })
   }

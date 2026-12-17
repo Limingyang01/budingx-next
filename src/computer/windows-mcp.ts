@@ -24,13 +24,16 @@ export type WindowsMcpToolDescriptor = { name: string; description?: string; inp
 export type WindowsMcpPreparationContext = { sessionId: string; turnId: string; taskId?: string; continuation: boolean }
 export type WindowsMcpConnection = {
   readonly tools: readonly WindowsMcpToolDescriptor[]
+  readonly platformLabel?: 'macOS' | 'Windows'
+  readonly capabilitySummary?: string
+  overlay?: typeof createComputerOverlay
   callTool(name: string, args: unknown, signal?: AbortSignal): Promise<unknown>
   close(): Promise<void>
 }
 type NativeDriver = Pick<ComputerDriver, 'windows' | 'inspectWindow' | 'hasProtectedContent' | 'stop' | 'close'> &
   Partial<Pick<ComputerDriver, 'displays'>> & { readonly platform?: NodeJS.Platform }
 type Options = {
-  watchDesktopDownload?(pid: number, ctx: ToolContext, perform: () => Promise<unknown>, expect: boolean):
+  watchDesktopDownload?(pid: number, ctx: ToolContext, perform: () => Promise<unknown>, expect: boolean, app?: string):
     Promise<{ result: unknown; download?: object }>
   permissions: Pick<ComputerPermissionsPanelController, 'enabled' | 'isAppEnabled' | 'revision' | 'onRevoke' | 'hasApplications'> &
     Partial<Pick<ComputerPermissionsPanelController, 'canAuthorize' | 'list' | 'setAppEnabled'>>
@@ -90,6 +93,8 @@ const protectedTitle = /password|credential|sign[ -]?in|log[ -]?in|windows secur
 /** Windows-MCP 0.9.1 performs all UIA, capture and input. This adapter owns product authorization. */
 export function createWindowsMcpToolHost(options: Options) {
   let peer: WindowsMcpConnection | undefined
+  let platformLabel: WindowsMcpConnection['platformLabel']
+  let capabilitySummary: string | undefined
   // Native schemas survive transport shutdown, never an authorization change.
   let nativeCatalog: { revision: number | undefined } | undefined
   let preparing: Promise<void> | undefined
@@ -144,6 +149,8 @@ export function createWindowsMcpToolHost(options: Options) {
     if (context && nativeCatalog && nativeCatalog.revision === options.permissions.revision &&
         supported() && options.permissions.hasApplications !== false) return
     nativeCatalog = undefined
+    platformLabel = undefined
+    capabilitySummary = undefined
     const revision = options.permissions.revision
     preparationAbort = new AbortController()
     const preparationSignal = AbortSignal.any([preparationAbort.signal, ...(signal ? [signal] : [])])
@@ -164,6 +171,8 @@ export function createWindowsMcpToolHost(options: Options) {
         throw new ComputerError(COMPUTER_ERROR.STOPPED)
       }
       peer = connected
+      platformLabel = connected.platformLabel
+      capabilitySummary = connected.capabilitySummary
       const names = new Set(peer.tools.map(tool => tool.name))
       const native = peer.tools.filter(tool => isNativeTool(tool.name))
       const legacyReady = names.has('Type') && names.has('Screenshot')
@@ -263,7 +272,8 @@ export function createWindowsMcpToolHost(options: Options) {
       const journal = new ComputerJournal(join(dataRoot(options.home), 'computer', 'sessions'), randomUUID(),
         loadComputerConfig(options.home).config.screenshot.retentionDays)
       native = options.nativeDriver?.() ?? new WindowsComputerDriver()
-      overlay = (options.overlay ?? createComputerOverlay)(() => {
+      if (native.platform === 'darwin' && !options.overlay) await prepare(ctx.signal)
+      overlay = (options.overlay ?? peer?.overlay ?? createComputerOverlay)(() => {
         abort()
         options.onStop?.(ctx.sessionId!, 'stop')
       }, () => {
@@ -297,6 +307,8 @@ export function createWindowsMcpToolHost(options: Options) {
         }
       }, 50).unref()
       task.signal.addEventListener('abort', abort, { once: true })
+      if (peer?.overlay) await task.overlay.prepare?.()
+      live(task)
       return task
     } catch (error) {
       if (active?.lock === lock) await close(ctx.sessionId, ctx.turnId)
@@ -444,6 +456,7 @@ export function createWindowsMcpToolHost(options: Options) {
       current = await target(task, false)
     } catch (error) {
       if (!previous?.ownerHwnd || !(error instanceof ComputerError) ||
+          (task.native.platform === 'darwin' && error.code === COMPUTER_ERROR.TARGET_DENIED) ||
           (error.code !== COMPUTER_ERROR.TARGET_DENIED && error.code !== COMPUTER_ERROR.FOCUS_CHANGED)) throw error
       const windows = await settledWindows(task)
       if (windows.some(w => w.hwnd === previous.hwnd)) throw error
@@ -768,7 +781,7 @@ export function createWindowsMcpToolHost(options: Options) {
     const read = nativeReads.has(short)
     const windowsKeys = short === 'keypress' && name.startsWith(WINCU_PREFIX)
     return {
-      name: publicName, summary: desktopSummary(short, name.startsWith(WINCU_PREFIX)),
+      name: publicName, summary: desktopSummary(short, name.startsWith(WINCU_PREFIX), platformLabel),
       parameters: visibleSchema(descriptor.inputSchema, short),
       coordinatorOnly: true, desktopTool: true,
       capability: () => 'execute', describe: () => publicName, redactInput: redactedFields,
@@ -783,6 +796,8 @@ export function createWindowsMcpToolHost(options: Options) {
         ctx.desktopStage?.('validation')
         const args = record(raw)
         const expectDownload = args.expectDownload === true
+        const attachmentConfirmation = args.attachmentConfirmation
+        delete args.attachmentConfirmation
         if (['click', 'double_click', 'keypress', 'invoke'].includes(short)) delete args.expectDownload
         // macOS window waits poll metadata for this exact process generation.
         // Never activate, capture, or implicitly select a different window.
@@ -828,14 +843,23 @@ export function createWindowsMcpToolHost(options: Options) {
           state, step: task.steps, elapsedMs: 0 })
         const key = ctx.callId ?? randomUUID()
         live(task)
+        if (['type_text', 'set_value', 'keypress', 'click', 'double_click', 'invoke'].includes(short)) {
+          await ctx.verifyAttachment?.(short, input, window, attachmentConfirmation).catch(() => {
+            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '请用本次下载的完整路径选文件，返回文件传输助手后重新截图核对并传 attachmentConfirmation。结果未知禁止重发。')
+          })
+          live(task)
+        }
         task.journal.write(task.steps, name, 'pending', { key: actionKey(key) })
         if (!read) startWrite(task, name, key)
         try {
           const dispatch = performance.now()
           if (short === 'type_text') ctx.desktopCheck?.('submitted')
           ctx.desktopStage?.('engine')
-          const invoke = () => peer!.callTool(name, { ...input, _budingx_target: {
-            ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
+          const invoke = async () => {
+            live(task)
+            return peer!.callTool(name, { ...input, _budingx_target: {
+              ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
+          }
           let languageFallback = false
           let download: object | undefined
           const dispatchInput = async () => {
@@ -844,7 +868,7 @@ export function createWindowsMcpToolHost(options: Options) {
             const watched = await options.watchDesktopDownload(window.pid, ctx, async () => {
               live(task)
               return invoke()
-            }, expectDownload)
+            }, expectDownload, window.app)
             download = watched.download
             return watched.result
           }
@@ -1001,6 +1025,7 @@ export function createWindowsMcpToolHost(options: Options) {
               task.uncertain = false
               task.needsObservation = false
               task.observedBounds = { ...after.bounds }
+              ctx.observeAttachment?.(after, !!task.nativeFrame)
               ctx.desktopObserved?.()
             }
             return result
@@ -1057,11 +1082,25 @@ export function createWindowsMcpToolHost(options: Options) {
             task.abort()
             options.onStop?.(task.owner, 'stop')
           }
+          if (task.native.platform === 'darwin' && !pinnedObservation && read) {
+            const fallback = short === 'ocr' && mapped.diagnosticReason === 'ocr_unavailable'
+              ? peer?.tools.find(tool => nativeToolShortName(tool.name) === 'accessibility_tree') : undefined
+            if (fallback) {
+              await verifyReadTarget(task, window)
+              return makeNativeTool(fallback, true).execute({}, ctx)
+            }
+            if (observesWindow.has(short) && (mapped.code === COMPUTER_ERROR.STALE_ELEMENT ||
+                mapped.code === COMPUTER_ERROR.POINT_COVERED || mapped.code === COMPUTER_ERROR.FOCUS_CHANGED)) {
+              invalidateObservation(task)
+              await observationTarget(task, false)
+              return makeNativeTool(descriptor, true).execute(raw, ctx)
+            }
+          }
           // A popup may close or open while a frame is being captured. Discard
           // that result, verify the new foreground and make one pinned read.
           if (!pinnedObservation && observesWindow.has(short) &&
               (mapped.code === COMPUTER_ERROR.FOCUS_CHANGED ||
-                (mapped.code === COMPUTER_ERROR.TARGET_DENIED && window.ownerHwnd))) {
+                (task.native.platform !== 'darwin' && mapped.code === COMPUTER_ERROR.TARGET_DENIED && window.ownerHwnd))) {
             const candidates = await settledWindows(task)
             if ((mapped.code !== COMPUTER_ERROR.TARGET_DENIED || !candidates.some(w => w.hwnd === window.hwnd)) &&
                 await recoverForeground(task, window, candidates)) {
@@ -1098,6 +1137,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '激活动作已派发，不可重放')
     task.steps++
     await prepare(task.signal)
+    if (peer?.overlay) await task.overlay.show({ state: 'acting', bounds: window.bounds, app: window.app })
     if (!peer?.tools.some(tool => isNativeTool(tool.name))) await release()
     const current = await target(task, false)
     if (!current.minimized) await unprotected(task, current)
@@ -1150,19 +1190,23 @@ export function createWindowsMcpToolHost(options: Options) {
     return '已恢复目标窗口，请用 snapshot/screenshot 观察'
   }
 
-  const actions = ['observe', 'windows', 'select', 'activate', 'status', 'stop']
+  function coordinatorInput(raw: unknown) {
+    const input = record(raw)
+    return input.action === 'list_windows' ? { ...input, action: 'windows' } : input
+  }
+  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop']
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
-    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；windows 列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
+    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
       window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
-      try { return { action: record(raw).action, ...redactedFields(raw) } } catch { return {} }
+      try { return { action: coordinatorInput(raw).action, ...redactedFields(raw) } } catch { return {} }
     },
     async execute(raw, ctx) {
-      ctx.traceToolInput?.('Computer', raw)
-      const input = record(raw)
+      const input = coordinatorInput(raw)
+      ctx.traceToolInput?.('Computer', input)
       if (input.action === 'stop') {
         if (!ctx.sessionId || !ctx.turnId) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
         stoppedTurns.set(ctx.sessionId, ctx.turnId)
@@ -1254,6 +1298,8 @@ export function createWindowsMcpToolHost(options: Options) {
     }
   }))
   return {
+    get platformLabel() { return supported() ? platformLabel : undefined },
+    get capabilitySummary() { return supported() && peer ? capabilitySummary : undefined },
     tools, prepare, close, get supported() { return supported() },
     async command(owner: string, args: string) {
       if (/^resolve\b/i.test(args.trim()))

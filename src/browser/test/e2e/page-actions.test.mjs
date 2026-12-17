@@ -70,6 +70,42 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
   const observe = async (expression) =>
     (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, page.sessionId)).result.value
   await run('navigate', { url: origin, wait: 'domcontentloaded' })
+  await t.test('verify a single click by semantic outcome, never replay uncertain effects', async () => {
+    await observe(`{
+      const b = document.createElement('button')
+      b.id = 'expand'
+      b.setAttribute('aria-expanded','false')
+      b.textContent = 'More'
+      window.times = 0
+      b.onclick = () => { window.times++; setTimeout(() => {
+        b.setAttribute('aria-expanded','true')
+        b.textContent = 'Download'
+      }, 80) }
+      document.body.prepend(b)
+    }`)
+    const result = await run('click', { selector:'#expand', verify:{ type:'expanded' } })
+    assert.equal(result.verification, 'verified')
+    assert.equal(result.dispatch, 'sent')
+    assert.ok(result.metrics.clickDispatchMs >= 0)
+    assert.ok(result.metrics.viewportWidth > 0)
+    assert.ok(result.metrics.clickCleanupMs >= 0)
+    const expanded = await run('click', { selector:'#expand', verify:{ type:'expanded' } })
+    assert.equal(expanded.dispatch, 'not_needed')
+    const uncertain = await run('click', { selector:'#expand', verify:{type:'visibleText',value:'Down'}, timeout:450 })
+    assert.equal(uncertain.verification, 'unconfirmed')
+    assert.equal(await observe('window.times'), 2)
+    await assert.rejects(run('click', {selector:'#expand',verify:{type:'changed'}}), {code:'BROWSER_INVALID_ARGUMENT'})
+    assert.equal(await observe('window.times'), 2)
+    await observe('document.querySelector("#expand").remove()')
+    const region = (await run('snapshot')).refs.find(item => item.name === 'Increment')
+    await observe("document.getElementById('b').onclick=e=>{b.textContent='Increased'}")
+    try {
+      const changed = await run('click', { ref:region.ref, verify:{type:'changed',ref:region.ref} })
+      assert.equal(changed.verification, 'verified')
+    } finally {
+      await observe("b.textContent='Increment';b.onclick=e=>{ if(e.isTrusted) count.textContent=+count.textContent+1 }")
+    }
+  })
   await t.test('search input, submit button and results have distinct observable states', async () => {
     await observe(`{
       const form = document.createElement('form')

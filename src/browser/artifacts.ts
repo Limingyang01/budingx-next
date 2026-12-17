@@ -26,6 +26,7 @@ type Context = {
   validateUpload(input: string): string | Promise<string>
   beforeDispatch?: () => void
   callId?: string
+  deferDelivery?: boolean
 }
 
 function safeUrl(value: string) {
@@ -207,7 +208,7 @@ export function createArtifactStore(directory: string, config: BrowserConfig, br
           throw new BrowserError('BROWSER_STALE_REF', 'Download page origin changed')
         const file = await downloadResource({
           url: target,
-          directory: join(directory, 'downloads'),
+          directory: ctx.deferDelivery ? join(directory, 'downloads', randomUUID()) : join(directory, 'downloads'),
           signal,
           origin,
           limit: config.downloads.maxBytes,
@@ -215,6 +216,8 @@ export function createArtifactStore(directory: string, config: BrowserConfig, br
           beforeDispatch: ctx.beforeDispatch
         })
         result = { artifact: { artifactId: randomUUID(), ...file } }
+        // The session records the final path once publication succeeds.
+        if (ctx.deferDelivery) return result
       } else throw new BrowserError('BROWSER_UNSUPPORTED', 'Unknown file action')
       try {
         const evidence = record(action, ctx.pageId, url, ctx.callId, result.artifact)

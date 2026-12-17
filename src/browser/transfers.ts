@@ -25,7 +25,7 @@ function tooLarge(kind: Transfer): never {
   throw new BrowserError('BROWSER_' + kind + '_TOO_LARGE', 'File exceeds transfer size limit')
 }
 
-function checkName(name: string, kind: Transfer, mime?: string | null): string {
+export function checkName(name: string, kind: Transfer, mime?: string | null): string {
   const extension = extname(name).toLowerCase()
   const expected = kind === 'DOWNLOAD' && extension === '.xlsx' ? excelMime : extensions[extension]
   const reported = mime?.split(';')[0]?.trim().toLowerCase()
@@ -35,7 +35,7 @@ function checkName(name: string, kind: Transfer, mime?: string | null): string {
   return expected
 }
 
-function checkContent(file: Buffer, mime: string, kind: Transfer): void {
+export function checkContent(file: Buffer, mime: string, kind: Transfer): void {
   if (mime === 'image/png' && file.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return
   if (mime === 'image/jpeg' && file.subarray(0, 3).toString('hex') === 'ffd8ff') return
   if (mime === 'application/pdf' && file.subarray(0, 5).toString() === '%PDF-') return

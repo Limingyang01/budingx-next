@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
+  lstatSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
@@ -171,12 +172,14 @@ export type WriterLockInfo = {
   pid?: number
   createdAt?: string
   active: boolean
+  state: 'free' | 'active' | 'stale' | 'unknown'
+  identity?: string
 }
 
 export class SessionWriterLock {
   private readonly file: string
-  /** True only while this instance is the process that created the lock. */
-  private owned = false
+  /** Fingerprint of the exact lock file created by this instance. */
+  private owned: string | undefined
 
   constructor(
     sessionId: string,
@@ -191,7 +194,7 @@ export class SessionWriterLock {
 
   /** True while this instance created the lock and has not released it. */
   get isOwned(): boolean {
-    return this.owned
+    return this.owned !== undefined && this.inspect().identity === this.owned
   }
 
   /**
@@ -200,61 +203,75 @@ export class SessionWriterLock {
    * parse the human-readable acquisition reason.
    */
   inspect(): WriterLockInfo {
-    const raw = readPrivateFile(this.file)
-    if (raw === undefined) return { active: false }
-    const lines = raw.split('\n')
-    const pid = Number(lines[0])
-    const createdAt = lines[1]?.trim()
-    const validPid = Number.isFinite(pid) && pid > 0
-    return {
-      ...(validPid ? { pid } : {}),
-      ...(createdAt ? { createdAt } : {}),
-      active: validPid ? isProcessAlive(pid) : false
+    return this.observe()
+  }
+
+  private observe(expected?: string): WriterLockInfo {
+    const unknown = { active: false, state: 'unknown' } as const
+    try {
+      const stat = lstatSync(this.file, { bigint: true })
+      if (!stat.isFile() || stat.size > 256n) return unknown
+      const raw = readPrivateFile(this.file)
+      if (expected !== undefined && raw !== expected) return unknown
+      const match = raw?.match(/^(\d+)\n([^\n]+)\n(?:([a-f0-9-]{36})\n)?$/)
+      if (!match) return unknown
+      const pid = Number(match[1])
+      const createdAt = match[2]!
+      if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff ||
+          new Date(createdAt).toISOString() !== createdAt) return unknown
+      // Legacy records have PID and timestamp. Bind confirmation to the
+      // file identity too. New records additionally carry a random nonce.
+      const identity = createHash('sha256').update([stat.dev, stat.ino, stat.birthtimeNs, raw].join(':')).digest('hex')
+      const state = processState(pid)
+      return { pid, createdAt, identity, active: state === 'active', state }
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { active: false, state: 'free' } : unknown
     }
   }
 
-  /**
-   * Try to take the lock.
-   *
-   * The lock is created with an exclusive create (O_EXCL), so two processes
-   * racing for the same session can never both succeed (SP005 review H1).
-   * A live owner is rejected; a stale lock is never removed silently and
-   * requires an explicit force takeover.
-   */
-  acquire(options: { force?: boolean } = {}): { acquired: true } | { acquired: false; reason: string } {
+  acquire(options: { force?: boolean; expected?: string } = {}): { acquired: true } | { acquired: false; reason: string } {
     ensurePrivateDirectory(join(this.file, '..'))
-    const first = this.tryCreate()
-    if (first === 'created') return { acquired: true }
-    if (first !== 'exists') return { acquired: false, reason: first }
-
-    const owner = this.readOwner()
-    if (owner !== undefined && isProcessAlive(owner)) {
-      return { acquired: false, reason: `session is locked by a running process (pid ${owner})` }
+    if (!options.expected) {
+      const first = this.tryCreate()
+      if (first === 'created') return { acquired: true }
+      if (first !== 'exists') return { acquired: false, reason: first }
     }
-    if (!options.force) {
-      return {
-        acquired: false,
-        reason: 'session has a stale lock from a crashed process; unlock it explicitly to continue'
+    const owner = this.inspect()
+    if (owner.active) return { acquired: false, reason: 'session is locked by a running process (pid ' + owner.pid + ')' }
+    if (owner.state !== 'stale' || (options.expected && options.expected !== owner.identity))
+      return { acquired: false, reason: 'session lock is unknown or changed; refresh /resume' }
+    if (!options.force)
+      return { acquired: false, reason: 'session has a stale lock; confirm takeover in /resume' }
+
+    // Serialize recovery, then compare again before removing. Ordinary
+    // writers still compete for the vacant lock through O_EXCL.
+    const guard = this.file + '.handoff-' + owner.identity
+    let held = false
+    try {
+      createPrivateFileExclusive(guard, randomUUID())
+      held = true
+      const checked = this.inspect()
+      if (checked.state === 'stale' && checked.identity === owner.identity) {
+        rmSync(this.file)
+        if (this.tryCreate() === 'created') return { acquired: true }
+      }
+    } catch {
+      // Competing recovery or inaccessible file. Fail closed.
+    } finally {
+      if (held) {
+        try { rmSync(guard) } catch { /* Leave ambiguous handoffs blocked. */ }
       }
     }
-    try {
-      rmSync(this.file, { force: true })
-    } catch {
-      // The exclusive create below still decides the outcome.
-    }
-    const takeover = this.tryCreate()
-    if (takeover === 'created') return { acquired: true }
-    return {
-      acquired: false,
-      reason: takeover === 'exists' ? 'another process took the lock first' : takeover
-    }
+    return { acquired: false, reason: 'session lock changed; refresh /resume (' + this.inspect().state + ')' }
   }
 
   /** Create the lock file atomically; 'exists' means somebody got there first. */
   private tryCreate(): 'created' | 'exists' | string {
     try {
-      createPrivateFileExclusive(this.file, `${process.pid}\n${defaultNow()}\n`)
-      this.owned = true
+      const content = `${process.pid}\n${defaultNow()}\n${randomUUID()}\n`
+      createPrivateFileExclusive(this.file, content)
+      this.owned = this.observe(content).identity
+      if (!this.owned) return 'cannot verify session lock'
       return 'created'
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code
@@ -263,24 +280,15 @@ export class SessionWriterLock {
     }
   }
 
-  private readOwner(): number | undefined {
-    const raw = readPrivateFile(this.file)
-    if (!raw) return undefined
-    const pid = Number(raw.split('\n')[0])
-    return Number.isFinite(pid) && pid > 0 ? pid : undefined
-  }
-
   /**
    * Release the lock. Only the process that created it may remove it
    * (SP005 review H2: an unconditional remove let a non-owner delete another
    * process's lock, after which a third process could acquire it too).
    */
   release(): void {
-    const wasOwned = this.owned
-    this.owned = false
+    const wasOwned = this.isOwned
+    this.owned = undefined
     if (!wasOwned) return
-    const owner = this.readOwner()
-    if (owner !== undefined && owner !== process.pid) return
     try {
       rmSync(this.file, { force: true })
     } catch {
@@ -294,14 +302,14 @@ export function inspectWriterLock(sessionId: string, home?: string): WriterLockI
   return new SessionWriterLock(sessionId, home).inspect()
 }
 
-function isProcessAlive(pid: number): boolean {
+function processState(pid: number): WriterLockInfo['state'] {
   try {
     process.kill(pid, 0)
-    return true
+    return 'active'
   } catch (error) {
     // EPERM means the process exists but belongs to another user.
     const code = (error as NodeJS.ErrnoException)?.code
-    return code === 'EPERM'
+    return code === 'ESRCH' ? 'stale' : code === 'EPERM' ? 'active' : 'unknown'
   }
 }
 
@@ -629,7 +637,7 @@ export class SessionStore {
   }
 
   /** Acquire the writer lock of one session. */
-  acquire(sessionId: string, options: { force?: boolean } = {}):
+  acquire(sessionId: string, options: { force?: boolean; expected?: string } = {}):
     | { acquired: true; lock: SessionWriterLock }
     | { acquired: false; reason: string } {
     const lock = new SessionWriterLock(sessionId, this.options.home)

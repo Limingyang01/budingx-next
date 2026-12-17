@@ -25,6 +25,7 @@ const statusCommand: CommandDefinition = {
     if (!port) return text(unavailable(context), { handled: true })
     const report = assembleStatusReport(port.statusInput())
     const lines = [...report.status, ...report.config, ...report.usage].map((field) => field.label + ': ' + field.value)
+    if (context.computerPermissions?.capabilitySummary) lines.push('Computer · ' + context.computerPermissions.capabilitySummary)
     return text(lines.join('\n'), { handled: true, ...(context.interactive ? { openStatus: true } : {}) })
   }
 }
@@ -60,6 +61,7 @@ const doctorCommand: CommandDefinition = {
     if (!port) return text(unavailable(context), { handled: true })
     const report = buildDoctorReport(port.doctorInput())
     const lines = report.sections.flatMap((section) => [section.title, ...section.lines])
+    if (context.computerPermissions?.capabilitySummary) lines.push('Computer · ' + context.computerPermissions.capabilitySummary)
     return text(lines.join('\n'), { handled: true, ...(context.interactive ? { openDoctor: true } : {}) })
   }
 }

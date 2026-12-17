@@ -214,3 +214,7 @@ UI 登不上，通常不是服务没起来，而是**账号密码不是这一套
 npm run langfuse:login   # { csrfOk: true, sessionEmail: ..., ok: true }
 npm run langfuse:smoke   # { sent: true, hierarchyOk: true, ... ok: true }
 ```
+
+### 0.13.5 下载与输入诊断
+
+使用 query-traces.mjs 的 --diagnostics。按 downloadKey 关联本回合的导出与查询，用 downloadPhase、downloadBegin、frameMatched、originMatched 区分等待和事件过滤，beginMs、firstByteMs、downloadMs、validationMs、publishMs 分别反映开始、首字节、传输完成和校验、发布用时。clickLocateMs、clickActivateMs、clickGuardMs、clickDispatchMs、clickVerifyMs、clickCleanupMs 与 viewportWidth、viewportHeight、viewportScale 用于拆分页面动作。businessFailure 标记结构化下载失败和命令非零退出。pending 和 verification=unconfirmed 都不能当作交付成功。文件路径不写入这些字段。桌面和文件回执不记录工具输出正文。

@@ -29,18 +29,22 @@ const desktopSummaries: Record<string, string> = {
   focus: '用最新快照的 elementId 聚焦控件。焦点不明时先观察。',
   invoke: '传 elementId 执行控件默认动作。成功后不要对同一控件再补一次点击。',
   set_value: '传 elementId 和字符串 value 设置可编辑控件的值，完成后观察结果。',
-  activate_window: '传 {} 恢复已选窗口到前台。切换目标请先用 Computer windows 和 observe。',
+  activate_window: '传 {} 恢复已选窗口到前台。切换目标请先列出候选窗口，再用 observe。',
   move_window: '传屏幕整数 x、y 移动已选窗口。移动后重新截图定位。',
   close_window: '请求关闭已选窗口。传 {}，出现保存提示时先核对状态。',
   wait: '传 milliseconds 短暂等待。需要确认界面变化时用 wait_for。',
   wait_for: '等待已选窗口内的条件。condition 为 text 或 element 时必须传非空 query，等待消失加 appear=false。等待窗口用 condition="window"。'
 }
 
-export function desktopSummary(short: string, windows: boolean): string {
+export function desktopSummary(short: string, windows: boolean, platform?: 'Windows' | 'macOS'): string {
   const action = short === 'move' && !windows
     ? '移动鼠标指针，传整数 x 和 y。按截图定位时传 coordinateSpace="image"。'
     : desktopSummaries[short] ?? short
-  return action + '\n需要完全权限、Computer Use 已开启并在 /computer-permissions 授权应用。先观察，只操作已选窗口。禁止操作终端、本产品、密码及系统授权界面。结果未确认时重新观察，不重复提交。Esc 或 Computer stop 急停。'
+  const capability = platform === 'macOS'
+    ? 'macOS 使用 AX 和屏幕逻辑点，不保证后台输入或 Chromium 控件可见性。'
+    : platform === 'Windows' ? 'Windows 使用 UIA 和屏幕物理像素。' : '桌面平台未确认。'
+  const description = platform === 'Windows' ? action : action.replace('Windows 支持 ArrowDown 等别名，禁止 Windows 键。', '')
+  return capability + '截图坐标用 image。' + description + '\n需要完全权限、Computer Use 已开启并在 /computer-permissions 授权应用。先观察，只操作已选窗口。禁止操作终端、本产品、密码及系统授权界面。结果未确认时重新观察，不重复提交。Esc 或 Computer stop 急停。'
 }
 
 export function normalizeWindowsKeys(input: Record<string, unknown>) {
@@ -79,7 +83,13 @@ export function visibleSchema(schema: unknown, short = '') {
   // invite an implicit refocus that the authorization boundary must refuse.
   delete properties.focusMode
   if (['click', 'double_click', 'keypress', 'invoke'].includes(short))
-    properties.expectDownload = { type: 'boolean', description: '在已授权的 Budingx 浏览器触发导出时设为 true。核对 download.state 和 download.artifact.path，不按文件名猜测。' }
+    properties.expectDownload = { type: 'boolean', description: '在已授权的受管浏览器或普通 Chrome 触发导出时设为 true。核对 download.state 和 download.artifact.path，不按文件名猜测。' }
+  if (['click', 'keypress', 'invoke'].includes(short))
+    properties.attachmentConfirmation = {
+      type: 'object', required: ['recipient', 'fileName', 'bytes'],
+      properties: { recipient: { type: 'string' }, fileName: { type: 'string' }, bytes: { type: 'integer' } },
+      description: '下载后发送微信文件传输助手时，仅在最新截图确认聊天和待发送附件后传入收件人、文件名和回执字节数。仅发送一次。'
+    }
   if (short === 'click') delete properties.modifiers
   if (short === 'keypress') delete properties.holdMs
   for (const key of ['method', 'dispatch']) {

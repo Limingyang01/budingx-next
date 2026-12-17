@@ -66,7 +66,7 @@ export function registerSessionCommands(registry: CommandRegistry): void {
     supportsNonInteractive: true,
     async run(args, context) {
       if (!args && context.interactive) return outcomeResult({ handled: true, openResume: true })
-      return outcomeResult(resumeCommand(args, context, pickFor(context)))
+      return outcomeResult(await resumeCommand(args, context, pickFor(context)))
     }
   })
 
@@ -85,7 +85,7 @@ export function registerSessionCommands(registry: CommandRegistry): void {
           error: pick('当前工作区没有可恢复的会话', 'No resumable session in this workspace')
         })
       }
-      return outcomeResult(resumeCommand(latest.sessionId, context, pick))
+      return outcomeResult(await resumeCommand(latest.sessionId, context, pick))
     }
   })
 

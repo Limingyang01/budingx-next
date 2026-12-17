@@ -43,13 +43,13 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
   BUDINGX_COMPUTER_013: '桌面正被另一个会话占用',
   BUDINGX_COMPUTER_014: '无法确认桌面操作结果；请先观察目标界面，不要盲目重复操作',
   BUDINGX_COMPUTER_015: '桌面动作未派发，旧观察已失效，请先获取新快照',
-  BUDINGX_COMPUTER_016: '目标点被遮挡或不属于当前窗口。先用 Computer windows 核对窗口，再用 observe 观察正确窗口。不要重复点击或直接按键',
+  BUDINGX_COMPUTER_016: '目标点被遮挡或不属于当前窗口。请先列出候选窗口，再用 observe 观察正确窗口。不要重复点击或直接按键',
   BUDINGX_COMPUTER_017: '桌面引擎未能完成操作，请先重新观察实际结果，勿重复提交',
   BUDINGX_COMPUTER_018: '桌面操作参数无效，请按工具说明修正后再操作',
   BUDINGX_COMPUTER_019: 'macOS 缺少辅助功能授权。请在系统设置 → 隐私与安全性 → 辅助功能中允许运行 budingx 的终端或宿主应用，按系统提示重启后再试。授权前请停止重试',
   BUDINGX_COMPUTER_020: 'macOS 缺少屏幕录制授权。请在系统设置 → 隐私与安全性中允许运行 budingx 的宿主应用录制屏幕，按系统提示重启后再试',
   BUDINGX_COMPUTER_021: 'macOS 未允许发送输入事件。请检查运行 budingx 的宿主应用的辅助功能授权，授权前请停止输入',
-  BUDINGX_COMPUTER_022: '尚未选定可用的已授权窗口。请先用 Computer windows 获取候选，再用 observe 指定 window',
+  BUDINGX_COMPUTER_022: '尚未选定可用的已授权窗口。请先列出候选窗口，再用 observe 指定 window',
   BUDINGX_COMPUTER_023: '当前无法在后台启动该应用。请手动打开目标应用及所需窗口，再用 Computer observe 观察，不要反复启动'
 }
 

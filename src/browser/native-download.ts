@@ -10,13 +10,22 @@ export type DownloadReceipt = {
   pageId: string
   callId: string
   source: 'blob' | 'http' | 'direct' | 'unknown'
-  state: 'completed' | 'failed' | 'cancelled' | 'timeout'
+  restored?: boolean
+  persistent?: boolean
+  availability?: string
+  phase?: 'armed' | 'triggered' | 'waiting' | 'downloading' | 'validating' | 'publishing'
+  metrics?: Record<string, boolean | number>
+  recoverable?: boolean
+  state: 'pending' | 'completed' | 'failed' | 'cancelled' | 'timeout'
   artifact?: { artifactId: string; path: string; bytes: number; sha256: string; at: string }
   code?: string
   message?: string
 }
 
 type Options = {
+  events?: DownloadEvents
+  task?: DownloadReceipt
+  publish?(receipt: DownloadReceipt, file: Awaited<ReturnType<typeof importNativeDownload>>): Promise<DownloadReceipt>
   cdp: Cdp
   directory: string
   pageId: string
@@ -34,13 +43,44 @@ type Options = {
   onResetFailure?(): void
 }
 
+type Listener = Parameters<Cdp['on']>[1]
+
+// A single process-lifetime subscription rejects unsolicited and replayed begins.
+export class DownloadEvents {
+  begin?: Listener
+  progress?: Listener
+  private seen = new Set<string>()
+  private unsubscribe: (() => void)[]
+  constructor(cdp: Cdp) {
+    this.unsubscribe = [
+      cdp.on('Browser.downloadWillBegin', event => {
+        if (this.seen.has(event.guid)) return
+        this.seen.add(event.guid)
+        if (this.begin) this.begin(event)
+        else void cdp.send('Browser.cancelDownload', { guid: event.guid }).catch(() => {})
+      }),
+      cdp.on('Browser.downloadProgress', event => this.progress?.(event))
+    ]
+  }
+  close() {
+    for (const remove of this.unsubscribe) remove()
+    this.seen.clear()
+  }
+}
+
 // The session queue serializes capture windows. Chrome may only write GUIDs
 // inside this fresh, private staging folder. Never trust a supplied path.
-export async function captureDownload<T>(options: Options, perform: () => Promise<T>) {
+export async function captureDownload<T>(options: Options, perform: (start: () => void) => Promise<T>) {
   const { cdp, directory, signal, pageId, callId, limit } = options
   signal.throwIfAborted()
   const staging = await mkdtemp(join(directory, 'profile', 'export-'))
-  const id = randomUUID()
+  const id = options.task?.id ?? randomUUID()
+  const events = options.events ?? new DownloadEvents(cdp)
+  const start = performance.now()
+  const elapsed = () => Math.round(performance.now() - start)
+  const metrics: Record<string, number | boolean> = { downloadBegin: false, frameMatched: false, originMatched: false }
+  const task: DownloadReceipt = options.task ?? { id, pageId, callId, source: 'unknown', state: 'pending' }
+  task.metrics = metrics
   let source: DownloadReceipt['source'] = 'unknown'
   let guid = ''
   let name = ''
@@ -64,7 +104,9 @@ export async function captureDownload<T>(options: Options, perform: () => Promis
     signal.throwIfAborted()
     options.verify()
   }
-  const offBegin = cdp.on('Browser.downloadWillBegin', event => {
+  events.begin = event => {
+    metrics.downloadBegin = true
+    metrics.frameMatched = event.frameId === options.frameId
     if (!listening || settled || guid || event.frameId !== options.frameId) {
       cancel(event.guid)
       return
@@ -82,18 +124,23 @@ export async function captureDownload<T>(options: Options, perform: () => Promis
       if (!options.enabled || url.origin !== options.origin || !name ||
           (source === 'blob' ? options.checkUrl(url.origin) : options.checkUrl(url.href)).origin !== options.origin)
         throw Error()
+      task.source = source
+      task.phase = 'downloading'
+      metrics.originMatched = true
+      metrics.beginMs = elapsed()
     } catch {
       fail('BROWSER_DOWNLOAD_DENIED', 'Download disabled or outside the authorized page origin')
     }
-  })
-  const offProgress = cdp.on('Browser.downloadProgress', event => {
+  }
+  events.progress = event => {
     if (!guid || guid !== event.guid || settled) return
     try { validate() } catch { return fail('BROWSER_CANCELLED', 'Page or permission changed') }
+    if (event.receivedBytes > 0) metrics.firstByteMs ??= elapsed()
     if (event.totalBytes > limit || event.receivedBytes > limit)
       return fail('BROWSER_DOWNLOAD_TOO_LARGE', 'File exceeds download limit')
     if (event.state === 'canceled') return fail('BROWSER_DOWNLOAD_CANCELLED', 'Chromium cancelled this download')
     if (event.state === 'completed') finish({ bytes: event.receivedBytes })
-  })
+  }
   const reset = () => cdp.send('Browser.setDownloadBehavior', { behavior: 'deny', eventsEnabled: false })
   signal.addEventListener('abort', abort, { once: true })
   try {
@@ -102,10 +149,18 @@ export async function captureDownload<T>(options: Options, perform: () => Promis
       ? { behavior: 'allowAndName', downloadPath: staging, eventsEnabled: true }
       : { behavior: 'deny', eventsEnabled: true })
     validate()
-    listening = true
-    const result = await perform()
+    const startListening = () => {
+      validate()
+      listening = true
+      task.phase = 'triggered'
+      metrics.dispatchMs = elapsed()
+    }
+    if (!options.events) startListening()
+    const result = await perform(startListening)
+    if (!listening) return { result }
+    if (!guid) task.phase = 'waiting'
     if (!settled) {
-      timer = setTimeout(() => fail('BROWSER_DOWNLOAD_TIMEOUT', 'No completed download within the allowed time'), options.timeout)
+      timer = setTimeout(() => fail('BROWSER_DOWNLOAD_TIMEOUT', 'No completed download within the allowed time'), Math.max(1, options.timeout - elapsed()))
       if (!guid && !options.expect) {
         let grace: NodeJS.Timeout | undefined
         await Promise.race([completed, new Promise(resolve => { grace = setTimeout(resolve, 650) })])
@@ -118,15 +173,25 @@ export async function captureDownload<T>(options: Options, perform: () => Promis
     try {
       if ('error' in end) throw end.error
       validate()
+      task.phase = 'validating'
+      metrics.downloadMs = elapsed()
       const file = await importNativeDownload({
-        source: join(staging, guid), suggestedName: name, directory: join(directory, 'downloads'),
+        source: join(staging, guid), suggestedName: name, directory: join(directory, 'downloads', id),
         expected: end.bytes, limit, signal, verify: validate
       })
+      metrics.validationMs = elapsed() - Number(metrics.downloadMs)
+      if (options.publish) {
+        validate()
+        task.phase = 'publishing'
+        const delivered = await options.publish(task, file)
+        metrics.publishMs = elapsed() - Number(metrics.downloadMs) - Number(metrics.validationMs)
+        return { result, download: delivered }
+      }
       const artifact = { artifactId: randomUUID(), ...file }
       try {
         validate()
         const at = options.record(artifact)
-        download = { id, callId, pageId, source, state: 'completed', artifact: { ...artifact, at } }
+        download = { ...task, source, persistent: false, state: 'completed', artifact: { ...artifact, at } }
       } catch (error) {
         await rm(file.path, { force: true })
         throw error
@@ -134,7 +199,7 @@ export async function captureDownload<T>(options: Options, perform: () => Promis
     } catch (error) {
       const code = error instanceof BrowserError ? error.code : 'BROWSER_DOWNLOAD_FAILED'
       const state = code.includes('CANCEL') ? 'cancelled' : code.includes('TIMEOUT') ? 'timeout' : 'failed'
-      download = { id, callId, pageId, source, state, code,
+      download = { ...task, source, state, code,
         message: error instanceof BrowserError ? error.message : 'No verified file was saved' }
     }
     return { result, download }
@@ -147,8 +212,9 @@ export async function captureDownload<T>(options: Options, perform: () => Promis
       options.onResetFailure?.()
       throw error
     } finally {
-      offBegin()
-      offProgress()
+      events.begin = undefined
+      events.progress = undefined
+      if (!options.events) events.close()
       await rm(staging, { recursive: true, force: true, maxRetries: 5 })
     }
   }

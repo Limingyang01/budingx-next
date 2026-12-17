@@ -32,6 +32,9 @@ const actions = [
   'screenshot',
   'upload',
   'downloads',
+  'downloadStatus',
+  'waitDownload',
+  'retryDelivery',
   'download'
 ]
 const interact = new Set(['click', 'type', 'select', 'scroll', 'pressKey', 'hover', 'upload', 'download'])
@@ -153,6 +156,7 @@ export function createBrowserHost(options: {
     return { session, page, origin, version: page.documentVersion }
   }
   type Target = ReturnType<typeof target>
+  const exports = new WeakMap<Target['page'], { turn: string; version: number; ids: Map<string, string> }>()
   const rejectedDownloads = new WeakMap<Target['page'], {
     turn: string
     version: number
@@ -225,7 +229,7 @@ export function createBrowserHost(options: {
         const directory = join(dataRoot(options.home), 'browser', ownerDir, randomUUID())
         const session = new BrowserSession(name, directory, config, options.validateUpload, () => {
           globalCount--
-        })
+        }, options.home)
         owners.set(owner, table)
         table.set(name, session)
         globalCount++
@@ -250,6 +254,23 @@ export function createBrowserHost(options: {
         }
       }
       const session = lookup(owner, input)
+      if (['downloads', 'downloadStatus', 'waitDownload', 'retryDelivery'].includes(action)) {
+        const verify = () => {
+          mustUseFull(ctx.permissionMode)
+          ctx.signal.throwIfAborted()
+          session.controller.signal.throwIfAborted()
+        }
+        verify()
+        const result = await session.downloads.query(action, input, ctx.signal, verify)
+        verify()
+        if ('download' in result && !result.download.restored) ctx.downloadReceipt?.(result.download)
+        return JSON.stringify({ action, sessionId: session.name, ...result })
+      }
+      if (action === 'revoke') {
+        const { origin } = target(session, input)
+        session.revoke(origin)
+        return JSON.stringify({ ok: true, ...session.status() })
+      }
       if (action === 'status') return JSON.stringify({ ok: true, ...session.status() })
       if (action === 'close') {
         await session.close()
@@ -265,10 +286,6 @@ export function createBrowserHost(options: {
         const current = target(session, input)
         if (action === 'allow') {
           session.grant(current.origin)
-          return JSON.stringify({ ok: true, ...session.status() })
-        }
-        if (action === 'revoke') {
-          session.grants.delete(current.origin)
           return JSON.stringify({ ok: true, ...session.status() })
         }
         const verify = () => {
@@ -288,12 +305,30 @@ export function createBrowserHost(options: {
         }
         verify()
         const run = () => session.run(action, input, ctx.signal, verify, callId, ctx.downloadReceipt)
+        // Deduplicate confirmed dispatches even when a fast export has already completed.
+        const explicit = (action === 'download' && input.mode === 'trigger') ||
+          (['click', 'pressKey', 'type'].includes(action) && input.expectDownload === true)
+        const exportKey = createHash('sha256').update(JSON.stringify([
+          action === 'download' ? 'click' : action, input.ref, input.selector, input.text, input.key
+        ])).digest('hex')
+        let prior = exports.get(current.page)
+        if (explicit && ctx.turnId && !direct) {
+          if (!prior || prior.turn !== ctx.turnId || prior.version !== current.version) {
+            prior = { turn: ctx.turnId, version: current.version, ids: new Map() }
+            exports.set(current.page, prior)
+          }
+          const downloadId = prior.ids.get(exportKey)
+          if (downloadId) {
+            const previous = await session.downloads.query('downloadStatus', { downloadId }, ctx.signal, verify)
+            return JSON.stringify({ action, sessionId: session.name, dispatch: 'not_repeated', ...previous })
+          }
+        }
         let result: ToolResult
         if (action === 'download' && ctx.turnId && !direct) {
           // Only the effective target matters. Changing path cannot turn a menu into a link.
           const target = typeof input.url === 'string' ? ['url', input.url]
             : typeof input.ref === 'string' ? ['ref', input.ref] : ['selector', input.selector]
-          const key = createHash('sha256').update(JSON.stringify([target, input.useSession === true])).digest('hex')
+          const key = createHash('sha256').update(JSON.stringify([target, input.mode === 'trigger', input.useSession === true])).digest('hex')
           let rejected = rejectedDownloads.get(current.page)
           if (!rejected || rejected.turn !== ctx.turnId || rejected.version !== current.version) {
             rejected = { turn: ctx.turnId, version: current.version, targets: new Map() }
@@ -312,6 +347,10 @@ export function createBrowserHost(options: {
         } else {
           result = await run()
           if (interact.has(action)) rejectedDownloads.delete(current.page)
+        }
+        if (explicit && ctx.turnId && !direct && prior) {
+          const receipt = JSON.parse(typeof result === 'string' ? result : result.text).download
+          if (receipt?.id && receipt.callId === callId) prior.ids.set(exportKey, receipt.id)
         }
         if (session.pages.has(current.page.pageId)) {
           session.active = current.page.pageId
@@ -350,6 +389,12 @@ export function createBrowserHost(options: {
         sessionId: { type: 'string', description: 'Browser session ID from a tool result. Omit to reuse the selected session.' },
         session: { type: 'string', description: 'Alias for sessionId.' },
         url: { type: 'string', description: 'For download use a same-origin file URL or downloadLink ref. Use click with expectDownload for export buttons. Never extract cookies or tokens.' },
+        mode: { type: 'string', enum: ['trigger'], description: 'download only. Explicitly click a verified export control once by ref, selector or exact text. For pending use waitDownload with download.id. Do not click again.' },
+        downloadId: { type: 'string', description: 'For downloadStatus, waitDownload or retryDelivery (verified file only). From download.id.' },
+        verify: { type: 'object', properties: {
+          type: { type: 'string', enum: ['expanded', 'visibleText', 'changed', 'download'] },
+          value: {}, ref: { type: 'string' }
+        }, required: ['type'], description: 'click: expanded checks target aria-expanded boolean (default true); visibleText requires exact visible text value; changed needs results region ref; download requires expectDownload true. Check verification before further actions.' },
         useSession: { type: 'boolean', description: 'download only: request the file in the isolated browser with its current login, including a same-origin blob URL. Default false uses a cookie-free direct download.' },
         expectDownload: { type: 'boolean', description: 'Set true on the click or key that starts a file export. Wait for download.state=completed and use artifact.path. Check downloads for recent receipts before retrying. Never assume a click alone saved a file.' },
         pageId: { type: 'string' },
@@ -404,7 +449,7 @@ export function createBrowserHost(options: {
       const action = canonicalAction(object(input))
       const args = object(input)
       const t = interact.has(action) && owner ? target(lookup(owner.sessionId, args), args) : undefined
-      const dynamicTarget = args.selector || action === 'pressKey' || (action === 'click' && typeof args.text === 'string')
+      const dynamicTarget = args.selector || action === 'pressKey' || ((action === 'click' || args.mode === 'trigger') && typeof args.text === 'string')
       if (!owner?.browserTask && t && !t.session.hasGrant(t.origin) && dynamicTarget && typeof args.ref !== 'string')
         throw new BrowserError(
           'BROWSER_STALE_REF',
@@ -452,23 +497,32 @@ export function createBrowserHost(options: {
     await Promise.allSettled(pending)
   }
   async function watchDesktopDownload(pid: number, ctx: ToolContext, perform: () => Promise<unknown>, expect = false) {
+    const fallback = async () => {
+      if (expect) throw new BrowserError('BROWSER_DOWNLOAD_DENIED', 'Cannot verify an authorized, uniquely focused browser page. No input dispatched.')
+      return { result: await perform() }
+    }
     const owned = ctx.sessionId && owners.get(ctx.sessionId)
     const session = owned && [...owned.values()].find(item => item.ownsProcess(pid))
-    if (!session || !ctx.callId || !options.checkPolicy()) return { result: await perform() }
+    if (!session || !ctx.callId || !options.checkPolicy()) return fallback()
     const callId = ctx.callId
     return session.enqueue(async () => {
       const focused = (await Promise.all([...session.pages.values()].map(async page =>
         await page.focused().catch(() => false) ? page : undefined))).filter(page => !!page)
       const page = focused[0]
-      if (focused.length !== 1 || !page || !URL.canParse(page.url)) return { result: await perform() }
+      if (focused.length !== 1 || !page || !URL.canParse(page.url)) return fallback()
       const origin = new URL(page.url).origin
       const authorized = () => ctx.browserTask || session.hasGrant(origin)
-      if (origin === 'null' || !authorized()) return { result: await perform() }
+      if (origin === 'null' || !authorized()) return fallback()
       return session.capture(page, callId, ctx.signal, () => {
         mustUseFull(ctx.permissionMode)
         if (!authorized()) throw new BrowserError('BROWSER_APPROVAL_REQUIRED', 'Download permission expired')
-      }, expect, perform, ctx.downloadReceipt)
+      }, expect, (_, start) => { start(); return perform() }, ctx.downloadReceipt)
     })
   }
-  return { tool, command, dispose, watchDesktopDownload }
+  function isManagedProcess(pid: number) {
+    for (const table of owners.values())
+      for (const session of table.values()) if (session.ownsProcess(pid)) return true
+    return false
+  }
+  return { tool, command, dispose, watchDesktopDownload, isManagedProcess }
 }

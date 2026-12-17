@@ -13,13 +13,23 @@ export type ToolImage = { mediaType: 'image/png' | 'image/jpeg'; data: string; w
 export type ToolResult = string | { text: string; images?: readonly ToolImage[] }
 type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTask?: boolean }
 
+export type AttachmentTarget = {
+  app: string; pid: number; processStartedAt: string; hwnd: string; ownerHwnd?: string | null; title: string
+}
+
 export type ToolContext = {
   downloadReceipt?(receipt: {
-    source: 'blob' | 'http' | 'direct' | 'unknown'
-    state: 'completed' | 'failed' | 'cancelled' | 'timeout'
+    source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
+    state: 'completed' | 'failed' | 'cancelled' | 'timeout' | 'pending' | 'armed' | 'triggered' | 'waiting' | 'dispatched' | 'downloading' | 'validating' | 'publishing' | 'unconfirmed'
+    metrics?: object
+    persistent?: boolean
+    phase?: string
+    id?: string
     code?: string
-    artifact?: { bytes: number }
+    artifact?: { bytes: number; path?: string; sha256?: string }
   }): void
+  observeAttachment?(target: AttachmentTarget, visual: boolean): void
+  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown): Promise<void>
   commandReceipt?(result: CommandResult): void
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean

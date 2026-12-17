@@ -8,6 +8,11 @@ import { usePanelInput, type PanelInput } from './panels.js'
 type Inventory = Awaited<ReturnType<ComputerPermissionsPanelController['list']>>
 
 
+function registration(path?: string) {
+  if (/\.app$/i.test(path ?? '')) return 'macOS'
+  if (/\.exe$/i.test(path ?? '')) return 'Windows'
+}
+
 function displayName(text: string): string {
   return stripVTControlCharacters(text).replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
 }
@@ -91,7 +96,10 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
   const items = enabled && ready && !enteringPath ? inventory?.applications ?? [] : []
   const index = Math.max(0, items.findIndex(item => item.id === selected))
   const selectedItem = items[index]
-  const visible = Math.max(1, rows - 10)
+  const execution = controller?.platformLabel
+  const foreign = (item: Inventory['applications'][number]) =>
+    !!execution && !!registration(item.path) && execution !== registration(item.path)
+  const visible = Math.max(1, rows - (controller?.capabilitySummary ? 12 : 10))
   const first = Math.max(0, index - visible + 1)
 
   usePanelInput(input, (text, key) => {
@@ -136,11 +144,11 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
       if (next) setSelected(next.id)
       return
     }
-    if (selectedItem?.path && (key.return || text === ' ')) {
+    if (selectedItem?.path && !foreign(selectedItem) && (key.return || text === ' ')) {
       setSelected(selectedItem.id)
       void update(() => controller.setAppEnabled(selectedItem.path!, !selectedItem.enabled))
     }
-  }, [controller, close, enabled, index, items, update, selectedItem, provision.state, enteringPath, ready, manualPath, visible])
+  }, [controller, close, execution, enabled, index, items, update, selectedItem, provision.state, enteringPath, ready, manualPath, visible])
 
   const doneSteps = provision.phase
     ? (provision.phase.status === 'done' ? provision.phase.index : provision.phase.index - 1)
@@ -152,6 +160,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
 
   return <Box flexDirection="column" borderStyle="round" borderColor="gray">
     <Text bold>{pick('Computer Use 权限', 'Computer Use permissions')}</Text>
+    {controller?.capabilitySummary && <Text>Computer · {controller.capabilitySummary}</Text>}
     <Text>{enabled ? (ready ? pick('开启 (ON)', 'Enabled (ON)')
       : provision.state === 'provisioning' ? pick('准备中 (PREPARING)', 'Preparing (PREPARING)')
       : pick('未就绪 (NOT READY)', 'Not ready (NOT READY)')) : pick('关闭 (OFF)', 'Disabled (OFF)')}</Text>
@@ -170,7 +179,7 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
     {loading && <Text dimColor>{pick('正在更新…', 'Updating…')}</Text>}
     {failed && <Text color="yellow">{pick('更新失败。请重试或按 r 刷新。', 'Update failed. Retry or press r to refresh.')}</Text>}
     {enabled && ready && <>
-      <Text>{enteringPath ? pick('本地应用路径：', 'Local application path: ') + pathInput : pick('全部应用', 'All apps') + ' · ' + items.length + pick('  已授权 ', '  Allowed ') + items.filter(app => app.enabled).length}</Text>
+      <Text>{enteringPath ? pick('本地应用路径：', 'Local application path: ') + pathInput : pick('全部应用', 'All apps') + ' · ' + items.length + pick('  已授权 ', '  Allowed ') + items.filter(app => app.enabled && !foreign(app)).length}</Text>
       {manualPath && <Text>{pick('Enter 授权本地应用：', 'Enter to allow local app: ')}{manualPath}</Text>}
       {!enteringPath && !loading && !failed && !items.length && <Text dimColor>{pick('未发现应用', 'No apps found')}</Text>}
       {items.slice(first, first + visible).map((item, offset) => {
@@ -179,9 +188,10 @@ export function ComputerPermissionsPanel({ controller, input, lang, close }: {
           <Box flexGrow={1} flexBasis={0} minWidth={0}>
             <Text wrap="truncate-end" inverse={active}>{active ? '> ' : '  '}{displayName(item.name)}</Text>
           </Box>
-          <Text>{item.unavailable ? pick('需重新授权', 'Verify again') : item.running || inventory?.windows.some(w => w.path.toLowerCase() === item.path?.toLowerCase())
+          <Text>{registration(item.path) ?? '—'}</Text>
+          <Text>{foreign(item) ? pick('异平台', 'Other platform') : item.unavailable ? pick('需重新授权', 'Verify again') : item.running || inventory?.windows.some(w => w.path.toLowerCase() === item.path?.toLowerCase())
             ? pick('运行中', 'Running') : pick('未运行', 'Closed')}</Text>
-          <Text color={item.enabled ? 'green' : 'gray'}>{item.enabled ? '[ON]' : '[OFF]'}</Text>
+          <Text color={item.enabled && !foreign(item) ? 'green' : 'gray'}>{item.enabled && !foreign(item) ? '[ON]' : '[OFF]'}</Text>
         </Box>
       })}
       {items.length > visible && <Text dimColor>{index + 1} / {items.length}</Text>}

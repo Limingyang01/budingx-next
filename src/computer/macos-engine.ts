@@ -1,5 +1,7 @@
 // macOS Computer Use 执行层：私有 Swift helper 的行分隔 JSON 客户端、工具描述与 native driver。
 // 源码/来源与许可见 src/computer/macos/engine/PROVENANCE.md；运行时不需要 Swift 工具链或上游包。
+import { randomUUID } from 'node:crypto'
+import type { ComputerOverlay } from './overlay.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,21 +35,20 @@ function cleanText(value: unknown, max = 300): string {
 
 function helperError(error: { code?: unknown; message?: unknown } | null | undefined): ComputerError {
   const code = typeof error?.code === 'string' ? error.code : ''
-  const detail = cleanText(error?.message)
-  if (detail.includes('Cold background app launch is refused')) return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
   switch (code) {
-    case 'permission':
-      return new ComputerError(COMPUTER_ERROR.PERMISSION_MODE, detail || '缺少系统授权（屏幕录制/辅助功能）')
-    case 'timeout':
-      return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT, detail || undefined)
-    case 'invalid':
-      return new ComputerError(COMPUTER_ERROR.INVALID_INPUT, detail || undefined)
-    case 'not_found':
-      return new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, detail || undefined)
-    case 'unsupported':
-      return new ComputerError(COMPUTER_ERROR.UNSUPPORTED, detail || undefined)
-    default:
-      return new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, detail || undefined)
+    case 'permission': return new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
+    case 'timeout': return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
+    case 'invalid': return new ComputerError(COMPUTER_ERROR.INVALID_INPUT)
+    case 'not_found': return new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+    case 'unsupported': return new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+    case 'protected': return new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+    case 'focus': return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+    case 'covered': return new ComputerError(COMPUTER_ERROR.POINT_COVERED)
+    case 'stopped': return new ComputerError(COMPUTER_ERROR.STOPPED)
+    case 'ocr': return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR, '文字识别不可用，请查看辅助功能树或截图', 'ocr_unavailable')
+    case 'manual': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
+    case 'overlay': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '停止按钮不可用，请切回终端并重新开始')
+    default: return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR)
   }
 }
 
@@ -92,6 +93,52 @@ export class MacHelperClient {
     ;(this.child.stdout as { unref?: () => void }).unref?.()
   }
 
+  private generation = 0
+  private surface?: { taskId: string; generation: number; seq: number; stop(): void; takeover(): void }
+  private negotiated = false
+  permissionSummary = ''
+
+  async handshake(signal?: AbortSignal) {
+    const info = parseText(await this.request('ping', {}, signal))
+    const grant = (key: string) => info?.[key] === true ? '已授权' : info?.[key] === false ? '未授权' : '未知'
+    this.permissionSummary = '辅助功能' + grant('accessibility') + '，屏幕录制' + grant('screenRecording') +
+      '，输入投递' + grant('postEvent')
+    this.negotiated = info?.version === 2 && info.overlay === true
+    return this.negotiated
+  }
+
+  overlay(onStop: () => void, accent?: string, takeover = onStop): ComputerOverlay {
+    const task = { taskId: randomUUID(), generation: ++this.generation, seq: 0, stop: onStop, takeover }
+    let closed = false
+    let ready: Promise<void> | undefined
+    const send = async (op: string, extra = {}) => {
+      const { taskId, generation } = task
+      const result = parseText(await this.request(op, { taskId, generation, seq: ++task.seq, ...extra }, undefined, 3000))
+      if (result?.ok !== true) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)
+    }
+    const prepare = async () => {
+      if (closed || this.failed) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+      if (!this.negotiated) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED, '请更新 macOS 桌面组件以启用停止按钮')
+      if (this.surface && this.surface !== task) throw new ComputerError(COMPUTER_ERROR.BUSY)
+      this.surface = task
+      await (ready ??= send('overlayPrepare'))
+    }
+    return {
+      prepare,
+      show: async ({ bounds, state }) => {
+        await prepare()
+        if (closed || this.surface !== task) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+        await send('overlayShow', { bounds, state, accent: /^#[0-9a-f]{6}$/i.test(accent ?? '') ? accent : undefined })
+      },
+      close: async () => {
+        closed = true
+        if (this.surface !== task) return
+        this.surface = undefined
+        if (!this.failed) await send('overlayClose')
+      },
+    }
+  }
+
   get pendingCount() { return this.pending.size }
   get failed() { return this.failure !== undefined || this.closed }
 
@@ -115,6 +162,7 @@ export class MacHelperClient {
         this.pending.delete(id)
         pending.cleanup()
         pending.reject(new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT))
+        this.terminate(new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT))
       }, timeoutMs)
       const cleanup = () => signal?.removeEventListener('abort', onAbort)
       signal?.addEventListener('abort', onAbort, { once: true })
@@ -145,8 +193,11 @@ export class MacHelperClient {
   }
 
   terminate(error: ComputerError) {
+    const active = this.surface
+    this.surface = undefined
     this.cancel(error)
     try { this.child.kill() } catch { /* already exited */ }
+    if (!this.closed && error.code !== COMPUTER_ERROR.STOPPED) active?.stop()
   }
 
   private cancel(error: ComputerError) {
@@ -169,6 +220,23 @@ export class MacHelperClient {
       if (line.length > maxFrame) { this.terminate(new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)); return }
       let reply: HelperReply
       try { reply = JSON.parse(line) as HelperReply } catch { this.terminate(new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)); return }
+      if (reply && typeof reply === 'object' && 'event' in reply) {
+        const frame = reply as Record<string, unknown>
+        if (!this.negotiated || line.length > 256 || Object.keys(frame).length !== 5 ||
+            frame.event !== 'stop' || (frame.source !== 'button' && frame.source !== 'takeover') ||
+            typeof frame.taskId !== 'string' || !/^[a-f0-9-]{36}$/i.test(frame.taskId) ||
+            !Number.isSafeInteger(frame.generation) || Number(frame.generation) < 0 ||
+            !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) {
+          this.terminate(new ComputerError(COMPUTER_ERROR.HELPER_CRASHED))
+          return
+        }
+        const task = this.surface
+        if (!task || frame.taskId !== task.taskId || frame.generation !== task.generation || frame.seq !== task.seq) continue
+        this.terminate(new ComputerError(COMPUTER_ERROR.STOPPED))
+        if (frame.source === 'takeover') task.takeover()
+        else task.stop()
+        return
+      }
       if (!Number.isSafeInteger(reply?.id) || typeof reply?.ok !== 'boolean') {
         this.terminate(new ComputerError(COMPUTER_ERROR.HELPER_CRASHED))
         return
@@ -432,6 +500,8 @@ function mapWindow(raw: unknown): DesktopWindow | undefined {
   if (!normalizedPath) return
   return {
     hwnd: String(Math.trunc(x)),
+    ...(Number.isSafeInteger(item.ownerWindowId) && Number(item.ownerWindowId) > 0
+      ? { ownerHwnd: String(item.ownerWindowId) } : {}),
     pid: Math.trunc(pid),
     processStartedAt: String(item.processStartedAt ?? '0'),
     app: item.app,
@@ -492,8 +562,14 @@ class MacComputerDriver implements ComputerDriver {
     return parseText(result) ?? {}
   }
 
+  overlay = (stop: () => void, _takeover?: () => void, accent?: string): ComputerOverlay => {
+    const client = this.ensure()
+    const overlay = client.overlay(stop, accent, _takeover)
+    return { ...overlay, prepare: async () => { await client.handshake(); await overlay.prepare?.() } }
+  }
+
   async prepare(): Promise<void> {
-    await this.request('ping', {})
+    await this.ensure().handshake()
   }
 
   async displays(): Promise<Display[]> {
@@ -540,7 +616,7 @@ class MacComputerDriver implements ComputerDriver {
     this.client = undefined
     const cancelled = client?.pendingCount ?? 0
     client?.terminate(new ComputerError(COMPUTER_ERROR.STOPPED))
-    await client?.exited.catch(() => undefined)
+    await client?.close().catch(() => undefined)
     return { generation: ++this.generation, cancelled, released: 0, stoppedAt: new Date().toISOString() }
   }
 
@@ -570,13 +646,12 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
     const client = new MacHelperClient(command, args, helperEnvironment(options), options.requestTimeoutMs)
     let ready = false
     try {
-      await client.request('ping', {}, signal)
-      ready = true
+      ready = await client.handshake(signal)
     } catch (error) {
       await client.close().catch(() => undefined)
       throw error
     }
-    if (!ready) await client.close()
+
     const callTool = async (name: string, rawArguments: unknown, callSignal?: AbortSignal): Promise<HelperResult> => {
       const raw = rawArguments && typeof rawArguments === 'object' && !Array.isArray(rawArguments)
         ? { ...(rawArguments as Record<string, unknown>) } : {}
@@ -699,6 +774,11 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       return await client.request(short, paramsFor(), callSignal, timeoutMs)
     }
     return {
+      platformLabel: 'macOS',
+      capabilitySummary: 'macOS · AX · 屏幕逻辑点，截图坐标用 image；后台输入受限，Chromium 控件可能不可见。' +
+        '组件已连接，' + client.permissionSummary + '。' +
+        (ready ? '支持浮层停止按钮或终端内 Esc' : '请更新桌面组件以启用停止按钮'),
+      overlay: (stop, _takeover, accent) => client.overlay(stop, accent, _takeover),
       tools: macDescriptors,
       callTool,
       async close() { await client.close() },

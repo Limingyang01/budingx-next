@@ -44,6 +44,8 @@ export function ResumePicker({ context, close, input, onPick }: {
   })).filter((entry) => entry.titleMatch || entry.bodyMatch), [searchIndex, needle])
   const selected = Math.min(index, Math.max(0, sessions.length - 1))
   const viewportStart = Math.max(0, selected - 7)
+  const selectedId = sessions[selected]?.sessionId
+  const lock = selectedId && selectedId !== context.session.id ? context.sessions?.inspectLock?.(selectedId) : undefined
   function appendQuery(text: string) {
     setQuery((value) => (value + text.replace(/\p{Cc}/gu, '')).slice(0, 256))
     setIndex(0)
@@ -76,6 +78,10 @@ export function ResumePicker({ context, close, input, onPick }: {
           {entry.bodyMatch && !entry.titleMatch ? pick(' · 正文命中', ' · message match') : ''}
         </Text>
       ))}
+      {lock && lock.state !== 'free' && <Text color="yellow">{lock.state === 'active'
+        ? pick('写入进程存活，无法接管', 'Writer active, takeover unavailable')
+        : lock.state === 'stale' ? pick('陈旧锁，按 Enter 确认接管', 'Stale lock, Enter to review takeover')
+        : pick('锁状态未知，无法接管', 'Unknown lock, takeover unavailable')}</Text>}
       <Text dimColor>{pick('↑↓ 选择 · Enter 恢复 · Esc 关闭', 'up/down · Enter resume · Esc close')}</Text>
     </Box>
   )

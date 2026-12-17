@@ -1,3 +1,5 @@
+import AppKit
+import AXorcist
 import CoreGraphics
 import Foundation
 import PeekabooAutomationKit
@@ -153,6 +155,7 @@ struct WindowObservation {
 
 @MainActor
 final class Helper {
+    let overlay = TaskOverlay()
     let apps: ApplicationService
     let windows: WindowManagementService
     let capture: ScreenCaptureService
@@ -256,18 +259,44 @@ final class Helper {
         return identity
     }
 
+    private func related(_ element: AXUIElement, _ key: String) -> AXUIElement? {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, key as CFString, &raw) == .success, let raw,
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return unsafeDowncast(raw, to: AXUIElement.self)
+    }
+
+    // Never infer a parent from the process name or relative z-order.
+    private func focusedWindow(_ pid: pid_t) -> (id: Int, owner: Int?)? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let window = related(app, "AXFocusedWindow") else { return nil }
+        let resolver = AXWindowResolver()
+        guard let id = resolver.windowID(from: window) else { return nil }
+        if let parent = related(window, "AXParent"), let owner = resolver.windowID(from: parent),
+           owner > 0, owner != id { return (Int(id), Int(owner)) }
+        return (Int(id), nil)
+    }
+
+    private func checkFront(_ target: TargetInfo) throws {
+        try overlay.checkInput()
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+              focusedWindow(target.pid)?.id == target.windowId else { throw fail("focus", "目标已失去焦点") }
+        _ = try checkedIdentity(target)
+    }
+
     func listWindows() async throws -> [[String: Any]] {
         let output = try await self.apps.listApplications()
         var rows: [[String: Any]] = []
         for app in output.data.applications {
-            guard app.processIdentifier > 0, app.windowCount > 0 else { continue }
+            guard app.processIdentifier > 0, app.processIdentifier != getpid(), app.windowCount > 0 else { continue }
             guard let listed = try? await self.apps.listWindows(for: "PID:\(app.processIdentifier)", timeout: nil)
             else { continue }
+            let focused = app.isActive ? focusedWindow(app.processIdentifier) : nil
             for window in listed.data.windows {
                 guard window.windowID > 0, window.bounds.width >= 1, window.bounds.height >= 1 else { continue }
                 guard window.layer <= 0 else { continue }
-                let foreground = window.isFrontmost == true ||
-                    (app.isActive && (window.isKeyWindow == true || window.isMainWindow))
+                let foreground = focused.map { $0.id == window.windowID } ?? (window.isFrontmost == true)
                 guard let path = app.bundlePath ?? app.executablePath, !path.isEmpty else { continue }
                 rows.append([
                     "windowId": window.windowID,
@@ -279,6 +308,7 @@ final class Helper {
                     "title": window.title,
                     "bounds": boundsDictionary(window.bounds),
                     "foreground": foreground,
+                    "ownerWindowId": foreground ? (focused?.owner ?? 0) : 0,
                     "minimized": window.isMinimized,
                     "onScreen": window.isOnScreen,
                 ])
@@ -342,7 +372,8 @@ final class Helper {
     func runOCR(_ params: [String: Any], includeImage: Bool) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         let capture = try await self.captureWindow(target)
-        let result = try await self.ocrService.recognizeText(in: capture.imageData, timeoutSeconds: 8)
+        guard let result = try? await self.ocrService.recognizeText(in: capture.imageData, timeoutSeconds: 8)
+        else { throw fail("ocr", "文字识别不可用") }
         let width = max(1.0, target.bounds.width)
         let height = max(1.0, target.bounds.height)
         var lines: [[String: Any]] = []
@@ -538,6 +569,8 @@ final class Helper {
               (anyString(params["button"]) ?? "left") == "left", let first = points.first, let last = points.last else {
             throw fail("invalid", "仅支持左键两点直线拖动")
         }
+        try overlay.checkPoint(first)
+        try overlay.checkPoint(last)
         let request = DragOperationRequest(
             from: first,
             to: last,
@@ -612,10 +645,11 @@ final class Helper {
 
     private func keyboardIdentity(_ target: TargetInfo) async throws -> WindowMutationIdentity {
         if try await self.containsProtectedFields(target) {
-            throw fail("permission", "目标含受保护内容")
+            throw fail("protected", "目标含受保护内容")
         }
         let front = try await self.apps.getFrontmostApplication()
-        guard front.processIdentifier == target.pid else { throw fail("not_found", "目标已失去焦点") }
+        guard front.processIdentifier == target.pid else { throw fail("focus", "目标已失去焦点") }
+        try self.checkFront(target)
         return try self.checkedIdentity(target)
     }
 
@@ -681,21 +715,10 @@ final class Helper {
         case "scroll_into_view", "scrollintoview": actionName = "AXScrollToVisible"
         default: actionName = "AXPress"
         }
-        do {
-            try await self.automation.performAction(
-                target: elementId,
-                actionName: actionName,
-                snapshotId: snapshotId)
-        } catch {
-            if action == "default" {
-                try await self.automation.click(
-                    target: .elementId(elementId),
-                    clickType: .single,
-                    snapshotId: snapshotId)
-            } else {
-                throw error
-            }
-        }
+        try await self.automation.performAction(
+            target: elementId,
+            actionName: actionName,
+            snapshotId: snapshotId)
         return actionContent()
     }
 
@@ -722,8 +745,10 @@ final class Helper {
         if let windows = try? await self.apps.listWindows(for: "PID:\(target.pid)", timeout: nil),
            let current = windows.data.windows.first(where: { $0.windowID == target.windowId }),
            current.isMinimized {
+            try overlay.checkInput()
             try await self.windows.restoreWindow(target: windowTarget)
         }
+        try overlay.checkInput()
         try await self.windows.focusWindow(target: windowTarget)
         return actionContent(["activated": true])
     }
@@ -780,6 +805,14 @@ final class Helper {
                 self.observation = nil
             }
             if op != "activate_window" { _ = try self.checkedIdentity(target) }
+            if ["click", "double_click", "move", "drag", "scroll", "type_text", "keypress", "focus",
+                "invoke", "set_value", "close_window", "move_window"].contains(op) {
+                try checkFront(target)
+                if let x = anyDouble(params["x"]), let y = anyDouble(params["y"]) {
+                    try overlay.checkPoint(CGPoint(x: x, y: y))
+                }
+            }
+            if op == "activate_window" { try overlay.checkInput() }
             if let token = anyString(params["elementId"]) {
                 guard let element = self.observation?.resolve(token, for: target)
                 else { throw fail("not_found", "元素已失效，请重新观察当前窗口") }
@@ -791,7 +824,11 @@ final class Helper {
         }
         switch op {
         case "ping":
-            return actionContent(["version": 1])
+            let status = self.permissions.checkAllPermissions()
+            return actionContent(["version": 2, "overlay": true, "screenRecording": status.screenRecording,
+                                  "accessibility": status.accessibility, "postEvent": status.postEvent])
+        case "overlayPrepare", "overlayShow", "overlayClose":
+            return try overlay.handle(op, params)
         case "permissions":
             let status = self.permissions.checkAllPermissions()
             return contentBlocks([
@@ -869,74 +906,55 @@ final class Helper {
     }
 }
 
+@MainActor
+func writeFrame(_ frame: [String: Any]) {
+    guard var data = try? JSONSerialization.data(withJSONObject: frame) else { exit(1) }
+    data.append(10)
+    FileHandle.standardOutput.write(data)
+}
+
 @main
 struct BudingxComputerHelper {
     @MainActor
-    static func main() async {
-        let helper = Helper()
-        while let line = readLine(strippingNewline: true) {
-            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-            let request: [String: Any]?
-            if let data = line.data(using: .utf8) {
-                request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            } else {
-                request = nil
-            }
-            guard let request, let id = anyInt(request["id"]), let op = anyString(request["op"]) else {
-                continue
-            }
-            let params = dict(request["params"])
-            do {
-                let result = try await helper.handle(op: op, params: params)
-                let response: [String: Any] = ["id": id, "ok": true, "result": result]
-                if let data = try? JSONSerialization.data(withJSONObject: response, options: []),
-                   var text = String(data: data, encoding: .utf8) {
-                    text.append("\n")
-                    if let bytes = text.data(using: .utf8) {
-                        FileHandle.standardOutput.write(bytes)
-                    }
-                }
-            } catch let error as HelperError {
-                let response: [String: Any] = [
-                    "id": id,
-                    "ok": false,
-                    "error": ["code": error.code, "message": error.message],
-                ]
-                if let data = try? JSONSerialization.data(withJSONObject: response, options: []),
-                   var text = String(data: data, encoding: .utf8) {
-                    text.append("\n")
-                    if let bytes = text.data(using: .utf8) {
-                        FileHandle.standardOutput.write(bytes)
-                    }
-                }
-            } catch {
-                let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-                let lowered = message.lowercased()
-                let mappedCode: String
-                if lowered.contains("permission") || lowered.contains("screen recording") ||
-                    lowered.contains("accessibility") || lowered.contains("not granted")
-                {
-                    mappedCode = "permission"
-                } else if lowered.contains("not found") || lowered.contains("snapshot") {
-                    mappedCode = "not_found"
-                } else if lowered.contains("invalid") {
-                    mappedCode = "invalid"
-                } else {
-                    mappedCode = "failed"
-                }
-                let response: [String: Any] = [
-                    "id": id,
-                    "ok": false,
-                    "error": ["code": mappedCode, "message": message],
-                ]
-                if let data = try? JSONSerialization.data(withJSONObject: response, options: []),
-                   var text = String(data: data, encoding: .utf8) {
-                    text.append("\n")
-                    if let bytes = text.data(using: .utf8) {
-                        FileHandle.standardOutput.write(bytes)
-                    }
-                }
-            }
+    static func process(_ line: String, helper: Helper) async {
+        guard let request = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              let id = anyInt(request["id"]), let op = anyString(request["op"]) else { exit(1) }
+        do {
+            let result = try await helper.handle(op: op, params: dict(request["params"]))
+            writeFrame(["id": id, "ok": true, "result": result])
+        } catch {
+            let code = (error as? HelperError)?.code ?? "failed"
+            writeFrame(["id": id, "ok": false, "error": ["code": code]])
         }
+    }
+
+    @MainActor
+    static func main() {
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        let helper = Helper()
+        // Only this queue waits for replies. The reader can always see EOF and
+        // AppKit can handle button presses while an async operation is pending.
+        let requests = DispatchQueue(label: "budingx.computer.requests")
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let line = readLine() {
+                let finished = DispatchSemaphore(value: 0)
+                requests.async {
+                    Task { @MainActor in
+                        await process(line, helper: helper)
+                        finished.signal()
+                    }
+                    finished.wait()
+                }
+                // A one-line ping piped by CI must flush before EOF. Never drain
+                // pending desktop input after losing the parent.
+                if let frame = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                   frame["op"] as? String == "ping" {
+                    requests.sync {}
+                }
+            }
+            exit(0)
+        }
+        application.run()
     }
 }

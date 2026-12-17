@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, readdir, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -15,9 +15,15 @@ test('controlled native export, authenticated links and desktop download receipt
 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'bx-export-'))
   const body = workbook()
-  const host = createBrowserHost({ home, getMode: () => 'full_access', checkPolicy: () => true, validateUpload: () => { throw Error() } })
+  let allowed = true
+  const host = createBrowserHost({ home, getMode: () => 'full_access', checkPolicy: () => allowed, validateUpload: () => { throw Error() } })
   let authenticated = 0
   const server = createServer((req, res) => {
+    if (req.url === '/public') {
+      assert.equal(req.headers.cookie, undefined)
+      res.writeHead(200, { 'Content-Type': excelMime, 'Content-Disposition': 'attachment; filename="report.xlsx"' })
+      return res.end(body)
+    }
     if (req.url.startsWith('/file')) {
       if (req.headers.cookie !== 'session=fixture') { res.writeHead(401); return res.end() }
       authenticated++
@@ -25,7 +31,7 @@ test('controlled native export, authenticated links and desktop download receipt
       return res.end(body)
     }
     res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'session=fixture; HttpOnly; SameSite=Strict' })
-    res.end(`<form onsubmit="event.preventDefault(); result.textContent += query.value"><input id="query" value="old"><output id="result"></output></form><button id="save">Export</button><button id="bad">Fake</button><a id="file" href="/file">Report</a>
+    res.end(`<form onsubmit="event.preventDefault(); result.textContent += query.value"><input id="query" value="old"><output id="result"></output></form><button id="save">Export</button><button id="nothing">Nothing</button><button id="slow">Later</button><button id="bad">Fake</button><a id="file" href="/file">Report</a>
       <a id="generated" download="100% complete.csv">Generated CSV</a>
       <script>
       generated.href = URL.createObjectURL(new Blob(['value,42'], {type:'text/csv'}))
@@ -36,6 +42,7 @@ test('controlled native export, authenticated links and desktop download receipt
         a.click()
       }
       save.onclick = () => setTimeout(() => exportFile(Uint8Array.from(atob('${body.toString('base64')}'), c=>c.charCodeAt(0))), 100)
+      slow.onclick = () => { slow.textContent += '!'; setTimeout(save.onclick, 4100) }
       bad.onclick = () => exportFile('not a workbook')
       </script>`)
   })
@@ -79,11 +86,14 @@ test('controlled native export, authenticated links and desktop download receipt
   assert.equal(result.download?.state, 'completed')
   assert.equal(result.download.source, 'blob')
   const file = result.download.artifact
+  assert.equal(dirname(file.path), join(home, 'Downloads', 'BudingX'))
+  assert.equal(result.download.persistent, true)
   assert.deepEqual(await readFile(file.path), body)
   assert.equal(file.sha256, createHash('sha256').update(body).digest('hex'))
   assert.equal(file.bytes, body.length)
   const next = await run({ action: 'click', selector: '#file' })
   assert.equal(next.download.state, 'completed')
+  assert.equal(next.download.persistent, false)
   assert.notEqual(next.download.artifact.path, file.path)
   await assert.rejects(run({ action: 'download', url: origin + '/file' }), { code: 'BROWSER_DOWNLOAD_AUTH_REQUIRED' })
   const session = await run({ action: 'download', url: origin + '/file', useSession: true })
@@ -96,7 +106,7 @@ test('controlled native export, authenticated links and desktop download receipt
   assert.equal(bad.download.artifact, undefined)
   const history = await run({ action: 'downloads' })
   assert.equal(history.downloads.length, 4)
-  assert.equal((await readdir(dirname(file.path))).length, 3)
+  assert.equal((await readdir(dirname(file.path))).length, 2)
   assert.doesNotMatch(JSON.stringify(history), /session=fixture|blob:http/)
   const link = (await run({ action: 'find', text: 'Generated CSV' })).refs[0]
   assert.equal(link.downloadLink, true)
@@ -105,7 +115,8 @@ test('controlled native export, authenticated links and desktop download receipt
   assert.equal(await readFile(csv.artifact.path, 'utf8'), 'value,42')
   await assert.rejects(run({ action: 'download', useSession: true, url: 'https://other.invalid/file' }),
     { code: 'BROWSER_DOWNLOAD_DENIED' })
-  const root = dirname(dirname(file.path))
+  const sessions = join(home, '.budingx', 'browser', 'fixture')
+  const root = join(sessions, (await readdir(sessions))[0])
   const { browserPid } = JSON.parse(await readFile(join(root, '.active.json'), 'utf8'))
   const [port, path] = (await readFile(join(root, 'profile', 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/)
   const cdp = await CdpConnection.connect('ws://127.0.0.1:' + port + path, 3000)
@@ -143,7 +154,73 @@ test('controlled native export, authenticated links and desktop download receipt
     assert.notEqual(desktop.download.artifact.path, file.path)
     const check = await run({ action: 'downloads' })
     assert.equal(check.downloads[0].id, desktop.download.id)
+    let deniedClicks = 0
+    const denied = (overrides = {}) => assert.rejects(host.watchDesktopDownload(browserPid,
+      { ...ctx, callId: 'denied', ...overrides }, async () => { deniedClicks++ }, true),
+      { code: 'BROWSER_DOWNLOAD_DENIED' })
+    await denied({ sessionId: 'other' })
+    await denied({ browserTask: false })
+    allowed = false
+    await denied()
+    allowed = true
+    assert.equal(deniedClicks, 0)
     const other = await host.watchDesktopDownload(browserPid, { ...ctx, sessionId: 'other' }, async () => 'not owned')
     assert.deepEqual(other, { result: 'not owned' })
   } finally { cdp.close() }
+  const direct = await run({ action: 'download', url: origin + '/public' })
+  assert.deepEqual(direct.artifact, direct.download.artifact)
+  assert.equal(direct.download.persistent, true)
+  assert.equal(direct.artifact.sha256, file.sha256)
+  assert.match(direct.artifact.path, /report \(\d+\)\.xlsx$/)
+  const config = join(home, '.budingx', 'browser.json')
+  const alternate = join(home, 'alternate')
+  await mkdir(alternate)
+  const redirect = deliveryRoot => writeFile(config, JSON.stringify({ downloads: { deliveryRoot } }))
+  await redirect(join(home, 'missing'))
+  const request = () => run({ action: 'download', url: origin + '/public' })
+  const retry = result => run({ action: 'retryDelivery', downloadId: result.download.id })
+  const lost = await request()
+  assert.equal(lost.download.recoverable, true)
+  await host.command(ctx.sessionId, 'revoke')
+  await redirect(alternate)
+  await assert.rejects(retry(lost), { code: 'BROWSER_APPROVAL_REQUIRED' })
+  await redirect(join(home, 'missing'))
+  const restored = await request()
+  await redirect(alternate)
+  assert.equal(dirname((await retry(restored)).artifact.path), join(alternate, 'BudingX'))
+  await rm(config)
+  const trigger = { action: 'download', mode: 'trigger', selector: '#slow', timeout: 10000 }
+  const pending = await run(trigger)
+  assert.equal(pending.download.state, 'pending')
+  const downloadId = pending.download.id
+  assert.equal((await run(trigger)).download.id, downloadId)
+  assert.equal((await run({ action: 'downloadStatus', downloadId })).download.state, 'pending')
+  assert.equal((await run({ action: 'waitDownload', downloadId, timeout: 5 })).download.state, 'pending')
+  const done = await run({ action: 'waitDownload', downloadId, timeout: 5000 })
+  assert.equal(done.download.state, 'completed')
+  assert.deepEqual(done.artifact, done.download.artifact)
+  assert.equal((await run(trigger)).download.id, downloadId)
+  assert.match((await run({ action: 'snapshot' })).text, /Later!(?!!)/)
+  await rm(done.artifact.path)
+  assert.equal((await run({ action: 'downloadStatus', downloadId })).download.availability, 'missing')
+  const missing = await run({ action: 'download', mode: 'trigger', selector: '#nothing', timeout: 1200 })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.download.state, 'timeout')
+  assert.equal(missing.download.phase, 'waiting')
+  await assert.rejects(run({ action: 'download', mode: 'trigger', selector: '#generated' }),
+    { code: 'BROWSER_DOWNLOAD_UNCERTAIN' })
+  const count = (await readdir(dirname(file.path))).length
+  for (const cancel of ['revoke', 'navigate']) {
+    await host.tool.execute({ action: 'newTab', url: origin }, { ...ctx, userRequest: 'new tab' })
+    const start = await run(trigger)
+    assert.equal(start.download.state, 'pending')
+    if (cancel === 'revoke') await host.command(ctx.sessionId, 'revoke')
+    else await run({ action: 'navigate', url: origin + '/other' })
+    const end = await run({ action: 'waitDownload', downloadId: start.download.id, timeout: 2500 })
+    assert.equal(end.download.state, 'cancelled')
+    assert.equal(end.ok, false)
+  }
+  assert.equal((await readdir(dirname(file.path))).length, count)
+  await host.dispose()
+  assert.deepEqual(await readFile(file.path), body)
 })

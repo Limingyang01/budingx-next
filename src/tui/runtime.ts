@@ -1,5 +1,9 @@
 import { createTeamDeletion } from '../team/delete.js'
+import { createAttachmentGuard, observeDownload } from '../browser/desktop-download.js'
+import { systemDownloads } from '../browser/delivery.js'
+import { loadBrowserConfig } from '../browser/config.js'
 import { createBrowserHost } from '../browser/tools.js'
+import { isComputerError } from '../computer/errors.js'
 import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
 import { createMacComputerEngine } from '../computer/macos-engine.js'
@@ -46,6 +50,7 @@ import { dataRoot, permissionsPath } from '../storage/paths.js'
 import { PermissionsStore, readPermissionMode, savePermissionMode } from '../storage/permissions.js'
 import {
   createSessionStore,
+  inspectWriterLock,
   startSession,
   type SessionChangeResult,
   type SessionSearchEntry,
@@ -172,7 +177,8 @@ export type AgentRuntime = {
   /** SP005：会话列表与恢复能力；未开启持久化时为 undefined。 */
   sessions?: {
     list: () => { sessionId: string; title: string; updatedAt: string; turns: number; messageCount?: number }[]
-    resume: (sessionId: string) => {
+    inspectLock?: (id: string) => { state: string; identity?: string; pid?: number }
+    resume: (sessionId: string, expected?: string) => {
       ok: boolean
       message?: string
       messages?: unknown[]
@@ -444,8 +450,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         ? { ensureRuntime: async () => ({ command: process.execPath, args: [computerEnginePath()], env: {} }) }
         : {})
   })
+  const overlay = macComputer ? undefined :
+    (stop: () => void, takeover?: () => void) => createComputerOverlay(stop, takeover, ACCENT)
   const computerPermissionsHost = createComputerToolHost({
-    overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
+    connection: () => windowsMcpHost,
+    overlay,
     home: options.home,
     owner: () => session.id,
     getMode: () => policy.getMode(),
@@ -457,7 +466,31 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     provisioning: computerProvisioning
   })
   const windowsMcpHost = createWindowsMcpToolHost({
-    watchDesktopDownload: browserHost.watchDesktopDownload,
+    async watchDesktopDownload(pid, ctx, perform, expect, app) {
+      if (!expect || browserHost.isManagedProcess(pid) || !/^(?:chrome(?:\.exe)?|google chrome(?:\.app)?|com\.google\.chrome)$/i.test(app ?? ''))
+        return browserHost.watchDesktopDownload(pid, ctx, perform, expect)
+      const limits = loadBrowserConfig(options.home).downloads
+      const allowed = () => limits.enabled && ctx.permissionMode === 'full_access' && policy.getMode() === 'full_access' &&
+        computerPermissionsHost.permissions.enabled &&
+        policy.decide({ tool: 'Browser', capability: 'network' }).action === 'allow'
+      if (!allowed()) throw new BrowserError('BROWSER_DOWNLOAD_DENIED', 'Downloads disabled')
+      const directory = await systemDownloads(options.home)
+      const watched = await observeDownload({
+        directory, allowed, limit: limits.maxBytes, signal: ctx.signal, timeout: 15000,
+        confirm: async (name, bytes) => {
+          if (!options.interactiveComputerPermissions || isCredentialLike(name) ||
+              policy.decide({ tool: 'Read', capability: 'read', path: join(directory, name) }).action !== 'allow') return false
+          const question = '普通 Chrome 无法提供来源回执。确认本次导出的文件是 ' + name +
+            '（' + bytes + ' 字节）并允许校验吗？'
+          const answer = await session.askQuestionOutcome([{ header: '确认下载文件', question, multiSelect: false,
+            options: [{ label: '取消', description: '不使用此文件' }, { label: '确认', description: '只校验本次候选文件' }]
+          }], { callId: ctx.callId, turnId: ctx.turnId, allowFreeText: false })
+          return answer.status === 'answered' && answer.answers[question] === '确认'
+        }
+      }, perform)
+      ctx.downloadReceipt?.(watched.download)
+      return watched
+    },
     permissions: computerPermissionsHost.permissions, home: options.home,
     requestApp: async (app, ctx) => {
       if (!options.interactiveComputerPermissions || !app.path || ctx.signal.aborted) return 'deny'
@@ -487,7 +520,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         }),
     owner: () => session.id, getMode: () => policy.getMode(),
     checkPolicy: path => !session.planMode.active && policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
-    overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
+    overlay,
     onStop: (owner, reason) => { if (owner === session.id && session.isBusy) session.interrupt('user', reason ?? 'stop') },
     provisioning: computerProvisioning
   })
@@ -692,6 +725,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   const session = new Session({
     id: sessionId,
+    createAttachmentGuard,
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
     resolveComputerCapability: () => ({
@@ -932,7 +966,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     apply()
   }
 
-  function resumeSession(target: string): ReturnType<NonNullable<AgentRuntime['sessions']>['resume']> {
+  function resumeSession(target: string, expected?: string): ReturnType<NonNullable<AgentRuntime['sessions']>['resume']> {
     if (!sessionStore) return { ok: false, message: 'Session storage is unavailable' }
     if (!canSwitchSession()) return { ok: false, message: 'Wait for the active plan, turn, or task before switching sessions' }
     const switching = target !== session.id
@@ -942,7 +976,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     if (restored.status !== 'restored') return { ok: false, message: restored.message ?? restored.status }
     let acquired: SessionWriterLock | undefined
     if (switching) {
-      const claim = sessionStore.acquire(target)
+      const claim = sessionStore.acquire(target, expected ? { force: true, expected } : {})
       if (!claim.acquired) return { ok: false, message: claim.reason }
       try {
         restored = sessionStore.restore(target)
@@ -987,6 +1021,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             turns: entry.turns,
             messageCount: entry.messageCount
           })),
+        inspectLock: (id: string) => inspectWriterLock(id, options.home),
         resume: resumeSession,
         searchIndex: () => sessionStore!.searchIndex(),
         fork: (target = session.id, exchange?: { question: string; answer: string }) => {
@@ -1284,7 +1319,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       : browserHost.command(session.id, args),
     computer: async args => {
       try { return await computerHost.command(session.id, args) }
-      catch (error) { return error instanceof Error ? error.message : 'Computer Use 操作失败' }
+      catch (error) {
+        const label = windowsMcpHost.platformLabel
+        const reason = isComputerError(error) ? error.code + ' · ' + error.publicReason : 'Computer Use 操作失败'
+        return label ? label + ' · ' + reason : reason
+      }
     },
     get computerSupported() { return computerHost.supported },
     computerPermissions: computerHost.permissions,

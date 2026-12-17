@@ -216,6 +216,7 @@ export function installPageProbe(prefix: string) {
       ref: reference(el),
       ...(downloadLink(el) ? { downloadLink: true } : {}),
       role,
+      ...(el.hasAttribute('aria-expanded') ? { expanded: el.getAttribute('aria-expanded') === 'true' } : {}),
       name: label.trim().replace(/\s+/g, ' ').slice(0, 120),
       disabled: el.matches(':disabled,[aria-disabled="true"]'),
       ...(input.type === 'radio' || input.type === 'checkbox' ? { checked: input.checked } : {})
@@ -305,7 +306,31 @@ export function installPageProbe(prefix: string) {
     return geometry(el)
   }
 
+  // Keep the comparison inside the isolated world. No page text leaves this probe.
+  let previousRegion: { ref: string; content: string } | undefined
+  function verify(input: Record<string, unknown>, before: boolean) {
+    const { type, value } = input
+    if (type === 'visibleText') {
+      const text = normalize(String(value))
+      return elements('*').some(el => !['SCRIPT','STYLE','NOSCRIPT'].includes(el.tagName) &&
+        normalize(el.textContent ?? '') === text && visible(el) && normalize(el.innerText ?? '') === text)
+    }
+    const element = resolve(input)
+    if (!visible(element)) return false
+    if (type === 'expanded') return element.getAttribute('aria-expanded') === String(value ?? true)
+    const content = normalize(element.innerText)
+    if (before) {
+      previousRegion = { ref: String(input.ref), content }
+      return false
+    }
+    return previousRegion?.ref === input.ref && previousRegion?.content !== content &&
+      element.getAttribute('aria-busy') !== 'true' && !!content
+  }
   return {
+    verify(input: Record<string, unknown>, phase: string) {
+      if (phase === 'before') previousRegion = undefined
+      return verify(input, phase === 'before')
+    },
     snapshot(input: Record<string, unknown>, action = '') {
       const filter = action === 'find' ? normalize(String(input.text)).toLowerCase() : ''
       const all = elements('*').filter(el => (el.matches(interactive) || pointerCard(el)) && visible(el))
@@ -346,7 +371,8 @@ export function installPageProbe(prefix: string) {
         el.closest(':disabled,[aria-disabled="true"],[inert]'))) throw Error('BROWSER_STALE_REF')
       if (el.getClientRects().length)
         el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-      return { ref: reference(el), point: check(el, action) }
+      return { ref: reference(el), point: check(el, action),
+        viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, viewportScale: window.devicePixelRatio }
     },
     perform(input: Record<string, unknown>, action: string) {
       const el = resolve(input)

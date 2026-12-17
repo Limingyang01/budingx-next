@@ -136,10 +136,11 @@ test('RD-01/02/03 功能：/status 真实 Ink 三页签＋Esc 关闭汇总', asy
   const home = mkdtempSync(join(tmpdir(), 'sp007-status-tty-'))
   const tty = await mountTty(t, {
     provider: { async *stream() {} },
-    commandOverrides: { interactive: true, cwd: home, home, lang: 'zh', diagnostics: fakePort(home) }
+    commandOverrides: { interactive: true, cwd: home, home, lang: 'zh', diagnostics: fakePort(home), computerPermissions: { capabilitySummary: 'macOS · AX · helper' } }
   })
   await tty.send('/status\r')
   await tty.waitFor((f) => f.includes('Status') && f.includes('Version') && f.includes('sess-1'))
+  assert.match(tty.last(), /Computer · macOS · AX · helper/)
   assert.ok(tty.last().includes('fixture-model'))
   // Tab → Config 页签
   await tty.send('\t')
@@ -175,10 +176,11 @@ test('RD-09/10/11 功能：/doctor 警告式分区 Warning/Fix＋Esc 关闭', as
   const home = mkdtempSync(join(tmpdir(), 'sp007-doctor-tty-'))
   const tty = await mountTty(t, {
     provider: { async *stream() {} },
-    commandOverrides: { interactive: true, cwd: home, home, lang: 'zh', diagnostics: fakePort(home) }
+    commandOverrides: { interactive: true, cwd: home, home, lang: 'zh', diagnostics: fakePort(home), computerPermissions: { capabilitySummary: 'macOS · AX · helper' } }
   })
   await tty.send('/doctor\r')
   await tty.waitFor((f) => f.includes('Diagnostics') && f.includes('运行类型'))
+  assert.match(tty.last(), /Computer · macOS · AX · helper/)
   assert.ok(tty.last().includes('Warning: MCP 服务器 broken 连接失败'))
   assert.ok(tty.last().includes('Fix:'))
   assert.ok(tty.last().includes('项目指令过大'))

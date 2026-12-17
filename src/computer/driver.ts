@@ -72,6 +72,7 @@ export type StopReceipt = {
 }
 
 export interface ComputerDriver {
+  overlay?: typeof import('./overlay.js').createComputerOverlay
   prepare?(): Promise<void>
   displays(): Promise<Display[]>
   windows(): Promise<DesktopWindow[]>

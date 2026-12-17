@@ -315,11 +315,11 @@ export function sessionsCommand(
 }
 
 /** SP005: restore a session by id. Unknown ids fail explicitly. */
-export function resumeCommand(
+export async function resumeCommand(
   argument: string,
   context: CommandContext,
   pick: (zh: string, en: string) => string
-): CommandOutcome {
+): Promise<CommandOutcome> {
   const sessions = context.sessions
   if (!sessions) {
     return {
@@ -337,7 +337,18 @@ export function resumeCommand(
       error: pick('用法：/resume <sessionId>', 'Usage: /resume <sessionId>')
     }
   }
-  const restored = sessions.resume(sessionId)
+  const lock = context.interactive && context.confirm && sessionId !== context.session.id &&
+    sessions.list().some(item => item.sessionId === sessionId) ? sessions.inspectLock?.(sessionId) : undefined
+  let expected: string | undefined
+  if (lock?.state === 'stale' && lock.identity && context.confirm) {
+    const accepted = await context.confirm({
+      summary: pick('原写入进程已退出，接管会话？', 'Writer exited. Take over session?'),
+      preview: [sessionId, 'PID ' + lock.pid]
+    })
+    if (!accepted) return { handled: true, message: pick('已取消接管', 'Takeover cancelled') }
+    expected = lock.identity
+  }
+  const restored = sessions.resume(sessionId, expected)
   if (!restored.ok) {
     return {
       handled: true,

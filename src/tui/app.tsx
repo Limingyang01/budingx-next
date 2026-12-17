@@ -207,7 +207,10 @@ export function App({
   const zh = strategy === 'pixel'
   const [frame, dispatch] = useReducer(
     (state: ReturnType<typeof initialFrame>, action: { event: SessionEvent; toolElapsedMs?: number }) =>
-      reduceFrame(state, action.event, { width, english: !zh, toolElapsedMs: action.toolElapsedMs }),
+      reduceFrame(state, action.event, {
+        width, english: !zh, toolElapsedMs: action.toolElapsedMs,
+        platformLabel: action.event.type === 'tool_call_completed' ? commandContext.computerPermissions?.platformLabel : undefined
+      }),
     commandContext.permission?.policy.getMode(),
     (mode) => reduceFrame(initialFrame(mode ?? 'read_only'), {
       type: 'conversation_restored', messages: [...session.history]
@@ -2479,7 +2482,7 @@ export function App({
           <Box flexDirection="column" flexShrink={0} height={footerHeight + (footerHint ? 1 : 0) + (frame.computerActivity ? 1 : 0)}>
             {frame.computerActivity && (
               <Text color="cyan" wrap="truncate-end">
-                Computer · {frame.computerActivity.app} · {frame.computerActivity.state === 'paused'
+                Computer · {commandContext.computerPermissions?.platformLabel ?? pick('未连接', 'Disconnected')} · {frame.computerActivity.app} · {frame.computerActivity.state === 'paused'
                   ? pick('已暂停', 'Paused') : frame.computerActivity.action}
                 {' · '}{pick('第', 'Step ')}{frame.computerActivity.step}{pick(' 步', '')}
                 {' · '}{Math.floor(frame.computerActivity.elapsedMs / 1000)}s

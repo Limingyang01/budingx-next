@@ -323,7 +323,8 @@ export class PageContext {
     action: string,
     input: Input,
     signal: AbortSignal,
-    beforeDispatch: () => void = () => {}
+    beforeDispatch: () => void = () => {},
+    onDispatch?: () => void
   ): Promise<Record<string, unknown>> {
     this.check(signal)
     const navigating = ['navigate', 'back', 'forward', 'reload'].includes(action)
@@ -404,6 +405,21 @@ export class PageContext {
         (rule.promptText !== undefined && typeof rule.promptText !== 'string'))
     )
       fail('BROWSER_INVALID_ARGUMENT')
+    const expected = input.verify === 'download' ? { type: 'download' } : input.verify as Input | undefined
+    if (expected !== undefined && (!expected || action !== 'click' ||
+      !['expanded', 'visibleText', 'changed', 'download'].includes(String(expected.type)) ||
+      (expected.type === 'expanded' && expected.value !== undefined && typeof expected.value !== 'boolean') ||
+      (expected.type === 'changed' && (typeof expected.ref !== 'string' || !expected.ref)) ||
+      (expected.type === 'visibleText' && (typeof expected.value !== 'string' || !expected.value.trim())) ||
+      (expected.type === 'download' && !input.expectDownload && input.mode !== 'trigger')))
+      fail('BROWSER_INVALID_ARGUMENT', 'click verify: expanded uses a boolean, visibleText needs value, changed needs a result ref, download needs expectDownload:true.')
+    const metrics: Record<string, number> = {}
+    let mark = performance.now()
+    const elapsed = (key: string) => {
+      const now = performance.now()
+      metrics[key] = Math.round(now - mark)
+      mark = now
+    }
     const context = await this.context()
     const generation = this.generation
     const requested = this.requestedNav
@@ -426,6 +442,11 @@ export class PageContext {
           })
           if (!info) return undefined
           ref = info.ref
+          if (action === 'click') {
+            metrics.viewportWidth = info.viewportWidth
+            metrics.viewportHeight = info.viewportHeight
+            metrics.viewportScale = info.viewportScale
+          }
           const current = JSON.stringify(info.point)
           const stable = info.point && current === previous
           previous = current
@@ -438,6 +459,11 @@ export class PageContext {
     this.check(signal)
     beforeDispatch()
     if (generation !== this.generation) fail('BROWSER_STALE_REF')
+    elapsed('clickLocateMs')
+    const verification = expected && expected.type !== 'download'
+      ? { ...expected, ref: expected.type === 'expanded' ? ref : expected.ref } : undefined
+    if (verification && await this.probe('verify', verification, 'before', true, context))
+      return { pageId: this.pageId, url: this.url, state: 'completed', dispatch: 'not_needed', verification: 'already_satisfied', metrics }
     const selectAll = action === 'pressKey' && keyName === 'SelectAll'
     const native = (!selectAll && ['click', 'hover', 'pressKey'].includes(action)) || (action === 'type' && input.submit)
     const button = String(input.button ?? 'left')
@@ -445,6 +471,7 @@ export class PageContext {
     // Chromium throttles native input on a background tab. Activate the page
     // selected for this action; discovery and read operations keep focus intact.
     if (native) await this.send('Page.bringToFront')
+    elapsed('clickActivateMs')
     const interceptor = native
       ? (
           await this.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -454,9 +481,11 @@ export class PageContext {
           })
         ).identifier
       : undefined
+    elapsed('clickGuardMs')
     this.dialogRule = rule
     const dialogs: Array<{ type: string; accepted: boolean }> = []
     this.dialogResults = dialogs
+    let released = false
     try {
       this.check(signal)
       beforeDispatch()
@@ -481,6 +510,7 @@ export class PageContext {
         beforeDispatch()
         mouse.x = refreshed.point.x
         mouse.y = refreshed.point.y
+        onDispatch?.()
         await this.send('Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed' })
         if (generation === this.generation) {
           // Focusing or hovering a control may change layout between down and up.
@@ -509,6 +539,7 @@ export class PageContext {
         const [keyCode, code] = keys[name]
         const key = name === 'Space' ? ' ' : name
         const base = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode }
+        onDispatch?.()
         await this.send('Input.dispatchKeyEvent', {
           ...base,
           type: 'keyDown',
@@ -517,6 +548,7 @@ export class PageContext {
         if (this.generation === generation)
           await this.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
       }
+      elapsed('clickDispatchMs')
       // Wait for the target's protocol queue to expose navigation caused by the action.
       await this.send('Page.getFrameTree')
       const navigated =
@@ -527,9 +559,32 @@ export class PageContext {
           if (error instanceof BrowserError && error.code === 'BROWSER_STALE_REF') return false
           throw error
         })
-        if (!delivered) return { pageId: this.pageId, url: this.url, state: 'outcome_unknown', dialogs }
+        if (!delivered && !verification) return { pageId: this.pageId, url: this.url, state: 'outcome_unknown', dialogs,
+          dispatch: 'sent', verification: 'unconfirmed', metrics }
       }
-      return { pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs,
+      if (verification) {
+        // Never keep the input guard active during a business-state wait.
+        await this.releaseGuard(interceptor, metrics)
+        released = true
+        mark = performance.now()
+        const until = Math.min(deadline, Date.now() + Number(input.timeout ?? 2000))
+        let verified = false
+        do {
+          this.check(signal)
+          if (generation !== this.generation) break
+          if (await this.probe('verify', verification, 'after', true, context).catch(() => false)) {
+            verified = true
+            break
+          }
+          await delay(60)
+        } while (Date.now() < until)
+        elapsed('clickVerifyMs')
+        return { pageId: this.pageId, url: this.url, dialogs, metrics, dispatch: 'sent',
+          state: verified ? 'completed' : 'outcome_unknown', verification: verified ? 'verified' : 'unconfirmed',
+          ...(!verified ? { hint: 'Observe before continuing. Do not repeat this click automatically.' } : {}) }
+      }
+      elapsed('clickVerifyMs')
+      return { ...(action === 'click' ? { metrics, dispatch: 'sent', verification: 'not_requested' } : {}), pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs,
         ...(action === 'type' ? { enterSent: Boolean(input.submit), inputMode: input.clear ? 'replace' : 'insert' } : {}) }
     } catch (error) {
       if (
@@ -549,20 +604,19 @@ export class PageContext {
     } finally {
       this.dialogRule = undefined
       this.dialogResults = undefined
-      if (interceptor) {
-        await this.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: interceptor }).catch(
-          () => {}
-        )
-        await Promise.all(
-          [...this.contexts].map((contextId) =>
-            this.send('Runtime.evaluate', {
-              expression: 'globalThis.__budingxInputGuard?.clear()',
-              contextId
-            }).catch(() => {})
-          )
-        )
-      }
+      if (!released) await this.releaseGuard(interceptor, metrics)
     }
+  }
+
+  private async releaseGuard(interceptor: string | undefined, metrics: Record<string, number>) {
+    if (!interceptor) return
+    const start = performance.now()
+    await this.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: interceptor }).catch(() => {})
+    await Promise.all([...this.contexts].map(contextId => this.send('Runtime.evaluate', {
+      expression: 'globalThis.__budingxInputGuard?.clear()',
+      contextId
+    }).catch(() => {})))
+    metrics.clickCleanupMs = Math.round(performance.now() - start)
   }
 }
 

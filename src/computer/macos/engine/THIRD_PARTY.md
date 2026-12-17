@@ -9,4 +9,4 @@
 | swift-algorithms | [apple/swift-algorithms](https://github.com/apple/swift-algorithms) 1.2.1 | Apache-2.0（含 Runtime Library Exception） | `Dependencies/swift-algorithms/LICENSE.txt` |
 | swift-log | [apple/swift-log](https://github.com/apple/swift-log) 1.17.2 | Apache-2.0 | `Dependencies/swift-log/LICENSE.txt` |
 
-本仓独立编写的 `Helper/Sources/main.swift` 与本地裁剪/路径重定向修改按本仓 MIT 发布；上游版权声明保持不变。
+本仓独立编写的 `Helper/Sources/BudingxComputerHelper.swift` 与本地裁剪/路径重定向修改按本仓 MIT 发布；上游版权声明保持不变。

@@ -281,7 +281,8 @@ test('macOS engine provenance, licenses and packaged file list are complete', as
     const data = await readFile(new URL(file, engineRoot))
     assert.ok(data.length > 100, file)
   }
-  for (const file of ['Package.swift', 'Helper/Sources/main.swift', 'Helper/Tests/ObservationTests.swift', 'LICENSE']) {
+  for (const file of ['Package.swift', 'Helper/Sources/BudingxComputerHelper.swift', 'Helper/Sources/TaskOverlay.swift',
+    'Helper/Tests/OverlayTests.swift', 'Helper/Tests/ObservationTests.swift', 'LICENSE']) {
     const hash = createHash('sha256').update(readFileSync(new URL(file, engineRoot))).digest('hex')
     assert.equal(manifest.files[file], hash, file)
   }
@@ -353,4 +354,61 @@ test('text input refuses a replaced window before sending text', async t => {
   }), error => error.code === COMPUTER_ERROR.NOT_DISPATCHED)
   const result = await peer.callTool('computer_type_text', { text: 'fixture', _budingx_target: target })
   assert.equal(JSON.parse(result.content[0].text).ok, true)
+})
+test('negotiated overlay stops pending work and never forwards private window text', async t => {
+  const home = await temp(t)
+  const log = join(home, 'overlay.log')
+  process.env.FIXTURE_LOG = log
+  t.after(() => { delete process.env.FIXTURE_LOG })
+  const peer = await createMacComputerEngine(fixtureOptions(home, { helperArgs: [fixture, '--stop'] })).connect()
+  t.after(() => peer.close())
+  let stopped = 0
+  const surface = peer.overlay(() => stopped++)
+  await surface.prepare()
+  await surface.show({ state: 'acting', bounds: target.bounds, app: 'private' })
+  await assert.rejects(peer.callTool('computer_snapshot', { _budingx_target: target }), { code: COMPUTER_ERROR.STOPPED })
+  assert.equal(stopped, 1)
+  await surface.close()
+  await surface.close()
+  await assert.rejects(surface.show({ state: 'paused', bounds: target.bounds, app: '' }))
+  assert.doesNotMatch(await readFile(log, 'utf8'), /private/)
+})
+
+test('legacy helper refuses overlay with upgrade guidance and typed failures redact details', async t => {
+  const home = await temp(t)
+  const peer = await createMacComputerEngine(fixtureOptions(home, { helperArgs: [fixture, '--legacy'] })).connect()
+  t.after(() => peer.close())
+  await assert.rejects(peer.overlay(() => {}).prepare(), /更新/)
+  for (const [code, expected] of [['focus', COMPUTER_ERROR.FOCUS_CHANGED], ['protected', COMPUTER_ERROR.TARGET_DENIED],
+    ['failed', COMPUTER_ERROR.ENGINE_ERROR]]) {
+    const client = new MacHelperClient(process.execPath, [fixture], { ...process.env, FIXTURE_FAIL: code })
+    try {
+      await assert.rejects(client.request('snapshot', {}), error => error.code === expected && !error.message.includes('fixture'))
+    } finally { await client.close() }
+  }
+})
+
+test('hardware takeover and malformed events cancel pending work without accepting extra fields', async t => {
+  for (const flag of ['--takeover', '--malformed']) {
+    const peer = await createMacComputerEngine(fixtureOptions(await temp(t), { helperArgs: [fixture, '--stop', flag] })).connect()
+    t.after(() => peer.close())
+    const reasons = []
+    const overlay = peer.overlay(() => reasons.push('stop'), () => reasons.push('takeover'))
+    await overlay.show({ state: 'observing', bounds: target.bounds, app: 'Notes' })
+    const code = flag === '--takeover' ? COMPUTER_ERROR.STOPPED : COMPUTER_ERROR.HELPER_CRASHED
+    await assert.rejects(peer.callTool('computer_snapshot', { _budingx_target: target }), { code })
+    await assert.rejects(peer.callTool('computer_click', { x: 12, y: 32, _budingx_target: target }), { code })
+    assert.deepEqual(reasons, [flag === '--takeover' ? 'takeover' : 'stop'])
+  }
+})
+
+test('host initiated driver shutdown cannot emit another user stop', async t => {
+  const driver = createMacComputerEngine(fixtureOptions(await temp(t))).driver()
+  let stops = 0
+  const overlay = driver.overlay(() => stops++)
+  await overlay.prepare()
+  await overlay.show({ state: 'observing', bounds: target.bounds, app: 'Notes' })
+  await driver.stop()
+  await overlay.close()
+  assert.equal(stops, 0)
 })

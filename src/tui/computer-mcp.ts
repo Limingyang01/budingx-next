@@ -18,7 +18,7 @@ export function createMacConnector(engine: ReturnType<typeof import('../computer
   return async (signal?: AbortSignal): Promise<WindowsMcpConnection> => {
     const connection = await engine.connect(signal)
     return {
-      tools: connection.tools,
+      ...connection,
       async callTool(name, args, callSignal) {
         return normalizeToolImages(await connection.callTool(name, args, callSignal)) as unknown as Awaited<ReturnType<typeof connection.callTool>>
       },
@@ -78,6 +78,8 @@ export function createWincuConnector(home: string = homedir()) {
       }
     }
     return {
+      platformLabel: 'Windows',
+      capabilitySummary: 'Windows · UIA · 屏幕物理像素，截图坐标用 image。组件已连接，支持浮层和终端内 Esc 停止',
       tools,
       async callTool(name: string, args: unknown, callSignal?: AbortSignal) {
         const input = { ...(args as Record<string, unknown>) }
@@ -120,8 +122,12 @@ export function createWindowsMcpConnector(home: string = homedir(),
     const env = { ...runtime.env, BUDINGX_WINDOWS_MCP_CONFIG: config,
       BUDINGX_WINDOWS_MCP_PARENT_PID: String(process.pid), WINDOWS_MCP_DISABLE_FLASH: '1' }
     const refs = Object.fromEntries(Object.keys(env).map(key => [key, '${' + key + '}']))
-    return McpClient.connect({ name: 'budingx-windows-mcp', command: runtime.command,
+    const client = await McpClient.connect({ name: 'budingx-windows-mcp', command: runtime.command,
       args: ['-I', fileURLToPath(new URL('../computer/helper/windows-mcp-shim.py', import.meta.url))], env: refs },
     { env, signal, connectTimeoutMs: 30_000, callTimeoutMs: 30_000 })
+    return Object.assign(client, {
+      platformLabel: 'Windows' as const,
+      capabilitySummary: 'Windows · 上游组件已连接，支持浮层和终端内 Esc 停止'
+    })
   }
 }
