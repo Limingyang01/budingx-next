@@ -9,8 +9,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -19,6 +23,11 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Select Swift 6.2 SDK on Intel
+        if: matrix.runner == 'macos-15-intel'
+        shell: bash
+        run: |
+          node -e "const xcode = require('fs').readdirSync('/Applications').filter(n => /^Xcode_26[.][0-9.]+[.]app$/.test(n)).sort((a,b) => a.localeCompare(b,'en',{numeric:true})).at(-1); if (!xcode) throw Error('Xcode 26 unavailable'); console.log('DEVELOPER_DIR=/Applications/' + xcode + '/Contents/Developer')" >> "$GITHUB_ENV"
       - run: swift --version
       - run: node scripts/build-macos-helper.mjs
         env:

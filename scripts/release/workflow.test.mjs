@@ -93,3 +93,13 @@ test('the publishing job only runs through the OIDC identity and the master bran
   assert.doesNotMatch(publishStep.run, /--dry-run/)
   assert.match(workflow.jobs.publish.if, /!inputs\.dry_run/)
 })
+
+test('the feature branch checks macOS helper tests and ping independently on both architectures', () => {
+  const check = parse(readFileSync(new URL('../../.github/workflows/macos-helper-check.yml',import.meta.url),'utf8'))
+  const job = check.jobs.build
+  assert.deepEqual(job.strategy.matrix.runner, ['macos-latest', 'macos-15-intel'])
+  assert.equal(job.strategy['fail-fast'], false)
+  assert.equal(job['runs-on'], '$' + '{{ matrix.runner }}')
+  assert.ok(job.steps.some(step => step.env?.BUDINGX_MACOS_HELPER_TESTS === 'require'))
+  assert.ok(job.steps.some(step => step.run?.includes('"op":"ping"')))
+})
