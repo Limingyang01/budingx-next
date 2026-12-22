@@ -6,6 +6,8 @@ test('Chinese recipient boundaries and quoted names preserve the exact contact',
   assert.equal(namesContact('通过微信发给测试联系人','测试联系人'),true)
   assert.equal(namesContact('帮我给张三发个文件','张三'),true)
   assert.equal(namesContact('打开「张三」的会话','张三'),true)
+  assert.equal(namesContact('打开微信左侧列表里的张三，进入会话后核对标题，不发送消息','张三'),true)
+  assert.equal(namesContact('打开微信左侧列表里的小张三，进入会话后核对标题','张三'),false)
   assert.equal(namesContact('发给张三丰','张三'),false)
   assert.equal(namesContact('发给小张三','张三'),false)
 })

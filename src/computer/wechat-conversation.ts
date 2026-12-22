@@ -18,7 +18,7 @@ export function namesContact(request: string | undefined, name: string) {
   while (offset !== -1) {
     const left = text.slice(0, offset)
     const right = text.slice(offset + name.length)
-    if ((!left || /(?:[^\p{L}\p{N}_]|给|向|与|打开|选择|找到|查找|进入|联系|联系人|点击|搜索|发送至|发至|切换到|切到)$/u.test(left)) &&
+    if ((!left || /(?:[^\p{L}\p{N}_]|给|向|与|打开|选择|找到|查找|进入|联系|联系人|(?:微信|列表|通讯录)(?:里|中)的?|名为|点击|搜索|发送至|发至|切换到|切到)$/u.test(left)) &&
         (!right || /^(?:[^\p{L}\p{N}_]|的(?:微信|聊天|会话|对话)|发送|发(?:消息|个|一|文|图)|聊天|说|并|进行|对话)/u.test(right))) return true
     offset = text.indexOf(name, offset + 1)
   }
