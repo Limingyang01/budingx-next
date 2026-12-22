@@ -83,6 +83,7 @@ export function toolDiagnostics(observations) {
     'clickLocateMs', 'clickActivateMs', 'clickGuardMs', 'clickDispatchMs', 'clickVerifyMs', 'clickCleanupMs', 'mouseMoveMs', 'mouseDownMs', 'mouseUpMs', 'clickRecheckMs', 'downloadWatch',
     'viewportWidth', 'viewportHeight', 'viewportScale', 'downloadBegin', 'frameMatched', 'originMatched', 'beginMs',
     'firstByteMs', 'downloadMs', 'validationMs', 'publishMs', 'downloadPhase', 'downloadPublished', 'downloadKey',
+    'conversationState', 'conversationDispatched', 'conversationVerified',
     'verification', 'businessFailure', 'desktopPlatform', 'windowRole', 'focusSource', 'focusedSearch', 'filePicker',
     'windowTransition', 'foreground', 'mainWindow', 'onScreen', 'activationGuardMs', 'activationEngineMs', 'activationCheckMs', 'attachmentStage', 'attachmentBlockedReason',
     'originalErrorCode', 'engineCalled', 'desktopReceipt', 'desktopRecovery', 'outcome']

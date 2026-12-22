@@ -224,3 +224,5 @@ npm run langfuse:smoke   # { sent: true, hierarchyOk: true, ... ok: true }
 macOS 桌面诊断使用 desktopPlatform、windowRole、windowTransition、focusSource、focusedSearch、foreground 和 filePicker 判断系统识别的目标与面板切换。attachmentStage 和 attachmentBlockedReason 描述文件传输助手流程，send_attempted 仅代表已占用发送机会，不代表微信送达。核对 dispatchState、desktopReceipt 与后续观察。字段不含窗口标题、句柄、聊天正文、文件名、文件路径与实际按键。
 
 desktopRecovery=fresh_frame 表示失败时补充了同一授权窗口的新画面。它不是原动作成功回执。错误仍按实际原因记录，回传给模型的桌面截图不作为 Langfuse 正文。
+
+macOS 微信会话定位的 conversationState、conversationDispatched、conversationVerified 分别记录识别结果、是否尝试点击及标题核对结果。不写联系人名称、识别内容或实际坐标。selected 仅表示观察到同名标题，不能作为文件已发送的证据。

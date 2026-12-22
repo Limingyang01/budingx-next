@@ -17,6 +17,7 @@ import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController } from './permissions.js'
 import type { ProvisioningController } from './provisioning.js'
 import { ComputerJournal } from './task-journal.js'
+import { locateConversation, namesContact } from './wechat-conversation.js'
 import { cleanDisplayText } from './task-input.js'
 import { WindowsComputerDriver } from './windows-driver.js'
 
@@ -72,6 +73,7 @@ type Task = {
   steps: number
   uncertain: boolean
   activationPending?: string
+  pendingConversation?: { target: string; contact: string }
   boundTarget?: DesktopWindow
   needsObservation?: boolean
   nativeFrame?: DesktopFrame & { digest: string }
@@ -816,7 +818,7 @@ export function createWindowsMcpToolHost(options: Options) {
     await unprotected(task, actual)
   }
 
-  function makeNativeTool(descriptor: WindowsMcpToolDescriptor, pinnedObservation = false): ToolHandler {
+  function makeNativeTool(descriptor: WindowsMcpToolDescriptor, pinnedObservation = false, selectingChat = false): ToolHandler {
     const name = descriptor.name
     const short = nativeToolShortName(name)!
     const publicName = publicNativeToolName(short)
@@ -831,6 +833,8 @@ export function createWindowsMcpToolHost(options: Options) {
       async execute(raw, ctx) {
         ctx.traceToolInput?.(publicName, raw)
         const task = await begin(ctx)
+        if (!read && !selectingChat && task.pendingConversation && short !== 'activate_window')
+          throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED, '会话标题尚未核验。请用原 open_conversation 请求只读复核，不能重放点击或发送。')
         if (short === 'activate_window') {
           if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
           return activate(task, ctx)
@@ -1074,7 +1078,7 @@ export function createWindowsMcpToolHost(options: Options) {
                   meta.visibleMatches = matches
                   meta.untrusted = true
                   meta.hint = matches.length === 1
-                    ? '截图中已有与用户原文一致的文字。先核对是否为目标会话行，确认后直接点击对应 screen 坐标并核对聊天标题，不必重复搜索。'
+                    ? '截图中有与用户原文一致的文字。若要进入该联系人会话，请优先用 Computer open_conversation 传 contact 全名核验并打开，不必搜索或猜坐标。'
                     : '多个可见位置匹配用户原文。请核对聊天列表和收件人，不能按顺序猜测或直接发送。'
                 }
                 // Before a large tree is truncated, keep the guidance and candidates visible.
@@ -1326,11 +1330,72 @@ export function createWindowsMcpToolHost(options: Options) {
     const input = record(raw)
     return input.action === 'list_windows' ? { ...input, action: 'windows' } : input
   }
-  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop']
+  // The coordinator owns the serial lock. Reuse normal policy, overlay, native
+  // hit testing, action journal and attachment checks for every internal step.
+  async function openConversation(task: Task, ctx: ToolContext, contact: string) {
+    const window = await target(task)
+    if (task.native.platform !== 'darwin' || !/^(?:微信|wechat|weixin)(?:\.app)?$/i.test(window.app) ||
+        window.windowRole !== 'window' || window.filePicker || window.ownerHwnd ||
+        (ctx.allowedToolNames && !['computer_click','computer_ocr'].every(n => ctx.allowedToolNames!.includes(n))))
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '请先观察已授权的微信主窗口，确认本轮允许文字识别和点击。')
+    const native = (short: string) => {
+      const tool = peer?.tools.find(tool => nativeToolShortName(tool.name) === short)
+      if (!tool) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+      return makeNativeTool(tool, true, short === 'click')
+    }
+    const observe = async () => {
+      await verifyReadTarget(task, window)
+      const result = await native('ocr').execute({}, ctx)
+      const data = JSON.parse(typeof result === 'string' ? result : result.text)
+      if (data.windowObservation?.hwnd !== window.hwnd || data.windowObservation.processId !== window.pid)
+        throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+      return locateConversation(data, contact, window.bounds)
+    }
+    const report = (state: string, dispatched = false) => {
+      const verified = state === 'selected'
+      ctx.conversationResult?.(state, dispatched, verified)
+      if (verified) task.pendingConversation = undefined
+      if (!verified || dispatched) invalidateObservation(task)
+      return JSON.stringify({ ok: verified, action: 'open_conversation', state, verified, dispatched,
+        status: verified ? '已核对右侧会话标题。下一步先观察当前聊天窗口并复核收件人。'
+          : state === 'ambiguous' ? '多个同名会话，未点击。请用户确认具体联系人，勿发送。'
+          : state === 'unconfirmed' ? '点击后未核验到目标标题，只可重新观察，禁止重复点击或发送。'
+          : '未确认唯一可见会话行，未点击。用 observe 检查列表或请用户定位，不能猜测坐标。' })
+    }
+    if (task.pendingConversation && (task.pendingConversation.target !== identity(window) ||
+        task.pendingConversation.contact !== contact)) return report('unconfirmed')
+    const first = await observe()
+    if (first.state === 'selected') return report(first.state)
+    if (task.pendingConversation) return report('unconfirmed')
+    if (first.state !== 'row') return report(first.state)
+    const second = await observe()
+    if (second.state !== 'row') return report(second.state)
+    if (Math.abs(first.x - second.x) > 2 || Math.abs(first.y - second.y) > 2) return report('moved')
+    await verifyReadTarget(task, window)
+    task.observedBounds = { ...window.bounds }
+    task.needsObservation = false
+    task.uncertain = false
+    task.nativeFrame = undefined
+    task.pendingConversation = { target: identity(window), contact }
+    try {
+      await native('click').execute({ x: second.x, y: second.y }, ctx)
+      for (let i = 0; i < 2; i++) {
+        await delay(i ? 300 : 120, undefined, { signal: task.signal })
+        if ((await observe()).state === 'selected') return report('selected', true)
+      }
+    } catch (error) {
+      invalidateObservation(task)
+      throw error
+    }
+    return report('unconfirmed', true)
+  }
+
+  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop', 'open_conversation']
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
-    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
+    summary: 'macOS 微信先 observe，选择用户明确点名的可见会话优先用 {"action":"open_conversation","contact":"联系人完整名称"}，会检查左侧会话行并核对右侧标题。未验证禁止发送。操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
+      contact: { type: 'string', description: 'open_conversation 专用。使用本轮用户明确要求的微信会话全名。' },
       window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
@@ -1347,6 +1412,14 @@ export function createWindowsMcpToolHost(options: Options) {
         return '已停止 Computer Use'
       }
       const task = await begin(ctx)
+      if (input.action === 'open_conversation') {
+        const contact = typeof input.contact === 'string' ? input.contact.trim().normalize('NFC') : ''
+        if (!contact || contact.length > 40 || cleanDisplayText(contact) !== contact ||
+            !namesContact(ctx.userRequest, contact) ||
+            Object.keys(input).some(k => !['action','contact'].includes(k)))
+          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '仅传本轮用户点名的会话全名 contact。')
+        return openConversation(task, ctx, contact)
+      }
       if (input.action === 'status') return '内置 Computer Use 引擎' + (peer ? '已连接；' : '尚未连接；') +
         (task.uncertain ? '最近一次动作结果未确认，请先观察目标界面' : '任务运行中')
       if (input.action === 'windows') {

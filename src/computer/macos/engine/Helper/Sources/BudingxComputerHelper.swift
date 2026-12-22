@@ -538,7 +538,16 @@ final class Helper {
 
     func runOCR(_ params: [String: Any], includeImage: Bool) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
-        let capture = try await self.captureWindow(target)
+        // Prefer the native Retina image for small labels. Bound peak memory
+        // and keep the existing logical scale for screenshots delivered to a model.
+        let capture: CaptureResult
+        if !includeImage, target.bounds.width * target.bounds.height <= 2_500_000,
+           ["微信", "wechat", "weixin"].contains(target.app.lowercased()) {
+            capture = try await self.capture.captureWindow(
+                windowID: CGWindowID(target.windowId), visualizerMode: .none, scale: .native)
+        } else {
+            capture = try await self.captureWindow(target)
+        }
         let result = try await self.recognize(capture)
         let query = anyString(params["query"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let matched = Self.ocrLines(result, bounds: target.bounds, query: query)

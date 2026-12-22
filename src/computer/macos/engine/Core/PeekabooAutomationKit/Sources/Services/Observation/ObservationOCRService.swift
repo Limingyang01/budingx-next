@@ -237,6 +237,8 @@ public struct OCRService: OCRRecognizing {
     {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = recognitionLevel
+        // Small sidebar labels can be less than 2% of a tall window.
+        if recognitionLevel == .accurate { request.minimumTextHeight = 0.008 }
         // Budingx: Vision language support varies by recognition level and OS revision.
         // Preserve the system defaults if discovery fails or Chinese is unavailable.
         if let supported = try? request.supportedRecognitionLanguages() {

@@ -1,0 +1,74 @@
+import type { Rectangle } from './driver.js'
+
+type Label = { text: string; x: number; y: number; left: number; height: number; confidence: number }
+export type ConversationMatch =
+  | { state: 'selected' | 'ambiguous' | 'unavailable' | 'not_found' }
+  | { state: 'row'; x: number; y: number }
+
+function normalized(text: string) {
+  return text.normalize('NFC').trim().replace(/\s+/gu, ' ')
+}
+
+// Reject shortened names inside a longer recipient. Chinese instructions often
+// have no separating whitespace, so accept explicit contact delimiters as well.
+export function namesContact(request: string | undefined, name: string) {
+  const text = request?.normalize('NFC') ?? ''
+  if (!name || /^(微信|wechat|搜索|文件|消息|通讯录|公众号|服务号)$/i.test(name)) return false
+  let offset = text.indexOf(name)
+  while (offset !== -1) {
+    const left = text.slice(0, offset)
+    const right = text.slice(offset + name.length)
+    if ((!left || /(?:[^\p{L}\p{N}_]|给|向|与|打开|选择|找到|查找|进入|联系|联系人|点击|搜索|发送至|发至|切换到|切到)$/u.test(left)) &&
+        (!right || /^(?:[^\p{L}\p{N}_]|的(?:微信|聊天|会话|对话)|发送|发(?:消息|个|一|文|图)|聊天|说|并|进行|对话)/u.test(right))) return true
+    offset = text.indexOf(name, offset + 1)
+  }
+  return false
+}
+
+// All positions come from the current window capture in logical screen points.
+// Identify the two columns by their actual headers. Never click arbitrary body
+// text, message previews or a fixed row number.
+export function locateConversation(data: unknown, contact: string, bounds: Rectangle): ConversationMatch {
+  const frame = data as { source?: string; complete?: boolean; lines?: unknown[] }
+  if (frame?.source !== 'ocr' || frame.complete !== true || !Array.isArray(frame.lines))
+    return { state: 'unavailable' }
+  const rows: Label[] = []
+  for (const value of frame.lines) {
+    const line = value as { text?: string; bounds?: Rectangle & { x: number; y: number }; confidence?: number }
+    const b = line?.bounds
+    if (!b || typeof line.text !== 'string' || typeof line.confidence !== 'number' ||
+        ![b.x, b.y, b.width, b.height, line.confidence].every(Number.isFinite) ||
+        b.width <= 0 || b.height <= 0 || b.x < bounds.left || b.y < bounds.top ||
+        b.x + b.width > bounds.left + bounds.width || b.y + b.height > bounds.top + bounds.height) continue
+    rows.push({ text: normalized(line.text), x: Math.floor(b.x + b.width / 2), y: Math.floor(b.y + b.height / 2),
+      left: b.x, height: b.height, confidence: line.confidence })
+  }
+  const target = normalized(contact)
+  const top = rows.filter(r => r.y - bounds.top < Math.min(76, bounds.height * 0.1) && r.confidence >= 0.6)
+  const search = top.filter(r => r.left < bounds.left + 0.35 * bounds.width &&
+    /^(?:[QO🔍]\s*)?(?:搜索|搜尋|Search)$/iu.test(r.text))
+  if (search.length !== 1 || rows.some(r => /^(搜索网络结果|搜尋網路結果|Search the web)$/iu.test(r.text)))
+    return { state: 'unavailable' }
+  const anchor = search[0]
+  const heading = top.filter(r => r.left > anchor.left + 5 * anchor.height &&
+    r.left < bounds.left + bounds.width * 0.65 && Math.abs(r.y - anchor.y) <= anchor.height &&
+    !/^[+…•·⋯.]+$/.test(r.text)).sort((a,b) => a.left - b.left)[0]
+  if (!heading) return { state: 'unavailable' }
+  const column = rows.filter(r => r.left >= anchor.left - anchor.height && r.x < heading.left &&
+    r.y > anchor.y + anchor.height)
+  const timestamp = /^(?:\d{1,2}[:：]\d{2}|昨天|星期[一二三四五六日天]|Yesterday)$/i
+  const names = column.filter(r => {
+    const preview = column.some(item => Math.abs(item.left - r.left) <= r.height &&
+      item.y > r.y + 0.65 * r.height && item.y <= r.y + 1.85 * r.height && item.height <= r.height * 1.2)
+    // Vision sometimes merges the time and the title. Require a second line
+    // as well to avoid treating a message ending in a timestamp as a name.
+    if (r.text.startsWith(target + ' ')) return preview && timestamp.test(r.text.slice(target.length + 1))
+    if (r.text !== target) return false
+    return preview || column.some(time => time.left > r.x &&
+      Math.abs(time.y - r.y) <= r.height * 0.55 && timestamp.test(time.text))
+  })
+  if (names.length > 1) return { state:'ambiguous' }
+  if (heading.text === target && heading.confidence >= 0.8) return { state:'selected' }
+  if (!names.length || names[0].confidence < 0.75) return { state:'not_found' }
+  return { state:'row', x:names[0].x, y:names[0].y }
+}

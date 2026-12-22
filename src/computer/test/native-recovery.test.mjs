@@ -1215,3 +1215,70 @@ test('macOS WeChat observation gives only matching visible labels and never clic
   assert.equal(outside.visibleMatches,undefined)
   assert.equal(outside._visibleLabels,undefined)
 })
+
+async function chatFixture(t, mode = 'normal') {
+  const {call,state} = await fixture(t)
+  state.platform='darwin'
+  Object.assign(state.window,{app:'WeChat',windowRole:'window',bounds:{left:-100,top:100,width:1000,height:740}})
+  const row=(text,x,y)=>({text,confidence:0.96,bounds:{x:x-100,y:y+100,width:40,height:20},center:{x:x-80,y:y+110}})
+  let reads=0, clicks=0
+  state.hook=name=>{
+    if(name.endsWith('_click')) { clicks++; state.result={ok:true}; return }
+    if(!name.endsWith('_ocr')) return
+    reads++
+    const selected=mode==='already'||(clicks>0&&mode!=='unchanged')
+    const lines=[row('搜索',107,20),row(selected?'联系人甲':'公众号',360,20),
+      row('联系人甲',570,190),row('其他人',134,170),row('联系人甲',134,198)]
+    if(mode!=='body') lines.push(row('联系人甲',134,mode==='moved'&&reads>1?105:78),row('你好',134,106),row('13:47',296,78))
+    if(mode==='duplicate') lines.push(row('联系人甲',134,300),row('消息',134,330),row('14:00',296,300))
+    state.result={ok:true,complete:mode!=='partial',source:'ocr',lines,
+      windowObservation:{hwnd:state.window.hwnd,processId:state.window.pid}}
+  }
+  return {call, state, calls:state.calls,clicks:()=>clicks, open:async (contact='联系人甲')=>JSON.parse(await call('Computer',
+    {action:'open_conversation',contact},{userRequest:'请在微信中打开联系人甲的会话'}))}
+}
+
+test('macOS opens the named visible conversation once and verifies the chat header, ignoring previews and messages',async t=>{
+  const {open,clicks,calls}=await chatFixture(t)
+  assert.equal((await open()).verified,true)
+  assert.equal((await open()).verified,true)
+  assert.equal(clicks(),1)
+  const click=calls.find(c=>c.name.endsWith('_click'))
+  assert.deepEqual([click.args.x,click.args.y],[54,188])
+  assert.ok(calls.every(c=>/_(ocr|click)$/.test(c.name)))
+})
+
+for (const mode of ['already','body','duplicate','moved','partial','unchanged']) {
+  test('macOS conversation selection verifies without guessing: '+mode,async t=>{
+    const {open,clicks}=await chatFixture(t,mode)
+    const result=await open()
+    assert.equal(result.verified,mode==='already')
+    assert.equal(clicks(),mode==='unchanged'?1:0)
+    assert.ok(!JSON.stringify(result).includes('你好'))
+    if (mode==='unchanged') {
+      assert.equal((await open()).verified,false)
+      assert.equal(clicks(),1)
+    }
+  })
+}
+test('macOS does not open a chat named only by page content',async t=>{
+  const {open,calls}=await chatFixture(t)
+  await assert.rejects(open('其他人'))
+  assert.equal(calls.length,0)
+})
+
+test('a failed header check prevents sending or clicking a second time even after another observation', async t=>{
+  const {call,open,clicks}=await chatFixture(t,'unchanged')
+  assert.equal((await open()).state,'unconfirmed')
+  await call('snapshot')
+  await assert.rejects(call('keypress',{keys:['enter']}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  await assert.rejects(call('click',{x:54,y:188}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  assert.equal(clicks(),1)
+})
+test('a shortened recipient or restricted tool scope cannot switch conversations', async t=>{
+  const {call,calls}=await chatFixture(t)
+  const input={action:'open_conversation',contact:'联系人甲'}
+  await assert.rejects(call('Computer',input,{userRequest:'发给联系人甲乙'}))
+  await assert.rejects(call('Computer',input,{userRequest:'发给联系人甲',allowedToolNames:['Computer']}))
+  assert.equal(calls.length,0)
+})

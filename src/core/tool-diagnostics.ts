@@ -9,7 +9,7 @@ const known = new Set([
   'x', 'y', 'coordinateSpace', 'deltaX', 'deltaY', 'path', 'condition', 'timeoutMs', 'appear',
   'includeScreenshot', 'dispatch', 'method', 'modifiers', 'windowTitle', 'nativeWindowHandle',
   'processId', 'scope', 'browserTab', 'redactedFields', 'id', 'element_id', 'loc', 'arguments',
-  'attachmentConfirmation', 'expectDownload', 'downloadId', 'mode', 'verify', 'useSession',
+  'contact', 'attachmentConfirmation', 'expectDownload', 'downloadId', 'mode', 'verify', 'useSession',
   'ref', 'selector', 'url', 'sessionId', 'pageId', 'key', 'submit', 'clear', 'for', 'wait', 'headless'
 ])
 
