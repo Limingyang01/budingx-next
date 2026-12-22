@@ -50,7 +50,7 @@ lineReader.on('line', line => {
       ...(process.argv.includes('--sheet') ? {
         windowRole: sheet ? 'sheet' : 'window', focusedSearch: !sheet, filePicker: sheet, focusSource: 'axElement'
       } : {}),
-      windowId: 77, pid: 4242, processStartedAt: '123456', app: 'Notes',
+      windowId: 77, mainWindow:true, onScreen:!process.argv.includes('--background'), pid: 4242, processStartedAt: '123456', app: 'Notes',
       path: '/Applications/Notes.app', bundleId: 'com.apple.Notes', title: 'Fixture',
       bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: !lostFocus && !process.argv.includes('--background'), minimized: false
     }] }) })

@@ -424,6 +424,13 @@ final class Helper {
             guard app.processIdentifier > 0, app.processIdentifier != getpid(), app.windowCount > 0 else { continue }
             guard let listed = try? await self.apps.listWindows(for: "PID:\(app.processIdentifier)", timeout: nil)
             else { continue }
+            let appElement = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(appElement, 0.2)
+            let mainID = related(appElement, "AXMainWindow").flatMap { window -> Int? in
+                guard belongs(window, to: app.processIdentifier),
+                      let id = AXWindowResolver().windowID(from: window) else { return nil }
+                return Int(id)
+            }
             var focused = focusedWindow(app.processIdentifier)?.focus
             if focused == nil, app.isActive {
                 try await Task.sleep(for: .milliseconds(40))
@@ -444,6 +451,7 @@ final class Helper {
                     "title": window.title,
                     "bounds": boundsDictionary(window.bounds),
                     "foreground": foreground,
+                    "mainWindow": mainID == window.windowID,
                     "ownerWindowId": foreground ? (focused?.owner ?? 0) : 0,
                     "minimized": window.isMinimized,
                     "onScreen": window.isOnScreen,
@@ -679,7 +687,9 @@ final class Helper {
 
     func hasProtectedContent(_ params: [String: Any]) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
-        let secure = try await self.containsProtectedFields(target)
+        let secure: Bool
+        do { secure = try await self.containsProtectedFields(target) }
+        catch { throw fail("window_check", "无法核验窗口控件，请手动置前后重新观察") }
         return contentBlocks([
             "ok": true,
             "protected": secure,
@@ -1089,7 +1099,48 @@ final class Helper {
             try await self.windows.restoreWindow(target: windowTarget)
         }
         try overlay.checkInput()
-        try await self.windows.focusWindow(target: windowTarget)
+        _ = try checkedIdentity(target)
+        guard let running = NSRunningApplication(processIdentifier: target.pid),
+              !running.isTerminated, let bundle = running.bundleURL,
+              bundle.resolvingSymlinksInPath().path == URL(fileURLWithPath: target.path).resolvingSymlinksInPath().path
+        else { throw fail("not_found", "目标应用已变化") }
+
+        // The generic focus service resolves its AX handle before switching
+        // Spaces. An off-Space window may not have one until the app is active.
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid {
+            try overlay.checkInput()
+            _ = running.activate()
+            for _ in 0..<24 {
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        try overlay.checkInput()
+        _ = try checkedIdentity(target)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+        else { throw fail("activation", "请将目标应用切换至前台") }
+        if focusedWindow(target.pid)?.focus.id != target.windowId {
+            let app = AXUIElementCreateApplication(target.pid)
+            AXUIElementSetMessagingTimeout(app, 0.2)
+            let windows = attribute(app, "AXWindows") as? [AXUIElement] ?? []
+            let resolver = AXWindowResolver()
+            let candidates = windows.filter { belongs($0, to: target.pid) &&
+                resolver.windowID(from: $0) == CGWindowID(target.windowId) }
+            guard candidates.count == 1, let selected = candidates.first else {
+                throw fail("activation", "无法确认目标辅助功能窗口")
+            }
+            try overlay.checkInput()
+            _ = try checkedIdentity(target)
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else {
+                throw fail("activation", "目标应用已失去前台")
+            }
+            _ = AXUIElementPerformAction(selected, "AXRaise" as CFString)
+        }
+        // Node polls the exact pid, process generation and window after this
+        // request. A native acknowledgement alone never grants input.
+        guard focusedWindow(target.pid)?.focus.id == target.windowId else {
+            throw fail("activation", "等待系统完成窗口切换")
+        }
         return actionContent(["activated": true])
     }
 

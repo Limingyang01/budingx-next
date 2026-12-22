@@ -1142,3 +1142,43 @@ for (const reason of ['protected','restricted','text-only','moved']) test('macOS
   assert.equal(captured,false)
   assert.equal(state.calls.length,2)
 })
+
+test('macOS observe identifies the AX main window among hidden untitled siblings, then rechecks an uncertain activation', async t => {
+  const {state,call} = await fixture(t)
+  state.platform = 'darwin'
+  const main = {...state.window,title:'微信',app:'WeChat',foreground:false,mainWindow:true,onScreen:false}
+  const extra = {...main,hwnd:'8',mainWindow:false,title:''}
+  state.windows=[extra,main]
+  state.inspect=expected=>state.windows.find(w=>w.hwnd===expected.hwnd)
+  state.hook=name=>{
+    if(name==='BudingxActivate'){
+      state.windows=[extra,{...main,onScreen:true,foreground:true,windowRole:'window'}]
+      throw new ComputerError(COMPUTER_ERROR.ENGINE_ERROR)
+    }
+  }
+  await call('Computer',{action:'observe',app:'WeChat'})
+  assert.deepEqual(state.calls.map(c=>c.name),['BudingxActivate',prefix+'snapshot'])
+  assert.ok(state.calls.every(c=>c.args._budingx_target.hwnd==='7'))
+})
+test('macOS failed activation does not repeat across tool aliases, manual focus restores observation',async t=>{
+  const {state,call} = await fixture(t)
+  state.platform='darwin'
+  state.window={...state.window,foreground:false}
+  state.hook=name=>{ if(name==='BudingxActivate') throw new ComputerError(COMPUTER_ERROR.ENGINE_ERROR) }
+  await assert.rejects(call('Computer',{action:'activate'}),{code:COMPUTER_ERROR.FOCUS_CHANGED})
+  await assert.rejects(call('activate_window'),{code:COMPUTER_ERROR.FOCUS_CHANGED})
+  assert.equal(state.calls.length,1)
+  state.window={...state.window,foreground:true}
+  await call('Computer',{action:'observe'})
+  assert.deepEqual(state.calls.map(c=>c.name),['BudingxActivate',prefix+'snapshot'])
+})
+test('macOS observe keeps a choice between named windows or different processes',async t=>{
+  const {state,call}=await fixture(t)
+  state.platform='darwin'
+  const main={...state.window,foreground:false,mainWindow:true}
+  for(const sibling of [{...main,hwnd:'8',title:'second',mainWindow:false},{...main,hwnd:'8',pid:90,title:'',mainWindow:false}]){
+    state.windows=[main,sibling]
+    assert.equal(JSON.parse(await call('Computer',{action:'observe',app:'fixture'})).selectionRequired,true)
+  }
+  assert.equal(state.calls.length,0)
+})

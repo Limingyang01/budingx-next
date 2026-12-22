@@ -84,7 +84,7 @@ export function toolDiagnostics(observations) {
     'viewportWidth', 'viewportHeight', 'viewportScale', 'downloadBegin', 'frameMatched', 'originMatched', 'beginMs',
     'firstByteMs', 'downloadMs', 'validationMs', 'publishMs', 'downloadPhase', 'downloadPublished', 'downloadKey',
     'verification', 'businessFailure', 'desktopPlatform', 'windowRole', 'focusSource', 'focusedSearch', 'filePicker',
-    'windowTransition', 'foreground', 'attachmentStage', 'attachmentBlockedReason',
+    'windowTransition', 'foreground', 'mainWindow', 'onScreen', 'activationGuardMs', 'activationEngineMs', 'activationCheckMs', 'attachmentStage', 'attachmentBlockedReason',
     'originalErrorCode', 'engineCalled', 'desktopReceipt', 'desktopRecovery', 'outcome']
   return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser|PowerShell|Bash)$/.test(o.name))
     .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))

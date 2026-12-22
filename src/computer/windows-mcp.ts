@@ -71,6 +71,7 @@ type Task = {
   launched: Set<string>
   steps: number
   uncertain: boolean
+  activationPending?: string
   boundTarget?: DesktopWindow
   needsObservation?: boolean
   nativeFrame?: DesktopFrame & { digest: string }
@@ -410,6 +411,7 @@ export function createWindowsMcpToolHost(options: Options) {
     }
     if (!authorized(task, actual.path) || !options.checkPolicy(actual.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
+    if (actual.foreground && !actual.minimized && task.activationPending === identity(actual)) task.activationPending = undefined
     if (surfaceChanged(task, expected, actual)) invalidateObservation(task)
     task.selected = actual
     return actual
@@ -1198,15 +1200,21 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   function windowList(windows: DesktopWindow[]) {
-    return windows.map(({ hwnd, app, title, minimized, foreground, windowRole, focusSource, focusedSearch, filePicker }) =>
+    return windows.map(({ hwnd, app, title, minimized, foreground, windowRole, focusSource, focusedSearch, filePicker, mainWindow, onScreen }) =>
       ({ hwnd, app, title: cleanDisplayText(title), untrusted: true, minimized, foreground,
-        windowRole, focusSource, focusedSearch, filePicker }))
+        windowRole, focusSource, focusedSearch, filePicker,
+        ...(mainWindow !== undefined ? { mainWindow } : {}), ...(onScreen !== undefined ? { onScreen } : {}) }))
   }
 
   async function activate(task: Task, ctx: ToolContext, allowRelated = false) {
     ctx.desktopStage?.('window_check')
     const started = performance.now()
     const window = await target(task, false)
+    ctx.desktopWindow?.(window)
+    const mac = task.native.platform === 'darwin'
+    const manual = () => new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED,
+      '无法确认目标窗口已置前。请用户切换到目标应用所在的桌面空间，再用 Computer observe 观察。不要重复 activate。', 'not_foreground')
+    if (mac && task.activationPending === identity(window)) throw manual()
     task.needsObservation = true
     const key = ctx.callId ?? randomUUID()
     if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '激活动作已派发，不可重放')
@@ -1215,7 +1223,10 @@ export function createWindowsMcpToolHost(options: Options) {
     if (peer?.overlay) await task.overlay.show({ state: 'acting', bounds: window.bounds, app: window.app })
     if (!peer?.tools.some(tool => isNativeTool(tool.name))) await release()
     const current = await target(task, false)
-    if (!current.minimized) await unprotected(task, current)
+    if (!current.minimized) {
+      ctx.desktopStage?.('protection')
+      await unprotected(task, current)
+    }
     const checked = performance.now()
     ctx.desktopTiming?.('activationGuard', checked - started)
     task.journal.write(task.steps, 'activate', 'pending', { key: actionKey(key) })
@@ -1226,25 +1237,33 @@ export function createWindowsMcpToolHost(options: Options) {
       try {
         ctx.desktopStage?.('activation')
         await peer!.callTool('BudingxActivate', { _budingx_target: {
-          ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
+          ...current, configPath: computerConfigPath(options.home), parentPid: process.pid
         } }, task.signal)
       } catch (error) {
-        if (!(error instanceof ComputerError && error.code === COMPUTER_ERROR.FOCUS_CHANGED) &&
+        // An engine failure can arrive after the app has already switched Spaces.
+        // Read back the selected window, never dispatch a second activation.
+        if (!(mac && error instanceof ComputerError && error.code === COMPUTER_ERROR.ENGINE_ERROR) &&
+            !(error instanceof ComputerError && error.code === COMPUTER_ERROR.FOCUS_CHANGED) &&
             !(error instanceof Error && error.message.includes(COMPUTER_ERROR.FOCUS_CHANGED))) throw error
       }
       const returned = performance.now()
       ctx.desktopTiming?.('activationEngine', returned - dispatch)
-      // Windows may acknowledge restore before reporting the new foreground.
+      // Restore and macOS Space transitions may settle after an acknowledgement.
       // Poll only identity/state; never dispatch a second activation attempt.
-      const deadline = performance.now() + 750
+      const deadline = performance.now() + (mac ? 2300 : 750)
       while (true) {
         const actual = await target(task, false)
+        ctx.desktopWindow?.(actual)
         if (actual.foreground && !actual.minimized) {
           await unprotected(task, actual)
           break
         }
         if (performance.now() >= deadline) {
           if (allowRelated && await recoverForeground(task, window, await discover(task, false))) break
+          if (mac) {
+            task.activationPending = identity(window)
+            throw manual()
+          }
           throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请手动切换到已授权的目标窗口')
         }
         await delay(50, undefined, { signal: task.signal })
@@ -1271,7 +1290,7 @@ export function createWindowsMcpToolHost(options: Options) {
   }
   const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop']
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
-    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
+    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
       window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
@@ -1346,6 +1365,13 @@ export function createWindowsMcpToolHost(options: Options) {
               const related = await recoverForeground(task, previous, matches)
               if (related) matches = [related]
             }
+          }
+          if (task.native.platform === 'darwin' && input.app && matches.length > 1) {
+            const main = matches.filter(w => w.mainWindow)
+            if (main.length === 1 && matches.every(w => w === main[0] ||
+                (!w.title.trim() && !w.foreground && !w.ownerHwnd && !w.filePicker &&
+                 w.pid === main[0].pid && w.processStartedAt === main[0].processStartedAt &&
+                 pathKey(w.path) === pathKey(main[0].path)))) matches = main
           }
           if (matches.length !== 1) {
             task.selected = undefined

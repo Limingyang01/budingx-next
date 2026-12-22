@@ -15,6 +15,8 @@ type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTa
 
 export type AttachmentTarget = {
   app: string; pid: number; processStartedAt: string; hwnd: string; ownerHwnd?: string | null; title: string
+  mainWindow?: boolean
+  onScreen?: boolean
   windowRole?: 'window' | 'sheet' | 'dialog'
   filePicker?: boolean
   focusedSearch?: boolean

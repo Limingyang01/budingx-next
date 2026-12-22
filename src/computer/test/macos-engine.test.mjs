@@ -199,7 +199,7 @@ test('macOS native driver maps windows, displays and protected content', async t
   const driver = engine.driver()
   t.after(() => driver.close())
   const windows = await driver.windows()
-  assert.deepEqual(windows, [target])
+  assert.deepEqual(windows, [{ ...target, mainWindow: true, onScreen: true }])
   assert.equal((await driver.inspectWindow(target)).title, 'Fixture')
   assert.equal(await driver.hasProtectedContent(target), false)
   const displays = await driver.displays()
@@ -380,6 +380,7 @@ test('legacy helper refuses overlay with upgrade guidance and typed failures red
   t.after(() => peer.close())
   await assert.rejects(peer.overlay(() => {}).prepare(), /更新/)
   for (const [code, expected] of [['focus', COMPUTER_ERROR.FOCUS_CHANGED], ['protected', COMPUTER_ERROR.TARGET_DENIED],
+    ['activation', COMPUTER_ERROR.FOCUS_CHANGED], ['window_check', COMPUTER_ERROR.OPEN_MANUALLY],
     ['not_dispatched', COMPUTER_ERROR.NOT_DISPATCHED], ['input_unknown', COMPUTER_ERROR.EFFECT_UNCONFIRMED],
     ['failed', COMPUTER_ERROR.ENGINE_ERROR]]) {
     const client = new MacHelperClient(process.execPath, [fixture], { ...process.env, FIXTURE_FAIL: code })
