@@ -17,7 +17,7 @@ const reasons = [
   'history_metadata_only', 'invalid_read_option', 'ocr_language', 'ocr_unavailable', 'ocr_capture', 'ocr_failed',
   'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
   'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
-  'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed',
+  'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed', 'no_text_receiver',
   'missing_window', 'invalid_window', 'engine_refused', 'app_unavailable', 'app_ambiguous'
 ] as const
 export type DiagnosticReason = typeof reasons[number]

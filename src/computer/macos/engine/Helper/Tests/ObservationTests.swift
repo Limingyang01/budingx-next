@@ -15,6 +15,20 @@ final class ObservationTests: XCTestCase {
         XCTAssertFalse(target.acceptsHit(.zero, id: 7, ownerPID: 42, bounds: target.bounds))
     }
 
+    func testCustomTextReceiverRequiresFocusedWritableSelection() {
+        func accepts(_ role: String, _ enabled: Bool?, _ focused: Bool, _ selection: Bool) -> Bool {
+            WindowFocus.canEdit(role: role, enabled: enabled, focused: focused, writableSelection: selection)
+        }
+        XCTAssertTrue(accepts("AXSearchField", true, true, false))
+        XCTAssertTrue(accepts("AXGroup", true, true, true))
+        XCTAssertTrue(accepts("AXTextField", nil, true, true))
+        XCTAssertFalse(accepts("AXTextField", false, true, true))
+        XCTAssertFalse(accepts("AXGroup", true, true, false))
+        XCTAssertFalse(accepts("AXGroup", true, false, true))
+        XCTAssertFalse(accepts("AXButton", true, true, true))
+        XCTAssertFalse(accepts("AXSecureTextField", true, true, true))
+    }
+
     func testForegroundFindOnlyForOrdinaryWindows() {
         let window = WindowFocus(id: 7, owner: nil, role: "window", source: "axWindow", search: false, picker: false)
         let sheet = WindowFocus(id: 7, owner: 6, role: "sheet", source: "axWindow", search: false, picker: true)

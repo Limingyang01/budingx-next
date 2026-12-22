@@ -1182,3 +1182,36 @@ test('macOS observe keeps a choice between named windows or different processes'
   }
   assert.equal(state.calls.length,0)
 })
+
+test('macOS reselect after activating the same window keeps the current verified image, not cached background metadata', async t=>{
+  const {call,state} = await fixture(t)
+  state.platform='darwin'
+  state.window={...state.window,foreground:false}
+  await call('Computer',{action:'list_windows'})
+  await call('Computer',{action:'select',window:'7'})
+  state.window={...state.window,foreground:true,windowRole:'window',filePicker:false}
+  state.image={x:20,y:10,width:200,height:100}
+  await call('screenshot')
+  await call('Computer',{action:'select',window:'7'})
+  await call('click',{x:12,y:12,coordinateSpace:'image'})
+  assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,1)
+})
+
+test('macOS WeChat observation gives only matching visible labels and never clicks from OCR',async t=>{
+  const {call,state}=await fixture(t)
+  state.platform='darwin'
+  state.window={...state.window,app:'WeChat',windowRole:'window'}
+  const row=(text,x=70)=>({text,center:{x,y:40},confidence:0.93})
+  state.result={ok:true,elements:[],_visibleLabels:[row('联系人甲'),row('无关消息'),row('联系人甲',4000)]}
+  const response=JSON.parse(await call('snapshot',{}, {userRequest:'把文档通过微信发给联系人甲'}))
+  assert.deepEqual(response.visibleMatches,[{text:'联系人甲',x:70,y:40,coordinateSpace:'screen'}])
+  assert.ok(!JSON.stringify(response).includes('无关消息'))
+  assert.equal(state.calls.length,1)
+  state.result._visibleLabels.push(row('联系人甲',150))
+  const ambiguous=JSON.parse(await call('snapshot',{}, {userRequest:'发给联系人甲'}))
+  assert.equal(ambiguous.visibleMatches.length,2)
+  assert.match(ambiguous.hint,/重名|多个/)
+  const outside=JSON.parse(await call('snapshot',{}, {userRequest:'查看窗口'}))
+  assert.equal(outside.visibleMatches,undefined)
+  assert.equal(outside._visibleLabels,undefined)
+})

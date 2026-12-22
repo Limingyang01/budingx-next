@@ -44,6 +44,8 @@ function helperError(error: { code?: unknown; message?: unknown } | null | undef
     case 'not_found': return new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
     case 'unsupported': return new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
     case 'protected': return new ComputerError(COMPUTER_ERROR.TARGET_DENIED)
+    case 'no_text_receiver': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
+      '窗口仍在前台，但无法核验输入控件。文字未输入。核对最新截图中的目标会话，或用 computer_find 查找联系人。不要重复输入或反复 select。', 'no_text_receiver')
     case 'focus': return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
     case 'covered': return new ComputerError(COMPUTER_ERROR.POINT_COVERED)
     case 'stopped': return new ComputerError(COMPUTER_ERROR.STOPPED)

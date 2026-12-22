@@ -121,6 +121,13 @@ struct WindowFocus {
         return after == text || after == before + text
     }
 
+    static func canEdit(role: String, enabled: Bool?, focused: Bool, writableSelection: Bool) -> Bool {
+        guard enabled != false else { return false }
+        let standard = ["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].contains(role)
+        if standard && enabled == true { return true }
+        return (standard || role == "AXGroup" || role == "AXUnknown") && focused && writableSelection
+    }
+
     static func isSearch(_ role: String?, _ subrole: String?, _ placeholder: String?) -> Bool {
         guard role == "AXTextField" || role == "AXSearchField", subrole != "AXSecureTextField" else { return false }
         return role == "AXSearchField" || subrole == "AXSearchField" ||
@@ -384,7 +391,9 @@ final class Helper {
         }
         if let fieldID, fieldID != id && !(sheet && fieldID == primaryID) { return nil }
         var receiver = fieldID == id ? field : nil
-        if sheet {
+        // Custom editors can omit AXWindow but still expose an unbroken AXParent
+        // chain to the exact verified window. Do not accept an app-wide element.
+        if sheet || (fieldID == nil && field != nil) {
             receiver = nil
             var node = field
             for _ in 0..<16 {
@@ -491,6 +500,13 @@ final class Helper {
             "truncated": detection.metadata.truncationInfo?.isTruncated ?? false,
         ]
         if includeImage {
+            // Reuse this exact capture. The host discards all labels except
+            // those matching the user request, and never clicks on its own.
+            if target.windowRole == "window", target.owner == 0, !target.filePicker,
+               ["wechat", "微信", "weixin"].contains(target.app.lowercased()),
+               let result = try? await self.ocrService.recognizeText(in: capture.imageData, timeoutSeconds: 2) {
+                meta["_visibleLabels"] = Array(Self.ocrLines(result, bounds: target.bounds, query: "").prefix(128))
+            }
             meta["screenshot"] = [
                 "bounds": boundsDictionary(target.bounds),
                 "width": width,
@@ -902,9 +918,16 @@ final class Helper {
 
     private func textReceiver(_ field: AXUIElement) -> Bool {
         guard let role = attribute(field, "AXRole") as? String,
-              ["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].contains(role),
-              attribute(field, "AXEnabled") as? Bool == true else { return false }
-        return true
+              attribute(field, "AXProtectedContent") as? Bool != true,
+              attribute(field, "AXSubrole") as? String != "AXSecureTextField" else { return false }
+        let enabled = attribute(field, "AXEnabled") as? Bool
+        if WindowFocus.canEdit(role: role, enabled: enabled, focused: false, writableSelection: false) { return true }
+        guard attribute(field, "AXFocused") as? Bool == true,
+              attribute(field, "AXSelectedTextRange") != nil else { return false }
+        var writable = DarwinBoolean(false)
+        let settable = AXUIElementIsAttributeSettable(field, "AXSelectedText" as CFString, &writable)
+        return WindowFocus.canEdit(role: role, enabled: enabled, focused: true,
+                                   writableSelection: settable == .success && writable.boolValue)
     }
 
     // Peekaboo's parent-window keyboard path rejects attached sheets and missing
@@ -985,7 +1008,7 @@ final class Helper {
             throw fail("invalid", "text 不能为空")
         }
         let (_, focus, receiver) = try await self.keyboardIdentity(target)
-        guard let field = receiver, textReceiver(field) else { throw fail("focus", "未验证输入控件") }
+        guard let field = receiver, textReceiver(field) else { throw fail("no_text_receiver", "未验证输入控件") }
         let before = attribute(field, "AXValue") as? String
         // Short searches fit one Unicode event even if AXSelectedText isn't
         // writable. Keep long text and panels on the single AX write path.

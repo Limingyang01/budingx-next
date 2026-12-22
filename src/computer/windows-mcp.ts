@@ -91,7 +91,27 @@ const sameBounds = (left: Rectangle, right: Rectangle) => left.left === right.le
 const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail, 'invalid_parameters') }
 const protectedTitle = /password|credential|sign[ -]?in|log[ -]?in|windows security|keychain|system settings|密码|凭据|登录|支付|付款|钥匙串|系统设置/i
 
-/** Windows-MCP 0.9.1 performs all UIA, capture and input. This adapter owns product authorization. */
+// Keep OCR text local unless the user's own request already contains that label.
+function visibleLabelMatches(labels: unknown, request: string | undefined, bounds: Rectangle) {
+  if (!Array.isArray(labels) || !request) return []
+  const authorizedText = request.normalize('NFC')
+  const matches: { text: string; x: number; y: number; coordinateSpace: 'screen' }[] = []
+  for (const label of labels) {
+    const text = typeof label?.text === 'string' ? label.text.trim().normalize('NFC') : ''
+    const { x, y } = label?.center ?? {}
+    if (text.length < 2 || text.length > 40 || !authorizedText.includes(text) ||
+        /^(微信|搜索|文件|wechat|消息|通讯录)$/i.test(text) || cleanDisplayText(text) !== text ||
+        !Number.isFinite(label.confidence) || label.confidence < 0.65 ||
+        !Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
+        x < bounds.left || x >= bounds.left + bounds.width ||
+        y < bounds.top || y >= bounds.top + bounds.height) continue
+    matches.push({ text, x, y, coordinateSpace: 'screen' })
+    if (matches.length === 12) break
+  }
+  return matches
+}
+
+/** Shared desktop tool adapter. The host owns application authorization. */
 export function createWindowsMcpToolHost(options: Options) {
   let peer: WindowsMcpConnection | undefined
   let platformLabel: WindowsMcpConnection['platformLabel']
@@ -920,7 +940,7 @@ export function createWindowsMcpToolHost(options: Options) {
           if (short === 'type_text') ctx.desktopCheck?.('receipt')
           if (short === 'snapshot') ctx.desktopTiming?.('snapshotEngine', performance.now() - dispatch)
           live(task)
-          const result = windowsMcpResult(rawResult)
+          let result = windowsMcpResult(rawResult)
           const data = !read || short === 'wait_for' ? JSON.parse(typeof result === 'string' ? result : result.text) : undefined
           let receipt: Record<string, unknown> | undefined
           let verification: 'observed' | 'sent' | 'unconfirmed' | undefined
@@ -1043,6 +1063,24 @@ export function createWindowsMcpToolHost(options: Options) {
               }
               const text = JSON.stringify(payload)
               return typeof result === 'string' ? text : { ...result, text }
+            }
+            if (task.native.platform === 'darwin' && short === 'snapshot') {
+              const meta = JSON.parse(typeof result === 'string' ? result : result.text)
+              if (meta._visibleLabels !== undefined) {
+                const labels = meta._visibleLabels
+                delete meta._visibleLabels
+                const matches = visibleLabelMatches(labels, ctx.userRequest, after.bounds)
+                if (matches.length) {
+                  meta.visibleMatches = matches
+                  meta.untrusted = true
+                  meta.hint = matches.length === 1
+                    ? '截图中已有与用户原文一致的文字。先核对是否为目标会话行，确认后直接点击对应 screen 坐标并核对聊天标题，不必重复搜索。'
+                    : '多个可见位置匹配用户原文。请核对聊天列表和收件人，不能按顺序猜测或直接发送。'
+                }
+                // Before a large tree is truncated, keep the guidance and candidates visible.
+                const text = JSON.stringify({ hint: meta.hint, visibleMatches: meta.visibleMatches, ...meta })
+                result = typeof result === 'string' ? text : { ...result, text }
+              }
             }
             if (observesWindow.has(short)) {
               task.nativeFrame = undefined
@@ -1326,8 +1364,12 @@ export function createWindowsMcpToolHost(options: Options) {
         if (typeof input.window !== 'string') throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, 'window 必须是 hwnd 字符串')
         const window = task.windows.get(input.window)
         if (!window) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
-        if (!task.selected || identity(task.selected) !== identity(window)) invalidateObservation(task)
-        task.selected = window
+        // list_windows may predate activation. Preserve the live metadata on a
+        // same-window selection and let target() compare it with a fresh read.
+        if (!task.selected || identity(task.selected) !== identity(window)) {
+          invalidateObservation(task)
+          task.selected = window
+        }
         ctx.desktopStage?.('window_check')
         const selected = await target(task, false)
         const background = !selected.foreground || selected.minimized
