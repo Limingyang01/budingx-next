@@ -449,3 +449,24 @@ test('TI-05 宿主 history 与三种用户导出格式隐藏工具图片内容',
     assert.ok(!output.includes(png.data), 'model-only image reached public output')
   }
 })
+
+test('a failed desktop action can attach a refreshed frame without dropping the error or leaking it to tracing', async t => {
+  const provider = providerFor([[call(0,'fail','computer_keypress',{keys:['down']})]])
+  const payloads = []
+  const session = makeSession(provider,{
+    tracer:{ begin:()=>({id:'x'}), end(){}, setAttributes(){}, setPayload(_h,_k,v){payloads.push(v)} },
+    tools:['computer_keypress','computer_screenshot'].map(name=>({
+      name, desktopTool:true, describe:()=>name,
+      async execute(_,ctx){
+        ctx.desktopRecoveryFrame?.(png)
+        throw Object.assign(Error('failure'),{code:'BUDINGX_COMPUTER_017'})
+      }
+    }))
+  })
+  t.after(()=>session.dispose())
+  await run(session)
+  const next = JSON.stringify(provider.requests[1].messages)
+  assert.ok(next.includes('failure'))
+  assert.ok(next.includes(png.data))
+  assert.ok(!JSON.stringify(payloads).includes(png.data))
+})

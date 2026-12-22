@@ -106,6 +106,10 @@ struct WindowFocus {
     let search: Bool
     let picker: Bool
 
+    func canFind(_ keys: [String]) -> Bool {
+        role == "window" && owner == nil && !picker && keys.map(chordKey).sorted() == ["cmd", "f"]
+    }
+
     func matches(_ target: TargetInfo) -> Bool {
         id == target.windowId && role == target.windowRole &&
             (owner ?? 0) == target.owner && picker == target.filePicker &&
@@ -138,8 +142,8 @@ struct TargetInfo {
     let bounds: CGRect
 
     init?(params: [String: Any]) {
-        guard let rawId = params["windowId"], let id = anyInt(rawId), id > 0,
-              let rawPid = params["pid"], let pidValue = anyInt(rawPid), pidValue > 0,
+        guard let rawId = params["windowId"], let id = anyInt(rawId), id > 0, CGWindowID(exactly: id) != nil,
+              let rawPid = params["pid"], let pidValue = anyInt(rawPid), pidValue > 0, Int32(exactly: pidValue) != nil,
               let rawBounds = params["bounds"] as? [String: Any],
               let x = anyDouble(rawBounds["x"]), let y = anyDouble(rawBounds["y"]),
               let width = anyDouble(rawBounds["width"]), let height = anyDouble(rawBounds["height"]),
@@ -156,6 +160,13 @@ struct TargetInfo {
         self.path = anyString(params["appPath"]) ?? ""
         self.title = anyString(params["title"]) ?? ""
         self.bounds = CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    func acceptsHit(_ point: CGPoint, id: Int, ownerPID: Int, bounds live: CGRect) -> Bool {
+        // Host bounds are rounded to whole screen points.
+        id == windowId && ownerPID == Int(pid) && bounds.contains(point) && live.contains(point) &&
+            abs(bounds.minX - live.minX) <= 0.5 && abs(bounds.minY - live.minY) <= 0.5 &&
+            abs(bounds.width - live.width) <= 0.5 && abs(bounds.height - live.height) <= 0.5
     }
 
     var windowObservation: [String: Any] {
@@ -504,34 +515,15 @@ final class Helper {
     func runOCR(_ params: [String: Any], includeImage: Bool) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         let capture = try await self.captureWindow(target)
-        guard let result = try? await self.ocrService.recognizeText(in: capture.imageData, timeoutSeconds: 8)
-        else { throw fail("ocr", "文字识别不可用") }
-        let width = max(1.0, target.bounds.width)
-        let height = max(1.0, target.bounds.height)
-        var lines: [[String: Any]] = []
-        for observation in result.observations {
-            let box = observation.boundingBox
-            let bounds = CGRect(
-                x: target.bounds.minX + box.minX * width,
-                y: target.bounds.minY + (1 - box.maxY) * height,
-                width: box.width * width,
-                height: box.height * height)
-            lines.append([
-                "text": observation.text,
-                "confidence": Double(observation.confidence),
-                "bounds": boundsDictionary(bounds),
-            ])
-        }
+        let result = try await self.recognize(capture)
         let query = anyString(params["query"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let matched = query.isEmpty ? lines : lines.filter {
-            (anyString($0["text"]) ?? "").localizedCaseInsensitiveContains(query)
-        }
+        let matched = Self.ocrLines(result, bounds: target.bounds, query: query)
         let meta: [String: Any] = [
             "ok": true,
             "windowObservation": target.windowObservation,
             "text": matched.map { anyString($0["text"]) ?? "" }.joined(separator: "\n"),
             "lines": matched,
-            "lineCount": lines.count,
+            "lineCount": result.observations.count,
             "query": query,
             "complete": result.isComplete,
             "source": "ocr",
@@ -543,6 +535,48 @@ final class Helper {
             ],
         ]
         return contentBlocks(meta, imageData: includeImage ? capture.imageData : nil)
+    }
+
+    private func recognize(_ capture: CaptureResult) async throws -> OCRTextResult {
+        guard let result = try? await self.ocrService.recognizeText(in: capture.imageData, timeoutSeconds: 8)
+        else { throw fail("ocr", "文字识别不可用") }
+        return result
+    }
+
+    private nonisolated static func ocrLines(
+        _ result: OCRTextResult, bounds: CGRect, query: String
+    ) -> [[String: Any]] {
+        result.observations.compactMap { observation in
+            guard query.isEmpty || observation.text.localizedCaseInsensitiveContains(query) else { return nil }
+            let box = observation.boundingBox
+            let rect = CGRect(
+                x: bounds.minX + box.minX * bounds.width,
+                y: bounds.minY + (1 - box.maxY) * bounds.height,
+                width: box.width * bounds.width,
+                height: box.height * bounds.height)
+            return [
+                "text": observation.text,
+                "confidence": Double(observation.confidence),
+                "bounds": boundsDictionary(rect),
+                "center": ["x": Int(rect.midX.rounded()), "y": Int(rect.midY.rounded())],
+                "coordinateSpace": "screen",
+            ]
+        }
+    }
+
+    nonisolated static func ocrFallback(
+        _ result: OCRTextResult, bounds: CGRect, query: String, limit: Int, controlType: String
+    ) -> [String: Any] {
+        let lines = self.ocrLines(result, bounds: bounds, query: query)
+        let matches = Array(lines.prefix(limit))
+        let evidence: [String: Any] = [
+            "text": matches.compactMap { $0["text"] as? String }.joined(separator: "\n"),
+            "lines": matches, "source": "ocr", "complete": result.isComplete,
+        ]
+        // Text alone cannot establish a control role or an actionable AX element ID.
+        guard controlType.isEmpty else { return ["ocr": evidence] }
+        return ["ocr": evidence, "source": "ocr", "matches": matches,
+                "count": lines.count, "complete": result.isComplete]
     }
 
     func find(_ params: [String: Any]) async throws -> [String: Any] {
@@ -582,27 +616,20 @@ final class Helper {
             ]
             return fields.contains { $0.lowercased().contains(needle) }
         }
+        let limit = min(200, max(1, anyInt(params["maxResults"]) ?? 25))
         var meta: [String: Any] = [
             "ok": true,
             "windowObservation": target.windowObservation,
             "snapshotId": snapshotId,
             "query": query,
-            "matches": Array(matches.prefix(anyInt(params["maxResults"]) ?? 25).map { self.elementPayload($0) }),
+            "matches": matches.prefix(limit).map { self.elementPayload($0) },
             "count": matches.count,
             "source": "ax",
         ]
         if matches.isEmpty, anyBool(params["ocrFallback"]) ?? true {
-            let fallback = try await self.runOCR(params, includeImage: false)
-            let blocks = array(fallback["content"])
-            if let first = blocks.first as? [String: Any], let text = anyString(first["text"]),
-               let data = text.data(using: .utf8),
-               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                meta["ocr"] = [
-                    "text": object["text"] ?? "",
-                    "lines": object["lines"] ?? [],
-                    "source": "ocr",
-                ]
-            }
+            let result = try await self.recognize(capture)
+            meta.merge(Self.ocrFallback(result, bounds: target.bounds, query: query,
+                                        limit: limit, controlType: controlType)) { _, new in new }
         }
         return contentBlocks(meta)
     }
@@ -660,6 +687,52 @@ final class Helper {
         ])
     }
 
+    private func checkHit(_ point: CGPoint, target: TargetInfo) throws {
+        try checkFront(target)
+        try overlay.checkPoint(point)
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID) as? [[String: Any]] else { throw fail("not_dispatched", "无法验证点击位置") }
+        // Front to back. Only our own mouse-transparent borders are exempt;
+        // the interactive stop button has a separate check above.
+        for window in windows {
+            guard let pid = anyInt(window[kCGWindowOwnerPID as String]),
+                  let id = anyInt(window[kCGWindowNumber as String]),
+                  let raw = window[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary)
+            else { throw fail("not_dispatched", "无法验证窗口层次") }
+            if pid == Int(getpid()) || !bounds.contains(point) { continue }
+            guard target.acceptsHit(point, id: id, ownerPID: pid, bounds: bounds) else { break }
+            try overlay.checkInput()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+            else { throw fail("focus", "目标已失去焦点") }
+            return
+        }
+        throw fail("covered", "点击位置已被遮挡或窗口已变化")
+    }
+
+    private func foregroundClick(_ point: CGPoint, target: TargetInfo, type: ClickType) throws {
+        let button: CGMouseButton = type == .right ? .right : (type == .middle ? .center : .left)
+        let press: CGEventType = type == .right ? .rightMouseDown : (type == .middle ? .otherMouseDown : .leftMouseDown)
+        let release: CGEventType = type == .right ? .rightMouseUp : (type == .middle ? .otherMouseUp : .leftMouseUp)
+        for count in 1...(type == .double ? 2 : 1) {
+            do {
+                guard let down = CGEvent(mouseEventSource: nil, mouseType: press, mouseCursorPosition: point, mouseButton: button),
+                      let up = CGEvent(mouseEventSource: nil, mouseType: release, mouseCursorPosition: point, mouseButton: button)
+                else { throw fail("not_dispatched", "无法生成鼠标事件") }
+                for event in [down, up] {
+                    event.flags = []
+                    event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+                }
+                try checkHit(point, target: target)
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+            } catch {
+                if count > 1 { throw fail("input_unknown", "双击已部分派发") }
+                throw error
+            }
+        }
+    }
+
     func click(_ params: [String: Any], type: ClickType) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         let elementId = anyString(params["elementId"]) ?? ""
@@ -667,7 +740,12 @@ final class Helper {
         if !elementId.isEmpty {
             clickTarget = .elementId(elementId)
         } else if let x = anyInt(params["x"]), let y = anyInt(params["y"]) {
-            clickTarget = .coordinates(CGPoint(x: Double(x), y: Double(y)))
+            let point = CGPoint(x: Double(x), y: Double(y))
+            if target.windowRole == "window", target.owner == 0, !target.filePicker {
+                try foregroundClick(point, target: target, type: type)
+                return actionContent()
+            }
+            clickTarget = .coordinates(point)
         } else {
             throw fail("invalid", "需要 elementId 或坐标 x/y")
         }
@@ -776,13 +854,25 @@ final class Helper {
         return actionContent()
     }
 
-    private func keyboardIdentity(_ target: TargetInfo) async throws
-        -> (WindowMutationIdentity, WindowFocus, AXUIElement?) {
-        if try await self.containsProtectedFields(target) {
+    private func checkProtectedFocus(_ target: TargetInfo) throws {
+        // A secure field may lack AXWindow and therefore be absent from the
+        // verified receiver. Inspect the raw focus for denial only.
+        let app = AXUIElementCreateApplication(target.pid)
+        if let field = related(app, "AXFocusedUIElement"),
+           attribute(field, "AXRole") as? String == "AXSecureTextField" ||
+           attribute(field, "AXSubrole") as? String == "AXSecureTextField" ||
+           attribute(field, "AXProtectedContent") as? Bool == true {
             throw fail("protected", "目标含受保护内容")
         }
-        let front = try await self.apps.getFrontmostApplication()
-        guard front.processIdentifier == target.pid else { throw fail("focus", "目标已失去焦点") }
+    }
+
+    private func keyboardIdentity(_ target: TargetInfo) async throws
+        -> (WindowMutationIdentity, WindowFocus, AXUIElement?) {
+        let protected: Bool
+        do { protected = try await self.containsProtectedFields(target) }
+        catch { throw fail("not_dispatched", "无法验证受保护内容") }
+        if protected { throw fail("protected", "目标含受保护内容") }
+        try checkProtectedFocus(target)
         let identity = try self.checkedIdentity(target)
         let (focus, receiver) = try self.checkFront(target)
         if let receiver, attribute(receiver, "AXRole") as? String == "AXSecureTextField" ||
@@ -821,7 +911,37 @@ final class Helper {
         }
         try verifyReceiver(field, target: target)
         guard AXUIElementSetAttributeValue(field, key as CFString, text as CFString) == .success
-        else { throw fail("input", "输入结果未确认，请重新观察，勿重复输入") }
+        else { throw fail("input_unknown", "输入结果未确认，请重新观察，勿重复输入") }
+    }
+
+    private func foregroundKey(_ code: CGKeyCode, flags: CGEventFlags, text: String? = nil,
+                               target: TargetInfo, field: AXUIElement?) throws {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+        else { throw fail("not_dispatched", "无法生成按键") }
+        for event in [down, up] {
+            event.flags = flags
+            if let text {
+                let units = Array(text.utf16)
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            }
+        }
+        try checkProtectedFocus(target)
+        if let field {
+            try verifyReceiver(field, target: target)
+            if text != nil, !textReceiver(field) { throw fail("focus", "输入控件已变化") }
+        } else {
+            // Only Find may be sent without a text receiver. A newly focused
+            // field could be a password prompt, so refuse any change here.
+            let current = try checkFront(target)
+            guard text == nil, code == 3, flags == .maskCommand, current.receiver == nil,
+                  current.focus.canFind(["cmd", "f"]) else { throw fail("focus", "焦点已变化") }
+        }
+        try overlay.checkInput()
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+        else { throw fail("focus", "目标已失去焦点") }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
     }
 
     private func dispatchPanelOrTextKey(_ keys: [String], target: TargetInfo, field: AXUIElement) throws {
@@ -841,7 +961,7 @@ final class Helper {
         }
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
-        else { throw fail("input", "无法生成按键") }
+        else { throw fail("not_dispatched", "无法生成按键") }
         down.flags = flags
         up.flags = flags
         try verifyReceiver(field, target: target)
@@ -854,21 +974,19 @@ final class Helper {
         guard let text = anyString(params["text"]), !text.isEmpty else {
             throw fail("invalid", "text 不能为空")
         }
-        let (identity, focus, field) = try await self.keyboardIdentity(target)
-        let before = field.flatMap { attribute($0, "AXValue") as? String }
-        if focus.picker || focus.source == "axElement" {
-            guard let field else { throw fail("focus", "未验证输入控件") }
-            try insertText(text, field: field, target: target)
+        let (_, focus, receiver) = try await self.keyboardIdentity(target)
+        guard let field = receiver, textReceiver(field) else { throw fail("focus", "未验证输入控件") }
+        let before = attribute(field, "AXValue") as? String
+        // Short searches fit one Unicode event even if AXSelectedText isn't
+        // writable. Keep long text and panels on the single AX write path.
+        if focus.role == "window", focus.owner == nil, !focus.picker, text.utf16.count <= 20,
+           text.rangeOfCharacter(from: .controlCharacters) == nil {
+            try foregroundKey(0, flags: [], text: text, target: target, field: field)
         } else {
-            _ = try await self.automation.typeActions(
-                [.text(text)],
-                cadence: .fixed(milliseconds: 10),
-                snapshotId: self.observation?.id,
-                expectedWindowIdentity: identity,
-                expectedWindowBounds: identity.capturedBounds ?? target.bounds)
+            try insertText(text, field: field, target: target)
         }
         // Input has already been dispatched. Losing focus now is not a retryable refusal.
-        if let field, before != nil {
+        if before != nil {
             for attempt in 0..<3 {
                 if attempt > 0 { try? await Task.sleep(for: .milliseconds(45)) }
                 do { try verifyReceiver(field, target: target) }
@@ -886,6 +1004,10 @@ final class Helper {
         let keys = array(params["keys"]).compactMap { anyString($0) }
         guard !keys.isEmpty, params["thenKeys"] == nil else { throw fail("invalid", "每次仅支持一组按键") }
         let (identity, focus, field) = try await self.keyboardIdentity(target)
+        if focus.canFind(keys), !target.requireSearchFocus {
+            try foregroundKey(3, flags: .maskCommand, target: target, field: field)
+            return actionContent(["chordsSent": 1])
+        }
         if focus.picker || target.requireSearchFocus || (focus.source == "axElement" && keys.map(chordKey) == ["return"]) {
             guard let field else { throw fail("focus", "未验证按键接收控件") }
             try dispatchPanelOrTextKey(keys.map(chordKey), target: target, field: field)
@@ -1141,7 +1263,15 @@ struct BudingxComputerHelper {
             let result = try await helper.handle(op: op, params: dict(request["params"]))
             writeFrame(["id": id, "ok": true, "result": result])
         } catch {
-            let code = (error as? HelperError)?.code ?? "failed"
+            let code: String
+            if let refusal = error as? HelperError {
+                code = refusal.code
+            } else if ["click", "double_click", "keypress", "type_text"].contains(op) {
+                let failure = error as? DesktopActionFailure
+                code = failure?.outcome.dispatchState.mutationDispatched == false ? "not_dispatched" : "input_unknown"
+            } else {
+                code = "failed"
+            }
             writeFrame(["id": id, "ok": false, "error": ["code": code]])
         }
     }

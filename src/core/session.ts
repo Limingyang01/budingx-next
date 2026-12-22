@@ -2847,6 +2847,15 @@ export class Session {
     let startedAt: number | undefined
     try {
       const toolContext: ToolContext = {
+        desktopRecoveryFrame: handler.desktopTool && turn.snapshot?.capabilities.vision !== false &&
+          turn.frozenToolNames?.has('computer_screenshot') &&
+          (!turn.allowedSkillTools || turn.allowedSkillTools.has('computer_screenshot'))
+          ? image => {
+              if (desktopClosed() || images.length) return false
+              const recovered = toolResultContent({ text: '', images: [image] }, call.id, turn.snapshot?.capabilities.vision)
+              images = recovered.images
+              return images.length === 1
+            } : undefined,
         desktopWindow: monitored ? target => {
           const platform = this.options.resolveComputerCapability?.().platform
           const last = turn.lastDesktopTarget
@@ -3011,6 +3020,11 @@ export class Session {
           content += '\n' + recovery
         }
       }
+      if (handler.desktopTool && images.length) {
+        const frame = images[0]
+        content += '\n已重新核验同一窗口并附上最新截图（' + frame.width + '×' + frame.height +
+          '）。先判断上一步是否生效，禁止重放结果不明的动作。后续独立操作请依据新图使用 coordinateSpace="image"。'
+      }
       if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
       if (handler.desktopTool && turn.desktopCorrection !== 'used') {
         const scope = this.failureScope(call.name, call.arguments)
@@ -3104,7 +3118,10 @@ export class Session {
   private recordToolFailure(name: string, args: string | undefined, code?: string, callId?: string): ErrorInfo | undefined {
     const scope = this.failureScope(name, args)
     const failures = this.repeatedToolFailures.get(scope) ?? new Map<string, number>()
-    const signature = this.toolSignature(name, args)
+    // A stale frame never dispatched an input. Keep its cap separate from
+    // actual engine failures, without resetting either counter on every read.
+    const stale = code === 'BUDINGX_COMPUTER_005' && name.startsWith('computer_')
+    const signature = (stale ? 'stale:' : '') + this.toolSignature(name, args)
     const count = (failures.get(signature) ?? 0) + 1
     failures.set(signature, count)
     this.repeatedToolFailures.set(scope, failures)

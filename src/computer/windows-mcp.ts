@@ -788,7 +788,7 @@ export function createWindowsMcpToolHost(options: Options) {
 
   async function verifyReadTarget(task: Task, expected: DesktopWindow) {
     const actual = await target(task)
-    if (identity(actual) !== identity(expected) || actual.title !== expected.title ||
+    if (identity(actual) !== identity(expected) || surfaceChanged(task, expected, actual) || actual.title !== expected.title ||
         actual.desktopLayout !== expected.desktopLayout || !sameBounds(actual.bounds, expected.bounds))
       throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
     await unprotected(task, actual)
@@ -1086,14 +1086,50 @@ export function createWindowsMcpToolHost(options: Options) {
               : {}) })
         } catch (error) {
           task.needsObservation = true
-          if (!read && !task.signal.aborted && error instanceof ComputerError && error.code === COMPUTER_ERROR.NOT_DISPATCHED) {
-            return rejectWrite(task, name, ctx, error)
+          const refused = !read && !task.signal.aborted && error instanceof ComputerError &&
+            error.code === COMPUTER_ERROR.NOT_DISPATCHED
+          if (refused) {
+            if (task.native.platform !== 'darwin' || !frame || !ctx.desktopRecoveryFrame)
+              return rejectWrite(task, name, ctx, error)
+            invalidateObservation(task)
+            task.journal.write(task.steps, name, 'rejected')
+            ctx.desktopReceipt?.({ status: 'not_dispatched' })
+            finishWrite(task)
+          } else {
+            if (!read) task.uncertain = true
+            try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
+            if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
+            if (!read) ctx.desktopReceipt?.({ status: 'unknown' })
           }
-          if (!read) task.uncertain = true
-          try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
-          if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-          if (!read) ctx.desktopReceipt?.({ status: 'unknown' })
           const mapped = mapNativeError(error)
+          // macOS custom-drawn controls can lack AX nodes. Return a new frame
+          // with the original error; never issue a second click or keystroke.
+          if (task.native.platform === 'darwin' && !pinnedObservation && frame &&
+              ['keypress', 'click', 'type_text'].includes(short) &&
+              (refused || mapped.code === COMPUTER_ERROR.ENGINE_ERROR || mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED ||
+                mapped.code === COMPUTER_ERROR.STALE_ELEMENT) &&
+              ctx.vision !== false && ctx.desktopRecoveryFrame &&
+              (!ctx.allowedToolNames || ctx.allowedToolNames.includes('computer_screenshot'))) {
+            const shot = peer?.tools.find(tool => nativeToolShortName(tool.name) === 'screenshot')
+            if (shot) {
+              let accepted = false
+              try {
+                await verifyReadTarget(task, before)
+                const result = await makeNativeTool(shot, true).execute({}, {
+                  ...ctx, desktopStage: undefined, desktopObserved: undefined,
+                  desktopRecoveryFrame: undefined, observeAttachment: undefined
+                })
+                await verifyReadTarget(task, before)
+                if (typeof result !== 'string' && result.images?.length === 1 && task.nativeFrame)
+                  accepted = ctx.desktopRecoveryFrame(result.images[0])
+              } catch { live(task) }
+              if (accepted) ctx.desktopRecovery?.('fresh_frame')
+              else {
+                task.uncertain = true
+                invalidateObservation(task)
+              }
+            }
+          }
           // Only a previously usable frame can be recovered. A changed frame
           // stays invalid even when the new window has identical geometry.
           if (frame && !task.uncertain && ctx.vision !== false && name.startsWith(WINCU_PREFIX) &&

@@ -237,6 +237,14 @@ public struct OCRService: OCRRecognizing {
     {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = recognitionLevel
+        // Budingx: Vision language support varies by recognition level and OS revision.
+        // Preserve the system defaults if discovery fails or Chinese is unavailable.
+        if let supported = try? request.supportedRecognitionLanguages() {
+            let preferred = ["zh-Hans", "zh-Hant", "en-US"].filter { supported.contains($0) }
+            if preferred.contains(where: { $0.hasPrefix("zh-") }) {
+                request.recognitionLanguages = preferred
+            }
+        }
         request.usesLanguageCorrection = recognitionLevel == .fast
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         return request.results ?? []

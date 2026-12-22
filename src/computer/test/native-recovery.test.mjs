@@ -1099,3 +1099,46 @@ test('macOS WeChat search, same-ID file panel and confirmed attachment use one s
   await assert.rejects(run('click',send),{code:COMPUTER_ERROR.NOT_DISPATCHED})
   assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,2)
 })
+
+for (const reason of [COMPUTER_ERROR.ENGINE_ERROR, COMPUTER_ERROR.EFFECT_UNCONFIRMED, COMPUTER_ERROR.NOT_DISPATCHED])
+test('macOS refreshes the authorized frame after keyboard failure ' + reason, async t => {
+  const {call,state} = await fixture(t)
+  state.platform = 'darwin'
+  state.image = {x:20,y:10,width:200,height:100}
+  await call('screenshot')
+  state.hook = name => {
+    if (name.endsWith('keypress')) {
+      state.color = 128
+      throw new ComputerError(reason)
+    }
+  }
+  let fresh
+  await assert.rejects(call('keypress',{keys:['down']},{
+    vision:true, desktopRecoveryFrame: image => { fresh = image; return true }
+  }),{code:reason})
+  assert.equal(fresh?.width,90)
+  assert.equal(state.writes,1)
+  await call('click',{x:10,y:5,coordinateSpace:'image'})
+  assert.equal(state.calls.filter(c=>c.name.endsWith('click')).length,1)
+  assert.equal(state.calls.filter(c=>c.name.endsWith('screenshot')).length,2)
+})
+
+for (const reason of ['protected','restricted','text-only','moved']) test('macOS recovery stays closed when '+reason,async t=>{
+  const {call,state} = await fixture(t)
+  state.platform = 'darwin'
+  state.image = {x:20,y:10,width:200,height:100}
+  await call('screenshot')
+  state.hook = name => {
+    if (!name.endsWith('keypress')) return
+    if (reason==='protected') state.protected=true
+    if (reason==='moved') state.window={...state.window,title:'changed'}
+    throw new ComputerError(COMPUTER_ERROR.ENGINE_ERROR)
+  }
+  let captured = false
+  await assert.rejects(call('keypress',{keys:['down']},{
+    vision:reason!=='text-only', allowedToolNames:reason==='restricted'?['computer_keypress']:undefined,
+    desktopRecoveryFrame:()=>{captured=true;return true}
+  }),{code:COMPUTER_ERROR.ENGINE_ERROR})
+  assert.equal(captured,false)
+  assert.equal(state.calls.length,2)
+})

@@ -36,6 +36,8 @@ function cleanText(value: unknown, max = 300): string {
 function helperError(error: { code?: unknown; message?: unknown } | null | undefined): ComputerError {
   const code = typeof error?.code === 'string' ? error.code : ''
   switch (code) {
+    case 'not_dispatched': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+    case 'input_unknown': return new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
     case 'permission': return new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     case 'timeout': return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
     case 'invalid': return new ComputerError(COMPUTER_ERROR.INVALID_INPUT)

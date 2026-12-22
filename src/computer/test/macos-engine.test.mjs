@@ -380,6 +380,7 @@ test('legacy helper refuses overlay with upgrade guidance and typed failures red
   t.after(() => peer.close())
   await assert.rejects(peer.overlay(() => {}).prepare(), /更新/)
   for (const [code, expected] of [['focus', COMPUTER_ERROR.FOCUS_CHANGED], ['protected', COMPUTER_ERROR.TARGET_DENIED],
+    ['not_dispatched', COMPUTER_ERROR.NOT_DISPATCHED], ['input_unknown', COMPUTER_ERROR.EFFECT_UNCONFIRMED],
     ['failed', COMPUTER_ERROR.ENGINE_ERROR]]) {
     const client = new MacHelperClient(process.execPath, [fixture], { ...process.env, FIXTURE_FAIL: code })
     try {

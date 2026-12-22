@@ -322,3 +322,26 @@ test('FR-05 换参数反复试同一工具（同一错误码）也会熔断', as
   // Five same-error failures in a row must stop the turn, not run to 12.
   assert.ok(attempt <= 7, `expected the streak breaker to stop early, got ${attempt} attempts`)
 });
+
+test('desktop stale observation and engine failures do not add up to three identical causes', async t => {
+  let index = 0
+  const errors = [COMPUTER_ERROR.ENGINE_ERROR, COMPUTER_ERROR.ENGINE_ERROR, COMPUTER_ERROR.STALE_ELEMENT]
+  const session = new Session({
+    provider: { async *stream() {
+      if (index++ < 4) {
+        yield {type:'tool_call_delta', index:0, callId:'c'+index, nameDelta:'computer_click',argsDelta:'{"x":15,"y":31}'}
+        yield {type:'message_completed', finishReason:'tool_calls'}
+      } else yield {type:'message_completed',finishReason:'stop'}
+    }},
+    tools:[{name:'computer_click',desktopTool:true,describe:()=> 'click',execute:async()=>{
+      const code=errors.shift()
+      if(code)throw new ComputerError(code)
+      return 'ok'
+    }}],
+    resolveSnapshot:()=>SNAPSHOT,approval:{async request(){return {outcome:'allow',via:'user'}}}
+  })
+  t.after(()=>session.dispose())
+  const done=waitFor(session,e=>e.type==='turn_finalized')
+  session.submit('test')
+  assert.equal((await done).outcome,'completed')
+})

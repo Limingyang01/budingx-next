@@ -10,6 +10,7 @@
   - `Dependencies/AXorcist`（子模块 `192906f44700948e29c3568d32c685c19516d190` 的 Sources/AXorcist，MIT）；
   - `Dependencies/swift-algorithms`（1.2.1 / `87e50f483c54e6efd60e885f7f5aa946cee68023`，Apache-2.0；仅 Algorithms 源码，省略依赖 swift-numerics 的 `RandomSample.swift`）；
   - `Dependencies/swift-log`（1.17.2 / `c7413d967b97aae67c46452bf7645bdb7b200e8e`，Apache-2.0；仅 Logging 源码）。
+- 本地调整 ObservationOCRService.swift 的 Vision 语言优先级，仅选当前识别模式支持的简体中文、繁体中文及英语，不可用时沿用系统默认。上游 MIT 许可与版权信息不变。
 - 本地裁剪/修改（见 `sources.json` 的 `modifications`）：
   - 用本仓最小 SwiftPM manifest 替换上游 manifest，移除 App/CLI/AgentRuntime/Provider/MCP/Browser/daemon/Bridge/Visualizer/UICore/测试与测试支撑目标；仅保留私有 helper 所需库目标和本仓 `Helper/Sources/`。
   - `BudingxDataPaths.swift` 与 SnapshotManager/FileService/DesktopOperationLaneCoordinator 改用 `BUDINGX_COMPUTER_DATA_DIR` 私有数据目录，避免读写上游 `~/.peekaboo`。

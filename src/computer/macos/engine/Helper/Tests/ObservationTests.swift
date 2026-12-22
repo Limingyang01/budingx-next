@@ -4,6 +4,26 @@ import XCTest
 @testable import BudingxComputerHelper
 
 final class ObservationTests: XCTestCase {
+    func testForegroundPointRequiresExactVisibleWindowAndOwner() throws {
+        let target = try XCTUnwrap(TargetInfo(params: ["pid": 42, "windowId": 7,
+            "bounds": ["x": -100, "y": 0, "width": 100, "height": 80]]))
+        let point = CGPoint(x: -10, y: 20)
+        XCTAssertTrue(target.acceptsHit(point, id: 7, ownerPID: 42, bounds: target.bounds))
+        XCTAssertFalse(target.acceptsHit(point, id: 6, ownerPID: 42, bounds: target.bounds))
+        XCTAssertFalse(target.acceptsHit(point, id: 7, ownerPID: 43, bounds: target.bounds))
+        XCTAssertFalse(target.acceptsHit(point, id: 7, ownerPID: 42, bounds: target.bounds.offsetBy(dx: 3, dy: 0)))
+        XCTAssertFalse(target.acceptsHit(.zero, id: 7, ownerPID: 42, bounds: target.bounds))
+    }
+
+    func testForegroundFindOnlyForOrdinaryWindows() {
+        let window = WindowFocus(id: 7, owner: nil, role: "window", source: "axWindow", search: false, picker: false)
+        let sheet = WindowFocus(id: 7, owner: 6, role: "sheet", source: "axWindow", search: false, picker: true)
+        XCTAssertTrue(window.canFind(["f", "command"]))
+        XCTAssertFalse(window.canFind(["cmd", "shift", "f"]))
+        XCTAssertFalse(window.canFind(["cmd", "v"]))
+        XCTAssertFalse(sheet.canFind(["cmd", "f"]))
+    }
+
     func testDispatchRejectsChangedReceiverOnSameWindow() throws {
         let base: [String: Any] = ["pid": 42, "windowId": 7,
             "bounds": ["x": 0, "y": 0, "width": 100, "height": 80]]

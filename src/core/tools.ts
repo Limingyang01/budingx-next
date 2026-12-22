@@ -46,7 +46,9 @@ export type ToolContext = {
   desktopStage?(stage: 'window_check' | 'validation' | 'protection' | 'engine' | 'postcheck' | 'activation'): void
   /** An authorized observation was validated, not just requested. */
   desktopObserved?(): void
-  desktopRecovery?(kind: 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot'): void
+  /** One validated read-only frame after an uncertain action. Never replay the action. */
+  desktopRecoveryFrame?(image: ToolImage): boolean
+  desktopRecovery?(kind: 'fresh_frame' | 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot'): void
   /** Project only allowlisted field names and types at the receiving handler. */
   traceToolInput?(name: string, input: unknown): void
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void

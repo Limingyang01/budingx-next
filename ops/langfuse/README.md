@@ -222,3 +222,5 @@ npm run langfuse:smoke   # { sent: true, hierarchyOk: true, ... ok: true }
 点击诊断中 mouseMoveMs、mouseDownMs、mouseUpMs 和 clickRecheckMs 分别记录移动、按下、释放及两次目标复核的耗时，均包含在 clickDispatchMs 里，不应重复相加。downloadWatch 标记是否开启了原生下载监听。请分别比较明确无下载的点击和实际导出的耗时。
 
 macOS 桌面诊断使用 desktopPlatform、windowRole、windowTransition、focusSource、focusedSearch、foreground 和 filePicker 判断系统识别的目标与面板切换。attachmentStage 和 attachmentBlockedReason 描述文件传输助手流程，send_attempted 仅代表已占用发送机会，不代表微信送达。核对 dispatchState、desktopReceipt 与后续观察。字段不含窗口标题、句柄、聊天正文、文件名、文件路径与实际按键。
+
+desktopRecovery=fresh_frame 表示失败时补充了同一授权窗口的新画面。它不是原动作成功回执。错误仍按实际原因记录，回传给模型的桌面截图不作为 Langfuse 正文。
