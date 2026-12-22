@@ -2136,13 +2136,30 @@ export class Session {
         turn.traceRoot
       )
       let modelUsage: Usage | undefined
+      let retryCount = 0
+      let retryDelayMs = 0
       // SP007 RD-04：请求计时（含 provider 内部重试），首 token＝首个内容增量。
       const requestStartedAt = Date.now()
       let firstDeltaAt: number | undefined
 
       try {
         const request = this.buildRequest(snapshot, turn)
-        turn.computerOffered = request.tools?.some(tool => tool.name === 'Computer')
+        // Never capture the provider wire body: it may include system prompts,
+        // reasoning, media, private tool arguments and previous conversations.
+        if (modelTrace) this.tracePayload(modelTrace, 'input', {
+          messageCount: request.messages.length, toolCount: request.tools?.length ?? 0,
+          ...(modelRequest === 1 && !turn.automation && !turn.browserTask && turn.humanRequest
+            ? { user: turn.humanRequest.slice(0, 4096) } : {})
+        })
+        const computer = request.tools?.find(tool => tool.name === 'Computer')
+        turn.computerOffered = !!computer
+        if (modelTrace) {
+          const props = computer?.parameters?.properties as { action?: { enum?: unknown } } | undefined
+          const actions = props?.action?.enum
+          this.traceAttributes(modelTrace, traceMetadata({
+            computerOffered: !!computer, openConversationOffered: Array.isArray(actions) && actions.includes('open_conversation')
+          }))
+        }
         for await (const event of turn.provider.stream(request)) {
           if (turn.finalized) break
           switch (event.type) {
@@ -2226,6 +2243,11 @@ export class Session {
               break
             }
             case 'retry':
+              retryCount++
+              retryDelayMs += event.delayMs
+              if (modelTrace) this.traceAttributes(modelTrace, traceMetadata({
+                retryCount, retryDelayMs, retryClass: event.errorClass, retryLimit: event.maxAttempts
+              }))
               this.emit({
                 type: 'notice',
                 level: 'info',
@@ -2251,6 +2273,17 @@ export class Session {
       } finally {
         if (this.activeTurn === turn && fragments.length) {
           for (const listener of this.toolPreviewListeners) listener([])
+        }
+        if (modelTrace) {
+          this.traceAttributes(modelTrace, traceMetadata({ providerDurationMs: Date.now() - requestStartedAt }))
+          const showText = !turn.automation && !turn.browserTask && !turn.desktopToolCalls &&
+            !turn.downloadState && !fragments.length && !providerFailure
+          const reply = showText ? assistant.blocks.filter(block => block.type === 'text')
+            .map(block => block.text).join('').slice(0, 4096) : ''
+          this.tracePayload(modelTrace, 'output', {
+            finishReason, toolCallCount: new Set(fragments.map(fragment => fragment.index)).size,
+            ...(reply ? { assistant: reply } : {})
+          })
         }
         this.perfSamples.push({
           requestMs: Date.now() - requestStartedAt,
@@ -3075,6 +3108,11 @@ export class Session {
     if (isError) {
       const error = this.recordToolFailure(call.name, call.arguments, errorCode, call.id)
       if (error) {
+        if (errorCode && /^(?:BUDINGX_[A-Z_]+_\d{3}|BROWSER_[A-Z_]+)$/.test(errorCode)) {
+          const cause = { breakerCode: error.code, originalErrorCode: errorCode }
+          diagnostic(cause)
+          this.traceAttributes(turn.traceRoot, traceMetadata(cause))
+        }
         if (publicReason) error.message = publicReason + '。' + error.message
         pushResult(error.message, true, error.code, toolTrace)
         this.lastToolElapsed = undefined

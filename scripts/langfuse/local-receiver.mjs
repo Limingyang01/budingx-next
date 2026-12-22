@@ -16,6 +16,8 @@ import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { metadataOf, usageOf } from './observation-fields.mjs'
+import { loadLangfuseConfig } from './query-traces.mjs'
 import { LOCAL_UI_HTML } from './local-ui.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -57,7 +59,6 @@ export function toObservations(body) {
     for (const scopeSpan of resourceSpan?.scopeSpans ?? []) {
       for (const span of scopeSpan?.spans ?? []) {
         const attributes = attributesToObject(span.attributes)
-        const outcome = attributes['langfuse.observation.metadata.outcome']
         const level =
           attributes['langfuse.observation.level'] ??
           (span.status?.code === 2 ? 'ERROR' : 'DEFAULT')
@@ -74,7 +75,8 @@ export function toObservations(body) {
           level,
           statusMessage: attributes['langfuse.observation.status_message'] ?? null,
           sessionId: sessionIdOf(attributes, resourceAttributes),
-          metadata: outcome ? { outcome } : {},
+          metadata: metadataOf({attributes}),
+          usageDetails: usageOf({attributes}),
           input: input ?? null,
           output: output ?? null,
           attributes
@@ -140,7 +142,8 @@ function observationPayload(store, url) {
   if (traceId) rows = rows.filter((o) => o.traceId === traceId)
   if (sessionId) rows = rows.filter((o) => o.sessionId === sessionId)
   if (name) rows = rows.filter((o) => o.name === name)
-  rows.sort((a, b) => compareNanos(a.startTime, b.startTime))
+  // Keep a pinned trace chronological; an unfiltered limit should show recent turns.
+  rows.sort((a, b) => traceId ? compareNanos(a.startTime, b.startTime) : compareNanos(b.startTime, a.startTime))
   const totalItems = rows.length
   const pageSize = Math.max(1, Math.min(limit || 100, 500))
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
@@ -156,7 +159,8 @@ function observationPayload(store, url) {
     level: o.level,
     statusMessage: o.statusMessage,
     sessionId: o.sessionId,
-    metadata: o.metadata,
+    metadata: metadataOf(o),
+    usageDetails: usageOf(o),
     input: wantIo ? o.input : null,
     output: wantIo ? o.output : null
   }))
@@ -280,7 +284,10 @@ function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  const keys = readKeys(process.argv.slice(2), process.env)
+  const config = loadLangfuseConfig()
+  const keys = readKeys(process.argv.slice(2), {
+    LANGFUSE_PUBLIC_KEY: config.publicKey, LANGFUSE_SECRET_KEY: config.secretKey
+  })
   const storageFile = path.join(args.storage, 'observations.json')
   const { server, store } = createReceiver({ keys })
   store.observations = loadObservations(storageFile)

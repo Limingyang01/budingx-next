@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { metadataOf, codeOf, millis, usageOf } from './observation-fields.mjs'
 import { parseEnv } from 'node:util'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -75,24 +76,26 @@ export async function fetchObservations(config, { traceId, limit = 200, diagnost
 }
 
 export function toolDiagnostics(observations) {
-  const keys = ['modelRequest', 'provider', 'action', 'argumentFormat', 'argumentFragments', 'argumentBytes',
-    'placeholderDropped', 'assembledBytes', 'argumentState', 'parsedFields', 'unknownFieldCount',
-    'hookRewritten', 'effectiveFields', 'effectiveState', 'effectiveUnknownCount', 'stage', 'reason',
-    'parsedTypes', 'effectiveTypes', 'toolFields', 'toolTypes', 'toolUnknownCount', 'requiredTarget', 'dispatchState',
-    'commandExitCode', 'commandOutcome', 'commandPending', 'downloadState', 'downloadSource', 'downloadBytes', 'downloadCode',
-    'clickLocateMs', 'clickActivateMs', 'clickGuardMs', 'clickDispatchMs', 'clickVerifyMs', 'clickCleanupMs', 'mouseMoveMs', 'mouseDownMs', 'mouseUpMs', 'clickRecheckMs', 'downloadWatch',
-    'viewportWidth', 'viewportHeight', 'viewportScale', 'downloadBegin', 'frameMatched', 'originMatched', 'beginMs',
-    'firstByteMs', 'downloadMs', 'validationMs', 'publishMs', 'downloadPhase', 'downloadPublished', 'downloadKey',
-    'conversationState', 'conversationDispatched', 'conversationVerified',
-    'verification', 'businessFailure', 'desktopPlatform', 'windowRole', 'focusSource', 'focusedSearch', 'filePicker',
-    'windowTransition', 'foreground', 'mainWindow', 'onScreen', 'activationGuardMs', 'activationEngineMs', 'activationCheckMs', 'attachmentStage', 'attachmentBlockedReason',
-    'originalErrorCode', 'engineCalled', 'desktopReceipt', 'desktopRecovery', 'outcome']
-  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser|PowerShell|Bash)$/.test(o.name))
-    .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
+  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser|PowerShell|Bash|Read)$/.test(o.name))
+    .sort((a, b) => millis(a.startTime) - millis(b.startTime))
     .map(o => ({
       traceId: o.traceId, start: o.startTime, tool: o.name.slice(5), level: o.level,
-      ...Object.fromEntries(keys.filter(k => o.metadata?.[k] !== undefined).map(k => [k, o.metadata[k]]))
+      ...(codeOf(o.statusMessage) ? {code:o.statusMessage} : {}), ...metadataOf(o)
     }))
+}
+
+export function observationDiagnostics(observations) {
+  const rows = toolDiagnostics(observations)
+  for (const o of observations) {
+    if (o.name !== 'agent.run' && o.name !== 'model.request') continue
+    const code = codeOf(o.statusMessage)
+    const usage = usageOf(o)
+    rows.push({
+      traceId: o.traceId, start: o.startTime, tool: o.name, level: o.level,
+      ...(code ? { code } : {}), ...(usage ? { usageDetails: usage } : {}), ...metadataOf(o)
+    })
+  }
+  return rows.sort((a,b) => millis(a.start) - millis(b.start))
 }
 
 function parseArgs(argv) {
@@ -111,10 +114,10 @@ async function main() {
   const config = loadLangfuseConfig()
   const observations = await fetchObservations(config, args)
   if (args.diagnostics) {
-    const rows = toolDiagnostics(observations)
+    const rows = observationDiagnostics(observations)
     if (args.json) console.log(JSON.stringify(rows, null, 2))
     else console.table(rows, ['modelRequest', 'tool', 'action', 'argumentState', 'parsedFields',
-      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'downloadState', 'commandExitCode', 'reason', 'level'])
+      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'downloadState', 'commandExitCode', 'retryCount', 'retryDelayMs', 'openConversationOffered', 'conversationState', 'conversationVerified', 'code', 'originalErrorCode', 'reason', 'level'])
     return
   }
   const summaries = summarizeTraces(observations)

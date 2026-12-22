@@ -8,7 +8,7 @@
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.82（0.13.5 macOS 微信可见会话选择与标题核对）
+> **说明书版本**：v1.83（0.13.5 微信诊断命令与 Langfuse 观测）
 > **更新日期**：2026-12-15
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -695,7 +695,8 @@ Windows 操作期间**每块屏幕**边缘显示主题色呼吸光，目标窗�
 - 仓库与文档不包含真实密钥、真实会话与用户身份信息。
 - **扩展配置（SP006）**：键位、hooks、MCP 配置分别位于 `~/.budingx/keybindings.json`、`~/.budingx/hooks.json`、`~/.budingx/mcp.json`；导出文件默认写到 `~/.budingx/exports/`，后台任务日志写到 `~/.budingx/tasks/`。MCP 配置中的环境变量只保存 `${ENV_NAME}` 引用，不落明文密钥。
 - **会话与记忆（SP005）**：会话转录与记忆写在 `~/.budingx/sessions/` 与 `~/.budingx/memory/` 下，目录与文件只对当前用户可读写；写入采用原子方式，失败时保留原内容；损坏文件被隔离并保留备份而不是删除；程序不读取、不回退 `~/.claude`。恢复会话只装载历史，不重放工具调用，结果未知的调用标记为「需核对」。
-- **Langfuse 观测（仅开发环境，默认关闭，不面向普通用户）**：未显式设置 `BUDINGX_LANGFUSE_ENABLED=1` 时无任何 Langfuse 网络请求，启动也不再打印「Langfuse tracing: disabled」之类的内部诊断；启用后默认只采结构化元数据，正文须再显式开启并经脱敏与长度裁剪。凭据与验收报告只落 Git 忽略的开发目录。Windows 初始化通过系统返回的 SID 验证凭据目录与文件权限，支持内置管理员账户。启用方式见 [ops/langfuse/README.md](ops/langfuse/README.md)。模型观测会带上真实 token 用量，工具观测会带上输入参数与结果（受正文开关控制），因此可以直接在 Langfuse 里判断工具调用是否合适。0.10.0 将 `/btw` 的模型请求、联网工具和终态放在独立的 `agent.side_question` trace，主会话继续使用自己的 `agent.run`。
+- **微信桌面诊断（源码开发环境）**：在仓库根目录运行 `npm run langfuse:wechat`，会构建并启动 TUI，使用临时回环端口，无需 Docker 或单独启动接收端。使用已有模型完成一次实际测试，等待回合结束后输入 `/exit`。最多导出最近三个回合的诊断元数据到用户 Downloads 目录（目录不存在或无写入权限则使用用户主目录），文件名为 `wechat-diagnostics-*.json`。只导出筛选后的事件、工具可见性、执行阶段、错误和用量，不导出输入输出正文、截图、联系人、键值或原始路径。真实模型调用按已有配置计费。`npm run langfuse:wechat:check` 只使用合成数据检查链路，`npm run langfuse:wechat:export` 读取本机兼容接收端已有记录中最后一个包含桌面工具调用的回合。历史数据无法补录。
+- **Langfuse 观测（仅开发环境，默认关闭，不面向普通用户）**：未显式设置 `BUDINGX_LANGFUSE_ENABLED=1` 时无任何 Langfuse 网络请求，启动也不再打印「Langfuse tracing: disabled」之类的内部诊断；启用后默认只采结构化元数据，正文须再显式开启并经脱敏与长度裁剪。凭据与验收报告只落 Git 忽略的开发目录。Windows 初始化通过系统返回的 SID 验证凭据目录与文件权限，支持内置管理员账户。启用方式见 [ops/langfuse/README.md](ops/langfuse/README.md)。模型观测会记录服务端实际报告的 token 用量、计划重试等待和工具可见性。显式开启正文后，模型观测提供受限的当轮输入和答复摘要；桌面工具不上传原始输入、截图与结果。工具熔断时附带原始错误码和安全说明，因此可以直接在 Langfuse 里判断工具调用是否合适。0.10.0 将 `/btw` 的模型请求、联网工具和终态放在独立的 `agent.side_question` trace，主会话继续使用自己的 `agent.run`。
 
 ---
 

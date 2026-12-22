@@ -4,6 +4,28 @@
 
 设计依据：[SP004 agent-observability 设计 §4.7](../../SP/SP004/agent-observability/design/design.zh.md)。
 
+## Mac 微信测试快速入口
+
+在仓库根目录执行 `npm ci` 后，运行以下命令即可复现。使用当前 TUI 的模型配置，不会安装 Docker、读取其他机器的密钥或自动发送消息。
+
+~~~bash
+npm run langfuse:wechat
+~~~
+
+1. 该命令自动构建，启动只接受本次授权 POST 的临时本地接收端，使用随机端口、临时凭据并关闭正文采集。无需启动另一个 TUI，无需 `.env.e2e.local` 或现有 3000 端口。真实测试仍需配置可用模型、桌面权限和已授权应用，模型请求会使用相应额度。
+2. 保持目标联系人在微信左侧可见，输入“打开微信，选择左侧列表中的〈联系人完整名称〉，核对右侧标题，不要发送消息或文件”。替换名称后执行。等回合成功、失败或取消收尾，再输入 `/exit` 正常退出。强制关闭进程可能来不及导出。
+3. 只需提供终端提示的 `wechat-diagnostics-*.json`，通常在 `~/Downloads`，目录不存在或无权限时改存用户主目录。浏览器与命令只保留动作、结果和退出码等结构化字段，不记录命令行。本次运行最多保留最后三个回合。没有追踪回合时不会生成空报告。若有模型请求但未调用桌面工具，报告仍保留工具可见性并显示 desktopCalls=0。不要提供 agent.env、login.json 或原始 observations.json。
+
+| 验证点 | 诊断字段 |
+|---|---|
+| 测试的是哪个提交 | repositoryHeadAtStart。历史导出仅能提供导出时的 repositoryHeadAtExport |
+| 模型可选哪些工具 | 每次 model.request 的 computerOffered 与 openConversationOffered，代表运行时构造的请求，不证明模型采用 |
+| 实际是否执行 | conversationAttempted、action、stage、dispatchState |
+| 点击与目标确认 | conversationDispatched、conversationState、conversationVerified，不等于附件送达 |
+| 失败与重试 | code、originalErrorCode、breakerCode、retryCount、retryDelayMs、providerDurationMs |
+
+单独执行 `npm run langfuse:wechat:check` 使用合成观测，只验证追踪链路，不消耗模型额度，不创建真实任务报告。`npm run langfuse:wechat:export` 不启动 TUI，只从本机兼容接收端存储中导出最后一个桌面回合。若只有脚本化 Read 自测，会提示没有可用桌面记录。临时接收端不提供网页，退出即释放。
+
 ## 工具调用诊断
 
 启用追踪后重新启动 TUI。回合结束时批量上报。以下查询只请求元数据，不拉取输入和输出正文。去掉 `--trace` 可查询最近的记录，默认最多 200 条观测。选定回合建议使用 trace ID。
@@ -81,7 +103,7 @@ docker compose -p budingx-langfuse --env-file .runtime/langfuse/local.env -f ops
 
 打开 `http://localhost:3000`，用本机 `login.json` 中的邮箱/密码登录。项目为 **budingX Agent**。初始化用户、组织、项目和 API Key 由 Langfuse 的 headless initialization 创建，不需要手工注册。
 
-TUI 追踪通过显式 env 文件接入。把 `BUDINGX_LANGFUSE_ENV_FILE` 指向 `agent.env` 的**绝对路径**，再启动 TUI：
+常规开发如需复用已经启动的本机接收端或真实栈，可在初始化后运行 `npm run langfuse:dev`。它只导入本仓 agent.env 的追踪白名单字段，当前进程环境优先。追踪设置在加载可选的 .env.e2e.local 之前确定，避免项目凭据不一致。普通 npm run dev 仍默认关闭追踪。TUI 追踪通过显式 env 文件接入。把 `BUDINGX_LANGFUSE_ENV_FILE` 指向 `agent.env` 的**绝对路径**，再启动 TUI：
 
 ```powershell
 $env:BUDINGX_LANGFUSE_ENV_FILE = (Resolve-Path .runtime/langfuse/agent.env).Path
@@ -96,7 +118,7 @@ npm start
 
 SP011 团队运行时，lead、团队成员和普通子代理各有独立会话。展开 agent.run 观测查看 agentScope 与 parentSessionId，模型与工具观测都挂在对应回合下。Team、TeamTask、TeamMessage 的 action 可区分具体动作。团队操作与系统事件使用 team.operation，action 和 source 标记发生的操作与入口，outcome 区分完成、失败、取消和阻断。
 
-使用 `node scripts/langfuse/query-traces.mjs --trace <traceId> --json` 回查单条 trace 的会话归属和操作摘要。开启正文采集后才能看到模型或工具的 Input/Output。
+使用 `node scripts/langfuse/query-traces.mjs --trace <traceId> --json` 回查单条 trace 的会话归属和操作摘要。显式开启正文后，主回合 model.request 记录消息与工具数量、结束原因和调用数。普通对话的首次请求附当前用户文字，无工具调用的普通答复可附文本，各限 4096 字符并沿用脱敏。不会复制整段历史、系统提示、思考、截图或工具参数。桌面工具 I/O 保持关闭。成功观测的 statusMessage 允许为空，请看 outcome。retryDelayMs 是计划退避总和，providerDurationMs 为请求耗时，未修改实际重试策略。
 
 ## 4. 无界面验证
 
@@ -150,7 +172,7 @@ stop 仅停止本实例容器，保留数据卷和本机凭据，不关闭 WSL �
 
 ```bash
 npm run langfuse:init        # 首次：生成 .runtime/langfuse/{local.env,agent.env,login.json}
-npm run langfuse:receiver    # 启动：默认 http://127.0.0.1:3000（可用 --port/--storage 覆盖）
+npm run langfuse:receiver    # 自动读取本机 agent.env 的项目密钥。启动：默认 http://127.0.0.1:3000（可用 --port/--storage 覆盖）
 ```
 
 | 端点 | 用途 | 鉴权 |

@@ -41,3 +41,37 @@ test('download and command receipts distinguish delivery, nonzero exit and pendi
   assert.equal(rows[3].commandExitCode, undefined)
   assert.doesNotMatch(JSON.stringify(rows), /private/)
 })
+
+test('legacy receiver attributes keep diagnostic types, failure causes and nanosecond order without content', () => {
+  const prefix = 'langfuse.observation.metadata.'
+  const rows = toolDiagnostics([
+    { name:'tool.Computer', startTime:'1770000002000000000', metadata:{outcome:'success'}, attributes:{
+      [prefix+'action']:'open_conversation', [prefix+'conversationVerified']:'false',
+      [prefix+'conversationState']:'ambiguous', [prefix+'modelRequest']:'12',
+      [prefix+'contact']:'PRIVATE', 'langfuse.observation.output':'PRIVATE'
+    }},
+    { name:'tool.Read', startTime:'1770000001000000000', level:'ERROR', statusMessage:'BUDINGX_CORE_010',
+      metadata:{originalErrorCode:'BUDINGX_WORKSPACE_002'} }
+  ])
+  assert.equal(rows[0].tool,'Read')
+  assert.equal(rows[0].code,'BUDINGX_CORE_010')
+  assert.equal(rows[0].originalErrorCode,'BUDINGX_WORKSPACE_002')
+  assert.equal(rows[1].conversationVerified,false)
+  assert.equal(rows[1].action,'open_conversation')
+  assert.equal(rows[1].modelRequest,12)
+  assert.doesNotMatch(JSON.stringify(rows),/PRIVATE/)
+})
+
+test('combined diagnostics surface model and root failures with no raw IO', async () => {
+  const { observationDiagnostics } = await import('./query-traces.mjs')
+  const rows = observationDiagnostics([
+    { name:'tool.Computer', startTime:'1770000001000000000', metadata:{conversationVerified:false},input:'PRIVATE' },
+    { name:'model.request', startTime:'1770000000000000000', metadata:{computerOffered:true,retryCount:2},
+      usageDetails:{input:10,output:2},output:'PRIVATE' },
+    { name:'agent.run', startTime:'1769999999000000000', metadata:{outcome:'error'},statusMessage:'BUDINGX_CORE_010' }
+  ])
+  assert.deepEqual(rows.map(r=>r.tool),['agent.run','model.request','Computer'])
+  assert.equal(rows[1].computerOffered,true)
+  assert.equal(rows[1].usageDetails.input,10)
+  assert.doesNotMatch(JSON.stringify(rows),/PRIVATE/)
+})

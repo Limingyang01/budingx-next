@@ -532,3 +532,37 @@ test('macOS transition and attachment diagnostics expose no app, title, handles 
   assert.equal(meta['langfuse.observation.metadata.windowTransition'],'sheet_open')
   assert.doesNotMatch(JSON.stringify(calls),/PRIVATE_/)
 })
+
+test('model spans project current text and retry time without prompt history, tool arguments or reasoning', async () => {
+  const tracer=recordingTracer()
+  const {session}=makeSession({tracer,script:[[
+    {type:'retry',attempt:2,maxAttempts:5,delayMs:350,errorClass:'network'},
+    {type:'text_delta',text:'答复'},
+    {type:'message_completed',finishReason:'stop'}
+  ]]})
+  await submitAndWait(session,'问题')
+  const handle=begins(tracer,'model.request')[0].handle
+  const calls=tracer.calls.filter(c=>c.handle===handle)
+  const meta=Object.assign({},...calls.map(c=>c.attributes))
+  assert.equal(meta['langfuse.observation.metadata.retryCount'],1)
+  assert.equal(meta['langfuse.observation.metadata.retryDelayMs'],350)
+  assert.match(JSON.stringify(calls.find(c=>c.key==='input')?.value??null),/问题/)
+  assert.match(JSON.stringify(calls.find(c=>c.key==='output')?.value??null),/答复/)
+  assert.doesNotMatch(JSON.stringify(calls),/你是 budingx/)
+})
+
+test('the breaker and root preserve the original error without raw details',async ()=>{
+  const tracer=recordingTracer()
+  const {session}=makeSession({tracer,script:[1,2,3].map(i=>[
+    {type:'tool_call_delta',index:0,callId:'r'+i,nameDelta:'Read',argsDelta:'{}'},
+    {type:'message_completed',finishReason:'tool_calls'}
+  ]),tools:[toolHandler({execute:async()=>{ throw Object.assign(new Error('PRIVATE'),{code:'BUDINGX_WORKSPACE_002'}) }})]})
+  await submitAndWait(session,'check')
+  for(const name of ['tool.Read','agent.run']){
+    const h=begins(tracer,name).at(-1).handle
+    const meta=Object.assign({},...tracer.calls.filter(c=>c.handle===h).map(c=>c.attributes))
+    assert.equal(meta['langfuse.observation.metadata.originalErrorCode'],'BUDINGX_WORKSPACE_002')
+    assert.equal(meta['langfuse.observation.metadata.breakerCode'],'BUDINGX_CORE_010')
+    assert.doesNotMatch(JSON.stringify(meta),/PRIVATE/)
+  }
+})
