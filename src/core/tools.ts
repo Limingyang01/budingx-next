@@ -15,6 +15,11 @@ type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTa
 
 export type AttachmentTarget = {
   app: string; pid: number; processStartedAt: string; hwnd: string; ownerHwnd?: string | null; title: string
+  windowRole?: 'window' | 'sheet' | 'dialog'
+  filePicker?: boolean
+  focusedSearch?: boolean
+  focusSource?: 'axWindow' | 'axElement'
+  foreground?: boolean
 }
 
 export type ToolContext = {
@@ -28,6 +33,8 @@ export type ToolContext = {
     code?: string
     artifact?: { bytes: number; path?: string; sha256?: string }
   }): void
+  desktopWindow?(target: AttachmentTarget): void
+  attachmentNotDispatched?(): void
   observeAttachment?(target: AttachmentTarget, visual: boolean): void
   verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown): Promise<void>
   commandReceipt?(result: CommandResult): void

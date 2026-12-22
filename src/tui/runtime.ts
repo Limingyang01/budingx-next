@@ -729,6 +729,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
     resolveComputerCapability: () => ({
+      platform: windowsMcpHost.platformLabel,
       supported: computerHost.permissions.platformSupported,
       enabled: computerHost.permissions.enabled && computerProvisioning.state === 'ready',
       intentEnabled: computerHost.permissions.enabled,

@@ -91,60 +91,127 @@ export async function observeDownload(options: Watch, perform: () => Promise<unk
   }
 }
 
+const wechat = (w: AttachmentTarget) => /^(?:wechat|weixin|微信|com\.tencent\.xinwechat)(?:\.exe|\.app)?$/i.test(w.app)
+const sameProcess = (a: AttachmentTarget, b: AttachmentTarget) =>
+  a.pid === b.pid && a.processStartedAt === b.processStartedAt
+const sameWindow = (a: AttachmentTarget | undefined, b: AttachmentTarget) =>
+  !!a && sameProcess(a, b) && a.hwnd === b.hwnd && a.windowRole === b.windowRole && a.filePicker === b.filePicker
+
+function isPicker(target: AttachmentTarget) {
+  // On macOS a sheet can share the parent's window ID. Require native evidence;
+  // never infer a file panel from the title of a chat or another modal.
+  if (target.windowRole || target.filePicker !== undefined) return target.filePicker === true
+  return !!target.ownerHwnd || /^(选择文件|打开|open|choose file|选择要发送的文件)$/i.test(target.title)
+}
+
 export function createAttachmentGuard(strict = false) {
   let current: File | undefined
   let selected: File | undefined
-  let dialog: AttachmentTarget | undefined
   let observed: AttachmentTarget | undefined
-  let sent = false
-  const wechat = (w: AttachmentTarget) => /^(?:wechat|weixin|微信|com.tencent.xinwechat)(?:\.exe|\.app)?$/i.test(w.app)
-  const reject = () => {
-    throw new BrowserError('BROWSER_ATTACHMENT_UNVERIFIED', '附件与本次已校验的下载不一致或已变化。请核对下载回执和附件，不要发送。')
+  let chat: AttachmentTarget | undefined
+  let picker: AttachmentTarget | undefined
+  let parent: string | undefined
+  let attempted = false
+  let stage = strict ? 'waiting_file' : 'inactive'
+  let blocked = ''
+  let rollback: (() => void) | undefined
+  function reject(reason: string, message: string): never {
+    blocked = reason
+    throw new BrowserError('BROWSER_ATTACHMENT_UNVERIFIED', message)
+  }
+  function trackPicker(target: AttachmentTarget) {
+    if (picker && !sameProcess(picker, target)) return false
+    if (picker && target.hwnd !== picker.hwnd && target.ownerHwnd !== picker.hwnd &&
+        picker.ownerHwnd !== target.hwnd && target.ownerHwnd !== parent && target.hwnd !== parent) return false
+    if (!picker && chat && !sameProcess(chat, target)) return false
+    parent ??= target.ownerHwnd || chat?.hwnd || (target.windowRole === 'sheet' ? target.hwnd : undefined)
+    if (target.windowRole && !parent) return false
+    picker = target
+    return true
   }
   return {
+    diagnostics: () => ({ attachmentStage: stage, ...(blocked ? { attachmentBlockedReason: blocked } : {}) }),
+    notDispatched() {
+      rollback?.()
+      rollback = undefined
+    },
     observe(target: AttachmentTarget, visual: boolean) {
+      blocked = ''
       observed = visual && wechat(target) ? target : undefined
+      if (!strict || attempted || !wechat(target)) return
+      if (isPicker(target)) {
+        if (trackPicker(target)) stage = selected ? 'path_entered' : 'picker'
+      } else if (selected) stage = 'verify_attachment'
+      else if (!target.windowRole || target.windowRole === 'window') {
+        chat = target
+        picker = undefined
+        parent = undefined
+        if (target.focusedSearch) stage = 'search'
+      }
     },
     record(receipt: Receipt) {
       const file = receipt.artifact
       current = receipt.state === 'completed' && file?.path && file.sha256
         ? { path: file.path, bytes: file.bytes, sha256: file.sha256 } : undefined
+      if (strict && !selected && !attempted) stage = current ? 'file_ready' : 'waiting_file'
     },
     async verify(action: string, input: unknown, target?: AttachmentTarget, confirmation?: unknown) {
-      const args = input as { value?: unknown; text?: unknown }
+      rollback = undefined
+      blocked = ''
+      const args = input as { value?: unknown; text?: unknown; keys?: string[]; thenKeys?: unknown }
       const text = action === 'set_value' ? args.value : action === 'type_text' ? args.text : undefined
+      const sending = strict && target && wechat(target)
+      if (sending && attempted)
+        reject('already_attempted', '已尝试发送，请观察聊天记录核对结果，禁止重复发送。')
       if (typeof text === 'string' && isAbsolute(text) && (strict || current)) {
-        if (!current || current.path !== text) return reject()
-        if (strict && target && wechat(target)) {
-          if (sent || (!target.ownerHwnd && !/^(选择文件|打开|open|choose file|选择要发送的文件)$/i.test(target.title))) return reject()
-          dialog = target
-          observed = undefined
-        }
+        if (!current || current.path !== text || await availability(current) !== 'available')
+          return reject('file_mismatch', '路径与本次下载不一致或文件已变化，请核对正式文件。')
+        if (sending && (!isPicker(target) || !trackPicker(target)))
+          return reject('not_picker', '请先打开并观察文件选择面板，勿把附件路径输入聊天框。')
+        const previous = selected
         selected = current
-      }
-      if (selected && (selected.sha256 !== current?.sha256 || await availability(selected) !== 'available')) return reject()
-      if (!strict || !target || !wechat(target)) return
-      if (!current || sent) return reject()
-      const keys = (input as {keys?: string[]}).keys ?? []
-      if ((input as {thenKeys?: unknown}).thenKeys || keys.some(k => /^(?:v|insert)$/i.test(k))) return reject()
-      if (dialog && target.hwnd === dialog.hwnd && target.pid === dialog.pid &&
-          target.processStartedAt === dialog.processStartedAt) return
-      if (!dialog) {
-        if (confirmation || (action === 'keypress' && keys.some(k => /^(enter|return)$/i.test(k)))) return reject()
+        observed = undefined
+        stage = 'path_entered'
+        rollback = () => { selected = previous; stage = previous ? 'path_entered' : 'picker' }
         return
       }
-      // In the parent chat, only one explicitly verified send may follow the picker.
-      // Reserve it before native dispatch. Unknown outcomes cannot be replayed.
+      if (selected && (selected.sha256 !== current?.sha256 || selected.path !== current.path ||
+          await availability(selected) !== 'available'))
+        return reject('file_changed', '文件已变化或回执已失效，请重新核对，不要发送。')
+      if (!sending) return
+      if (!current) return reject('no_receipt', '请先取得本次下载完成的文件回执。')
+      const keys = (args.keys ?? []).map(k => k.trim().toLowerCase())
+      const enter = action === 'keypress' && keys.length === 1 && ['enter','return'].includes(keys[0]!)
+      if (args.thenKeys || keys.includes('insert') || (keys.includes('v') && keys.length > 1))
+        return reject('unsafe_chord', '请逐步操作并观察结果。请在文件选择面板用 type_text 输入已校验路径，勿粘贴未知剪贴板内容。')
+      if (isPicker(target)) {
+        if (!trackPicker(target) || confirmation) return reject('wrong_picker', '请核对文件面板归属。确认打开和发送须分开操作。')
+        stage = selected ? 'path_entered' : 'picker'
+        return
+      }
+      if (!selected) {
+        if (confirmation) return reject('not_selected', '请先在文件选择面板选中本次下载文件。')
+        if (action === 'keypress' && keys.some(k => k === 'enter' || k === 'return')) {
+          if (!enter || !target.focusedSearch || !sameWindow(observed, target) || !observed?.focusedSearch)
+            return reject('search_focus', '未验证搜索框焦点。请先观察并点击匹配的联系人，不要在聊天输入框按回车。')
+          observed = undefined
+          stage = 'search'
+        }
+        return
+      }
+      if (!picker || !sameProcess(picker, target) || (chat && !sameWindow(chat, target)) || (parent && parent !== target.hwnd) ||
+          !sameWindow(observed,target) || observed?.title !== target.title || target.focusedSearch)
+        return reject('observe_chat', '请返回原聊天窗口，重新截图确认收件人和待发送附件。')
       const proof = confirmation as {recipient?: string; fileName?: string; bytes?: number} | undefined
-      if (!selected || !observed || observed.hwnd !== target.hwnd || observed.pid !== target.pid ||
-          observed.processStartedAt !== target.processStartedAt || target.pid !== dialog.pid ||
-          target.processStartedAt !== dialog.processStartedAt || (dialog.ownerHwnd && dialog.ownerHwnd !== target.hwnd) ||
-          proof?.fileName !== basename(selected.path) || proof.bytes !== selected.bytes ||
+      if (proof?.fileName !== basename(selected.path) || proof.bytes !== selected.bytes ||
           !['文件传输助手', 'File Transfer'].includes(proof.recipient ?? '') ||
-          !(action === 'click' || action === 'invoke' || (action === 'keypress' && keys.length === 1 && /^(enter|return)$/i.test(keys[0]!))))
-        return reject()
-      sent = true
+          !(action === 'click' || action === 'invoke' || enter))
+        return reject('proof_mismatch', '请核对文件传输助手与附件，发送时传 attachmentConfirmation，含 recipient、fileName、bytes。')
+      // Reserve before dispatch. Only an explicit no-dispatch receipt can release it.
+      attempted = true
+      stage = 'send_attempted'
       observed = undefined
+      rollback = () => { attempted = false; stage = 'verify_attachment' }
     }
   }
 }

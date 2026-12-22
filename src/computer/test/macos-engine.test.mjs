@@ -56,7 +56,7 @@ async function macHost(t, flag, authorized = true, decision = 'once') {
   await host.prepare()
   const ctx = { sessionId: 'mac', turnId: 'turn', permissionMode: 'full_access', signal: new AbortController().signal }
   const call = (name, args = {}) => host.tools.find(tool => tool.name === name).execute(args, ctx)
-  return { call, ops: async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line).op) }
+  return { call, ctx, log, ops: async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line).op) }
 }
 
 test('macOS missing AX is diagnosed before observing the window', async t => {
@@ -411,4 +411,26 @@ test('host initiated driver shutdown cannot emit another user stop', async t => 
   await driver.stop()
   await overlay.close()
   assert.equal(stops, 0)
+})
+
+test('macOS sheet on the same window invalidates the old frame and binds verified metadata to inputs', async t => {
+  const { call, ctx, log, ops } = await macHost(t, '--sheet')
+  let observation, verified
+  ctx.observeAttachment = w => { observation = w }
+  ctx.verifyAttachment = async (_, args, w) => { verified = w }
+  await call('Computer', { action: 'observe', app: 'Notes' })
+  assert.equal(observation.focusSource, 'axElement')
+  assert.equal(observation.focusedSearch, true)
+  await call('computer_keypress', { keys: ['enter'] })
+  const result = JSON.parse(await call('computer_click', { x: 40, y: 50 }))
+  assert.equal(result.observationRequired, true)
+  await assert.rejects(call('computer_type_text', { text: 'test' }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await call('computer_snapshot')
+  assert.equal(observation.windowRole, 'sheet')
+  await call('computer_type_text', { text: 'test' })
+  assert.equal(verified.filePicker, true)
+  const events = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(events.find(row => row.op === 'keypress').params.requireSearchFocus, true)
+  assert.equal(events.find(row => row.op === 'type_text').params.windowRole, 'sheet')
+  assert.equal((await ops()).filter(op => op === 'click').length, 1)
 })

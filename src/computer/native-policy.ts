@@ -43,8 +43,14 @@ export function desktopSummary(short: string, windows: boolean, platform?: 'Wind
   const capability = platform === 'macOS'
     ? 'macOS 使用 AX 和屏幕逻辑点，不保证后台输入或 Chromium 控件可见性。'
     : platform === 'Windows' ? 'Windows 使用 UIA 和屏幕物理像素。' : '桌面平台未确认。'
-  const description = platform === 'Windows' ? action : action.replace('Windows 支持 ArrowDown 等别名，禁止 Windows 键。', '')
-  return capability + '截图坐标用 image。' + description + '\n需要完全权限、Computer Use 已开启并在 /computer-permissions 授权应用。先观察，只操作已选窗口。禁止操作终端、本产品、密码及系统授权界面。结果未确认时重新观察，不重复提交。Esc 或 Computer stop 急停。'
+  const description = platform === 'macOS' && short === 'keypress'
+    ? '向当前焦点发送一组 keys，如 ["cmd","a"] 或 ["return"]。界面变化后先观察。'
+    : platform === 'Windows' ? action : action.replace('Windows 支持 ArrowDown 等别名，禁止 Windows 键。', '')
+  const macHelp = platform !== 'macOS' ? '' : short === 'keypress'
+    ? ' 搜索优先点击匹配行。文件面板中可单独传 keys:["cmd","shift","g"]，观察路径框后输入，再单独按 return，勿串联发送。'
+    : short === 'type_text' ? ' macOS 聊天先点输入框，核对已输入内容。文件路径只在已核验的文件选择面板输入。'
+    : short === 'snapshot' ? ' 搜索浮层、文件面板打开或关闭后重新观察，控件缺失时用截图核对位置。' : ''
+  return capability + '截图坐标用 image。' + description + macHelp + '\n需要完全权限、Computer Use 已开启并在 /computer-permissions 授权应用。先观察，只操作已选窗口。禁止操作终端、本产品、密码及系统授权界面。结果未确认时重新观察，不重复提交。Esc 或 Computer stop 急停。'
 }
 
 export function normalizeWindowsKeys(input: Record<string, unknown>) {

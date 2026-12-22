@@ -24,7 +24,7 @@ async function fixture(t, extra = {}) {
       home, permissions: { get enabled() { return state.enabled }, isAppEnabled: p => p === state.window.path,
         get revision() { return state.revision }, onRevoke(fn) { state.revoke = fn; return () => { state.revoke = undefined } } },
       getMode: () => 'full_access', checkPolicy: () => true,
-      nativeDriver: () => ({ displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async expected => state.inspect ? state.inspect(expected) : state.window,
+      nativeDriver: () => ({ get platform() { return state.platform }, displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async expected => state.inspect ? state.inspect(expected) : state.window,
         hasProtectedContent: async () => state.protected, stop: async () => {}, close: async () => {} }),
       ...extra,
       overlay: () => ({ show: async () => {}, close: async () => {} }),
@@ -1016,4 +1016,86 @@ test('no launch for ambiguous names, model paths, extra arguments, or a grant re
   await assert.rejects(call('Computer', { action: 'observe', app: 'Editor' }))
   assert.equal(prompts, 1)
   assert.equal(launches, 0)
+})
+
+test('macOS observed owner survives missing background AX fields and a brief gap in foreground reporting', async t => {
+  const { call, state, main, dialog, open, lastTarget } = await dialogFixture(t)
+  state.platform = 'darwin'
+  open()
+  await call('snapshot')
+  assert.equal(lastTarget(), dialog.hwnd)
+  const old = { ...dialog, foreground: false, ownerHwnd: undefined }
+  let reads = 0
+  Object.defineProperty(state, 'windows', { get: () => [old, { ...main, foreground: ++reads > 3 }] })
+  await call('snapshot')
+  assert.equal(lastTarget(), main.hwnd)
+  assert.ok(reads <= 8)
+  assert.equal(state.calls.length, 3)
+})
+
+test('macOS read can reacquire a briefly absent selected window but never a replacement process', async t => {
+  const { call, state, main } = await dialogFixture(t)
+  state.platform = 'darwin'
+  const inspect = state.inspect
+  state.inspect = expected => { state.inspect = inspect; return undefined }
+  await call('snapshot')
+  assert.equal(state.calls.length, 2)
+  state.windows = [{ ...main, processStartedAt: 'replacement' }]
+  await assert.rejects(call('snapshot'), { code: COMPUTER_ERROR.FOCUS_CHANGED })
+  assert.equal(state.calls.length, 2)
+})
+
+test('macOS attachment check and peer receive the last checked focus and only preflight refusal rolls back', async t => {
+  const { call, state, main } = await dialogFixture(t)
+  state.platform = 'darwin'
+  let checks = 0, refusals = 0, verified
+  state.inspect = () => ({ ...main, focusedSearch: ++checks === 1 })
+  const ctx = { verifyAttachment: async (_, args, target) => { verified = target }, attachmentNotDispatched: () => refusals++ }
+  state.hook = () => { throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED) }
+  await assert.rejects(call('keypress', { keys: ['enter'] }, ctx), { code: COMPUTER_ERROR.FOCUS_CHANGED })
+  assert.equal(verified.focusedSearch, false)
+  assert.equal(state.calls.at(-1).args._budingx_target.focusedSearch, false)
+  assert.equal(refusals, 1)
+  state.hook = undefined
+  await call('snapshot')
+  state.hook = () => { throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT) }
+  await assert.rejects(call('keypress', { keys: ['enter'] }, ctx), { code: COMPUTER_ERROR.ACTION_TIMEOUT })
+  assert.equal(refusals, 1)
+  assert.equal(state.writes, 2)
+})
+
+test('macOS WeChat search, same-ID file panel and confirmed attachment use one send only', async t => {
+  const { createAttachmentGuard } = await import('../../tui/dist/browser/desktop-download.js')
+  const { createHash } = await import('node:crypto')
+  const { home, state, call } = await fixture(t)
+  const path = join(home, 'report.csv')
+  await writeFile(path, 'a,b')
+  state.platform = 'darwin'
+  state.image = {x:20,y:10,width:200,height:100}
+  Object.assign(state.window, {app:'WeChat',windowRole:'window',focusSource:'axElement',focusedSearch:true,filePicker:false})
+  const chat = state.window
+  const panel = {...chat,windowRole:'sheet',filePicker:true,focusedSearch:false}
+  const guard = createAttachmentGuard(true)
+  guard.record({state:'completed',source:'blob',artifact:{path,bytes:3,sha256:createHash('sha256').update('a,b').digest('hex')}})
+  const run = (name,args={}) => call(name,args,{ verifyAttachment:guard.verify,observeAttachment:guard.observe,
+    attachmentNotDispatched:guard.notDispatched,vision:true })
+  await run('screenshot')
+  await run('keypress',{keys:['return']})
+  state.window = {...chat, focusedSearch:false}
+  await run('screenshot')
+  state.hook = () => { state.window = panel }
+  await run('click',{x:50,y:30})
+  state.hook = undefined
+  await run('screenshot')
+  await run('type_text',{text:path})
+  await run('screenshot')
+  state.hook = () => { state.window = {...chat, focusedSearch:false} }
+  await run('keypress',{keys:['enter']})
+  state.hook = undefined
+  await run('screenshot')
+  const send = {x:50,y:30,attachmentConfirmation:{recipient:'文件传输助手',fileName:'report.csv',bytes:3}}
+  await run('click',send)
+  await run('screenshot')
+  await assert.rejects(run('click',send),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,2)
 })

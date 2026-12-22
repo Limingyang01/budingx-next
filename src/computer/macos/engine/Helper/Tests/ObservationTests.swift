@@ -4,6 +4,40 @@ import XCTest
 @testable import BudingxComputerHelper
 
 final class ObservationTests: XCTestCase {
+    func testDispatchRejectsChangedReceiverOnSameWindow() throws {
+        let base: [String: Any] = ["pid": 42, "windowId": 7,
+            "bounds": ["x": 0, "y": 0, "width": 100, "height": 80]]
+        let search = try XCTUnwrap(TargetInfo(params: base.merging([
+            "windowRole": "window", "requireSearchFocus": true]) { _, new in new }))
+        let picker = try XCTUnwrap(TargetInfo(params: base.merging([
+            "windowRole": "sheet", "filePicker": true]) { _, new in new }))
+        let field = WindowFocus(id: 7, owner: nil, role: "window", source: "axElement", search: true, picker: false)
+        let chat = WindowFocus(id: 7, owner: nil, role: "window", source: "axWindow", search: false, picker: false)
+        let sheet = WindowFocus(id: 7, owner: nil, role: "sheet", source: "axWindow", search: false, picker: true)
+        XCTAssertTrue(field.matches(search))
+        XCTAssertFalse(chat.matches(search))
+        XCTAssertFalse(sheet.matches(search))
+        XCTAssertTrue(sheet.matches(picker))
+        XCTAssertFalse(chat.matches(picker))
+        XCTAssertFalse(WindowFocus(id: 7, owner: nil, role: "sheet", source: "axWindow",
+                                   search: false, picker: false).matches(picker))
+    }
+
+    func testTextReceiptNeedsChangedValueAtSameReceiver() {
+        XCTAssertTrue(WindowFocus.inserted("测试", before: "", after: "测试"))
+        XCTAssertTrue(WindowFocus.inserted("微信", before: "你好", after: "你好微信"))
+        XCTAssertFalse(WindowFocus.inserted("微信", before: "微信", after: "微信"))
+        XCTAssertFalse(WindowFocus.inserted("微信", before: "", after: nil))
+        XCTAssertFalse(WindowFocus.inserted("微信", before: "微信", after: "微信聊天"))
+    }
+
+    func testSearchRequiresARecognizedSearchField() {
+        XCTAssertTrue(WindowFocus.isSearch("AXTextField", "AXSearchField", nil))
+        XCTAssertTrue(WindowFocus.isSearch("AXTextField", nil, "搜索"))
+        XCTAssertFalse(WindowFocus.isSearch("AXTextArea", nil, "搜索"))
+        XCTAssertFalse(WindowFocus.isSearch("AXTextField", "AXSecureTextField", "Search"))
+    }
+
     func testElementTokensRequireTheCurrentWindowAndSnapshot() throws {
         let params: [String: Any] = [
             "pid": 42, "windowId": 7, "processStartedAt": "123", "appPath": "/Notes.app",

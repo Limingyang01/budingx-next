@@ -479,6 +479,9 @@ function resolveHelperCommand(options: EngineOptions): { command: string; args: 
 function windowParams(args: Record<string, unknown>, target: DesktopWindow): Record<string, unknown> {
   const params: Record<string, unknown> = { ...args }
   params.windowId = Number(target.hwnd)
+  if (target.ownerHwnd) params.ownerWindowId = Number(target.ownerHwnd)
+  if (target.windowRole) params.windowRole = target.windowRole
+  if (target.filePicker !== undefined) params.filePicker = target.filePicker
   params.pid = target.pid
   params.processStartedAt = target.processStartedAt
   params.app = target.app
@@ -491,18 +494,24 @@ function windowParams(args: Record<string, unknown>, target: DesktopWindow): Rec
 function mapWindow(raw: unknown): DesktopWindow | undefined {
   const item = raw as Record<string, unknown>
   const bounds = item?.bounds as Record<string, unknown> | undefined
+  if (!item) return
   const x = Number(item.windowId), pid = Number(item.pid)
   const left = Number(bounds?.x), top = Number(bounds?.y)
   const width = Number(bounds?.width), height = Number(bounds?.height)
-  if (![x, pid, left, top, width, height].every(Number.isFinite) || x <= 0 || pid <= 0 || width <= 0 || height <= 0) return
+  if (![x, pid, left, top, width, height].every(Number.isFinite) || !Number.isSafeInteger(x) || !Number.isSafeInteger(pid) || x <= 0 || pid <= 0 || width <= 0 || height <= 0) return
   if (typeof item.app !== 'string' || typeof item.path !== 'string') return
   const normalizedPath = applicationPath(item.path, 'darwin')
   if (!normalizedPath) return
   return {
     hwnd: String(Math.trunc(x)),
-    ...(Number.isSafeInteger(item.ownerWindowId) && Number(item.ownerWindowId) > 0
+    ...(Number.isSafeInteger(item.ownerWindowId) && Number(item.ownerWindowId) > 0 && item.ownerWindowId !== x
       ? { ownerHwnd: String(item.ownerWindowId) } : {}),
-    pid: Math.trunc(pid),
+    ...(item.windowRole === 'window' || item.windowRole === 'sheet' || item.windowRole === 'dialog'
+      ? { windowRole: item.windowRole } : {}),
+    ...(item.focusSource === 'axWindow' || item.focusSource === 'axElement' ? { focusSource: item.focusSource } : {}),
+    ...(typeof item.focusedSearch === 'boolean' ? { focusedSearch: item.focusedSearch } : {}),
+    ...(typeof item.filePicker === 'boolean' ? { filePicker: item.filePicker } : {}),
+    pid,
     processStartedAt: String(item.processStartedAt ?? '0'),
     app: item.app,
     path: normalizedPath,
@@ -700,6 +709,8 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       const keyboardTargetReady = async () => {
         const current = await selectedWindow()
         return current?.foreground && !current.minimized && current.title === target.title &&
+          current.windowRole === target.windowRole && current.ownerHwnd === target.ownerHwnd &&
+          current.filePicker === target.filePicker && current.focusedSearch === target.focusedSearch &&
           current.bounds.left === target.bounds.left && current.bounds.top === target.bounds.top &&
           current.bounds.width === target.bounds.width && current.bounds.height === target.bounds.height
       }
@@ -721,7 +732,14 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
             if (chordsSent) return textContent({ ok: true, chordsSent, verification: 'unconfirmed' })
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
           }
-          const result = parseText(await client.request('keypress', windowParams({ keys }, target), callSignal, timeoutMs))
+          const requireSearchFocus = target.focusedSearch && keys.some((k: string) => /^(enter|return)$/i.test(k.trim()))
+          const params = windowParams({ keys, ...(requireSearchFocus ? { requireSearchFocus } : {}) }, target)
+          const result = parseText(await client.request('keypress', params, callSignal, timeoutMs).catch(error => {
+            // A refusal for a later chord cannot undo earlier dispatches.
+            if (chordsSent && error instanceof ComputerError && (error.code === COMPUTER_ERROR.FOCUS_CHANGED ||
+                error.code === COMPUTER_ERROR.INVALID_INPUT || error.code === COMPUTER_ERROR.NOT_DISPATCHED)) return textContent({})
+            throw error
+          }))
           if (result?.ok !== true || result.chordsSent !== 1)
             return textContent({ ok: true, chordsSent, verification: 'unconfirmed' })
           chordsSent++

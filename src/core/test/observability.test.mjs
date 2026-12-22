@@ -510,3 +510,25 @@ test('download telemetry projects safe phases and separates failed business resu
   assert.equal(meta['langfuse.observation.metadata.frameMatched'],false)
   assert.doesNotMatch(JSON.stringify(calls), /PRIVATE_FILENAME/)
 })
+
+test('macOS transition and attachment diagnostics expose no app, title, handles or keys', async () => {
+  const tracer = recordingTracer()
+  const { session } = makeSession({tracer,script:[[
+    {type:'tool_call_delta',index:0,callId:'desktop1',nameDelta:'computer_keypress',argsDelta:'{}'},
+    {type:'message_completed',finishReason:'tool_calls'}
+  ]],tools:[toolHandler({name:'computer_keypress',desktopTool:true,execute:async(_,ctx)=>{
+    const window = {app:'PRIVATE_APP',title:'PRIVATE_TITLE',hwnd:'PRIVATE_HANDLE',pid:99,processStartedAt:'s',
+      foreground:true,focusSource:'axElement',windowRole:'window',focusedSearch:false}
+    ctx.desktopWindow(window)
+    ctx.desktopWindow({...window,windowRole:'sheet',filePicker:true})
+    return 'PRIVATE_BODY'
+  }})]})
+  await submitAndWait(session,'fixture')
+  const handle = begins(tracer,'tool.computer_keypress')[0].handle
+  const calls = tracer.calls.filter(c=>c.handle===handle)
+  const meta = Object.assign({},...calls.map(c=>c.attributes))
+  assert.equal(meta['langfuse.observation.metadata.focusSource'],'axElement')
+  assert.equal(meta['langfuse.observation.metadata.windowRole'],'sheet')
+  assert.equal(meta['langfuse.observation.metadata.windowTransition'],'sheet_open')
+  assert.doesNotMatch(JSON.stringify(calls),/PRIVATE_/)
+})

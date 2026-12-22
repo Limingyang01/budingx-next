@@ -41,10 +41,15 @@ lineReader.on('line', line => {
     send({ id, ok: true, result: text({ ok: true, chordsSent: 1 }) })
     return
   }
+  if (process.argv.includes('--sheet') && op === 'click') appendFileSync(logFile + '.sheet', 'opened')
   if (op === 'windows') {
+    const sheet = existsSync(logFile + '.sheet')
     if (process.argv.includes('--empty') || (process.argv.includes('--cold') &&
       !existsSync(logFile + '.launched'))) return send({ id, ok: true, result: text({ windows: [] }) })
     send({ id, ok: true, result: text({ windows: [{
+      ...(process.argv.includes('--sheet') ? {
+        windowRole: sheet ? 'sheet' : 'window', focusedSearch: !sheet, filePicker: sheet, focusSource: 'axElement'
+      } : {}),
       windowId: 77, pid: 4242, processStartedAt: '123456', app: 'Notes',
       path: '/Applications/Notes.app', bundleId: 'com.apple.Notes', title: 'Fixture',
       bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: !lostFocus && !process.argv.includes('--background'), minimized: false

@@ -385,6 +385,12 @@ export function createWindowsMcpToolHost(options: Options) {
     if (autoSelect && !task.selected && windows.length === 1) task.selected = windows[0]
     return windows
   }
+  // AX sheets can replace the interaction surface without changing CGWindowID or geometry.
+  function surfaceChanged(task: Task, a: DesktopWindow, b: DesktopWindow) {
+    return task.native.platform === 'darwin' &&
+      (a.windowRole !== b.windowRole || a.ownerHwnd !== b.ownerHwnd || a.filePicker !== b.filePicker)
+  }
+
   async function target(task: Task, foreground = true) {
     if (!task.selected) await discover(task)
     const expected = task.selected
@@ -404,6 +410,7 @@ export function createWindowsMcpToolHost(options: Options) {
     }
     if (!authorized(task, actual.path) || !options.checkPolicy(actual.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
+    if (surfaceChanged(task, expected, actual)) invalidateObservation(task)
     task.selected = actual
     return actual
   }
@@ -436,7 +443,9 @@ export function createWindowsMcpToolHost(options: Options) {
         pathKey(next.path) !== pathKey(previous.path) ||
         (old && identity(old) !== identity(previous))) return
     const opened = old && next.ownerHwnd === old.hwnd
-    const returned = previous.ownerHwnd === next.hwnd && (!old || old.ownerHwnd === next.hwnd)
+    // The macOS helper only reports AX ownership for the foreground window.
+    const ownerOmitted = task.native.platform === 'darwin' && old && !old.foreground && !old.ownerHwnd
+    const returned = previous.ownerHwnd === next.hwnd && (!old || old.ownerHwnd === next.hwnd || ownerOmitted)
     if (!opened && !returned) return
     const actual = task.native.inspectWindow ? await task.native.inspectWindow(next) : next
     live(task)
@@ -455,18 +464,25 @@ export function createWindowsMcpToolHost(options: Options) {
     try {
       current = await target(task, false)
     } catch (error) {
-      if (!previous?.ownerHwnd || !(error instanceof ComputerError) ||
-          (task.native.platform === 'darwin' && error.code === COMPUTER_ERROR.TARGET_DENIED) ||
+      if (!previous || !(error instanceof ComputerError)) throw error
+      const mac = task.native.platform === 'darwin'
+      if ((!previous.ownerHwnd && !mac) ||
+          (mac && error.code === COMPUTER_ERROR.TARGET_DENIED) ||
           (error.code !== COMPUTER_ERROR.TARGET_DENIED && error.code !== COMPUTER_ERROR.FOCUS_CHANGED)) throw error
       const windows = await settledWindows(task)
-      if (windows.some(w => w.hwnd === previous.hwnd)) throw error
+      const reappeared = windows.find(w => w.hwnd === previous.hwnd)
+      if (reappeared) {
+        if (mac && reappeared.foreground && identity(reappeared) === identity(previous)) return target(task)
+        throw error
+      }
       const owner = await recoverForeground(task, previous, windows)
       if (owner) return owner
       throw error
     }
     if (current.foreground && !current.minimized) return current
     const windows = await settledWindows(task)
-    const recovered = await recoverForeground(task, current, windows)
+    const prior = task.native.platform === 'darwin' && previous?.ownerHwnd && !current.ownerHwnd ? previous : current
+    const recovered = await recoverForeground(task, prior, windows)
     if (recovered) return recovered
     if (windows.some(w => w.foreground && identity(w) === identity(current))) return target(task)
     if (allowBackground) return current
@@ -474,12 +490,16 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   async function settledWindows(task: Task) {
-    const windows = await discover(task, false)
-    if (windows.some(w => w.foreground)) return windows
-    // During dialog teardown Windows can briefly report no foreground window.
-    await delay(100, undefined, { signal: task.signal })
-    live(task)
-    return discover(task, false)
+    let latest = await discover(task, false)
+    if (latest.some(w => w.foreground)) return latest
+    // During sheet transitions AX focus can disappear for several samples.
+    for (let i = 0; i < (task.native.platform === 'darwin' ? 3 : 1); i++) {
+      await delay(100, undefined, { signal: task.signal })
+      live(task)
+      latest = await discover(task, false)
+      if (latest.some(w => w.foreground)) break
+    }
+    return latest
   }
   function record(raw: unknown) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return invalid('工具参数必须为对象')
@@ -807,6 +827,7 @@ export function createWindowsMcpToolHost(options: Options) {
         ctx.desktopStage?.('window_check')
         const window = observesWindow.has(short) && !pinnedObservation
           ? await observationTarget(task, false) : await target(task, !windowWait)
+        ctx.desktopWindow?.(window)
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
         ctx.desktopStage?.('validation')
@@ -835,7 +856,9 @@ export function createWindowsMcpToolHost(options: Options) {
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
           state: task.uncertain ? 'paused' : state })
         const before = await target(task, !windowWait)
-        if (!sameBounds(window.bounds, before.bounds)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        if (!sameBounds(window.bounds, before.bounds) || surfaceChanged(task, window, before))
+          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
+        ctx.desktopWindow?.(before)
         ctx.desktopStage?.('protection')
         if (!windowWait) await unprotected(task, before)
         live(task)
@@ -844,7 +867,9 @@ export function createWindowsMcpToolHost(options: Options) {
         const key = ctx.callId ?? randomUUID()
         live(task)
         if (['type_text', 'set_value', 'keypress', 'click', 'double_click', 'invoke'].includes(short)) {
-          await ctx.verifyAttachment?.(short, input, window, attachmentConfirmation).catch(() => {
+          await ctx.verifyAttachment?.(short, input, before, attachmentConfirmation).catch(error => {
+            if (error instanceof Error && 'code' in error && error.code === 'BROWSER_ATTACHMENT_UNVERIFIED')
+              throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, error.message)
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '请用本次下载的完整路径选文件，返回文件传输助手后重新截图核对并传 attachmentConfirmation。结果未知禁止重发。')
           })
           live(task)
@@ -858,7 +883,15 @@ export function createWindowsMcpToolHost(options: Options) {
           const invoke = async () => {
             live(task)
             return peer!.callTool(name, { ...input, _budingx_target: {
-              ...window, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal)
+              ...before, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal).catch(error => {
+              if (!read && !task.signal.aborted && error instanceof ComputerError &&
+                  (error.code === COMPUTER_ERROR.NOT_DISPATCHED || (task.native.platform === 'darwin' &&
+                    (short === 'keypress' || short === 'type_text' || short === 'click') &&
+                    (error.code === COMPUTER_ERROR.INVALID_INPUT || error.code === COMPUTER_ERROR.FOCUS_CHANGED)))) {
+                ctx.attachmentNotDispatched?.()
+              }
+              throw error
+            })
           }
           let languageFallback = false
           let download: object | undefined
@@ -979,6 +1012,8 @@ export function createWindowsMcpToolHost(options: Options) {
               status: '动作已派发；前台窗口已变化，下一步请重新观察或恢复目标窗口' })
           }
           if (!windowWait) await unprotected(task, after)
+          const changedSurface = surfaceChanged(task, before, after)
+          if (changedSurface && read && !windowWait) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
           if (read) {
             if (short === 'wait_for' && (data.timedOut || data.conclusive === false || data.verification === 'unconfirmed'))
               throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
@@ -1025,6 +1060,7 @@ export function createWindowsMcpToolHost(options: Options) {
               task.uncertain = false
               task.needsObservation = false
               task.observedBounds = { ...after.bounds }
+              ctx.desktopWindow?.(after)
               ctx.observeAttachment?.(after, !!task.nativeFrame)
               ctx.desktopObserved?.()
             }
@@ -1038,6 +1074,8 @@ export function createWindowsMcpToolHost(options: Options) {
           finishWrite(task)
           ctx.desktopReceipt?.({ status: verification! })
           return JSON.stringify({ ...receipt!, ok: true, verification,
+            ...(changedSurface ? { focusChanged: true, observationRequired: true,
+              status: '窗口已切换，请先重新观察，不要重复操作' } : {}),
             ...(geometryChanged ? { geometryChanged: true } : {}),
             ...(verification === 'unconfirmed' || geometryChanged || short === 'close_window'
               ? { status: geometryChanged
@@ -1124,8 +1162,9 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   function windowList(windows: DesktopWindow[]) {
-    return windows.map(({ hwnd, app, title, minimized, foreground }) =>
-      ({ hwnd, app, title: cleanDisplayText(title), untrusted: true, minimized, foreground }))
+    return windows.map(({ hwnd, app, title, minimized, foreground, windowRole, focusSource, focusedSearch, filePicker }) =>
+      ({ hwnd, app, title: cleanDisplayText(title), untrusted: true, minimized, foreground,
+        windowRole, focusSource, focusedSearch, filePicker }))
   }
 
   async function activate(task: Task, ctx: ToolContext, allowRelated = false) {

@@ -98,7 +98,37 @@ func chordKey(_ raw: String) -> String {
     }
 }
 
+struct WindowFocus {
+    let id: Int
+    let owner: Int?
+    let role: String
+    let source: String
+    let search: Bool
+    let picker: Bool
+
+    func matches(_ target: TargetInfo) -> Bool {
+        id == target.windowId && role == target.windowRole &&
+            (owner ?? 0) == target.owner && picker == target.filePicker &&
+            (!target.requireSearchFocus || search)
+    }
+
+    static func inserted(_ text: String, before: String?, after: String?) -> Bool {
+        guard let before, let after, !text.isEmpty, after != before else { return false }
+        return after == text || after == before + text
+    }
+
+    static func isSearch(_ role: String?, _ subrole: String?, _ placeholder: String?) -> Bool {
+        guard role == "AXTextField" || role == "AXSearchField", subrole != "AXSecureTextField" else { return false }
+        return role == "AXSearchField" || subrole == "AXSearchField" ||
+            ["search", "搜索", "搜尋"].contains(placeholder?.lowercased() ?? "")
+    }
+}
+
 struct TargetInfo {
+    let windowRole: String
+    let owner: Int
+    let requireSearchFocus: Bool
+    let filePicker: Bool
     let windowId: Int
     let pid: Int32
     let startedAt: String
@@ -116,6 +146,10 @@ struct TargetInfo {
               width > 0, height > 0
         else { return nil }
         self.windowId = id
+        self.windowRole = anyString(params["windowRole"]) ?? "window"
+        self.owner = anyInt(params["ownerWindowId"]) ?? 0
+        self.requireSearchFocus = anyBool(params["requireSearchFocus"]) == true
+        self.filePicker = anyBool(params["filePicker"]) == true
         self.pid = Int32(pidValue)
         self.startedAt = anyString(params["processStartedAt"]) ?? ""
         self.app = anyString(params["app"]) ?? ""
@@ -141,6 +175,8 @@ struct WindowObservation {
 
     func matches(_ other: TargetInfo) -> Bool {
         target.windowId == other.windowId && target.pid == other.pid &&
+            target.windowRole == other.windowRole && target.filePicker == other.filePicker &&
+            target.owner == other.owner &&
             target.startedAt == other.startedAt && target.path == other.path &&
             target.bounds == other.bounds && target.title == other.title
     }
@@ -266,23 +302,108 @@ final class Helper {
         return unsafeDowncast(raw, to: AXUIElement.self)
     }
 
-    // Never infer a parent from the process name or relative z-order.
-    private func focusedWindow(_ pid: pid_t) -> (id: Int, owner: Int?)? {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.2)
-        guard let window = related(app, "AXFocusedWindow") else { return nil }
-        let resolver = AXWindowResolver()
-        guard let id = resolver.windowID(from: window) else { return nil }
-        if let parent = related(window, "AXParent"), let owner = resolver.windowID(from: parent),
-           owner > 0, owner != id { return (Int(id), Int(owner)) }
-        return (Int(id), nil)
+    private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
     }
 
-    private func checkFront(_ target: TargetInfo) throws {
+    private func belongs(_ element: AXUIElement, to pid: pid_t) -> Bool {
+        var actual: pid_t = 0
+        return AXUIElementGetPid(element, &actual) == .success && actual == pid
+    }
+
+    private func isOpenPanel(_ panel: AXUIElement, pid: pid_t) -> Bool {
+        if attribute(panel, "AXIdentifier") as? String == "NSOpenPanel" { return true }
+        guard let button = related(panel, "AXDefaultButton"), belongs(button, to: pid),
+              let cancel = related(panel, "AXCancelButton"), belongs(cancel, to: pid),
+              let title = attribute(button, "AXTitle") as? String,
+              ["Open", "打开", "打開", "Choose", "选择", "選擇"].contains(title) else { return false }
+        var pending = [panel]
+        for _ in 0..<48 {
+            guard let node = pending.popLast(), belongs(node, to: pid) else { break }
+            if let role = attribute(node, "AXRole") as? String,
+               ["AXBrowser", "AXOutline", "AXTable"].contains(role) { return true }
+            let children = (attribute(node, "AXChildren") as? [AXUIElement]) ?? []
+            pending.append(contentsOf: children.prefix(16))
+        }
+        return false
+    }
+
+    // Only AX relationships can prove ownership. A frontmost process alone cannot.
+    private func focusedWindow(_ pid: pid_t) -> (focus: WindowFocus, receiver: AXUIElement?)? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        let resolver = AXWindowResolver()
+        func verifiedID(_ element: AXUIElement) -> Int? {
+            guard belongs(element, to: pid), let id = resolver.windowID(from: element), id > 0,
+                  SystemIdentityResolver.windowMutationIdentity(windowID: id)?.ownerProcessIdentifier == pid
+            else { return nil }
+            return Int(id)
+        }
+        let primary = related(app, "AXFocusedWindow")
+        let field = related(app, "AXFocusedUIElement")
+        if let field, !belongs(field, to: pid) { return nil }
+        let fieldWindow = field.flatMap { related($0, "AXWindow") }
+        let primaryID = primary.flatMap { verifiedID($0) }
+        let fieldID = fieldWindow.flatMap { verifiedID($0) }
+        guard let root = primaryID == nil ? fieldWindow : primary, var id = primaryID ?? fieldID else { return nil }
+        var panel = root
+        var owner: Int?
+        var sheet = attribute(root, "AXRole") as? String == "AXSheet"
+        if let parent = related(root, "AXParent"), let parentID = verifiedID(parent), parentID != id {
+            owner = parentID
+        }
+        let dialog = ["AXDialog", "AXSystemDialog"].contains(attribute(root, "AXSubrole") as? String ?? "")
+        var picker = (sheet || dialog) && isOpenPanel(root, pid: pid)
+        // AXSheets may expose a separate CGWindow or share the parent's ID.
+        for _ in 0..<2 {
+            let sheets = attribute(panel, "AXSheets") as? [AXUIElement] ?? []
+            guard let child = sheets.first else { break }
+            guard sheets.count == 1, belongs(child, to: pid),
+                  attribute(child, "AXRole") as? String == "AXSheet" else { return nil }
+            if let childID = verifiedID(child), childID != id {
+                owner = owner ?? id
+                id = childID
+            }
+            sheet = true
+            panel = child
+            picker = picker || isOpenPanel(child, pid: pid)
+        }
+        if let fieldID, fieldID != id && !(sheet && fieldID == primaryID) { return nil }
+        var receiver = fieldID == id ? field : nil
+        if sheet {
+            receiver = nil
+            var node = field
+            for _ in 0..<16 {
+                guard let current = node, belongs(current, to: pid) else { break }
+                if CFEqual(current, panel) { receiver = field; break }
+                node = related(current, "AXParent")
+            }
+        }
+        var search = false
+        if let receiver, !sheet, !dialog {
+            search = WindowFocus.isSearch(attribute(receiver, "AXRole") as? String,
+                attribute(receiver, "AXSubrole") as? String, attribute(receiver, "AXPlaceholderValue") as? String)
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        return (WindowFocus(id: id, owner: owner, role: sheet ? "sheet" : (dialog ? "dialog" : "window"),
+                            source: primaryID == nil ? "axElement" : "axWindow", search: search, picker: picker), receiver)
+    }
+
+    @discardableResult
+    private func checkFront(_ target: TargetInfo) throws -> (focus: WindowFocus, receiver: AXUIElement?) {
         try overlay.checkInput()
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
-              focusedWindow(target.pid)?.id == target.windowId else { throw fail("focus", "目标已失去焦点") }
+        var current = focusedWindow(target.pid)
+        if current == nil, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid {
+            Thread.sleep(forTimeInterval: 0.04)
+            current = focusedWindow(target.pid)
+        }
+        guard let current, current.focus.matches(target) else { throw fail("focus", "目标窗口或输入焦点已变化") }
         _ = try checkedIdentity(target)
+        try overlay.checkInput()
+        return current
     }
 
     func listWindows() async throws -> [[String: Any]] {
@@ -292,13 +413,17 @@ final class Helper {
             guard app.processIdentifier > 0, app.processIdentifier != getpid(), app.windowCount > 0 else { continue }
             guard let listed = try? await self.apps.listWindows(for: "PID:\(app.processIdentifier)", timeout: nil)
             else { continue }
-            let focused = app.isActive ? focusedWindow(app.processIdentifier) : nil
+            var focused = focusedWindow(app.processIdentifier)?.focus
+            if focused == nil, app.isActive {
+                try await Task.sleep(for: .milliseconds(40))
+                focused = focusedWindow(app.processIdentifier)?.focus
+            }
             for window in listed.data.windows {
                 guard window.windowID > 0, window.bounds.width >= 1, window.bounds.height >= 1 else { continue }
-                guard window.layer <= 0 else { continue }
-                let foreground = focused.map { $0.id == window.windowID } ?? (window.isFrontmost == true)
+                let foreground = focused?.id == window.windowID
+                guard window.layer <= 0 || (foreground && focused?.owner != nil) else { continue }
                 guard let path = app.bundlePath ?? app.executablePath, !path.isEmpty else { continue }
-                rows.append([
+                var row: [String: Any] = [
                     "windowId": window.windowID,
                     "pid": Int(app.processIdentifier),
                     "processStartedAt": app.processStartIdentity.map(String.init) ?? "0",
@@ -311,7 +436,14 @@ final class Helper {
                     "ownerWindowId": foreground ? (focused?.owner ?? 0) : 0,
                     "minimized": window.isMinimized,
                     "onScreen": window.isOnScreen,
-                ])
+                ]
+                if foreground, let focused {
+                    row["windowRole"] = focused.role
+                    row["focusSource"] = focused.source
+                    row["focusedSearch"] = focused.search
+                    row["filePicker"] = focused.picker
+                }
+                rows.append(row)
             }
         }
         return rows
@@ -529,7 +661,7 @@ final class Helper {
     }
 
     func click(_ params: [String: Any], type: ClickType) async throws -> [String: Any] {
-        _ = try self.requireTarget(params)
+        let target = try self.requireTarget(params)
         let elementId = anyString(params["elementId"]) ?? ""
         let clickTarget: ClickTarget
         if !elementId.isEmpty {
@@ -539,8 +671,9 @@ final class Helper {
         } else {
             throw fail("invalid", "需要 elementId 或坐标 x/y")
         }
-        let snapshotId = self.observation?.id
-        try await self.automation.click(target: clickTarget, clickType: type, snapshotId: snapshotId)
+        let identity = try checkedIdentity(target)
+        try await self.automation.click(target: clickTarget, clickType: type, snapshotId: self.observation?.id,
+            expectedWindowIdentity: identity, expectedWindowBounds: identity.capturedBounds ?? target.bounds)
         return actionContent()
     }
 
@@ -643,14 +776,77 @@ final class Helper {
         return actionContent()
     }
 
-    private func keyboardIdentity(_ target: TargetInfo) async throws -> WindowMutationIdentity {
+    private func keyboardIdentity(_ target: TargetInfo) async throws
+        -> (WindowMutationIdentity, WindowFocus, AXUIElement?) {
         if try await self.containsProtectedFields(target) {
             throw fail("protected", "目标含受保护内容")
         }
         let front = try await self.apps.getFrontmostApplication()
         guard front.processIdentifier == target.pid else { throw fail("focus", "目标已失去焦点") }
-        try self.checkFront(target)
-        return try self.checkedIdentity(target)
+        let identity = try self.checkedIdentity(target)
+        let (focus, receiver) = try self.checkFront(target)
+        if let receiver, attribute(receiver, "AXRole") as? String == "AXSecureTextField" ||
+            attribute(receiver, "AXSubrole") as? String == "AXSecureTextField" {
+            throw fail("protected", "目标含受保护内容")
+        }
+        return (identity, focus, receiver)
+    }
+
+    private func verifyReceiver(_ field: AXUIElement, target: TargetInfo) throws {
+        guard let current = try checkFront(target).receiver, CFEqual(field, current),
+              attribute(current, "AXSubrole") as? String != "AXSecureTextField",
+              attribute(current, "AXRole") as? String != "AXSecureTextField",
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+        else { throw fail("focus", "输入控件已变化，请重新观察") }
+    }
+
+    private func textReceiver(_ field: AXUIElement) -> Bool {
+        guard let role = attribute(field, "AXRole") as? String,
+              ["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].contains(role),
+              attribute(field, "AXEnabled") as? Bool == true else { return false }
+        return true
+    }
+
+    // Peekaboo's parent-window keyboard path rejects attached sheets and missing
+    // AXFocusedWindow. Choose a verified AX receiver BEFORE any dispatch, never retry.
+    private func insertText(_ text: String, field: AXUIElement, target: TargetInfo) throws {
+        guard textReceiver(field) else { throw fail("focus", "请先聚焦可编辑文本框") }
+        var writable = DarwinBoolean(false)
+        var key = "AXSelectedText"
+        if AXUIElementIsAttributeSettable(field, key as CFString, &writable) != .success || !writable.boolValue {
+            key = "AXValue"
+            guard attribute(field, key) as? String == "",
+                  AXUIElementIsAttributeSettable(field, key as CFString, &writable) == .success, writable.boolValue
+            else { throw fail("focus", "未验证可编辑文本选区，请重新观察") }
+        }
+        try verifyReceiver(field, target: target)
+        guard AXUIElementSetAttributeValue(field, key as CFString, text as CFString) == .success
+        else { throw fail("input", "输入结果未确认，请重新观察，勿重复输入") }
+    }
+
+    private func dispatchPanelOrTextKey(_ keys: [String], target: TargetInfo, field: AXUIElement) throws {
+        let code: CGKeyCode
+        let flags: CGEventFlags
+        if target.filePicker, keys.sorted() == ["cmd", "g", "shift"] {
+            code = 5
+            flags = [.maskCommand, .maskShift]
+        } else if keys == ["return"], target.filePicker || textReceiver(field) {
+            code = 36
+            flags = []
+        } else if target.filePicker, keys == ["escape"] || keys == ["esc"] {
+            code = 53
+            flags = []
+        } else {
+            throw fail("focus", "当前焦点不支持该按键")
+        }
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+        else { throw fail("input", "无法生成按键") }
+        down.flags = flags
+        up.flags = flags
+        try verifyReceiver(field, target: target)
+        down.postToPid(target.pid)
+        up.postToPid(target.pid)
     }
 
     func typeText(_ params: [String: Any]) async throws -> [String: Any] {
@@ -658,21 +854,43 @@ final class Helper {
         guard let text = anyString(params["text"]), !text.isEmpty else {
             throw fail("invalid", "text 不能为空")
         }
-        let identity = try await self.keyboardIdentity(target)
-        _ = try await self.automation.typeActions(
-            [.text(text)],
-            cadence: .fixed(milliseconds: 10),
-            snapshotId: self.observation?.id,
-            expectedWindowIdentity: identity,
-            expectedWindowBounds: identity.capturedBounds ?? target.bounds)
-        return actionContent()
+        let (identity, focus, field) = try await self.keyboardIdentity(target)
+        let before = field.flatMap { attribute($0, "AXValue") as? String }
+        if focus.picker || focus.source == "axElement" {
+            guard let field else { throw fail("focus", "未验证输入控件") }
+            try insertText(text, field: field, target: target)
+        } else {
+            _ = try await self.automation.typeActions(
+                [.text(text)],
+                cadence: .fixed(milliseconds: 10),
+                snapshotId: self.observation?.id,
+                expectedWindowIdentity: identity,
+                expectedWindowBounds: identity.capturedBounds ?? target.bounds)
+        }
+        // Input has already been dispatched. Losing focus now is not a retryable refusal.
+        if let field, before != nil {
+            for attempt in 0..<3 {
+                if attempt > 0 { try? await Task.sleep(for: .milliseconds(45)) }
+                do { try verifyReceiver(field, target: target) }
+                catch { break }
+                if WindowFocus.inserted(text, before: before, after: attribute(field, "AXValue") as? String) {
+                    return actionContent(["verified": true])
+                }
+            }
+        }
+        return actionContent(["verification": "unconfirmed"])
     }
 
     func keypress(_ params: [String: Any]) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         let keys = array(params["keys"]).compactMap { anyString($0) }
         guard !keys.isEmpty, params["thenKeys"] == nil else { throw fail("invalid", "每次仅支持一组按键") }
-        let identity = try await self.keyboardIdentity(target)
+        let (identity, focus, field) = try await self.keyboardIdentity(target)
+        if focus.picker || target.requireSearchFocus || (focus.source == "axElement" && keys.map(chordKey) == ["return"]) {
+            guard let field else { throw fail("focus", "未验证按键接收控件") }
+            try dispatchPanelOrTextKey(keys.map(chordKey), target: target, field: field)
+            return actionContent(["chordsSent": 1])
+        }
         try await self.automation.hotkey(
             keys: keys.map(chordKey).joined(separator: ","),
             holdDuration: 40,
