@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.6（目标） · 2026-12-22 · [P1 06–11 需求](computer-execution-modes/requirements.md) · [设计草案 v0.1](computer-execution-modes/design/design.zh.md) · [状态](computer-execution-modes/STATUS.md) · TUI / Computer / 评测，基线 ca122e4。[x] 范围与草案 [ ] 用户评估 [ ] 计划、实施、验证、集成。仅设计，等待用户评估。
+
 0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 已审核，功能分支实现，补充纯浏览器下载结果、点击优化和 macOS 微信前台输入、OCR 与附件恢复，待实机验收。
 
 0.13.5 · [网页搜索和桌面接管](controlled-downloads/STATUS.md#网页搜索和桌面接管) · [受控下载与跨工具回执](controlled-downloads/STATUS.md) · [macOS 开发构建](macos-build-toolchain/STATUS.md) · 2026-12-16 · 功能分支验证，未发布。
