@@ -6,12 +6,13 @@ import test from 'node:test'
 import { encodePng } from '../../tui/dist/imaging/png.js'
 import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
+import { failureMetadata } from '../../tui/dist/core/tool-diagnostics.js'
 import { Session } from '../../tui/dist/core/session.js'
 import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 
 const prefix = 'windows_computer_use_'
 const publicPrefix = 'computer_'
-const names = ['snapshot', 'screenshot', 'find', 'click', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
+const names = ['snapshot', 'screenshot', 'find', 'click', 'double_click', 'scroll', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
 async function fixture(t, extra = {}) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
   t.after(() => rm(home, { recursive: true, force: true }))
@@ -1328,4 +1329,59 @@ test('macOS hit refusal reports no dispatch, partial double click remains unknow
     assert.deepEqual(receipts,[status])
   }
   assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,2)
+})
+
+test('invalid conversation requests explain the correction and cannot fall back to WeChat input',async t=>{
+  const {call,open,clicks}=await chatFixture(t)
+  const ctx={userRequest:'请在微信中打开联系人甲的会话'}
+  for(const [args,reason] of [
+    [{},'missing_contact'],[{contact:123},'invalid_contact'],[{contact:'甲'.repeat(41)},'contact_too_long'],
+    [{contact:'联系人甲',app:'微信'},'conversation_fields'],[{contact:'联系人'},'contact_not_named']
+  ]) {
+    await assert.rejects(call('Computer',{action:'open_conversation',...args},ctx),error=>{
+      assert.equal(failureMetadata(error,error.code).reason,reason)
+      assert.match(error.message,/"action":"open_conversation","contact":/)
+      assert.doesNotMatch(error.publicReason,/联系人甲/)
+      return true
+    })
+  }
+  await call('snapshot')
+  await assert.rejects(call('click',{x:54,y:188}),{diagnosticReason:'conversation_required'})
+  await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'conversation_required'})
+  assert.equal(clicks(),0)
+  assert.equal((await open()).verified,true)
+  assert.equal(clicks(),1)
+  await call('snapshot')
+  await call('keypress',{keys:['down']})
+})
+
+test('unknown WeChat sheet action stops cross-tool replay until the main window is observed',async t=>{
+  const {state,call}=await fixture(t)
+  state.platform='darwin'
+  Object.assign(state.window,{app:'WeChat',windowRole:'sheet',filePicker:false})
+  await call('snapshot')
+  state.hook=()=>{throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)}
+  await assert.rejects(call('keypress',{keys:['down']}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED,diagnosticReason:'sheet_unconfirmed'})
+  state.hook=undefined
+  await call('snapshot')
+  const before=state.calls.length
+  for(const [action,args] of [['click',{x:60,y:30}],['keypress',{keys:['enter']}],['drag',{}],['scroll',{}],['double_click',{x:60,y:30}]])
+    await assert.rejects(call(action,args),{diagnosticReason:'sheet_unconfirmed'})
+  assert.equal(state.calls.length,before)
+  state.window={...state.window,windowRole:'window',mainWindow:true}
+  await call('snapshot')
+  await call('keypress',{keys:['down']})
+})
+
+test('unconfirmed WeChat sheet receipt keeps observation available but pauses input',async t=>{
+  const {state,call}=await fixture(t)
+  state.platform='darwin'
+  Object.assign(state.window,{app:'微信',windowRole:'sheet',filePicker:false})
+  await call('snapshot')
+  state.result={ok:true,verification:'unconfirmed'}
+  const receipt=JSON.parse(await call('click',{x:60,y:30}))
+  assert.match(receipt.status,/弹窗/)
+  state.result=undefined
+  await call('snapshot')
+  await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'sheet_unconfirmed'})
 })

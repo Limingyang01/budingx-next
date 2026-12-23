@@ -18,6 +18,8 @@ const reasons = [
   'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
   'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
   'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed', 'no_text_receiver',
+  'missing_contact', 'invalid_contact', 'contact_too_long', 'contact_not_named', 'conversation_fields',
+  'conversation_required', 'sheet_unconfirmed',
   'hit_window', 'hit_owner', 'hit_bounds', 'hit_outside', 'hit_missing', 'hit_stop',
   'missing_window', 'invalid_window', 'engine_refused', 'app_unavailable', 'app_ambiguous'
 ] as const
@@ -27,6 +29,7 @@ export function failureMetadata(error: unknown, code: string): TraceAttributes {
   const reason = error instanceof Error && 'diagnosticReason' in error
     ? reasons.find(item => item === error.diagnosticReason) : undefined
   const required: Partial<Record<DiagnosticReason, string>> = {
+    missing_contact: 'contact', conversation_fields: 'action,contact',
     missing_target: 'elementId|x+y', missing_query: 'query', missing_element: 'elementId',
     missing_text: 'text', missing_value: 'value', invalid_keys: 'keys', invalid_window: 'window'
   }

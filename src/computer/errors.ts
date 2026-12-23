@@ -53,16 +53,35 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
   BUDINGX_COMPUTER_023: '当前无法在后台启动该应用。请手动打开目标应用及所需窗口，再用 Computer observe 观察，不要反复启动'
 }
 
+export const sheetRecovery = '微信弹窗操作结果未知。停止输入，请用户核对并处理弹窗，回到微信主窗口后用 observe 重新观察。'
+
+const conversationHints = {
+  missing_contact: '缺少 contact。',
+  invalid_contact: 'contact 必须是非空的纯文本名称。',
+  contact_too_long: 'contact 超过 40 个字符，不能截短姓名。',
+  contact_not_named: '无法从本轮用户原文核对完整名称，请用户明确点名，不可猜测。',
+  conversation_fields: '请移除 app、window 等额外字段。'
+} as const
+
+function safeHint(reason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
+  if (reason === 'sheet_unconfirmed') return sheetRecovery
+  if (reason === 'conversation_required') return '会话尚未核验，禁止改用坐标或按键。请先观察微信主窗口，再用 open_conversation 核验。'
+  if (reason && Object.hasOwn(conversationHints, reason))
+    return conversationHints[reason as keyof typeof conversationHints] +
+      '先 observe 微信主窗口，再仅传 {"action":"open_conversation","contact":"用户点名的完整名称"}。禁止改用坐标或按键。'
+}
+
 export class ComputerError extends Error {
   readonly code: ComputerErrorCode
 
   // Only the fixed catalog entry is safe for the turn-level error summary.
   get publicReason(): string {
-    return MESSAGES[this.code]
+    return safeHint(this.diagnosticReason) ?? MESSAGES[this.code]
   }
 
   constructor(code: ComputerErrorCode, detail?: string,
     readonly diagnosticReason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
+    detail ??= safeHint(diagnosticReason)
     super(detail ? `${MESSAGES[code]}（${detail}）` : MESSAGES[code])
     this.name = 'ComputerError'
     this.code = code

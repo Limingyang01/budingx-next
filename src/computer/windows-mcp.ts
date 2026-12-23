@@ -12,7 +12,7 @@ import { SessionWriterLock } from '../storage/session-store.js'
 import { computerConfigPath, loadComputerConfig } from './config.js'
 import { isNativeTool, nativeToolShortName, publicNativeToolName, WINCU_PREFIX } from './wincu.js'
 import type { ComputerDriver, DesktopWindow, Rectangle } from './driver.js'
-import { COMPUTER_ERROR, ComputerError } from './errors.js'
+import { COMPUTER_ERROR, ComputerError, sheetRecovery } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController } from './permissions.js'
 import type { ProvisioningController } from './provisioning.js'
@@ -73,6 +73,8 @@ type Task = {
   steps: number
   uncertain: boolean
   activationPending?: string
+  conversationRequired?: boolean
+  uncertainSheet?: string
   pendingConversation?: { target: string; contact: string; attempted: boolean }
   boundTarget?: DesktopWindow
   needsObservation?: boolean
@@ -87,6 +89,8 @@ const upstreamNames = ['Snapshot', 'Screenshot', 'Click', 'Type', 'Shortcut', 'S
 const captures = new Set<string>(['Snapshot', 'Screenshot'])
 const reads = new Set<string>(['Snapshot', 'Screenshot', 'WaitFor'])
 const pathKey = (path: string) => path.startsWith('/') ? path : path.toLowerCase()
+const isWeChat = (window: DesktopWindow) => /^(?:微信|wechat|weixin)(?:\.app)?$/i.test(window.app)
+const processKey = (window: DesktopWindow) => [window.pid, window.processStartedAt, pathKey(window.path)].join(':')
 const identity = (window: DesktopWindow) => [window.hwnd, window.pid, window.processStartedAt, pathKey(window.path)].join(':')
 const sameBounds = (left: Rectangle, right: Rectangle) => left.left === right.left && left.top === right.top &&
   left.width === right.width && left.height === right.height
@@ -854,6 +858,12 @@ export function createWindowsMcpToolHost(options: Options) {
         const window = observesWindow.has(short) && !pinnedObservation
           ? await observationTarget(task, false) : await target(task, !windowWait)
         ctx.desktopWindow?.(window)
+        if (!read && task.native.platform === 'darwin') {
+          if (task.uncertainSheet === processKey(window))
+            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'sheet_unconfirmed')
+          if (!selectingChat && task.conversationRequired && isWeChat(window))
+            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'conversation_required')
+        }
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
         ctx.desktopStage?.('validation')
@@ -878,6 +888,8 @@ export function createWindowsMcpToolHost(options: Options) {
         await prepare(task.signal)
         live(task)
         task.steps++
+        const weChatSheet = task.native.platform === 'darwin' && isWeChat(window) &&
+          window.windowRole === 'sheet' && !window.filePicker
         const state = read ? 'observing' : 'acting'
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
           state: task.uncertain ? 'paused' : state })
@@ -957,6 +969,7 @@ export function createWindowsMcpToolHost(options: Options) {
               data.moved === false || data.posted === false || data.activated === false ||
               (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length > 0 &&
                 data.chordsSent !== input.thenKeys.length + 1)
+            if (unconfirmed && weChatSheet) task.uncertainSheet = processKey(window)
             verification = unconfirmed ? 'unconfirmed' : observed ? 'observed' : 'sent'
             if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision === false ? 'no-vision' : 'no-evidence')
             if (short === 'type_text' && !data.verified) ctx.desktopCheck?.('recheck')
@@ -1101,6 +1114,9 @@ export function createWindowsMcpToolHost(options: Options) {
                   imageScaleY: height / b.height, coordinateHint: 'For this image use coordinateSpace=image with raw image pixels.' })
                 result.text = JSON.stringify(metadata)
               }
+              if (task.uncertainSheet === processKey(after) && after.windowRole === 'window' &&
+                  after.mainWindow && !after.ownerHwnd && !after.filePicker && after.foreground)
+                task.uncertainSheet = undefined
               task.uncertain = false
               task.needsObservation = false
               task.observedBounds = { ...after.bounds }
@@ -1125,7 +1141,7 @@ export function createWindowsMcpToolHost(options: Options) {
               ? { status: geometryChanged
                   ? '动作已派发；窗口位置或大小已变化，下一步请重新观察'
                   : verification === 'unconfirmed'
-                    ? '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复操作'
+                    ? weChatSheet ? sheetRecovery : '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复操作'
                     : '动作已派发；下一步请重新观察目标窗口' }
               : {}) })
         } catch (error) {
@@ -1144,6 +1160,7 @@ export function createWindowsMcpToolHost(options: Options) {
             ctx.desktopReceipt?.({ status: 'not_dispatched' })
             finishWrite(task)
           } else {
+            if (!read && weChatSheet) task.uncertainSheet = processKey(window)
             if (!read) task.uncertain = true
             try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
             if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
@@ -1178,6 +1195,9 @@ export function createWindowsMcpToolHost(options: Options) {
               }
             }
           }
+          if (weChatSheet && !read && !refused && !mapped.diagnosticReason &&
+              (mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED || mapped.code === COMPUTER_ERROR.ENGINE_ERROR))
+            throw new ComputerError(mapped.code, undefined, 'sheet_unconfirmed')
           // Only a previously usable frame can be recovered. A changed frame
           // stays invalid even when the new window has identical geometry.
           if (frame && !task.uncertain && ctx.vision !== false && name.startsWith(WINCU_PREFIX) &&
@@ -1338,7 +1358,7 @@ export function createWindowsMcpToolHost(options: Options) {
   // hit testing, action journal and attachment checks for every internal step.
   async function openConversation(task: Task, ctx: ToolContext, contact: string) {
     const window = await target(task)
-    if (task.native.platform !== 'darwin' || !/^(?:微信|wechat|weixin)(?:\.app)?$/i.test(window.app) ||
+    if (task.native.platform !== 'darwin' || !isWeChat(window) ||
         window.windowRole !== 'window' || window.filePicker || window.ownerHwnd ||
         (ctx.allowedToolNames && !['computer_click','computer_ocr'].every(n => ctx.allowedToolNames!.includes(n))))
       throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '请先观察已授权的微信主窗口，确认本轮允许文字识别和点击。')
@@ -1361,7 +1381,10 @@ export function createWindowsMcpToolHost(options: Options) {
     const report = (state: string, dispatched = false) => {
       const verified = state === 'selected'
       ctx.conversationResult?.(state, dispatched, verified, reason)
-      if (verified) task.pendingConversation = undefined
+      if (verified) {
+        task.pendingConversation = undefined
+        task.conversationRequired = false
+      }
       if (!verified || dispatched) invalidateObservation(task)
       return JSON.stringify({ ok: verified, action: 'open_conversation', state, reason, verified, dispatched,
         status: verified ? '已核对右侧会话标题。下一步先观察当前聊天窗口并复核收件人。'
@@ -1409,7 +1432,7 @@ export function createWindowsMcpToolHost(options: Options) {
     summary: 'macOS 微信先 observe，选择用户明确点名的可见会话优先用 {"action":"open_conversation","contact":"联系人完整名称"}，会检查左侧会话行并核对右侧标题。未验证禁止发送。操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
-      contact: { type: 'string', description: 'open_conversation 专用。使用本轮用户明确要求的微信会话全名。' },
+      contact: { type: 'string', description: 'open_conversation 必填。只传 action 和 contact，照录本轮用户明确点名的微信会话全名。未点名请向用户询问。' },
       window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
@@ -1427,11 +1450,15 @@ export function createWindowsMcpToolHost(options: Options) {
       }
       const task = await begin(ctx)
       if (input.action === 'open_conversation') {
+        ctx.desktopStage?.('validation')
+        if (task.native.platform === 'darwin') task.conversationRequired = true
         const contact = typeof input.contact === 'string' ? input.contact.trim().normalize('NFC') : ''
-        if (!contact || contact.length > 40 || cleanDisplayText(contact) !== contact ||
-            !namesContact(ctx.userRequest, contact) ||
-            Object.keys(input).some(k => !['action','contact'].includes(k)))
-          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '仅传本轮用户点名的会话全名 contact。')
+        const reason = input.contact === undefined || input.contact === '' ? 'missing_contact'
+          : contact.length > 40 ? 'contact_too_long'
+          : !contact || cleanDisplayText(contact) !== contact ? 'invalid_contact'
+          : Object.keys(input).some(k => !['action', 'contact'].includes(k)) ? 'conversation_fields'
+          : !namesContact(ctx.userRequest, contact) ? 'contact_not_named' : undefined
+        if (reason) throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, undefined, reason)
         return openConversation(task, ctx, contact)
       }
       if (input.action === 'status') return '内置 Computer Use 引擎' + (peer ? '已连接；' : '尚未连接；') +

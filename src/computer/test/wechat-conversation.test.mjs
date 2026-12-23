@@ -42,3 +42,10 @@ test('OCR header diagnostics and spaced search glyphs',()=>{
   assert.equal(match(anchor,anchor,title).reason,'search_multiple')
   assert.equal(match(anchor,title,line('搜索网络结果',105)).reason,'search_results')
 })
+
+test('recipient declarations preserve repeated characters and reject shortened names',()=>{
+  for(const request of ['联系人是安安','微信联系人叫安安，打开会话','打开微信的安安的聊天记录','给安安发条消息'])
+    assert.equal(namesContact(request,'安安'),true,request)
+  for(const request of ['联系人是安安安','联系人是小安安','联系人是安安同学','消息里提到了安安'])
+    assert.equal(namesContact(request,'安安'),false,request)
+})
