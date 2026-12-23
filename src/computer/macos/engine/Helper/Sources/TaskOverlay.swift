@@ -122,11 +122,14 @@ final class TaskOverlay: NSObject {
         return panel
     }
 
-    func checkPoint(_ point: CGPoint) throws {
+    @discardableResult
+    func checkPoint(_ point: CGPoint) throws -> CGPoint {
         guard let primary = NSScreen.screens.first, let button else { throw fail("overlay", "停止按钮不可用") }
-        if button.frame.contains(CGPoint(x: point.x, y: primary.frame.maxY - point.y)) {
-            throw fail("covered", "目标位置被停止按钮遮挡")
+        let location = appKitPoint(point, primaryTop: primary.frame.maxY)
+        if button.frame.contains(location) {
+            throw fail("hit_stop", "目标位置被停止按钮遮挡")
         }
+        return location
     }
 
     @objc private func render() {

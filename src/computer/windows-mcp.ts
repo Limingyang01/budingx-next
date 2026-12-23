@@ -1130,10 +1130,14 @@ export function createWindowsMcpToolHost(options: Options) {
               : {}) })
         } catch (error) {
           task.needsObservation = true
+          // Only the macOS helper's pre-event guards emit hit_*.
+          // A partially posted double click returns input_unknown instead.
+          const hitRefusal = task.native.platform === 'darwin' && error instanceof ComputerError &&
+            error.code === COMPUTER_ERROR.POINT_COVERED && error.diagnosticReason?.startsWith('hit_')
           const refused = !read && !task.signal.aborted && error instanceof ComputerError &&
-            error.code === COMPUTER_ERROR.NOT_DISPATCHED
+            (error.code === COMPUTER_ERROR.NOT_DISPATCHED || hitRefusal)
           if (refused) {
-            if (task.native.platform !== 'darwin' || !frame || !ctx.desktopRecoveryFrame)
+            if (!hitRefusal && (task.native.platform !== 'darwin' || !frame || !ctx.desktopRecoveryFrame))
               return rejectWrite(task, name, ctx, error)
             invalidateObservation(task)
             task.journal.write(task.steps, name, 'rejected')
@@ -1150,7 +1154,7 @@ export function createWindowsMcpToolHost(options: Options) {
           // with the original error; never issue a second click or keystroke.
           if (task.native.platform === 'darwin' && !pinnedObservation && frame &&
               ['keypress', 'click', 'type_text'].includes(short) &&
-              (refused || mapped.code === COMPUTER_ERROR.ENGINE_ERROR || mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED ||
+              ((refused && !hitRefusal) || mapped.code === COMPUTER_ERROR.ENGINE_ERROR || mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED ||
                 mapped.code === COMPUTER_ERROR.STALE_ELEMENT) &&
               ctx.vision !== false && ctx.desktopRecoveryFrame &&
               (!ctx.allowedToolNames || ctx.allowedToolNames.includes('computer_screenshot'))) {
@@ -1229,11 +1233,11 @@ export function createWindowsMcpToolHost(options: Options) {
             const candidates = await discover(task, false).catch(() => [])
             const recovered = await recoverForeground(task, window, candidates).catch(() => undefined)
             live(task)
-            if (recovered) throw new ComputerError(mapped.code, '已定位关联前台窗口，请先观察新界面，未重放操作')
+            if (recovered) throw new ComputerError(mapped.code, '已定位关联前台窗口，请先观察新界面，未重放操作', mapped.diagnosticReason)
             const handles = candidates.filter(candidate =>
               pathKey(candidate.path) === pathKey(window.path) && candidate.hwnd !== window.hwnd
             ).slice(0, 8).map(candidate => candidate.hwnd)
-            if (handles.length) throw new ComputerError(mapped.code, '同应用其他已授权窗口候选 ' + handles.join(', '))
+            if (handles.length) throw new ComputerError(mapped.code, '同应用其他已授权窗口候选 ' + handles.join(', '), mapped.diagnosticReason)
           }
           throw mapped
         }

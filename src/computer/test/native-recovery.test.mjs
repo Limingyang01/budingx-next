@@ -1312,3 +1312,20 @@ test('transient missing header requires two fresh matching rows before click',as
   assert.equal((await open()).verified,true)
   assert.equal(clicks(),1)
 })
+
+test('macOS hit refusal reports no dispatch, partial double click remains unknown', async t => {
+  const {call,state}=await fixture(t)
+  state.platform='darwin'
+  for (const [error,status] of [
+    [new ComputerError(COMPUTER_ERROR.POINT_COVERED,undefined,'hit_window'),'not_dispatched'],
+    [new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED),'unknown']
+  ]) {
+    state.hook=undefined
+    await call('snapshot')
+    const receipts=[]
+    state.hook=()=>{throw error}
+    await assert.rejects(call('click',{x:60,y:30},{desktopReceipt:r=>receipts.push(r.status)}),{code:error.code})
+    assert.deepEqual(receipts,[status])
+  }
+  assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,2)
+})

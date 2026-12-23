@@ -18,6 +18,7 @@ const reasons = [
   'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
   'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
   'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed', 'no_text_receiver',
+  'hit_window', 'hit_owner', 'hit_bounds', 'hit_outside', 'hit_missing', 'hit_stop',
   'missing_window', 'invalid_window', 'engine_refused', 'app_unavailable', 'app_ambiguous'
 ] as const
 export type DiagnosticReason = typeof reasons[number]

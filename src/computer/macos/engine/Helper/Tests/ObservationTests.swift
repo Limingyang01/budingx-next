@@ -8,11 +8,22 @@ final class ObservationTests: XCTestCase {
         let target = try XCTUnwrap(TargetInfo(params: ["pid": 42, "windowId": 7,
             "bounds": ["x": -100, "y": 0, "width": 100, "height": 80]]))
         let point = CGPoint(x: -10, y: 20)
-        XCTAssertTrue(target.acceptsHit(point, id: 7, ownerPID: 42, bounds: target.bounds))
-        XCTAssertFalse(target.acceptsHit(point, id: 6, ownerPID: 42, bounds: target.bounds))
-        XCTAssertFalse(target.acceptsHit(point, id: 7, ownerPID: 43, bounds: target.bounds))
-        XCTAssertFalse(target.acceptsHit(point, id: 7, ownerPID: 42, bounds: target.bounds.offsetBy(dx: 3, dy: 0)))
-        XCTAssertFalse(target.acceptsHit(.zero, id: 7, ownerPID: 42, bounds: target.bounds))
+        func check(_ hit: Int, pid: Int = 42, live: CGRect? = nil) -> String? {
+            target.hitFailure(point, mouseWindow: hit, ownerPID: pid, bounds: live ?? target.bounds)
+        }
+        // A click-through overlay can overlap this rectangle while AppKit hits window 7.
+        XCTAssertNil(check(7))
+        XCTAssertEqual(check(6), "hit_window")
+        XCTAssertEqual(check(0), "hit_missing")
+        XCTAssertEqual(check(7, pid: 43), "hit_owner")
+        XCTAssertNil(check(7, live: target.bounds.offsetBy(dx: 0.5, dy: 0)))
+        XCTAssertEqual(check(7, live: target.bounds.offsetBy(dx: 3, dy: 0)), "hit_bounds")
+        XCTAssertEqual(target.hitFailure(.zero, mouseWindow: 7, ownerPID: 42, bounds: target.bounds), "hit_outside")
+    }
+
+    func testMouseHitUsesPrimaryScreenPointsEvenOnOtherDisplays() {
+        XCTAssertEqual(appKitPoint(CGPoint(x: -20, y: -90), primaryTop: 900), CGPoint(x: -20, y: 990))
+        XCTAssertEqual(appKitPoint(CGPoint(x: 30, y: 980), primaryTop: 900), CGPoint(x: 30, y: -80))
     }
 
     func testCustomTextReceiverRequiresFocusedWritableSelection() {

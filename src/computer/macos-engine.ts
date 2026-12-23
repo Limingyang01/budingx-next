@@ -47,6 +47,13 @@ function helperError(error: { code?: unknown; message?: unknown } | null | undef
     case 'no_text_receiver': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
       '窗口仍在前台，但无法核验输入控件。文字未输入。核对最新截图中的目标会话，或用 computer_find 查找联系人。不要重复输入或反复 select。', 'no_text_receiver')
     case 'focus': return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+    case 'hit_window':
+    case 'hit_owner':
+    case 'hit_bounds':
+    case 'hit_outside':
+    case 'hit_missing':
+    case 'hit_stop':
+      return new ComputerError(COMPUTER_ERROR.POINT_COVERED, undefined, code)
     case 'covered': return new ComputerError(COMPUTER_ERROR.POINT_COVERED)
     case 'stopped': return new ComputerError(COMPUTER_ERROR.STOPPED)
     case 'ocr': return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR, '文字识别不可用，请查看辅助功能树或截图', 'ocr_unavailable')

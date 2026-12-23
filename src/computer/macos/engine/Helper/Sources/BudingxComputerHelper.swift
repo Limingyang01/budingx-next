@@ -9,6 +9,11 @@ import PeekabooFoundation
 // This file is original Budingx code; it links the vendored Peekaboo automation core
 // (MIT) and exposes only the operations the Node host authorizes.
 
+// Quartz and AppKit use opposite vertical axes, both in logical screen points.
+func appKitPoint(_ point: CGPoint, primaryTop: CGFloat) -> CGPoint {
+    CGPoint(x: point.x, y: primaryTop - point.y)
+}
+
 struct HelperError: Error {
     let code: String
     let message: String
@@ -169,11 +174,16 @@ struct TargetInfo {
         self.bounds = CGRect(x: x, y: y, width: width, height: height)
     }
 
-    func acceptsHit(_ point: CGPoint, id: Int, ownerPID: Int, bounds live: CGRect) -> Bool {
+    func hitFailure(_ point: CGPoint, mouseWindow: Int, ownerPID: Int, bounds live: CGRect) -> String? {
+        guard bounds.contains(point), live.contains(point) else { return "hit_outside" }
+        guard mouseWindow > 0 else { return "hit_missing" }
+        guard mouseWindow == windowId else { return "hit_window" }
+        guard ownerPID == Int(pid) else { return "hit_owner" }
         // Host bounds are rounded to whole screen points.
-        id == windowId && ownerPID == Int(pid) && bounds.contains(point) && live.contains(point) &&
-            abs(bounds.minX - live.minX) <= 0.5 && abs(bounds.minY - live.minY) <= 0.5 &&
-            abs(bounds.width - live.width) <= 0.5 && abs(bounds.height - live.height) <= 0.5
+        guard abs(bounds.minX - live.minX) <= 0.5, abs(bounds.minY - live.minY) <= 0.5,
+              abs(bounds.width - live.width) <= 0.5, abs(bounds.height - live.height) <= 0.5
+        else { return "hit_bounds" }
+        return nil
     }
 
     var windowObservation: [String: Any] {
@@ -724,25 +734,23 @@ final class Helper {
 
     private func checkHit(_ point: CGPoint, target: TargetInfo) throws {
         try checkFront(target)
-        try overlay.checkPoint(point)
+        let location = try overlay.checkPoint(point)
+        // A front-to-back rectangle scan also finds click-through overlays and
+        // transparent corners. Use Quartz for live identity and geometry only.
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-            kCGNullWindowID) as? [[String: Any]] else { throw fail("not_dispatched", "无法验证点击位置") }
-        // Front to back. Only our own mouse-transparent borders are exempt;
-        // the interactive stop button has a separate check above.
-        for window in windows {
-            guard let pid = anyInt(window[kCGWindowOwnerPID as String]),
-                  let id = anyInt(window[kCGWindowNumber as String]),
-                  let raw = window[kCGWindowBounds as String] as? [String: Any],
-                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary)
-            else { throw fail("not_dispatched", "无法验证窗口层次") }
-            if pid == Int(getpid()) || !bounds.contains(point) { continue }
-            guard target.acceptsHit(point, id: id, ownerPID: pid, bounds: bounds) else { break }
-            try overlay.checkInput()
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
-            else { throw fail("focus", "目标已失去焦点") }
-            return
+                  kCGNullWindowID) as? [[String: Any]],
+              let window = windows.first(where: { anyInt($0[kCGWindowNumber as String]) == target.windowId }),
+              let pid = anyInt(window[kCGWindowOwnerPID as String]),
+              let raw = window[kCGWindowBounds as String] as? [String: Any],
+              let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary)
+        else { throw fail("hit_missing", "无法验证目标窗口") }
+        let hit = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0)
+        if let reason = target.hitFailure(point, mouseWindow: hit, ownerPID: pid, bounds: bounds) {
+            throw fail(reason, "点击位置已被遮挡或窗口已变化")
         }
-        throw fail("covered", "点击位置已被遮挡或窗口已变化")
+        try overlay.checkInput()
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+        else { throw fail("focus", "目标已失去焦点") }
     }
 
     private func foregroundClick(_ point: CGPoint, target: TargetInfo, type: ClickType) throws {
