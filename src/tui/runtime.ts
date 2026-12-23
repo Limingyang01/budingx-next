@@ -906,6 +906,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   session.on((event) => {
     if (event.type === 'denial_recorded') denials.push(event.denial)
+    if (event.type === 'question_requested' || event.type === 'question_answered' || event.type === 'question_cancelled')
+      windowsMcpHost.questionWaiting(session.id, event.turnId, event.type === 'question_requested')
     if (event.type === 'turn_finalized') void computerHost.close(session.id, event.turnId).catch(() => undefined)
   })
   function setPermissionMode(mode: PermissionMode): boolean {

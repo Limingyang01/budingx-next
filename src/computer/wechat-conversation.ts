@@ -5,6 +5,7 @@ export type ConversationMatch =
   | { state: 'selected' | 'ambiguous' | 'not_found' }
   | { state: 'unavailable'; reason: string }
   | { state: 'row'; x: number; y: number }
+  | { state: 'header'; x: number; y: number }
 
 function normalized(text: string) {
   return text.normalize('NFC').trim().replace(/\s+/gu, ' ')
@@ -33,8 +34,13 @@ export function locateConversation(data: unknown, contact: string, bounds: Recta
   const frame = data as { source?: string; complete?: boolean; lines?: unknown[] }
   if (frame?.source !== 'ocr' || !Array.isArray(frame.lines)) return { state: 'unavailable', reason: 'ocr_invalid' }
   if (frame.complete !== true) return { state: 'unavailable', reason: 'ocr_incomplete' }
+  const rows = visibleLabels(frame.lines, bounds)
+  return matchLabels(rows, normalized(contact), bounds)
+}
+
+function visibleLabels(lines: unknown[], bounds: Rectangle) {
   const rows: Label[] = []
-  for (const value of frame.lines) {
+  for (const value of lines) {
     const line = value as { text?: string; bounds?: Rectangle & { x: number; y: number }; confidence?: number }
     const b = line?.bounds
     if (!b || typeof line.text !== 'string' || typeof line.confidence !== 'number' ||
@@ -44,34 +50,70 @@ export function locateConversation(data: unknown, contact: string, bounds: Recta
     rows.push({ text: normalized(line.text), x: Math.floor(b.x + b.width / 2), y: Math.floor(b.y + b.height / 2),
       left: b.x, height: b.height, confidence: line.confidence })
   }
-  if (!rows.length) return { state: 'unavailable', reason: 'ocr_empty' }
+  return rows
+}
+
+function isHeader(r: Label, bounds: Rectangle) {
+  return r.left >= bounds.left + bounds.width * 0.30 && r.left < bounds.left + bounds.width * 0.65 &&
+    r.y - bounds.top < Math.min(60, bounds.height * 0.09) && r.confidence >= 0.85
+}
+
+// Use the existing AX snapshot, never a generic static text match from the chat body.
+export function accessibleConversation(data: unknown, contact: string, bounds: Rectangle): ConversationMatch | undefined {
+  const tree = data as { truncated?: boolean; elements?: unknown[] }
+  if (tree?.truncated !== false || !Array.isArray(tree.elements)) return
+  const elements = tree.elements
+  const labels = (role: string) => visibleLabels(elements.flatMap(item => {
+    const node = item as { role?: string; secure?: boolean; enabled?: boolean; label?: string; title?: string; bounds?: unknown }
+    if (node?.role !== role || node.secure || node.enabled === false) return []
+    return [{ text: node.label || node.title, confidence: 1, bounds: node.bounds }]
+  }), bounds)
+  const headings = labels('AXHeading').filter(r => isHeader(r, bounds))
+  if (headings.length !== 1) return
+  const heading = headings[0]
   const target = normalized(contact)
+  const rows = labels('AXRow').filter(r => r.text === target && r.x < heading.left &&
+    r.y > heading.y + heading.height && r.x < bounds.left + bounds.width * 0.35)
+  if (rows.length > 1) return { state: 'ambiguous' }
+  if (heading.text === target) return { state: 'header', x: heading.x, y: heading.y }
+  if (rows.length) return { state: 'row', x: rows[0].x, y: rows[0].y }
+}
+
+function matchLabels(rows: Label[], target: string, bounds: Rectangle): ConversationMatch {
+  if (!rows.length) return { state: 'unavailable', reason: 'ocr_empty' }
   const top = rows.filter(r => r.y - bounds.top < Math.min(76, bounds.height * 0.1) && r.confidence >= 0.6)
   const search = top.filter(r => r.left < bounds.left + 0.35 * bounds.width &&
     /^(?:[QO🔍]\s*)?(?:搜\s*[索尋]|Search)$/iu.test(r.text))
   if (rows.some(r => /^(搜索网络结果|搜尋網路結果|Searchtheweb)$/iu.test(r.text.replace(/\s+/gu, ''))))
     return { state: 'unavailable', reason: 'search_results' }
-  if (search.length !== 1) return { state: 'unavailable', reason: search.length ? 'search_multiple' : 'search_missing' }
+  if (search.length > 1) return { state: 'unavailable', reason: 'search_multiple' }
   const anchor = search[0]
-  const heading = top.filter(r => r.left > anchor.left + 5 * anchor.height &&
-    r.left < bounds.left + bounds.width * 0.65 && Math.abs(r.y - anchor.y) <= anchor.height &&
-    !/^[+…•·⋯.]+$/.test(r.text)).sort((a,b) => a.left - b.left)[0]
+  const headings = top.filter(r => !/^[+…•·⋯.]+$/.test(r.text) && (anchor
+    ? r.left > anchor.left + 5 * anchor.height && r.left < bounds.left + bounds.width * 0.65 &&
+      Math.abs(r.y - anchor.y) <= anchor.height
+    : isHeader(r, bounds))).sort((a,b) => a.left - b.left)
+  if (!anchor && headings.length !== 1) return { state: 'unavailable', reason: 'search_missing' }
+  const heading = headings[0]
   if (!heading) return { state: 'unavailable', reason: 'heading_missing' }
-  const column = rows.filter(r => r.left >= anchor.left - anchor.height && r.x < heading.left &&
-    r.y > anchor.y + anchor.height)
+  const column = rows.filter(r => r.x < heading.left && (anchor
+    ? r.left >= anchor.left - anchor.height && r.y > anchor.y + anchor.height
+    : r.x < bounds.left + bounds.width * 0.35 && r.y > heading.y + heading.height))
   const timestamp = /^(?:\d{1,2}[:：]\d{2}|昨天|星期[一二三四五六日天]|Yesterday)$/i
-  const names = column.filter(r => {
+  const candidates = column.filter(r => {
     const preview = column.some(item => Math.abs(item.left - r.left) <= r.height &&
       item.y > r.y + 0.65 * r.height && item.y <= r.y + 1.85 * r.height && item.height <= r.height * 1.2)
     // Vision sometimes merges the time and the title. Require a second line
     // as well to avoid treating a message ending in a timestamp as a name.
     if (r.text.startsWith(target + ' ')) return preview && timestamp.test(r.text.slice(target.length + 1))
     if (r.text !== target) return false
-    return preview || column.some(time => time.left > r.x &&
+    const timed = column.some(time => time.left > r.x &&
       Math.abs(time.y - r.y) <= r.height * 0.55 && timestamp.test(time.text))
+    return preview || timed
   })
-  if (names.length > 1) return { state:'ambiguous' }
+  if (candidates.length > 1) return { state:'ambiguous' }
+  if (!anchor && heading.text === target) return { state: 'header', x: heading.x, y: heading.y }
+  if (!anchor && !candidates.length) return { state: 'unavailable', reason: 'search_missing' }
   if (heading.text === target && heading.confidence >= 0.8) return { state:'selected' }
-  if (!names.length || names[0].confidence < 0.75) return { state:'not_found' }
-  return { state:'row', x:names[0].x, y:names[0].y }
+  if (!candidates.length || candidates[0].confidence < 0.75) return { state:'not_found' }
+  return { state:'row', x:candidates[0].x, y:candidates[0].y }
 }

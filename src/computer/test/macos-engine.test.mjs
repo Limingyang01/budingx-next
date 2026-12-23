@@ -445,3 +445,11 @@ test('macOS hit refusals retain only typed reasons and the 016 code', async () =
     } finally { await client.close() }
   }
 })
+
+test('macOS search text pins the search receiver through helper dispatch',async t=>{
+  const {call,log}=await macHost(t,'--sheet')
+  await call('Computer',{action:'observe',app:'Notes'})
+  await call('computer_type_text',{text:'fixture'})
+  const events=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(events.find(row=>row.op==='type_text').params.requireSearchFocus,true)
+})

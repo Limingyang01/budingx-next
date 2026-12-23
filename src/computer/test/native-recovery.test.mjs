@@ -12,8 +12,8 @@ import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 
 const prefix = 'windows_computer_use_'
 const publicPrefix = 'computer_'
-const names = ['snapshot', 'screenshot', 'find', 'click', 'double_click', 'scroll', 'keypress', 'type_text', 'ocr', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
-async function fixture(t, extra = {}) {
+const names = ['snapshot', 'screenshot', 'find', 'click', 'double_click', 'scroll', 'keypress', 'type_text', 'ocr', 'accessibility_tree', 'wait_for', 'drag', 'batch', 'launch_app', 'activate_window', 'move_window', 'close_window', 'set_value', 'focus', 'invoke']
+async function fixture(t, extra = {}, enginePrefix = prefix) {
   const home = await mkdtemp(join(tmpdir(), 'native-policy-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const state = { enabled: true, protected: false, revision: 0, connections: 0, calls: [], writes: 0,
@@ -31,11 +31,11 @@ async function fixture(t, extra = {}) {
       overlay: () => ({ show: async () => {}, close: async () => {} }),
       connect: async () => {
         state.connections++
-        return { tools: names.map(n => ({ name: prefix + n, description: 'engine-only browserTab nativeWindowHandle',
+        return { tools: names.map(n => ({ name: enginePrefix + n, description: 'engine-only browserTab nativeWindowHandle',
           inputSchema: { type: 'object', properties: {} } })),
           async callTool(name, args, signal) {
             state.calls.push({ name, args, signal })
-            if (name === prefix + 'type_text' || name === prefix + 'keypress') state.writes++
+            if (name === enginePrefix + 'type_text' || name === enginePrefix + 'keypress') state.writes++
             await state.hook?.(name, signal)
             if (state.image && name.endsWith('screenshot')) return { content: [
               { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', imageScale: 1, bounds: state.image } }) },
@@ -1218,7 +1218,7 @@ test('macOS WeChat observation gives only matching visible labels and never clic
 })
 
 async function chatFixture(t, mode = 'normal') {
-  const {call,state} = await fixture(t)
+  const {call,state} = await fixture(t,{},publicPrefix)
   state.platform='darwin'
   Object.assign(state.window,{app:'WeChat',windowRole:'window',bounds:{left:-100,top:100,width:1000,height:740}})
   const row=(text,x,y)=>({text,confidence:0.96,bounds:{x:x-100,y:y+100,width:40,height:20},center:{x:x-80,y:y+110}})
@@ -1307,7 +1307,7 @@ test('transient missing header requires two fresh matching rows before click',as
   let reads=0
   state.hook=name=>{
     hook(name)
-    if(name.endsWith('_ocr') && ++reads===1) state.result.lines.shift()
+    if(name.endsWith('_ocr') && ++reads===1) state.result.lines.splice(1,1)
     if(name.endsWith('_click')) assert.equal(reads,3)
   }
   assert.equal((await open()).verified,true)
@@ -1433,4 +1433,136 @@ test('automatic fresh frame on a macOS file sheet does not authorize a second in
   assert.equal(fresh,true)
   await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'sheet_unconfirmed'})
   assert.equal(state.writes,0)
+})
+
+test('missing search label: verify the open header or open a stable row without guessing',async t=>{
+  for (const mode of ['already','normal','duplicate','body']) await t.test(mode,async t=>{
+    const {state,open,clicks}=await chatFixture(t,mode)
+    const hook=state.hook
+    state.hook=name=>{
+      hook(name)
+      if(name.endsWith('_ocr')) state.result.lines.shift()
+    }
+    const result=await open()
+    assert.equal(result.verified,mode==='already'||mode==='normal')
+    assert.equal(clicks(),mode==='normal'?1:0)
+    if(mode==='duplicate') assert.equal(result.state,'ambiguous')
+  })
+})
+
+test('AX fallback uses a complete current window and never treats body text as a heading',async t=>{
+  const {state,open,clicks}=await chatFixture(t)
+  let role='AXStaticText', truncated=false
+  state.hook=name=>{
+    const observation={hwnd:state.window.hwnd,processId:state.window.pid}
+    if(name.endsWith('_ocr')) state.result={source:'ocr',complete:true,lines:[],windowObservation:observation}
+    if(name.endsWith('_accessibility_tree')) state.result={truncated,windowObservation:observation,
+      elements:[{role,label:'联系人甲',bounds:{x:260,y:120,width:80,height:20}}]}
+  }
+  assert.equal((await open()).verified,false)
+  role='AXHeading'
+  truncated=true
+  assert.equal((await open()).verified,false)
+  truncated=false
+  assert.equal((await open()).verified,true)
+  assert.equal(clicks(),0)
+})
+
+test('conversation guard permits navigation before selection, never a disguised submission',async t=>{
+  const {call,open}=await chatFixture(t,'partial')
+  await open()
+  await call('snapshot')
+  await call('scroll',{x:54,y:188,deltaY:80})
+  await call('snapshot')
+  await call('keypress',{keys:['cmd','f']})
+  await call('snapshot')
+  for(const args of [{keys:['enter']},{keys:['cmd','f'],thenKeys:[['enter']]}])
+    await assert.rejects(call('keypress',args),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  await assert.rejects(call('type_text',{text:'x'}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+})
+
+test('question waiting pauses only this turn and resumes the remaining desktop budget',async t=>{
+  const stops=[]
+  const {host,call}=await fixture(t,{onStop:(_,reason)=>stops.push(reason)})
+  await host.prepare()
+  t.mock.timers.enable({apis:['setTimeout']})
+  let now=0
+  t.mock.method(performance,'now',()=>now)
+  const tick=ms=>{now+=ms;t.mock.timers.tick(ms)}
+  await call('snapshot')
+  tick(380000)
+  host.questionWaiting('s','t',true)
+  tick(200000)
+  host.questionWaiting('s','other',false)
+  tick(400000)
+  assert.deepEqual(stops,[])
+  host.questionWaiting('s','t',false)
+  await assert.rejects(call('click',{x:60,y:30}),{code:COMPUTER_ERROR.STALE_ELEMENT})
+  tick(99999)
+  assert.deepEqual(stops,[])
+  tick(1)
+  assert.deepEqual(stops,['watchdog'])
+  t.mock.timers.reset()
+})
+
+test('read-only conversation verification does not demand or dispatch clicks',async t=>{
+  const {call,clicks}=await chatFixture(t,'already')
+  const result=JSON.parse(await call('Computer',{action:'open_conversation',contact:'联系人甲'},
+    {userRequest:'给联系人甲发送文档',allowedToolNames:['Computer','computer_ocr']}))
+  assert.equal(result.verified,true)
+  assert.equal(clicks(),0)
+})
+
+test('unstable header without search label cannot authorize a send',async t=>{
+  const {state,open,call,clicks}=await chatFixture(t,'already')
+  const hook=state.hook
+  let reads=0
+  state.hook=name=>{
+    hook(name)
+    if(name.endsWith('_ocr')){
+      state.result.lines.shift()
+      if(++reads===2) state.result.lines[0].text='其他人'
+    }
+  }
+  assert.equal((await open()).verified,false)
+  assert.equal(clicks(),0)
+  await call('snapshot')
+  await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'conversation_required'})
+})
+
+test('AX-only stable row and header work when OCR is unavailable',async t=>{
+  const {state,open}=await chatFixture(t)
+  let clicks=0
+  state.hook=name=>{
+    if(name.endsWith('_ocr')) throw new ComputerError(COMPUTER_ERROR.ENGINE_ERROR,undefined,'ocr_unavailable')
+    if(name.endsWith('_click')) {clicks++;state.result={ok:true};return}
+    if(name.endsWith('_accessibility_tree')) state.result={truncated:false,
+      windowObservation:{hwnd:state.window.hwnd,processId:state.window.pid},
+      elements:[{role:'AXHeading',label:clicks?'联系人甲':'其他人',bounds:{x:260,y:120,width:80,height:20}},
+        {role:'AXRow',label:'联系人甲',bounds:{x:34,y:178,width:100,height:40}}]}
+  }
+  assert.equal((await open()).verified,true)
+  assert.equal(clicks,1)
+})
+
+test('stop while awaiting an answer cannot rearm a closed desktop task',async t=>{
+  const {host,call}=await fixture(t)
+  await call('snapshot')
+  host.questionWaiting('s','t',true)
+  await assert.rejects(call('snapshot'),{code:COMPUTER_ERROR.BUSY})
+  await call('Computer',{action:'stop'})
+  host.questionWaiting('s','t',false)
+  await assert.rejects(call('snapshot'),{code:COMPUTER_ERROR.STOPPED})
+})
+
+test('unverified chat permits only the requested name in a proven search field',async t=>{
+  const {call,state,open}=await chatFixture(t,'partial')
+  await open()
+  await call('snapshot')
+  await assert.rejects(call('type_text',{text:'联系人甲'}),{diagnosticReason:'conversation_required'})
+  state.window={...state.window,focusedSearch:true}
+  await call('snapshot')
+  await assert.rejects(call('type_text',{text:'正文'}),{diagnosticReason:'conversation_required'})
+  await call('type_text',{text:'联系人甲'})
+  assert.equal(state.writes,1)
 })

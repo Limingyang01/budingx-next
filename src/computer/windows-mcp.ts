@@ -17,7 +17,7 @@ import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController } from './permissions.js'
 import type { ProvisioningController } from './provisioning.js'
 import { ComputerJournal } from './task-journal.js'
-import { locateConversation, namesContact } from './wechat-conversation.js'
+import { accessibleConversation, locateConversation, namesContact } from './wechat-conversation.js'
 import { cleanDisplayText } from './task-input.js'
 import { WindowsComputerDriver } from './windows-driver.js'
 
@@ -65,7 +65,9 @@ type Task = {
   revision?: number
   unsubscribe?: () => void
   abort: () => void
-  timer: NodeJS.Timeout
+  timer?: NodeJS.Timeout
+  remainingMs: number
+  runningSince: number
   watch?: NodeJS.Timeout
   once: Set<string>
   denied: Set<string>
@@ -232,6 +234,28 @@ export function createWindowsMcpToolHost(options: Options) {
       clearTimeout(timer)
     }
   }
+  function armWatchdog(task: Task) {
+    task.runningSince = performance.now()
+    task.timer = setTimeout(() => {
+      if (active !== task || task.closing || !task.timer) return
+      task.abort()
+      options.onStop?.(task.owner, 'watchdog')
+    }, task.remainingMs).unref()
+  }
+
+  function questionWaiting(owner: string, turn: string, waiting: boolean) {
+    const task = active
+    if (!task || task.owner !== owner || task.turn !== turn || task.closing || task.signal.aborted) return
+    if (waiting && task.timer) {
+      clearTimeout(task.timer)
+      task.timer = undefined
+      task.remainingMs = Math.max(0, task.remainingMs - (performance.now() - task.runningSince))
+      invalidateObservation(task)
+    } else if (!waiting && !task.timer) {
+      armWatchdog(task)
+    }
+  }
+
   async function close(owner?: string, turn?: string) {
     const task = active
     if (task && ((owner && owner !== task.owner) || (turn && turn !== task.turn))) return
@@ -282,6 +306,7 @@ export function createWindowsMcpToolHost(options: Options) {
       throw new ComputerError(COMPUTER_ERROR.BUSY)
     if (active) {
       live(active)
+      if (!active.timer) throw new ComputerError(COMPUTER_ERROR.BUSY)
       if (active.steps >= 60) throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
       return active
     }
@@ -314,14 +339,12 @@ export function createWindowsMcpToolHost(options: Options) {
         signal: AbortSignal.any([ctx.signal, cancel.signal]), revision: options.permissions.revision,
         selected: carried?.target, boundTarget: carried?.target,
         native, overlay, journal,
-        timer: setTimeout(() => {
-          abort()
-          options.onStop?.(ctx.sessionId!, 'watchdog')
-        }, 8 * 60_000).unref(),
+        remainingMs: 8 * 60_000, runningSince: 0,
         once: new Set(), denied: new Set(), launched: new Set(), uncertainSheets: new Set(),
         steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
+      armWatchdog(task)
       task.unsubscribe = options.permissions.onRevoke?.(() => { abort(); options.onStop?.(task.owner, 'revoked') })
       // Upstream ownership survives between MCP calls. Revocation must release
       // that lease even while the model is thinking and no action is in flight.
@@ -837,8 +860,6 @@ export function createWindowsMcpToolHost(options: Options) {
       async execute(raw, ctx) {
         ctx.traceToolInput?.(publicName, raw)
         const task = await begin(ctx)
-        if (!read && !selectingChat && task.pendingConversation && short !== 'activate_window')
-          throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED, '会话标题尚未核验。请用户手动打开目标会话，再用原 open_conversation 核验。禁止改用坐标点击、按键或发送。')
         if (short === 'activate_window') {
           if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
           return activate(task, ctx)
@@ -861,8 +882,17 @@ export function createWindowsMcpToolHost(options: Options) {
         if (!read && task.native.platform === 'darwin') {
           if (task.uncertainSheets.has(processKey(window)))
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'sheet_unconfirmed')
-          if (!selectingChat && task.conversationRequired && isWeChat(window))
-            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'conversation_required')
+          if (!selectingChat && task.conversationRequired && isWeChat(window)) {
+            const find = short === 'keypress' && Array.isArray(args.keys) &&
+              args.keys.length === 2 && args.keys[0] === 'cmd' && args.keys[1] === 'f' &&
+              args.thenKeys === undefined
+            const searchName = short === 'type_text' && window.focusedSearch === true &&
+              task.pendingConversation?.target === identity(window) && args.text === task.pendingConversation.contact
+            const navigation = !task.pendingConversation?.attempted && window.windowRole === 'window' &&
+              !window.ownerHwnd && !window.filePicker && (short === 'scroll' || short === 'move' || find || searchName)
+            if (!navigation) throw new ComputerError(task.pendingConversation
+              ? COMPUTER_ERROR.EFFECT_UNCONFIRMED : COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'conversation_required')
+          }
         }
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
@@ -893,6 +923,8 @@ export function createWindowsMcpToolHost(options: Options) {
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
           state: task.uncertain ? 'paused' : state })
         const before = await target(task, !windowWait)
+        if (short === 'type_text' && window.focusedSearch && !before.focusedSearch)
+          throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '搜索框焦点已变化，请重新观察')
         if (!sameBounds(window.bounds, before.bounds) || surfaceChanged(task, window, before))
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
         ctx.desktopWindow?.(before)
@@ -1364,22 +1396,57 @@ export function createWindowsMcpToolHost(options: Options) {
   async function openConversation(task: Task, ctx: ToolContext, contact: string) {
     const window = await target(task)
     if (task.native.platform !== 'darwin' || !isWeChat(window) ||
-        window.windowRole !== 'window' || window.filePicker || window.ownerHwnd ||
-        (ctx.allowedToolNames && !['computer_click','computer_ocr'].every(n => ctx.allowedToolNames!.includes(n))))
-      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '请先观察已授权的微信主窗口，确认本轮允许文字识别和点击。')
+        window.windowRole !== 'window' || window.filePicker || window.ownerHwnd)
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '请先观察已授权的微信主窗口。')
+    const available = (short: string) => (!ctx.allowedToolNames || ctx.allowedToolNames.includes('computer_' + short)) &&
+      peer?.tools.some(tool => nativeToolShortName(tool.name) === short)
+    if (!available('ocr') && !available('accessibility_tree'))
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '本轮需要文字识别或辅助功能树权限。')
     const native = (short: string) => {
       const tool = peer?.tools.find(tool => nativeToolShortName(tool.name) === short)
       if (!tool) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
       return makeNativeTool(tool, true, short === 'click')
     }
     let reason: string | undefined
-    const observe = async () => {
+    const readFrame = async (short: string) => {
       await verifyReadTarget(task, window)
-      const result = await native('ocr').execute({}, ctx)
+      const result = await native(short).execute({}, ctx)
       const data = JSON.parse(typeof result === 'string' ? result : result.text)
       if (data.windowObservation?.hwnd !== window.hwnd || data.windowObservation.processId !== window.pid)
         throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
-      const match = locateConversation(data, contact, window.bounds)
+      return data
+    }
+    let useOCR = available('ocr')
+    const readMatch = async () => {
+      let match
+      if (useOCR) {
+        try {
+          match = locateConversation(await readFrame('ocr'), contact, window.bounds)
+        } catch (error) {
+          if (!(error instanceof ComputerError) || error.diagnosticReason !== 'ocr_unavailable' ||
+              !available('accessibility_tree')) throw error
+          useOCR = false
+        }
+      }
+      if (match && (match.state !== 'unavailable' ||
+          !['search_missing', 'heading_missing', 'ocr_empty'].includes(match.reason))) return match
+      if (available('accessibility_tree')) {
+        const ax = accessibleConversation(await readFrame('accessibility_tree'), contact, window.bounds)
+        if (ax) return ax
+      }
+      return match ?? { state: 'unavailable' as const, reason: 'heading_missing' }
+    }
+    const observe = async () => {
+      const match = await readMatch()
+      // A title without a search anchor must remain stable across two independent reads.
+      if (match.state === 'header') {
+        const next = await readMatch()
+        reason = next.state === 'unavailable' ? next.reason : undefined
+        if (next.state === 'selected' || (next.state === 'header' &&
+            Math.abs(next.x - match.x) <= 2 && Math.abs(next.y - match.y) <= 2))
+          return { state: 'selected' } as const
+        return { state: 'moved' } as const
+      }
       reason = match.state === 'unavailable' ? match.reason : undefined
       return match
     }
@@ -1394,13 +1461,14 @@ export function createWindowsMcpToolHost(options: Options) {
       return JSON.stringify({ ok: verified, action: 'open_conversation', state, reason, verified, dispatched,
         status: verified ? '已核对右侧会话标题。下一步先观察当前聊天窗口并复核收件人。'
           : state === 'ambiguous' ? '多个同名会话，未点击。请用户确认具体联系人，勿发送。'
+          : state === 'moved' ? '两次观察不一致，未点击。请先重新观察，不能发送。'
           : state === 'unconfirmed' ? '目标会话尚未核验。请核对原窗口和联系人，禁止重复点击或发送。'
-          : '未确认唯一可见会话行，未点击。请用户手动打开目标会话后再核验，禁止改用坐标点击、按键或发送。' })
+          : '未确认唯一会话，未点击。先观察并滚动列表，或用 Cmd+F，确认搜索框聚焦后仅输入联系人全名，再用 open_conversation 核验。仍无法定位请立即向用户求助，不要重复尝试或发送。' })
     }
-    if (task.pendingConversation && (task.pendingConversation.target !== identity(window) ||
+    if (task.pendingConversation?.attempted && (task.pendingConversation.target !== identity(window) ||
         task.pendingConversation.contact !== contact)) return report('unconfirmed')
     // Guard even if the first OCR read fails. Only a pre-click failure can retry selection.
-    task.pendingConversation ??= { target: identity(window), contact, attempted: false }
+    if (!task.pendingConversation?.attempted) task.pendingConversation = { target: identity(window), contact, attempted: false }
     let first = await observe()
     if (!task.pendingConversation.attempted && first.state === 'unavailable' &&
         ['ocr_empty', 'ocr_incomplete', 'search_missing', 'heading_missing'].includes(first.reason)) {
@@ -1410,6 +1478,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (first.state === 'selected') return report(first.state)
     if (task.pendingConversation.attempted) return report('unconfirmed')
     if (first.state !== 'row') return report(first.state)
+    if (!available('click')) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '核验到列表候选，但本轮未允许点击。请手动打开后重新核验。')
     const second = await observe()
     if (second.state !== 'row') return report(second.state)
     if (Math.abs(first.x - second.x) > 2 || Math.abs(first.y - second.y) > 2) return report('moved')
@@ -1562,7 +1631,7 @@ export function createWindowsMcpToolHost(options: Options) {
   return {
     get platformLabel() { return supported() ? platformLabel : undefined },
     get capabilitySummary() { return supported() && peer ? capabilitySummary : undefined },
-    tools, prepare, close, get supported() { return supported() },
+    tools, prepare, close, questionWaiting, get supported() { return supported() },
     async command(owner: string, args: string) {
       if (/^resolve\b/i.test(args.trim()))
         return '旧版人工核对标记已停用，不再阻塞或解除其他会话的操作；历史文件不会自动删除或自动重试。请直接观察目标界面确认结果。'

@@ -805,7 +805,8 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
           ? { ok: true, condition, query, appear, verification: 'observed', timedOut: false }
           : { ok: true, condition, query, appear, timedOut: true, conclusive: false })
       }
-      return await client.request(short, paramsFor(), callSignal, timeoutMs)
+      const searchInput = short === 'type_text' && target.focusedSearch
+      return await client.request(short, paramsFor(searchInput ? { requireSearchFocus: true } : {}), callSignal, timeoutMs)
     }
     return {
       platformLabel: 'macOS',
