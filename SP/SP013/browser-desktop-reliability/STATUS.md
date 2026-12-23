@@ -98,3 +98,4 @@
 - 旧逻辑按矩形叠放顺序推断接收者，可能把透明区域和不接收鼠标的浮层当成遮挡。改用 AppKit 的鼠标按下命中查询，沿用 Quartz 核验目标仍在屏幕、进程及窗口边界。与停止按钮共用主屏坐标转换，保留前台、进程启动身份与双击逐次检查。
 - PRODUCT.md v1.85 记录六种 hit_* 原因。明确的派发前命中拒绝记为 not_dispatched，部分双击保留 unknown，不自动重放。
 - Windows 开发构建通过。两项 Node 回归先失败再通过，覆盖 helper 错误码映射及回执。新增 Swift 命中、边界和跨屏转换测试，推送触发双架构检查。原报告未提供真实遮挡来源，微信实机验收 UNVERIFIED。
+- 扩大回归发现三份 Swift 文件校验值尚未同步，已用 scripts/computer-macos-provenance.mjs 更新。桌面工具、熔断、Langfuse 与 macOS 构建脚本共 341 项，340 通过、0 失败，跳过 1 项 Windows 隔离桌面测试。
