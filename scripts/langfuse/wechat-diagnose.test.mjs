@@ -73,7 +73,7 @@ test('live scripted session distinguishes offered, invoked and verified without 
       tools:[{name:'Computer',desktopTool:true,traceActions:['open_conversation'],
         parameters:{type:'object',properties:{action:{type:'string',enum:['open_conversation']}}},
         describe:()=> 'desktop',execute:async(_,ctx)=>{
-          ctx.conversationResult('unconfirmed', true, false)
+          ctx.conversationResult('unconfirmed', true, false, 'heading_missing')
           return 'PRIVATE_BODY'
         }}]
     })
@@ -87,7 +87,7 @@ test('live scripted session distinguishes offered, invoked and verified without 
   const run=report.runs[0]
   assert.equal(run.conversationAttempted,true)
   assert.ok(run.events.some(e=>e.openConversationOffered===true))
-  assert.ok(run.events.some(e=>e.conversationState==='unconfirmed' && e.conversationDispatched && e.conversationVerified===false))
+  assert.ok(run.events.some(e=>e.conversationReason==='heading_missing' && e.conversationState==='unconfirmed' && e.conversationDispatched && e.conversationVerified===false))
   assert.doesNotMatch(JSON.stringify(report),/PRIVATE/)
 })
 

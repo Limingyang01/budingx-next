@@ -2,7 +2,8 @@ import type { Rectangle } from './driver.js'
 
 type Label = { text: string; x: number; y: number; left: number; height: number; confidence: number }
 export type ConversationMatch =
-  | { state: 'selected' | 'ambiguous' | 'unavailable' | 'not_found' }
+  | { state: 'selected' | 'ambiguous' | 'not_found' }
+  | { state: 'unavailable'; reason: string }
   | { state: 'row'; x: number; y: number }
 
 function normalized(text: string) {
@@ -30,8 +31,8 @@ export function namesContact(request: string | undefined, name: string) {
 // text, message previews or a fixed row number.
 export function locateConversation(data: unknown, contact: string, bounds: Rectangle): ConversationMatch {
   const frame = data as { source?: string; complete?: boolean; lines?: unknown[] }
-  if (frame?.source !== 'ocr' || frame.complete !== true || !Array.isArray(frame.lines))
-    return { state: 'unavailable' }
+  if (frame?.source !== 'ocr' || !Array.isArray(frame.lines)) return { state: 'unavailable', reason: 'ocr_invalid' }
+  if (frame.complete !== true) return { state: 'unavailable', reason: 'ocr_incomplete' }
   const rows: Label[] = []
   for (const value of frame.lines) {
     const line = value as { text?: string; bounds?: Rectangle & { x: number; y: number }; confidence?: number }
@@ -43,17 +44,19 @@ export function locateConversation(data: unknown, contact: string, bounds: Recta
     rows.push({ text: normalized(line.text), x: Math.floor(b.x + b.width / 2), y: Math.floor(b.y + b.height / 2),
       left: b.x, height: b.height, confidence: line.confidence })
   }
+  if (!rows.length) return { state: 'unavailable', reason: 'ocr_empty' }
   const target = normalized(contact)
   const top = rows.filter(r => r.y - bounds.top < Math.min(76, bounds.height * 0.1) && r.confidence >= 0.6)
   const search = top.filter(r => r.left < bounds.left + 0.35 * bounds.width &&
-    /^(?:[QO🔍]\s*)?(?:搜索|搜尋|Search)$/iu.test(r.text))
-  if (search.length !== 1 || rows.some(r => /^(搜索网络结果|搜尋網路結果|Search the web)$/iu.test(r.text)))
-    return { state: 'unavailable' }
+    /^(?:[QO🔍]\s*)?(?:搜\s*[索尋]|Search)$/iu.test(r.text))
+  if (rows.some(r => /^(搜索网络结果|搜尋網路結果|Searchtheweb)$/iu.test(r.text.replace(/\s+/gu, ''))))
+    return { state: 'unavailable', reason: 'search_results' }
+  if (search.length !== 1) return { state: 'unavailable', reason: search.length ? 'search_multiple' : 'search_missing' }
   const anchor = search[0]
   const heading = top.filter(r => r.left > anchor.left + 5 * anchor.height &&
     r.left < bounds.left + bounds.width * 0.65 && Math.abs(r.y - anchor.y) <= anchor.height &&
     !/^[+…•·⋯.]+$/.test(r.text)).sort((a,b) => a.left - b.left)[0]
-  if (!heading) return { state: 'unavailable' }
+  if (!heading) return { state: 'unavailable', reason: 'heading_missing' }
   const column = rows.filter(r => r.left >= anchor.left - anchor.height && r.x < heading.left &&
     r.y > anchor.y + anchor.height)
   const timestamp = /^(?:\d{1,2}[:：]\d{2}|昨天|星期[一二三四五六日天]|Yesterday)$/i

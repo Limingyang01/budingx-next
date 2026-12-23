@@ -2891,9 +2891,11 @@ export class Session {
               images = recovered.images
               return images.length === 1
             } : undefined,
-        conversationResult: monitored ? (state, dispatched, verified) => {
+        conversationResult: monitored ? (state, dispatched, verified, reason) => {
           if (['selected', 'ambiguous', 'unavailable', 'not_found', 'moved', 'unconfirmed'].includes(state))
-            diagnostic({ conversationState: state, conversationDispatched: dispatched, conversationVerified: verified })
+            diagnostic({ conversationState: state, conversationDispatched: dispatched, conversationVerified: verified,
+              ...(reason && ['ocr_invalid', 'ocr_incomplete', 'ocr_empty', 'search_results', 'search_missing',
+                'search_multiple', 'heading_missing'].includes(reason) ? { conversationReason: reason } : {}) })
         } : undefined,
         desktopWindow: monitored ? target => {
           const platform = this.options.resolveComputerCapability?.().platform

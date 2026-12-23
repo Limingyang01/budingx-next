@@ -35,7 +35,7 @@ export type ToolContext = {
     code?: string
     artifact?: { bytes: number; path?: string; sha256?: string }
   }): void
-  conversationResult?(state: string, dispatched: boolean, verified: boolean): void
+  conversationResult?(state: string, dispatched: boolean, verified: boolean, reason?: string): void
   desktopWindow?(target: AttachmentTarget): void
   attachmentNotDispatched?(): void
   observeAttachment?(target: AttachmentTarget, visual: boolean): void

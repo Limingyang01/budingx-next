@@ -14,7 +14,7 @@ import { codeOf, metadataOf, millis, usageOf } from './observation-fields.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const fields = ('action stage outcome reason originalErrorCode breakerCode dispatchState desktopReceipt desktopRecovery ' +
   'desktopPlatform windowRole focusSource focusedSearch filePicker windowTransition foreground mainWindow onScreen ' +
-  'conversationState conversationDispatched conversationVerified attachmentStage attachmentBlockedReason inputCheck ' +
+  'conversationState conversationReason conversationDispatched conversationVerified attachmentStage attachmentBlockedReason inputCheck ' +
   'engineCalled modelRequest visionMode argumentState desktopExecutionOutcome computerOffered openConversationOffered ' +
   'retryCount retryDelayMs retryClass providerDurationMs downloadState downloadCode downloadPublished ' +
   'commandExitCode commandOutcome commandPending').split(' ')

@@ -1282,3 +1282,33 @@ test('a shortened recipient or restricted tool scope cannot switch conversations
   await assert.rejects(call('Computer',input,{userRequest:'发给联系人甲',allowedToolNames:['Computer']}))
   assert.equal(calls.length,0)
 })
+
+test('unavailable OCR blocks fallback input but allows fresh guarded selection',async t=>{
+  const {call,state,open,clicks}=await chatFixture(t,'partial')
+  const result=await open()
+  assert.equal(result.state,'unavailable')
+  await call('snapshot')
+  await assert.rejects(call('click',{x:54,y:188}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  await assert.rejects(call('keypress',{keys:['enter']}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  assert.equal(result.reason,'ocr_incomplete')
+  const hook=state.hook
+  state.hook=name=>{
+    hook(name)
+    if(name.endsWith('_ocr')) state.result.complete=true
+  }
+  assert.equal((await open()).verified,true)
+  assert.equal(clicks(),1)
+})
+
+test('transient missing header requires two fresh matching rows before click',async t=>{
+  const {state,open,clicks}=await chatFixture(t)
+  const hook=state.hook
+  let reads=0
+  state.hook=name=>{
+    hook(name)
+    if(name.endsWith('_ocr') && ++reads===1) state.result.lines.shift()
+    if(name.endsWith('_click')) assert.equal(reads,3)
+  }
+  assert.equal((await open()).verified,true)
+  assert.equal(clicks(),1)
+})

@@ -73,7 +73,7 @@ type Task = {
   steps: number
   uncertain: boolean
   activationPending?: string
-  pendingConversation?: { target: string; contact: string }
+  pendingConversation?: { target: string; contact: string; attempted: boolean }
   boundTarget?: DesktopWindow
   needsObservation?: boolean
   nativeFrame?: DesktopFrame & { digest: string }
@@ -834,7 +834,7 @@ export function createWindowsMcpToolHost(options: Options) {
         ctx.traceToolInput?.(publicName, raw)
         const task = await begin(ctx)
         if (!read && !selectingChat && task.pendingConversation && short !== 'activate_window')
-          throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED, '会话标题尚未核验。请用原 open_conversation 请求只读复核，不能重放点击或发送。')
+          throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED, '会话标题尚未核验。请用户手动打开目标会话，再用原 open_conversation 核验。禁止改用坐标点击、按键或发送。')
         if (short === 'activate_window') {
           if (Object.keys(record(raw)).length) return invalid('激活目标由授权选择决定，无需其他参数')
           return activate(task, ctx)
@@ -1343,30 +1343,40 @@ export function createWindowsMcpToolHost(options: Options) {
       if (!tool) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
       return makeNativeTool(tool, true, short === 'click')
     }
+    let reason: string | undefined
     const observe = async () => {
       await verifyReadTarget(task, window)
       const result = await native('ocr').execute({}, ctx)
       const data = JSON.parse(typeof result === 'string' ? result : result.text)
       if (data.windowObservation?.hwnd !== window.hwnd || data.windowObservation.processId !== window.pid)
         throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
-      return locateConversation(data, contact, window.bounds)
+      const match = locateConversation(data, contact, window.bounds)
+      reason = match.state === 'unavailable' ? match.reason : undefined
+      return match
     }
     const report = (state: string, dispatched = false) => {
       const verified = state === 'selected'
-      ctx.conversationResult?.(state, dispatched, verified)
+      ctx.conversationResult?.(state, dispatched, verified, reason)
       if (verified) task.pendingConversation = undefined
       if (!verified || dispatched) invalidateObservation(task)
-      return JSON.stringify({ ok: verified, action: 'open_conversation', state, verified, dispatched,
+      return JSON.stringify({ ok: verified, action: 'open_conversation', state, reason, verified, dispatched,
         status: verified ? '已核对右侧会话标题。下一步先观察当前聊天窗口并复核收件人。'
           : state === 'ambiguous' ? '多个同名会话，未点击。请用户确认具体联系人，勿发送。'
-          : state === 'unconfirmed' ? '点击后未核验到目标标题，只可重新观察，禁止重复点击或发送。'
-          : '未确认唯一可见会话行，未点击。用 observe 检查列表或请用户定位，不能猜测坐标。' })
+          : state === 'unconfirmed' ? '目标会话尚未核验。请核对原窗口和联系人，禁止重复点击或发送。'
+          : '未确认唯一可见会话行，未点击。请用户手动打开目标会话后再核验，禁止改用坐标点击、按键或发送。' })
     }
     if (task.pendingConversation && (task.pendingConversation.target !== identity(window) ||
         task.pendingConversation.contact !== contact)) return report('unconfirmed')
-    const first = await observe()
+    // Guard even if the first OCR read fails. Only a pre-click failure can retry selection.
+    task.pendingConversation ??= { target: identity(window), contact, attempted: false }
+    let first = await observe()
+    if (!task.pendingConversation.attempted && first.state === 'unavailable' &&
+        ['ocr_empty', 'ocr_incomplete', 'search_missing', 'heading_missing'].includes(first.reason)) {
+      await delay(250, undefined, { signal: task.signal })
+      first = await observe()
+    }
     if (first.state === 'selected') return report(first.state)
-    if (task.pendingConversation) return report('unconfirmed')
+    if (task.pendingConversation.attempted) return report('unconfirmed')
     if (first.state !== 'row') return report(first.state)
     const second = await observe()
     if (second.state !== 'row') return report(second.state)
@@ -1376,7 +1386,7 @@ export function createWindowsMcpToolHost(options: Options) {
     task.needsObservation = false
     task.uncertain = false
     task.nativeFrame = undefined
-    task.pendingConversation = { target: identity(window), contact }
+    task.pendingConversation.attempted = true
     try {
       await native('click').execute({ x: second.x, y: second.y }, ctx)
       for (let i = 0; i < 2; i++) {

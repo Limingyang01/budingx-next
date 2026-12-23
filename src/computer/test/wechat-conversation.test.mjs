@@ -27,3 +27,18 @@ test('OCR layout based on the recorded macOS chat: ignore message previews, pref
   other[1]=label('测试',409,130)
   assert.equal(locateConversation(frame(name,preview),'测试',rect).state,'selected')
 })
+
+test('OCR header diagnostics and spaced search glyphs',()=>{
+  const bounds={left:0,top:0,width:900,height:600}
+  const line=(text,x)=>({text,confidence:.95,bounds:{x,y:20,width:48,height:18}})
+  const match=(...lines)=>locateConversation({source:'ocr',complete:true,lines},'张三',bounds)
+  const anchor=line('🔍 搜 索',90), title=line('张三',360)
+  assert.equal(match().reason,'ocr_empty')
+  assert.equal(locateConversation({},'张三',bounds).reason,'ocr_invalid')
+  assert.equal(match(anchor,title,line('搜 索 网络结果',105)).reason,'search_results')
+  assert.equal(match(anchor,title).state,'selected')
+  assert.equal(match(title).reason,'search_missing')
+  assert.equal(match(anchor).reason,'heading_missing')
+  assert.equal(match(anchor,anchor,title).reason,'search_multiple')
+  assert.equal(match(anchor,title,line('搜索网络结果',105)).reason,'search_results')
+})
