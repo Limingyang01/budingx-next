@@ -438,7 +438,7 @@ test('macOS sheet on the same window invalidates the old frame and binds verifie
 })
 
 test('macOS hit refusals retain only typed reasons and the 016 code', async () => {
-  for (const reason of ['hit_window','hit_owner','hit_bounds','hit_outside','hit_missing','hit_stop']) {
+  for (const reason of ['hit_window','hit_owner','hit_bounds','hit_outside','hit_missing','hit_stop','hit_sheet']) {
     const client = new MacHelperClient(process.execPath, [fixture], { ...process.env, FIXTURE_FAIL: reason })
     try {
       await assert.rejects(client.request('click', {}), { code: COMPUTER_ERROR.POINT_COVERED, diagnosticReason: reason })

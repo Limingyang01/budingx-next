@@ -20,7 +20,7 @@ const reasons = [
   'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed', 'no_text_receiver',
   'missing_contact', 'invalid_contact', 'contact_too_long', 'contact_not_named', 'conversation_fields',
   'conversation_required', 'sheet_unconfirmed',
-  'hit_window', 'hit_owner', 'hit_bounds', 'hit_outside', 'hit_missing', 'hit_stop',
+  'hit_window', 'hit_owner', 'hit_bounds', 'hit_outside', 'hit_missing', 'hit_stop', 'hit_sheet',
   'missing_window', 'invalid_window', 'engine_refused', 'app_unavailable', 'app_ambiguous'
 ] as const
 export type DiagnosticReason = typeof reasons[number]

@@ -74,7 +74,7 @@ type Task = {
   uncertain: boolean
   activationPending?: string
   conversationRequired?: boolean
-  uncertainSheet?: string
+  uncertainSheets: Set<string>
   pendingConversation?: { target: string; contact: string; attempted: boolean }
   boundTarget?: DesktopWindow
   needsObservation?: boolean
@@ -318,7 +318,7 @@ export function createWindowsMcpToolHost(options: Options) {
           abort()
           options.onStop?.(ctx.sessionId!, 'watchdog')
         }, 8 * 60_000).unref(),
-        once: new Set(), denied: new Set(), launched: new Set(),
+        once: new Set(), denied: new Set(), launched: new Set(), uncertainSheets: new Set(),
         steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
@@ -859,7 +859,7 @@ export function createWindowsMcpToolHost(options: Options) {
           ? await observationTarget(task, false) : await target(task, !windowWait)
         ctx.desktopWindow?.(window)
         if (!read && task.native.platform === 'darwin') {
-          if (task.uncertainSheet === processKey(window))
+          if (task.uncertainSheets.has(processKey(window)))
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'sheet_unconfirmed')
           if (!selectingChat && task.conversationRequired && isWeChat(window))
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'conversation_required')
@@ -888,8 +888,7 @@ export function createWindowsMcpToolHost(options: Options) {
         await prepare(task.signal)
         live(task)
         task.steps++
-        const weChatSheet = task.native.platform === 'darwin' && isWeChat(window) &&
-          window.windowRole === 'sheet' && !window.filePicker
+        const macSheet = task.native.platform === 'darwin' && window.windowRole === 'sheet'
         const state = read ? 'observing' : 'acting'
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
           state: task.uncertain ? 'paused' : state })
@@ -969,7 +968,7 @@ export function createWindowsMcpToolHost(options: Options) {
               data.moved === false || data.posted === false || data.activated === false ||
               (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length > 0 &&
                 data.chordsSent !== input.thenKeys.length + 1)
-            if (unconfirmed && weChatSheet) task.uncertainSheet = processKey(window)
+            if (unconfirmed && macSheet) task.uncertainSheets.add(processKey(window))
             verification = unconfirmed ? 'unconfirmed' : observed ? 'observed' : 'sent'
             if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision === false ? 'no-vision' : 'no-evidence')
             if (short === 'type_text' && !data.verified) ctx.desktopCheck?.('recheck')
@@ -1083,7 +1082,13 @@ export function createWindowsMcpToolHost(options: Options) {
             }
             if (task.native.platform === 'darwin' && short === 'snapshot') {
               const meta = JSON.parse(typeof result === 'string' ? result : result.text)
-              if (meta._visibleLabels !== undefined) {
+              if (after.windowRole === 'sheet') {
+                delete meta._visibleLabels
+                const hint = task.uncertainSheets.has(processKey(after)) ? sheetRecovery :
+                  '当前为附属弹窗，父窗口的元素已失效。请核对本次快照，弹窗内可操作的按钮优先用 computer_invoke 和当前 elementId。不要猜测坐标或重放未确认的操作。'
+                const text = JSON.stringify({ hint, ...meta, windowRole: 'sheet' })
+                result = typeof result === 'string' ? text : { ...result, text }
+              } else if (meta._visibleLabels !== undefined) {
                 const labels = meta._visibleLabels
                 delete meta._visibleLabels
                 const matches = visibleLabelMatches(labels, ctx.userRequest, after.bounds)
@@ -1114,10 +1119,10 @@ export function createWindowsMcpToolHost(options: Options) {
                   imageScaleY: height / b.height, coordinateHint: 'For this image use coordinateSpace=image with raw image pixels.' })
                 result.text = JSON.stringify(metadata)
               }
-              if (task.uncertainSheet === processKey(after) && after.windowRole === 'window' &&
+              if (task.uncertainSheets.has(processKey(after)) && after.windowRole === 'window' &&
                   after.mainWindow && !after.ownerHwnd && !after.filePicker && after.foreground)
-                task.uncertainSheet = undefined
-              task.uncertain = false
+                task.uncertainSheets.delete(processKey(after))
+              task.uncertain = task.uncertainSheets.has(processKey(after))
               task.needsObservation = false
               task.observedBounds = { ...after.bounds }
               ctx.desktopWindow?.(after)
@@ -1141,7 +1146,7 @@ export function createWindowsMcpToolHost(options: Options) {
               ? { status: geometryChanged
                   ? '动作已派发；窗口位置或大小已变化，下一步请重新观察'
                   : verification === 'unconfirmed'
-                    ? weChatSheet ? sheetRecovery : '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复操作'
+                    ? macSheet ? sheetRecovery : '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复操作'
                     : '动作已派发；下一步请重新观察目标窗口' }
               : {}) })
         } catch (error) {
@@ -1160,7 +1165,7 @@ export function createWindowsMcpToolHost(options: Options) {
             ctx.desktopReceipt?.({ status: 'not_dispatched' })
             finishWrite(task)
           } else {
-            if (!read && weChatSheet) task.uncertainSheet = processKey(window)
+            if (!read && macSheet) task.uncertainSheets.add(processKey(window))
             if (!read) task.uncertain = true
             try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
             if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
@@ -1195,7 +1200,7 @@ export function createWindowsMcpToolHost(options: Options) {
               }
             }
           }
-          if (weChatSheet && !read && !refused && !mapped.diagnosticReason &&
+          if (macSheet && !read && !refused && !mapped.diagnosticReason &&
               (mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED || mapped.code === COMPUTER_ERROR.ENGINE_ERROR))
             throw new ComputerError(mapped.code, undefined, 'sheet_unconfirmed')
           // Only a previously usable frame can be recovered. A changed frame

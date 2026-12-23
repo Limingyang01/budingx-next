@@ -52,6 +52,7 @@ function helperError(error: { code?: unknown; message?: unknown } | null | undef
     case 'hit_bounds':
     case 'hit_outside':
     case 'hit_missing':
+    case 'hit_sheet':
     case 'hit_stop':
       return new ComputerError(COMPUTER_ERROR.POINT_COVERED, undefined, code)
     case 'covered': return new ComputerError(COMPUTER_ERROR.POINT_COVERED)

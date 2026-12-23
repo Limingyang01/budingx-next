@@ -21,6 +21,21 @@ final class ObservationTests: XCTestCase {
         XCTAssertEqual(target.hitFailure(.zero, mouseWindow: 7, ownerPID: 42, bounds: target.bounds), "hit_outside")
     }
 
+    func testSheetClickRequiresTheExactPanelEvenWithSharedWindowID() throws {
+        let window = try XCTUnwrap(TargetInfo(params: ["pid": 42, "windowId": 7,
+            "bounds": ["x": 0, "y": 0, "width": 300, "height": 200],
+            "windowRole": "sheet", "filePicker": true]))
+        let point = CGPoint(x: 10, y: 10)
+        XCTAssertTrue(window.usesForegroundClick)
+        func check(_ hit: Int, _ panelVerified: Bool) -> String? {
+            window.hitFailure(point, mouseWindow: hit, ownerPID: 42, bounds: window.bounds,
+                              sheetVerified: panelVerified)
+        }
+        XCTAssertEqual(check(7, false), "hit_sheet")
+        XCTAssertEqual(check(8, true), "hit_window")
+        XCTAssertNil(check(7, true))
+    }
+
     func testMouseHitUsesPrimaryScreenPointsEvenOnOtherDisplays() {
         XCTAssertEqual(appKitPoint(CGPoint(x: -20, y: -90), primaryTop: 900), CGPoint(x: -20, y: 990))
         XCTAssertEqual(appKitPoint(CGPoint(x: 30, y: 980), primaryTop: 900), CGPoint(x: 30, y: -80))

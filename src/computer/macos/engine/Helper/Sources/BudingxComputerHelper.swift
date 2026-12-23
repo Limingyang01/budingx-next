@@ -174,7 +174,12 @@ struct TargetInfo {
         self.bounds = CGRect(x: x, y: y, width: width, height: height)
     }
 
-    func hitFailure(_ point: CGPoint, mouseWindow: Int, ownerPID: Int, bounds live: CGRect) -> String? {
+    var usesForegroundClick: Bool {
+        windowRole == "sheet" || (windowRole == "window" && owner == 0 && !filePicker)
+    }
+
+    func hitFailure(_ point: CGPoint, mouseWindow: Int, ownerPID: Int, bounds live: CGRect,
+                    sheetVerified: Bool = false) -> String? {
         guard bounds.contains(point), live.contains(point) else { return "hit_outside" }
         guard mouseWindow > 0 else { return "hit_missing" }
         guard mouseWindow == windowId else { return "hit_window" }
@@ -183,6 +188,7 @@ struct TargetInfo {
         guard abs(bounds.minX - live.minX) <= 0.5, abs(bounds.minY - live.minY) <= 0.5,
               abs(bounds.width - live.width) <= 0.5, abs(bounds.height - live.height) <= 0.5
         else { return "hit_bounds" }
+        if windowRole == "sheet", !sheetVerified { return "hit_sheet" }
         return nil
     }
 
@@ -359,7 +365,7 @@ final class Helper {
     }
 
     // Only AX relationships can prove ownership. A frontmost process alone cannot.
-    private func focusedWindow(_ pid: pid_t) -> (focus: WindowFocus, receiver: AXUIElement?)? {
+    private func focusedWindow(_ pid: pid_t) -> (focus: WindowFocus, receiver: AXUIElement?, panel: AXUIElement)? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
@@ -419,11 +425,11 @@ final class Helper {
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return (WindowFocus(id: id, owner: owner, role: sheet ? "sheet" : (dialog ? "dialog" : "window"),
-                            source: primaryID == nil ? "axElement" : "axWindow", search: search, picker: picker), receiver)
+                            source: primaryID == nil ? "axElement" : "axWindow", search: search, picker: picker), receiver, panel)
     }
 
     @discardableResult
-    private func checkFront(_ target: TargetInfo) throws -> (focus: WindowFocus, receiver: AXUIElement?) {
+    private func checkFront(_ target: TargetInfo) throws -> (focus: WindowFocus, receiver: AXUIElement?, panel: AXUIElement) {
         try overlay.checkInput()
         var current = focusedWindow(target.pid)
         if current == nil, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid {
@@ -732,8 +738,32 @@ final class Helper {
         ])
     }
 
-    private func checkHit(_ point: CGPoint, target: TargetInfo) throws {
-        try checkFront(target)
+    // A sheet can share its parent's CGWindowID. Verify the actual AX hit,
+    // not just a matching PID or a point within the parent's rectangle.
+    private func sheetContainsHit(_ point: CGPoint, target: TargetInfo, panel: AXUIElement) -> Bool {
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        var node: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &node) == .success
+        else { return false }
+        for _ in 0..<16 {
+            guard let hit = node, belongs(hit, to: target.pid),
+                  attribute(hit, "AXProtectedContent") as? Bool != true,
+                  attribute(hit, "AXRole") as? String != "AXSecureTextField",
+                  attribute(hit, "AXSubrole") as? String != "AXSecureTextField" else { return false }
+            if CFEqual(hit, panel) { return true }
+            node = related(hit, "AXParent")
+        }
+        return false
+    }
+
+    private func checkHit(_ point: CGPoint, target: TargetInfo, sheet: AXUIElement?) throws {
+        let current = try checkFront(target)
+        var verified = false
+        if let sheet, CFEqual(sheet, current.panel), sheetContainsHit(point, target: target, panel: sheet) {
+            let latest = try checkFront(target)
+            verified = CFEqual(sheet, latest.panel)
+        }
         let location = try overlay.checkPoint(point)
         // A front-to-back rectangle scan also finds click-through overlays and
         // transparent corners. Use Quartz for live identity and geometry only.
@@ -745,7 +775,7 @@ final class Helper {
               let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary)
         else { throw fail("hit_missing", "无法验证目标窗口") }
         let hit = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0)
-        if let reason = target.hitFailure(point, mouseWindow: hit, ownerPID: pid, bounds: bounds) {
+        if let reason = target.hitFailure(point, mouseWindow: hit, ownerPID: pid, bounds: bounds, sheetVerified: verified) {
             throw fail(reason, "点击位置已被遮挡或窗口已变化")
         }
         try overlay.checkInput()
@@ -754,6 +784,7 @@ final class Helper {
     }
 
     private func foregroundClick(_ point: CGPoint, target: TargetInfo, type: ClickType) throws {
+        let sheet = target.windowRole == "sheet" ? try checkFront(target).panel : nil
         let button: CGMouseButton = type == .right ? .right : (type == .middle ? .center : .left)
         let press: CGEventType = type == .right ? .rightMouseDown : (type == .middle ? .otherMouseDown : .leftMouseDown)
         let release: CGEventType = type == .right ? .rightMouseUp : (type == .middle ? .otherMouseUp : .leftMouseUp)
@@ -766,7 +797,7 @@ final class Helper {
                     event.flags = []
                     event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
                 }
-                try checkHit(point, target: target)
+                try checkHit(point, target: target, sheet: sheet)
                 down.post(tap: .cghidEventTap)
                 up.post(tap: .cghidEventTap)
             } catch {
@@ -784,7 +815,7 @@ final class Helper {
             clickTarget = .elementId(elementId)
         } else if let x = anyInt(params["x"]), let y = anyInt(params["y"]) {
             let point = CGPoint(x: Double(x), y: Double(y))
-            if target.windowRole == "window", target.owner == 0, !target.filePicker {
+            if target.usesForegroundClick {
                 try foregroundClick(point, target: target, type: type)
                 return actionContent()
             }
@@ -917,7 +948,7 @@ final class Helper {
         if protected { throw fail("protected", "目标含受保护内容") }
         try checkProtectedFocus(target)
         let identity = try self.checkedIdentity(target)
-        let (focus, receiver) = try self.checkFront(target)
+        let (focus, receiver, _) = try self.checkFront(target)
         if let receiver, attribute(receiver, "AXRole") as? String == "AXSecureTextField" ||
             attribute(receiver, "AXSubrole") as? String == "AXSecureTextField" {
             throw fail("protected", "目标含受保护内容")

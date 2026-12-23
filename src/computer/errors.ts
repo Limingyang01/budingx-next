@@ -53,7 +53,7 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
   BUDINGX_COMPUTER_023: '当前无法在后台启动该应用。请手动打开目标应用及所需窗口，再用 Computer observe 观察，不要反复启动'
 }
 
-export const sheetRecovery = '微信弹窗操作结果未知。停止输入，请用户核对并处理弹窗，回到微信主窗口后用 observe 重新观察。'
+export const sheetRecovery = '弹窗操作结果未知。停止输入，请用户核对并处理弹窗，回到应用主窗口后用 observe 重新观察。'
 
 const conversationHints = {
   missing_contact: '缺少 contact。',
@@ -64,6 +64,7 @@ const conversationHints = {
 } as const
 
 function safeHint(reason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
+  if (reason === 'hit_sheet') return '无法确认点击位置属于当前弹窗，未派发。请重新观察并核对弹窗控件，不要重复点击。'
   if (reason === 'sheet_unconfirmed') return sheetRecovery
   if (reason === 'conversation_required') return '会话尚未核验，禁止改用坐标或按键。请先观察微信主窗口，再用 open_conversation 核验。'
   if (reason && Object.hasOwn(conversationHints, reason))

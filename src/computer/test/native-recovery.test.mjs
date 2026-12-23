@@ -1385,3 +1385,52 @@ test('unconfirmed WeChat sheet receipt keeps observation available but pauses in
   await call('snapshot')
   await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'sheet_unconfirmed'})
 })
+
+for (const [app,filePicker] of [['微信',true],['Other App',false]]) {
+  test('macOS sheet after observe without reselect prevents replay: '+app,async t=>{
+    const {state,call}=await fixture(t)
+    state.platform='darwin'
+    Object.assign(state.window,{app,windowRole:'window',mainWindow:true,filePicker:false})
+    await call('snapshot')
+    state.window={...state.window,windowRole:'sheet',mainWindow:false,filePicker}
+    const observed=JSON.parse(await call('Computer',{action:'observe'},{vision:false}))
+    state.hook=name=>{if(name.endsWith('_click')) throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)}
+    await assert.rejects(call('click',{x:60,y:30}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED,diagnosticReason:'sheet_unconfirmed'})
+    const refreshed=JSON.parse(await call('snapshot'))
+    await assert.rejects(call('click',{x:60,y:30}),{code:COMPUTER_ERROR.NOT_DISPATCHED,diagnosticReason:'sheet_unconfirmed'})
+    assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,1)
+    assert.match(observed.hint,/computer_invoke/)
+    assert.match(refreshed.hint,/停止输入/)
+    state.hook=undefined
+    state.window={...state.window,windowRole:'window',mainWindow:true,filePicker:false}
+    await call('snapshot')
+    await call('click',{x:60,y:30})
+  })
+}
+
+test('explicit pre-dispatch sheet rejection allows a corrected action after observation',async t=>{
+  const {state,call}=await fixture(t)
+  state.platform='darwin'
+  Object.assign(state.window,{windowRole:'sheet',filePicker:true})
+  await call('snapshot')
+  state.hook=()=>{throw new ComputerError(COMPUTER_ERROR.POINT_COVERED,undefined,'hit_sheet')}
+  await assert.rejects(call('click',{x:60,y:30}),{diagnosticReason:'hit_sheet'})
+  state.hook=undefined
+  await call('snapshot')
+  await call('keypress',{keys:['escape']})
+})
+
+test('automatic fresh frame on a macOS file sheet does not authorize a second input',async t=>{
+  const {state,call}=await fixture(t)
+  state.platform='darwin'
+  state.image={x:20,y:10,width:200,height:100}
+  Object.assign(state.window,{windowRole:'sheet',filePicker:true,mainWindow:false})
+  await call('screenshot')
+  state.hook=name=>{if(name.endsWith('_click')) throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)}
+  let fresh=false
+  await assert.rejects(call('click',{x:60,y:30},{vision:true,desktopRecoveryFrame:()=>{fresh=true;return true}}),
+    {diagnosticReason:'sheet_unconfirmed'})
+  assert.equal(fresh,true)
+  await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'sheet_unconfirmed'})
+  assert.equal(state.writes,0)
+})
