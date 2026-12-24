@@ -40,10 +40,26 @@ extension DialogService {
             request: request)
     }
 
+    // Budingx: the caller has authorized one existing file. Do not let
+    // filename-entry or save-dialog semantics confirm an unrelated selection.
+    public func openPreparedAttachment(
+        _ request: DialogFileExecutionRequest,
+        validatePanel: @escaping @MainActor @Sendable () throws -> Void) async throws -> DialogActionResult
+    {
+        guard let path = request.path, request.filename == nil, Self.fileDialogPath(path).isFile,
+              request.target.windowID != nil, request.target.processIdentifier != nil else {
+            throw DesktopActionFailure.preDispatchRefusal(reason: .invalidRequest, message: "Missing file or owner")
+        }
+        return try await self.executeFileDialog(
+            options: .init(path: path, filename: nil, actionButton: request.actionButton, ensureExpanded: false),
+            appName: nil, request: request, validatePanel: validatePanel)
+    }
+
     private func executeFileDialog(
         options: FileDialogOptions,
         appName: String?,
-        request: DialogFileExecutionRequest?) async throws -> DialogActionResult
+        request: DialogFileExecutionRequest?,
+        validatePanel: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> DialogActionResult
     {
         try await self.runDialogOperation(scope: .global, access: .write) {
             self.logFileDialogOptions(options)
@@ -94,6 +110,13 @@ extension DialogService {
                     details["ensure_expanded"] = "true"
                 }
 
+                if let validatePanel {
+                    try validatePanel()
+                    let fields = try await self.fileDialogControls(in: dialog, execution: execution, role: "AXTextField")
+                    guard Self.fileDialogFilenameField(in: fields) == nil else {
+                        throw self.targetUnavailable("Expected an open panel, not a filename editor")
+                    }
+                }
                 var selectedFile: String?
                 if let filePath = options.path {
                     let route = try await self.navigateFileDialog(
@@ -158,6 +181,12 @@ extension DialogService {
                 let resolvedActionButton = self.fileDialogActionButton(options.actionButton)
                 let expectedPath = self.expectedSavedPath(path: options.path, filename: options.filename)
                 let priorExpectedFile = expectedPath.flatMap(PreSaveFileSnapshot.capture(atPath:))
+                if let validatePanel {
+                    guard let selectedFile, selectedFile == options.path else {
+                        throw self.targetUnavailable("Prepared file was not selected")
+                    }
+                    try validatePanel()
+                }
                 let clickResult = try await self.confirmFileDialog(
                     in: dialog,
                     buttonText: resolvedActionButton,

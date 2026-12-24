@@ -1417,11 +1417,48 @@ final class Helper {
         return actionContent(["launched": true, "name": app.name, "pid": Int(app.processIdentifier)])
     }
 
+    nonisolated static func attachmentRequest(_ target: TargetInfo, path: String) throws -> DialogFileExecutionRequest {
+        guard target.filePicker, path.hasPrefix("/"), !path.contains("/../") else {
+            throw fail("not_dispatched", "只允许在已核验面板选择本次准备的文件")
+        }
+        let parent = target.owner > 0 ? target.owner : target.windowId
+        return try DialogFileExecutionRequest(
+            target: DialogTargetSelector(processIdentifier: target.pid, windowID: parent),
+            path: path, actionButton: "default",
+            focus: DialogForegroundFocusPolicy(autoFocus: false, retryCount: 1))
+    }
+
+    private func selectAttachment(_ params: [String: Any]) async throws -> [String: Any] {
+        let target = try requireTarget(params)
+        guard let path = anyString(params["path"]), target.filePicker,
+              URL(fileURLWithPath: path).resolvingSymlinksInPath().path == path,
+              FileManager.default.isReadableFile(atPath: path)
+        else { throw fail("not_dispatched", "文件或文件面板不可用") }
+        let request = try Self.attachmentRequest(target, path: path)
+        let panel = try checkFront(target).panel
+        try checkProtectedFocus(target)
+        let dialogs = DialogService(applicationService: apps)
+        let result = try await dialogs.openPreparedAttachment(request) { [self] in
+            try checkProtectedFocus(target)
+            let live = try checkFront(target)
+            guard CFEqual(panel, live.panel), isOpenPanel(live.panel, pid: target.pid) else {
+                throw fail("focus", "文件面板已变化")
+            }
+        }
+        guard result.success, result.details["selected_file"] == path,
+              let identity = result.targetWindowIdentity,
+              identity.windowID == request.target.windowID,
+              identity.ownerProcessIdentifier == target.pid,
+              String(identity.ownerProcessStartIdentity) == target.startedAt
+        else { throw fail("input_unknown", "文件选择回执未核实") }
+        return actionContent(try actionReceipt(result.outcome, ["fileSelected": true, "action": "select_attachment"]))
+    }
+
     func handle(op: String, params: [String: Any]) async throws -> [String: Any] {
         var params = params
         // A mutation consumes the element tokens, including on partial failure.
         defer {
-            if ["click", "double_click", "drag", "scroll", "type_text", "keypress", "focus",
+            if ["select_attachment", "click", "double_click", "drag", "scroll", "type_text", "keypress", "focus",
                 "invoke", "set_value"].contains(op) { self.observation = nil }
         }
         if params["windowId"] != nil {
@@ -1430,7 +1467,7 @@ final class Helper {
                 self.observation = nil
             }
             if op != "activate_window" { _ = try self.checkedIdentity(target) }
-            if ["click", "double_click", "move", "drag", "scroll", "type_text", "keypress", "focus",
+            if ["select_attachment", "click", "double_click", "move", "drag", "scroll", "type_text", "keypress", "focus",
                 "invoke", "set_value", "close_window", "move_window"].contains(op) {
                 try checkFront(target)
                 if let x = anyDouble(params["x"]), let y = anyDouble(params["y"]) {
@@ -1494,6 +1531,8 @@ final class Helper {
             return try await self.elementInfo(params)
         case "hasProtectedContent":
             return try await self.hasProtectedContent(params)
+        case "select_attachment":
+            return try await self.selectAttachment(params)
         case "click":
             let button = (anyString(params["button"]) ?? "left").lowercased()
             let type: ClickType = button == "right" ? .right : button == "middle" ? .middle : .single
@@ -1553,7 +1592,7 @@ struct BudingxComputerHelper {
                 code = refusal.code
             } else if let failure = error as? DesktopActionFailure {
                 code = failure.outcome.dispatchState.mutationDispatched ? "input_unknown" : "not_dispatched"
-            } else if ["click", "double_click", "keypress", "type_text"].contains(op) {
+            } else if ["select_attachment", "click", "double_click", "keypress", "type_text"].contains(op) {
                 code = "input_unknown"
             } else {
                 code = "failed"

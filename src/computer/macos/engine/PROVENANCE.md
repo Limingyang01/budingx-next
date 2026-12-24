@@ -11,6 +11,7 @@
   - `Dependencies/swift-algorithms`（1.2.1 / `87e50f483c54e6efd60e885f7f5aa946cee68023`，Apache-2.0；仅 Algorithms 源码，省略依赖 swift-numerics 的 `RandomSample.swift`）；
   - `Dependencies/swift-log`（1.17.2 / `c7413d967b97aae67c46452bf7645bdb7b200e8e`，Apache-2.0；仅 Logging 源码）。
 - 本地调整 ObservationOCRService.swift 的小字识别高度与 Vision 语言优先级，仅选当前识别模式支持的简体中文、繁体中文及英语，不可用时沿用系统默认。上游 MIT 许可与版权信息不变。
+- DialogService+FileDialogs.swift 为已准备附件复用精确窗口文件导航、选中项校验及打开操作，增加原面板复核，排除另存为路径。
 - BackgroundInputDriver.swift 在前台精确窗口缺少可操作 AX 目标时复用已有 WindowRoutedPointerDriver 单击路径。仅在派发前选择一次，不对已调用的 AX 动作重试。
 - 本地裁剪/修改（见 `sources.json` 的 `modifications`）：
   - 用本仓最小 SwiftPM manifest 替换上游 manifest，移除 App/CLI/AgentRuntime/Provider/MCP/Browser/daemon/Bridge/Visualizer/UICore/测试与测试支撑目标；仅保留私有 helper 所需库目标和本仓 `Helper/Sources/`。

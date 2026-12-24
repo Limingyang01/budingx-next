@@ -685,6 +685,15 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       const target = raw._budingx_target as (DesktopWindow & { attachmentNavigation?: boolean }) | undefined
       delete raw._budingx_target
       if (name === 'ControlStatus') return { content: [] }
+      if (name === 'BudingxSelectAttachment') {
+        if (!target?.attachmentNavigation || !target.foreground || !target.filePicker ||
+            !['sheet','dialog','window'].includes(target.windowRole ?? '') ||
+            typeof raw.path !== 'string' || !raw.path || Object.keys(raw).length !== 1)
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+        await checkMacPermissions(client, true, true, callSignal)
+        return client.request('select_attachment', windowParams({ path: raw.path }, target), callSignal,
+          options.requestTimeoutMs ?? 60_000)
+      }
       if (name === 'BudingxActivate') {
         if (!target) throw new ComputerError(COMPUTER_ERROR.NO_WINDOW)
         await checkMacPermissions(client, false, false, callSignal)

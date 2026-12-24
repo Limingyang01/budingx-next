@@ -136,11 +136,12 @@ test('desktop diagnostic export preserves native delivery and truncation evidenc
 
 test('file readiness, picker identification and blocked reason remain independent in exports',()=>{
   const result=diagnosticReport([row('agent.run','t'),row('tool.computer_keypress','t',{
-    [prefix+'attachmentStage']:'awaiting_picker',[prefix+'attachmentFileReady']:'true',
+    [prefix+'attachmentStage']:'awaiting_picker',[prefix+'pickerAction']:'go_to_folder',[prefix+'attachmentFileReady']:'true',
     [prefix+'filePicker']:'false',[prefix+'attachmentBlockedReason']:'picker_unconfirmed'
   })],'live')
   const event=result.runs[0].events.at(-1)
   assert.equal(event.attachmentFileReady,true)
+  assert.equal(event.pickerAction,'go_to_folder')
   assert.equal(event.filePicker,false)
   assert.equal(event.attachmentBlockedReason,'picker_unconfirmed')
 })

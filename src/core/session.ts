@@ -167,6 +167,7 @@ export type SessionOptions = {
     verify: NonNullable<ToolContext['verifyAttachment']>
     diagnostics?(): { attachmentStage: string; attachmentFileReady?: boolean; attachmentBlockedReason?: string }
     notDispatched?(): void
+    selectionCompleted?(): void
   }
   resolveComputerCapability?: () => {
     platform?: 'macOS' | 'Windows'
@@ -1912,7 +1913,7 @@ export class Session {
         : turn.automation === 'combined' ? '仅使用 Browser 和已授权桌面工具。优先用受管网页下载。macOS 微信先 observe，再调用 Computer open_conversation 并传 contact 全名，核验 verified 后再操作。勿在聊天输入框按回车切换会话。文件传输助手必须在文件选择框填写完整回执路径。macOS 如需前往文件夹，先确认文件面板，再单独按 Command+Shift+G，逐步观察路径框、输入和打开结果。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
       this.options.resolveComputerCapability?.().platform === 'macOS' && /桌面|desktop/i.test(turn.humanRequest ?? '') &&
         /微信|wechat|weixin/i.test(turn.humanRequest ?? '') && /发给|发送给|传给|发至|发送至|send|share/i.test(turn.humanRequest ?? '')
-        ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。通过附件面板选文件，按工具返回的指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
+        ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。打开附件面板后先截图，识别为文件面板时直接调用 Computer {"action":"select_attachment"}，不要先点击列表或文件。返回聊天后重新截图核对文件名和收件人，再按工具指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
         : undefined,
       turn.allowedSkillTools ? undefined : toolSearch?.notice(),
       turn.browserTask
@@ -2900,7 +2901,7 @@ export class Session {
           if (['selected', 'ambiguous', 'unavailable', 'not_found', 'moved', 'unconfirmed'].includes(state))
             diagnostic({ conversationState: state, conversationDispatched: dispatched, conversationVerified: verified,
               ...(reason && ['ocr_invalid', 'ocr_incomplete', 'ocr_empty', 'search_results', 'search_missing',
-                'search_multiple', 'heading_missing'].includes(reason) ? { conversationReason: reason } : {}) })
+                'search_multiple', 'target_row_missing', 'heading_missing'].includes(reason) ? { conversationReason: reason } : {}) })
         } : undefined,
         desktopWindow: monitored ? target => {
           const platform = this.options.resolveComputerCapability?.().platform
@@ -2927,6 +2928,7 @@ export class Session {
         prepareAttachment: handler.desktopTool ? turn.attachments?.prepareLocal : undefined,
         observeAttachment: handler.desktopTool ? turn.attachments?.observe : undefined,
         verifyAttachment: handler.desktopTool ? turn.attachments?.verify : undefined,
+        attachmentSelected: handler.desktopTool ? turn.attachments?.selectionCompleted : undefined,
         attachmentNotDispatched: handler.desktopTool ? turn.attachments?.notDispatched : undefined,
         commandReceipt: toolTrace && ['Bash', 'PowerShell'].includes(call.name) ? result => {
           if (result.outcome === 'failed' || (typeof result.exitCode === 'number' && result.exitCode !== 0))

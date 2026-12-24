@@ -8,7 +8,7 @@
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.91（0.13.5 macOS 文件弹窗导航与滚动恢复）
+> **说明书版本**：v1.92（0.13.5 macOS 原生附件选择及受控恢复）
 > **更新日期**：2026-12-15
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 
@@ -633,9 +633,13 @@ open_conversation 是可选快捷操作。参数错误、定位失败或会话�
 
 macOS 向微信联系人发送桌面文件时，请在本轮指令中明确说出文件名和收件人，例如“将桌面上名为 sample.txt 的文档通过微信发给张三”。先观察目标聊天，再用 Computer 的 `{"action":"prepare_attachment","fileName":"sample.txt","contact":"张三"}`。仅支持当前用户 Desktop 目录下不超过 64 MiB 的普通文件，不接受隐藏文件、链接或子路径。工具只返回文件路径和字节数，不读取文件正文给模型。准备本身不会发送。
 
+文件准备完成后，请打开附件面板并单独截图核对。识别到原会话的前台文件面板后，首选 Computer 的 `{"action":"select_attachment"}`，不要先点击文件列表。此动作不接收文件名或路径，只使用本轮已核验且内容未变的桌面文件。它调用 Peekaboo 的窗口级文件选择流程，核验选中项并打开文件，不执行聊天发送。选择结果未知时停止并请用户核对，不要重选或回车。
+
+若面板内先发生了一次未确认的普通单击，请单独重新截图。只有同一已识别面板、同一进程、已准备且尚未选择的附件，才允许改用 select_attachment 或单独的 Cmd+Shift+G。自动补图、重新 select、切换窗口都不能单独解除保护。原点击、粘贴和直接提交仍被拦截。明确未派发时才可以改用备用路径。诊断 pickerAction 记录导航类型，不记录键值。target_row_missing 表示有标题但缺少目标行。后台窗口保护检查提示 023 时，请手动置前再观察。
+
 文件准备完成后，请截图核对当前聊天所属的前台弹窗。若尚未识别为文件面板，工具允许单独尝试一次 Cmd+Shift+G 打开“前往文件夹”，随后必须重新观察。此时不能输入路径、回车或点击提交。若仍未识别，请用户手动打开路径框后再观察。诊断中的 attachmentFileReady 表示已取得文件回执，filePicker 表示当前面板已被原生识别，awaiting_picker 表示已请求导航、等待确认。
 
-根据返回的路径在当前聊天所属的文件面板选取文件。返回原聊天后重新截图，核对收件人、附件名和大小，发送时提供 attachmentConfirmation（recipient、fileName、bytes）。工具在派发前重查文件摘要及会话，派发后须回读聊天截图。send_attempted 表示尝试发送，send_recheck 表示已重新观察，二者都不能证明送达。结果未知时不要重发。此校验适用于已准备附件的流程，普通桌面操作不会自动推断附件内容。
+使用备用路径时，根据返回的路径在当前聊天所属的文件面板选取文件。返回原聊天后重新截图，核对收件人、附件名和大小，发送时提供 attachmentConfirmation（recipient、fileName、bytes）。工具在派发前重查文件摘要及会话，派发后须回读聊天截图。send_attempted 表示尝试发送，send_recheck 表示已重新观察，二者都不能证明送达。结果未知时不要重发。此校验适用于已准备附件的流程，普通桌面操作不会自动推断附件内容。
 
 前台精确窗口中的左键单击优先使用辅助功能操作。没有可操作控件时，可在派发前选用同一窗口的一次鼠标单击。不会因结果未知而补点或双击。诊断中的 engineState、engineEvidence、engineMechanism、engineMode、engineRetrySafety、engineUnits 和 axTruncation 分别提供可用的引擎回执与观察截断信息。
 

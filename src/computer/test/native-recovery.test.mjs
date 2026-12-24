@@ -26,7 +26,7 @@ async function fixture(t, extra = {}, enginePrefix = prefix) {
         get revision() { return state.revision }, onRevoke(fn) { state.revoke = fn; return () => { state.revoke = undefined } } },
       getMode: () => 'full_access', checkPolicy: () => true,
       nativeDriver: () => ({ get platform() { return state.platform }, displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async expected => state.inspect ? state.inspect(expected) : state.window,
-        hasProtectedContent: async () => state.protected, stop: async () => {}, close: async () => {} }),
+        hasProtectedContent: async () => state.checkContent ? state.checkContent() : state.protected, stop: async () => {}, close: async () => {} }),
       ...extra,
       overlay: () => ({ show: async () => {}, close: async () => {} }),
       connect: async () => {
@@ -1671,7 +1671,7 @@ async function roundEightSheet(t) {
   assert.equal(guard.diagnostics().attachmentStage,'file_ready')
   state.window={...chat,windowRole:'sheet',mainWindow:false,title:'',focusSource:'axWindow',onScreen:true}
   await run('screenshot')
-  return {state,run,guard,chat,path}
+  return {state,run,guard,chat,path,ctx}
 }
 
 test('round 8: prepared file can open Go to Folder on the observed attached sheet, never type until recognized',async t=>{
@@ -1758,4 +1758,141 @@ test('round 8: a child sheet can lead to a nested picker, but never an unrelated
     else await run('type_text',{text:path})
   }
   assert.equal(state.writes,2)
+})
+
+async function roundNinePicker(t) {
+  const fixture=await roundEightSheet(t)
+  const {state,run,ctx,guard}=fixture
+  ctx.attachmentSelected=guard.selectionCompleted
+  state.window={...state.window,filePicker:true}
+  await run('screenshot')
+  return fixture
+}
+
+test('round 9: fresh explicit picker observation permits only guarded navigation after unknown click',async t=>{
+  const {state,run,guard,path,chat,ctx}=await roundNinePicker(t)
+  ctx.desktopRecoveryFrame=()=>true
+  state.hook=name=>{if(name.endsWith('_click'))throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)}
+  await assert.rejects(run('click',{x:60,y:30}),{diagnosticReason:'sheet_unconfirmed'})
+  const go={keys:['Command+Shift+G']}
+  await assert.rejects(run('keypress',go),{diagnosticReason:'sheet_unconfirmed'})
+  const view=JSON.parse((await run('screenshot')).text)
+  assert.match(view.attachmentHint,/select_attachment/)
+  for(const args of [{keys:['return']},{keys:['cmd','v']},{...go,thenKeys:[['return']]}])
+    await assert.rejects(run('keypress',args),{diagnosticReason:'sheet_unconfirmed'})
+  await assert.rejects(run('click',{x:60,y:30}),{diagnosticReason:'sheet_unconfirmed'})
+  await assert.rejects(run('type_text',{text:path}),{diagnosticReason:'sheet_unconfirmed'})
+  await run('keypress',go)
+  assert.deepEqual(state.calls.at(-1).args.keys,['cmd','shift','g'])
+  assert.equal(state.calls.at(-1).args._budingx_target.attachmentNavigation,true)
+  await run('screenshot')
+  await run('type_text',{text:path})
+  await run('screenshot')
+  await run('keypress',{keys:['return']})
+  state.window=chat
+  await run('screenshot')
+  const send={keys:['enter'],attachmentConfirmation:{recipient:'联系人甲',fileName:'sample.txt',bytes:5}}
+  await run('keypress',send)
+  await run('screenshot')
+  assert.equal(guard.diagnostics().attachmentStage,'send_recheck')
+  await assert.rejects(run('keypress',send))
+  assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,1)
+})
+
+test('round 9: native file selection uses only the prepared file and sends nothing itself',async t=>{
+  const {state,run,path,chat,guard}=await roundNinePicker(t)
+  const select={action:'select_attachment'}
+  await assert.rejects(run('Computer',{...select,path:'other'}))
+  state.hook=name=>{
+    if(name!=='BudingxSelectAttachment')return
+    state.result={ok:true,action:'select_attachment',fileSelected:true,verification:'sent'}
+    state.window=chat
+  }
+  const result=JSON.parse(await run('Computer',select))
+  assert.equal(result.fileSelected,true)
+  assert.equal(state.calls.at(-1).args.path,path)
+  assert.equal(state.writes,0)
+  state.hook=undefined
+  state.result=undefined
+  await run('screenshot')
+  assert.equal(guard.diagnostics().attachmentStage,'verify_attachment')
+  await assert.rejects(run('Computer',select))
+  const send={keys:['enter'],attachmentConfirmation:{recipient:'联系人甲',fileName:'sample.txt',bytes:5}}
+  await assert.rejects(run('keypress',{...send,attachmentConfirmation:{...send.attachmentConfirmation,recipient:'其他人'}}))
+  await run('keypress',send)
+  await run('screenshot')
+  await assert.rejects(run('keypress',send))
+  assert.equal(state.writes,1)
+})
+
+test('round 9: an unknown native file selection cannot be replayed or followed by Enter',async t=>{
+  const {state,run,chat}=await roundNinePicker(t)
+  state.hook=name=>{if(name==='BudingxSelectAttachment')throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)}
+  await assert.rejects(run('Computer',{action:'select_attachment'}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  await run('screenshot')
+  await assert.rejects(run('Computer',{action:'select_attachment'}))
+  await assert.rejects(run('keypress',{keys:['cmd','shift','g']}))
+  state.window=chat
+  await run('screenshot')
+  await assert.rejects(run('keypress',{keys:['enter'],attachmentConfirmation:{recipient:'联系人甲',fileName:'sample.txt',bytes:5}}))
+  assert.equal(state.calls.filter(c=>c.name==='BudingxSelectAttachment').length,1)
+  assert.equal(state.writes,0)
+})
+
+test('round 9: a native pre-dispatch refusal permits navigation, while a changed file never reaches native code',async t=>{
+  const {state,run,path,guard}=await roundNinePicker(t)
+  const select={action:'select_attachment'}
+  await writeFile(path,'other')
+  await assert.rejects(run('Computer',select),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  assert.equal(state.calls.filter(c=>c.name==='BudingxSelectAttachment').length,0)
+  await writeFile(path,'hello')
+  state.hook=name=>{if(name==='BudingxSelectAttachment')throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)}
+  await assert.rejects(run('Computer',select),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  assert.equal(guard.diagnostics().attachmentStage,'picker')
+  await run('screenshot')
+  await run('keypress',{keys:['shift','cmd','g']})
+  assert.equal(guard.diagnostics().attachmentStage,'awaiting_picker')
+})
+
+test('round 9: failed picker click can recover by native selection only after a new visual read',async t=>{
+  const {state,run}=await roundNinePicker(t)
+  const select={action:'select_attachment'}
+  state.hook=name=>{
+    if(name.endsWith('_click')) throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+    if(name==='BudingxSelectAttachment')state.result={ok:true,fileSelected:true,verification:'sent'}
+  }
+  await assert.rejects(run('click',{x:60,y:30}),{diagnosticReason:'sheet_unconfirmed'})
+  await assert.rejects(run('Computer',select),{diagnosticReason:'sheet_unconfirmed'})
+  await run('screenshot')
+  assert.equal(JSON.parse(await run('Computer',select)).fileSelected,true)
+  assert.equal(state.calls.filter(c=>c.name==='BudingxSelectAttachment').length,1)
+})
+
+test('round 9: background protection 023 waits for manual foreground rather than retrying activation',async t=>{
+  const {call,state}=await fixture(t)
+  state.platform='darwin'
+  state.window.foreground=false
+  let checks=0
+  state.checkContent=()=>{checks++;throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)}
+  await assert.rejects(call('Computer',{action:'activate'}),{code:COMPUTER_ERROR.OPEN_MANUALLY})
+  await assert.rejects(call('activate_window'),{code:COMPUTER_ERROR.FOCUS_CHANGED})
+  assert.equal(checks,1)
+  state.window.foreground=true
+  state.checkContent=undefined
+  await call('Computer',{action:'observe'})
+  assert.equal(state.calls.length,1)
+})
+
+test('round 9: ambiguous key sequences and unprepared sheets cannot recover an unknown click',async t=>{
+  const {state,call}=await fixture(t,{},publicPrefix)
+  state.platform='darwin'
+  state.image={x:20,y:10,width:200,height:100}
+  Object.assign(state.window,{app:'WeChat',windowRole:'sheet',filePicker:true})
+  await call('screenshot')
+  state.hook=()=>{throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)}
+  await assert.rejects(call('click',{x:60,y:30}),{diagnosticReason:'sheet_unconfirmed'})
+  state.hook=undefined
+  await call('screenshot')
+  await assert.rejects(call('keypress',{keys:['cmd','shift','g']}),{diagnosticReason:'sheet_unconfirmed'})
+  assert.equal(state.writes,0)
 })

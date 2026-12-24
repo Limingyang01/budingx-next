@@ -94,8 +94,10 @@ export function browserMetrics(input: unknown): TraceAttributes {
 
 // Project only engine enums. Never export native error descriptions or labels.
 export function engineMetadata(value: unknown): TraceAttributes {
-  const data = value as {receipt?: Record<string, unknown>; truncation?: Record<string, unknown>}
+  const data = value as {pickerAction?: unknown;receipt?: Record<string, unknown>; truncation?: Record<string, unknown>}
   const output: TraceAttributes = {}
+  if (typeof data?.pickerAction === 'string' && ['go_to_folder','sequence','other_key','native_selection'].includes(data.pickerAction))
+    output.pickerAction = data.pickerAction
   const receipt = data?.receipt
   const pick = (field: string, key: string, allowed: string[]) => {
     const v = receipt?.[field]

@@ -4,6 +4,24 @@ import XCTest
 @testable import BudingxComputerHelper
 
 final class ObservationTests: XCTestCase {
+    func testAttachmentRequestPinsOriginalOwnerAndNeverActivatesOtherWindows() throws {
+        let base: [String: Any] = ["windowId": 7, "pid": 42, "windowRole": "sheet",
+            "bounds": ["x": 0, "y": 0, "width": 300, "height": 200]]
+        let path = "/tmp/document.txt"
+        let unknown = try XCTUnwrap(TargetInfo(params: base))
+        XCTAssertThrowsError(try Helper.attachmentRequest(unknown, path: path))
+        for owner in [0, 5] {
+            let panel = try XCTUnwrap(TargetInfo(params: base.merging(
+                ["filePicker": true, "ownerWindowId": owner]) { _, new in new }))
+            let request = try Helper.attachmentRequest(panel, path: path)
+            XCTAssertEqual(request.target.processIdentifier, 42)
+            XCTAssertEqual(request.target.windowID, owner == 0 ? 7 : owner)
+            XCTAssertFalse(request.focus.autoFocus)
+            XCTAssertNil(request.filename)
+            XCTAssertThrowsError(try Helper.attachmentRequest(panel, path: "../wrong"))
+        }
+    }
+
     func testExactObservationOnlyRequestsAXWhenDetectingElements() {
         for mode in [DetectionMode.none, .accessibility, .accessibilityAndOCR] {
             let request = Helper.observationRequest(windowID: 17, mode: mode, scale: .logical1x,

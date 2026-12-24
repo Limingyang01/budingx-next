@@ -75,7 +75,7 @@ type Task = {
   steps: number
   uncertain: boolean
   activationPending?: string
-  uncertainSheets: Set<string>
+  uncertainSheets: Map<string, { picker?: string; refreshed: boolean }>
   pendingConversation?: { target: string; contact: string }
   boundTarget?: DesktopWindow
   needsObservation?: boolean
@@ -93,6 +93,13 @@ const pathKey = (path: string) => path.startsWith('/') ? path : path.toLowerCase
 const isWeChat = (window: DesktopWindow) => /^(?:微信|wechat|weixin)(?:\.app)?$/i.test(window.app)
 const processKey = (window: DesktopWindow) => [window.pid, window.processStartedAt, pathKey(window.path)].join(':')
 const identity = (window: DesktopWindow) => [window.hwnd, window.pid, window.processStartedAt, pathKey(window.path)].join(':')
+const pickerKey = (w: DesktopWindow) => JSON.stringify([identity(w), w.ownerHwnd, w.title, w.windowRole])
+function folderShortcut(keys: unknown) {
+  if (!Array.isArray(keys) || !keys.every(key => typeof key === 'string')) return false
+  const parts = keys.length === 1 ? keys[0].split('+') : keys
+  return parts.length === 3 && parts.map((k: string) =>
+    k.trim().toLowerCase().replace(/^(command|meta|⌘)$/, 'cmd').replace(/^⇧$/, 'shift')).sort().join('+') === 'cmd+g+shift'
+}
 const sameBounds = (left: Rectangle, right: Rectangle) => left.left === right.left && left.top === right.top &&
   left.width === right.width && left.height === right.height
 const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail, 'invalid_parameters') }
@@ -319,7 +326,7 @@ export function createWindowsMcpToolHost(options: Options) {
         selected: carried?.target, boundTarget: carried?.target,
         native, overlay, journal,
         remainingMs: 8 * 60_000, runningSince: 0,
-        once: new Set(), denied: new Set(), launched: new Set(), uncertainSheets: new Set(),
+        once: new Set(), denied: new Set(), launched: new Set(), uncertainSheets: new Map(),
         steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
@@ -826,7 +833,8 @@ export function createWindowsMcpToolHost(options: Options) {
 
   function makeNativeTool(descriptor: WindowsMcpToolDescriptor, pinnedObservation = false): ToolHandler {
     const name = descriptor.name
-    const short = nativeToolShortName(name)!
+    const selectFile = name === 'BudingxSelectAttachment'
+    const short = selectFile ? 'select_attachment' : nativeToolShortName(name)!
     const publicName = publicNativeToolName(short)
     const read = nativeReads.has(short)
     const windowsKeys = short === 'keypress' && name.startsWith(WINCU_PREFIX)
@@ -858,10 +866,18 @@ export function createWindowsMcpToolHost(options: Options) {
         const window = observesWindow.has(short) && !pinnedObservation
           ? await observationTarget(task, false) : await target(task, !windowWait)
         ctx.desktopWindow?.(window)
-        if (!read && task.native.platform === 'darwin') {
-          if (task.uncertainSheets.has(processKey(window)))
-            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'sheet_unconfirmed')
-        }
+        const quarantine = !read && task.native.platform === 'darwin' ? task.uncertainSheets.get(processKey(window)) : undefined
+        const folder = short === 'keypress' && window.filePicker && !attachmentConfirmation &&
+          args.thenKeys === undefined && folderShortcut(args.keys)
+        if (short === 'keypress' && window.filePicker && task.native.platform === 'darwin')
+          ctx.desktopEvidence?.({ pickerAction: folder ? 'go_to_folder' : args.thenKeys ? 'sequence' : 'other_key' })
+        if (selectFile) ctx.desktopEvidence?.({ pickerAction: 'native_selection' })
+        if (folder) args.keys = ['cmd','shift','g']
+        // A fresh, explicit observation of the same picker can authorize a
+        // different operation. A recovery image alone never clears quarantine.
+        if (quarantine && !(quarantine.refreshed && quarantine.picker === pickerKey(window) &&
+            window.filePicker && (folder || selectFile) && ctx.verifyAttachment))
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'sheet_unconfirmed')
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
         ctx.desktopStage?.('validation')
@@ -891,7 +907,7 @@ export function createWindowsMcpToolHost(options: Options) {
           short !== 'scroll' && short !== 'move'
         const state = read ? 'observing' : 'acting'
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
-          state: task.uncertain ? 'paused' : state })
+          state: task.uncertain && !quarantine ? 'paused' : state })
         const before = await target(task, !windowWait)
         if (short === 'type_text' && window.focusedSearch && !before.focusedSearch)
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '搜索框焦点已变化，请重新观察')
@@ -906,7 +922,8 @@ export function createWindowsMcpToolHost(options: Options) {
         const key = ctx.callId ?? randomUUID()
         live(task)
         let attachmentNavigation = false
-        if (['type_text', 'set_value', 'keypress', 'click', 'double_click', 'invoke'].includes(short)) {
+        let selectionPath: string | undefined
+        if (selectFile || ['type_text', 'set_value', 'keypress', 'click', 'double_click', 'invoke'].includes(short)) {
           const decision = await ctx.verifyAttachment?.(short, input, before, attachmentConfirmation,
             contact => verifyRecipient(task, ctx, before, contact)).catch(error => {
             if (error instanceof Error && 'code' in error && error.code === 'BROWSER_ATTACHMENT_UNVERIFIED')
@@ -914,6 +931,9 @@ export function createWindowsMcpToolHost(options: Options) {
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '请用本次下载的完整路径选文件，返回文件传输助手后重新截图核对并传 attachmentConfirmation。结果未知禁止重发。')
           })
           attachmentNavigation = decision?.attachmentNavigation === true
+          if (selectFile) selectionPath = decision?.selectionPath
+          if ((selectFile && !selectionPath) || (quarantine && !attachmentNavigation))
+            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '请先准备文件并重新观察已确认的文件面板。')
           live(task)
         }
         task.journal.write(task.steps, name, 'pending', { key: actionKey(key) })
@@ -924,7 +944,7 @@ export function createWindowsMcpToolHost(options: Options) {
           ctx.desktopStage?.('engine')
           const invoke = async () => {
             live(task)
-            return peer!.callTool(name, { ...input, _budingx_target: {
+            return peer!.callTool(name, { ...input, ...(selectionPath ? {path: selectionPath} : {}), _budingx_target: {
               ...before, ...(attachmentNavigation ? { attachmentNavigation: true } : {}), configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal).catch(error => {
               if (!read && !task.signal.aborted && error instanceof ComputerError &&
                   (error.code === COMPUTER_ERROR.NOT_DISPATCHED || (task.native.platform === 'darwin' &&
@@ -978,8 +998,16 @@ export function createWindowsMcpToolHost(options: Options) {
               data.moved === false || data.posted === false || data.activated === false ||
               (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length > 0 &&
                 data.chordsSent !== input.thenKeys.length + 1)
-            if (unconfirmed && macSheet) task.uncertainSheets.add(processKey(window))
+            if (unconfirmed && macSheet) task.uncertainSheets.set(processKey(window), {
+              picker: short === 'click' && window.filePicker ? pickerKey(window) : undefined, refreshed: false
+            })
             verification = unconfirmed ? 'unconfirmed' : observed ? 'observed' : 'sent'
+            if (selectFile) {
+              if (data.fileSelected !== true || unconfirmed) throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+              ctx.attachmentSelected!()
+              data.status = '文件面板已选择文件，尚未确认发送。重新观察原聊天，核对收件人、文件名和大小，再决定是否发送。'
+            }
+            if (quarantine && attachmentNavigation && !unconfirmed) task.uncertainSheets.delete(processKey(window))
             if (short === 'type_text') ctx.desktopCheck?.(data.verified ? 'local-match' : ctx.vision === false ? 'no-vision' : 'no-evidence')
             if (short === 'type_text' && !data.verified) ctx.desktopCheck?.('recheck')
             // A control may echo its current contents. Keep input receipts minimal.
@@ -1129,7 +1157,11 @@ export function createWindowsMcpToolHost(options: Options) {
               task.observedBounds = { ...after.bounds }
               ctx.desktopWindow?.(after)
               const attachmentHint = ctx.observeAttachment?.(after, !!task.nativeFrame)
-              if (typeof attachmentHint === 'string' && !task.uncertain) {
+              const pending = task.uncertainSheets.get(processKey(after))
+              if (pending?.picker && pending.picker === pickerKey(after) && after.filePicker &&
+                  task.nativeFrame && ctx.observeAttachment && typeof attachmentHint === 'string')
+                pending.refreshed = true
+              if (typeof attachmentHint === 'string' && (!task.uncertain || pending?.refreshed)) {
                 const meta = JSON.parse(typeof result === 'string' ? result : result.text)
                 delete meta.hint
                 const text = JSON.stringify({ attachmentHint, ...meta })
@@ -1147,7 +1179,7 @@ export function createWindowsMcpToolHost(options: Options) {
           finishWrite(task)
           ctx.desktopReceipt?.({ status: verification! })
           return JSON.stringify({ ...receipt!, ok: true, verification,
-            ...(attachmentNavigation ? { observationRequired: true, status: '已请求前往文件夹。请重新截图，确认文件面板和路径框后再输入已核验路径。未识别时请用户协助，不重复操作。' } : {}),
+            ...(attachmentNavigation && !selectFile ? { observationRequired: true, status: '已请求前往文件夹。请重新截图，确认文件面板和路径框后再输入已核验路径。未识别时请用户协助，不重复操作。' } : {}),
             ...(attachmentConfirmation ? { readback: '请立即截图核对正确会话中的新附件气泡和发送状态，派发不等于送达，不得重发。' } : {}),
             ...(changedSurface ? { focusChanged: true, observationRequired: true,
               status: '窗口已切换，请先重新观察，不要重复操作' } : {}),
@@ -1178,7 +1210,9 @@ export function createWindowsMcpToolHost(options: Options) {
             ctx.desktopReceipt?.({ status: 'not_dispatched' })
             finishWrite(task)
           } else {
-            if (!read && macSheet) task.uncertainSheets.add(processKey(window))
+            if (!read && macSheet) task.uncertainSheets.set(processKey(window), {
+              picker: short === 'click' && window.filePicker ? pickerKey(window) : undefined, refreshed: false
+            })
             if (!read) task.uncertain = true
             try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
             if (task.signal.aborted) throw new ComputerError(COMPUTER_ERROR.STOPPED)
@@ -1213,6 +1247,9 @@ export function createWindowsMcpToolHost(options: Options) {
               }
             }
           }
+          if (macSheet && short === 'click' && window.filePicker && !refused && !mapped.diagnosticReason &&
+              (mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED || mapped.code === COMPUTER_ERROR.ENGINE_ERROR))
+            throw new ComputerError(mapped.code, '不要重复点击或按回车。单独截图核对文件面板，已准备附件时使用 select_attachment。', 'sheet_unconfirmed')
           if (macSheet && !read && !refused && !mapped.diagnosticReason &&
               (mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED || mapped.code === COMPUTER_ERROR.ENGINE_ERROR))
             throw new ComputerError(mapped.code, undefined, 'sheet_unconfirmed')
@@ -1309,7 +1346,13 @@ export function createWindowsMcpToolHost(options: Options) {
     const current = await target(task, false)
     if (!current.minimized) {
       ctx.desktopStage?.('protection')
-      await unprotected(task, current)
+      try {
+        await unprotected(task, current)
+      } catch (error) {
+        if (mac && !current.foreground && error instanceof ComputerError && error.code === COMPUTER_ERROR.OPEN_MANUALLY)
+          task.activationPending = identity(current)
+        throw error
+      }
     }
     const checked = performance.now()
     ctx.desktopTiming?.('activationGuard', checked - started)
@@ -1423,7 +1466,7 @@ export function createWindowsMcpToolHost(options: Options) {
         }
       }
       if (match && (match.state !== 'unavailable' ||
-          !['search_missing', 'heading_missing', 'ocr_empty'].includes(match.reason))) return match
+          !['search_missing', 'target_row_missing', 'heading_missing', 'ocr_empty'].includes(match.reason))) return match
       if (available('accessibility_tree')) {
         const ax = accessibleConversation(await readFrame('accessibility_tree'), contact, window.bounds)
         if (ax) return ax
@@ -1464,7 +1507,7 @@ export function createWindowsMcpToolHost(options: Options) {
         task.pendingConversation.contact !== contact)) return report('unconfirmed')
     let first = await observe()
     if (!task.pendingConversation && first.state === 'unavailable' &&
-        ['ocr_empty', 'ocr_incomplete', 'search_missing', 'heading_missing'].includes(first.reason)) {
+        ['ocr_empty', 'ocr_incomplete', 'search_missing', 'target_row_missing', 'heading_missing'].includes(first.reason)) {
       await delay(250, undefined, { signal: task.signal })
       first = await observe()
     }
@@ -1494,9 +1537,9 @@ export function createWindowsMcpToolHost(options: Options) {
     return report('unconfirmed', true)
   }
 
-  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop', 'open_conversation', 'prepare_attachment']
+  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop', 'open_conversation', 'prepare_attachment', 'select_attachment']
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
-    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先观察目标聊天窗口，再用 prepare_attachment 核对文件与收件人。发送前须核对收件人，结果未知禁止重发。',
+    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先观察目标聊天窗口，再用 prepare_attachment 核对文件与收件人。打开文件面板后截图，用 select_attachment 选择已准备文件，不传路径。发送前须核对收件人，结果未知禁止重发。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
       fileName: { type: 'string', description: 'prepare_attachment 专用。仅本轮用户指定的桌面文件名，不传路径。' },
@@ -1517,6 +1560,13 @@ export function createWindowsMcpToolHost(options: Options) {
         return '已停止 Computer Use'
       }
       const task = await begin(ctx)
+      if (input.action === 'select_attachment') {
+        if (Object.keys(input).length !== 1 || task.native.platform !== 'darwin' || !ctx.verifyAttachment ||
+            !ctx.attachmentSelected || (ctx.allowedToolNames &&
+              !['computer_type_text','computer_keypress','computer_click'].every(n => ctx.allowedToolNames!.includes(n))))
+          throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '仅能选择本轮已准备的文件。此操作不接受路径且需允许输入、按键和点击。')
+        return makeNativeTool({name:'BudingxSelectAttachment'}, true).execute({}, ctx)
+      }
       if (input.action === 'prepare_attachment') {
         ctx.desktopStage?.('validation')
         const file = typeof input.fileName === 'string' ? input.fileName : ''
@@ -1534,7 +1584,7 @@ export function createWindowsMcpToolHost(options: Options) {
           const info = await ctx.prepareAttachment(file, contact, window)
           live(task)
           return JSON.stringify({ok:true, fileName:file, ...info, recipientVerified:true,
-            status:'打开附件选择面板并观察，使用 Cmd+Shift+G 和 type_text 输入返回的完整路径，逐步确认。回到原聊天后截图核对收件人和待发文件。仅在发送时提供 attachmentConfirmation 的 recipient、fileName、bytes。发送后截图核对，切勿重发。'})
+            status:'打开文件选择面板并截图后直接调用 Computer {"action":"select_attachment"}，不传路径，不要先点文件列表。仅在明确未派发时改用 Cmd+Shift+G。回到原聊天后截图核对收件人和待发文件。仅在发送时提供 attachmentConfirmation 的 recipient、fileName、bytes。发送后截图核对，切勿重发。'})
         } catch (error) {
           live(task)
           throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,

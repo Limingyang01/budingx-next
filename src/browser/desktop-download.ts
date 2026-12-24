@@ -115,6 +115,7 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
   let parent: string | undefined
   let attempted = false
   let navigationSheet: AttachmentTarget | undefined
+  let selecting = false
   let stage = strict ? 'waiting_file' : 'inactive'
   let blocked = ''
   let rollback: (() => void) | undefined
@@ -168,6 +169,14 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       return { path, bytes: current.bytes }
     },
     diagnostics: () => ({ attachmentStage: stage, attachmentFileReady: !!current, ...(blocked ? { attachmentBlockedReason: blocked } : {}) }),
+    selectionCompleted() {
+      if (!selecting || !current) return reject('no_receipt', '缺少本次选择凭据。')
+      selected = current
+      selecting = false
+      observed = undefined
+      rollback = undefined
+      stage = 'path_entered'
+    },
     notDispatched() {
       rollback?.()
       rollback = undefined
@@ -177,6 +186,7 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       observed = visual && wechat(target) ? target : undefined
       if (attempted && localRecipient && observed && sameWindow(chat, target) && chat?.title === target.title) stage = 'send_recheck'
       if (!strict || attempted || !wechat(target)) return
+      if (selecting) return '文件选择结果未知，请用户核对。不要重新选文件或发送。'
       if (localRecipient && !isPicker(target) && !sameWindow(chat,target)) {
         if (selected || !attachedSheet(target)) return
         if (navigationSheet) return '仍未识别到文件面板。立即向用户求助，请用户打开路径框后再观察。不要重复按键、输入路径或发送。'
@@ -186,7 +196,9 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       if (isPicker(target)) {
         if (!trackPicker(target)) return
         stage = selected ? 'path_entered' : 'picker'
-        if (localRecipient && !selected) return '已识别文件面板。确认路径框后输入已核验的完整路径。若路径框未打开，单独按 Cmd+Shift+G。'
+        if (localRecipient && !selected) return navigationSheet
+          ? '请确认路径框，然后输入已核验的完整路径。不要重复按 Cmd+Shift+G。'
+          : '已识别文件面板。直接调用 Computer {"action":"select_attachment"} 选择已核验文件，不要点击文件列表。若工具明确未派发，可单独按 Cmd+Shift+G，重新观察后输入完整路径。'
       } else if (selected) stage = 'verify_attachment'
       else if (!target.windowRole || target.windowRole === 'window') {
         if (!localRecipient) chat = target
@@ -213,7 +225,19 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       const keys = (args.keys ?? []).map(k => k.trim().toLowerCase())
       const goToFolder = action === 'keypress' && keys.length === 3 &&
         keys.map(k => k === 'command' ? 'cmd' : k).sort().join('+') === 'cmd+g+shift'
+      if (action === 'select_attachment') {
+        if (!localRecipient || !current || !chat || !target || !sending || selected || selecting || attempted || navigationSheet ||
+            !target.filePicker || !target.foreground || target.onScreen === false || !sameProcess(chat,target) ||
+            !sameWindow(observed,target) || observed?.title !== target.title || observed.ownerHwnd !== target.ownerHwnd ||
+            !trackPicker(target)) return reject('wrong_picker','先准备附件并重新截图确认原聊天的文件面板。已尝试选择时不能重放。')
+        if (await availability(current) !== 'available') return reject('file_changed','文件已变化，停止选择。')
+        selecting = true
+        stage = 'selecting_file'
+        rollback = () => { selecting = false; stage = 'picker' }
+        return { attachmentNavigation: true, selectionPath: current.path }
+      }
       if (localRecipient && !sending && text !== current?.path) return
+      if (selecting) return reject('selection_unknown','上次文件选择尚未确认，请用户核对。禁止重试或发送。')
       // A new AXSheet can precede recognition of NSOpenPanel. Authorize one
       // navigation chord, never a path, confirmation, click or arbitrary key.
       if (localRecipient && current && sending && !attempted && !selected &&
@@ -260,8 +284,16 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       if (isPicker(target)) {
         if (!trackPicker(target) || confirmation) return reject('wrong_picker', '请核对文件面板归属。确认打开和发送须分开操作。')
         stage = selected ? 'path_entered' : 'picker'
-        if (localRecipient && !selected && target.filePicker && goToFolder)
+        if (localRecipient && target.filePicker && goToFolder) {
+          if (navigationSheet || selected || !target.foreground || target.onScreen === false ||
+              !sameWindow(observed,target) || observed?.title !== target.title || observed.ownerHwnd !== target.ownerHwnd)
+            return reject('picker_unconfirmed','请截图核对文件面板。已请求导航时不要重复按键。')
+          if (await availability(current) !== 'available') return reject('file_changed','文件已变化，停止导航。')
+          navigationSheet = target
+          stage = 'awaiting_picker'
+          rollback = () => { navigationSheet = undefined; stage = 'picker' }
           return { attachmentNavigation: true }
+        }
         return
       }
       if (!selected) {

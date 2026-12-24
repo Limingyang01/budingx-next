@@ -38,6 +38,12 @@ lineReader.on('line', line => {
     send({ id, ok: false, error: { code: failMode, message: 'fixture ' + failMode } })
     return
   }
+  if (op === 'select_attachment') {
+    if (!params.filePicker || params.windowId!==77 || params.pid!==4242 || params.path!=='/fixture/sample.txt')
+      return send({id,ok:false,error:{code:'not_dispatched'}})
+    return send({id,ok:true,result:text({ok:true,fileSelected:true,action:'select_attachment',
+      verification:'sent',receipt:{state:'dispatched_unverified',retrySafety:'unsafe'}})})
+  }
   if (op === 'keypress') {
     if (process.argv.includes('--partial-chord'))
       return send({id,ok:true,result:text({ok:true,chordsSent:1,verification:'unconfirmed',

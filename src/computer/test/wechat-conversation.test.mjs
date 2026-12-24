@@ -41,6 +41,7 @@ test('OCR header diagnostics and spaced search glyphs',()=>{
   assert.equal(match({...title,confidence:.55}).reason,'search_missing')
   assert.equal(match(title,line('其他',480)).reason,'search_missing')
   assert.equal(match(title,line('搜索网络结果',105)).reason,'search_results')
+  assert.equal(match(line('其他',360)).reason,'target_row_missing')
   assert.equal(match(anchor).reason,'heading_missing')
   assert.equal(match(anchor,anchor,title).reason,'search_multiple')
   assert.equal(match(anchor,title,line('搜索网络结果',105)).reason,'search_results')

@@ -38,9 +38,10 @@ export type ToolContext = {
   conversationResult?(state: string, dispatched: boolean, verified: boolean, reason?: string): void
   desktopWindow?(target: AttachmentTarget): void
   attachmentNotDispatched?(): void
+  attachmentSelected?(): void
   prepareAttachment?(fileName: string, recipient: string, target: AttachmentTarget): Promise<{ path: string; bytes: number }>
   observeAttachment?(target: AttachmentTarget, visual: boolean): void | string
-  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>): Promise<void | { attachmentNavigation: boolean }>
+  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>): Promise<void | { attachmentNavigation: boolean; selectionPath?: string }>
   commandReceipt?(result: CommandResult): void
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean

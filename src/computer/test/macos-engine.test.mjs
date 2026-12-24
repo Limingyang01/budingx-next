@@ -499,3 +499,19 @@ test('only host metadata can authorize a single Go to Folder chord on an unclass
   assert.equal(posted[0].params.attachmentNavigation,true)
   assert.deepEqual(posted[0].params.keys,keys)
 })
+
+test('round 9: private file selection forwards a host-authorized picker and never exposes a raw path tool',async t=>{
+  const peer=await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(()=>peer.close())
+  assert.ok(!peer.tools.some(tool=>tool.name.includes('select_attachment')))
+  const path='/fixture/sample.txt'
+  const bound={...target,attachmentNavigation:true,windowRole:'sheet',filePicker:true}
+  for(const change of [{attachmentNavigation:false},{filePicker:false},{foreground:false}])
+    await assert.rejects(peer.callTool('BudingxSelectAttachment',{path,_budingx_target:{...bound,...change}}),
+      {code:COMPUTER_ERROR.NOT_DISPATCHED})
+  const response=await peer.callTool('BudingxSelectAttachment',{path,_budingx_target:bound})
+  const receipt=JSON.parse(response.content[0].text)
+  assert.equal(receipt.fileSelected,true)
+  assert.equal(receipt.receipt.retrySafety,'unsafe')
+  assert.ok(!response.content[0].text.includes(path))
+})

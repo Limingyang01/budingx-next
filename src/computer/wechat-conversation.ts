@@ -116,7 +116,7 @@ function matchLabels(rows: Label[], target: string, bounds: Rectangle): Conversa
   })
   if (candidates.length > 1) return { state:'ambiguous' }
   if ((!anchor || anchor.confidence < 0.6) && heading.text === target && heading.confidence >= 0.8) return { state: 'header', x: heading.x, y: heading.y }
-  if (!anchor && !candidates.length) return { state: 'unavailable', reason: 'search_missing' }
+  if (!anchor && !candidates.length) return { state: 'unavailable', reason: 'target_row_missing' }
   if (heading.text === target && heading.confidence >= 0.8) return { state:'selected' }
   if (!candidates.length || candidates[0].confidence < 0.75) return { state:'not_found' }
   return { state:'row', x:candidates[0].x, y:candidates[0].y }
