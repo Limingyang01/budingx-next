@@ -2,6 +2,14 @@
 
 2026-12-15 · SP013 · 分支 `feature/SP013/macos-computer-use` · 目标版本 0.13.5（prepared） · [需求](requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md)
 
+## 2026-12-24 · 第七轮场景 3 修复复测
+
+版本 `feature/SP013/0.13.5` 的 `64d9d30`。基线第七轮用户已验收文本编辑和微信读消息。发送桌面文件时遇到 5 次结果未知的单击，未进入文件选择面板。保留两项已通过场景的通用路径，以最新版本回归结果为准。
+
+- Windows 本地开发构建通过，聚焦 246/246。全仓 npm test 共 2252 项，2250 通过、2 跳过、0 失败。测试使用隔离目录、模拟窗口与协议回执，未发送实际文件。
+- [Intel 任务](https://github.com/Limingyang01/budingx-next/actions/runs/51530200189/job/159254464453)的 Swift 构建、强制 XCTest 和 helper 启动检查均通过。[Apple Silicon 任务](https://github.com/Limingyang01/budingx-next/actions/runs/51530200189/job/159254464131)多次未取得托管机器，未执行编译，首次工作流整体未通过。
+- 真机复测使用 npm run langfuse:dev。先检查场景 1、2，再用测试文件和获授权的收件人验证场景 3。单击关注 engineMechanism 与 engineState；出现 partial、indeterminate 或未知结果时先观察，不重试。检查 prepare_attachment、file_ready、picker、path_entered、verify_attachment、send_attempted、send_recheck 及聊天界面中的新文件气泡。缺少证据时不能认定已送达。真机端到端 UNVERIFIED。
+
 ## 2026-12-24 · 功能分支重构复测
 
 本节对应 `feature/SP013/0.13.5` 的 `2c57bff`，下文保留初版验收记录。
