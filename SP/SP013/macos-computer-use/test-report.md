@@ -2,6 +2,19 @@
 
 2026-12-15 · SP013 · 分支 `feature/SP013/macos-computer-use` · 目标版本 0.13.5（prepared） · [需求](requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md)
 
+## 2026-12-24 · 功能分支重构复测
+
+本节对应 `feature/SP013/0.13.5` 的 `2c57bff`，下文保留初版验收记录。
+
+| 检查 | 结果与范围 |
+| --- | --- |
+| Windows 开发构建与 Node 全仓测试 | npm test 通过 2247 项，跳过 2 项，失败 0 项。包含 macOS 协议、通用桌面恢复与微信定位聚焦测试 143 项。 |
+| [Intel 原生检查](https://github.com/Limingyang01/budingx-next/actions/runs/51504953871/job/159172310561) | Swift 构建、强制 XCTest 和 helper ping 成功。 |
+| [Apple Silicon 原生检查](https://github.com/Limingyang01/budingx-next/actions/runs/51504953871/job/159172311821) | 此次未分配到托管机器，任务取消，未执行任何步骤。该次工作流整体未通过。 |
+| 真实应用与收件人 | UNVERIFIED。未在真实微信中操作或发送文件。 |
+
+真机复测先在已授权的普通编辑器中验证观察、精确窗口输入、重新观察和旧元素失效。再验证微信快捷操作返回未定位后，通用工具仍可定位和聚焦。发送前要独立核对收件人及文件，不能将引擎派发回执作为对端收到的证据。最后验证停止、撤销权限和不确定动作不重放。
+
 ## 1. 范围与结论
 
 本轮按用户要求把 Peekaboo 调研方案落到 0.13.5：macOS 15+ 执行层以源码快照进仓（MIT，`PeekabooFoundation`、`PeekabooProtocols`、`PeekabooAutomationKit`、AXorcist、swift-algorithms、swift-log），本仓私有 Swift helper 由 CI 从该快照编译；Node 宿主复用现有平台无关权限/授权/窗口/观察/回执/急停/供给逻辑，macOS 与 Windows 共用 `/computer*` 命令、`/computer-permissions` 面板和 `computer_*` 原生工具名。没有上游运行时依赖，不新增 macOS 命令/页面，不把平台名暴露给用户。
