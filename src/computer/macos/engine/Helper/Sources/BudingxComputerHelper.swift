@@ -92,6 +92,32 @@ func actionContent(_ fields: [String: Any] = [:]) -> [String: Any] {
     return contentBlocks(value)
 }
 
+// Preserve the engine's dispatch evidence separately from any business effect.
+func actionReceipt(_ outcome: DesktopActionOutcome?, _ fields: [String: Any] = [:]) throws -> [String: Any] {
+    guard let outcome else { throw fail("input_unknown", "缺少操作回执") }
+    var result = fields
+    var receipt = ["state": outcome.state.rawValue, "evidence": outcome.evidence.rawValue,
+                   "retrySafety": outcome.retrySafety.rawValue]
+    if let delivery = outcome.delivery {
+        receipt["mechanism"] = delivery.mechanism.rawValue
+        receipt["mode"] = delivery.mode.rawValue
+    }
+    result["receipt"] = receipt
+    switch outcome.state {
+    case .confirmedChange, .confirmedNoChange:
+        result["verification"] = "observed"
+    case .dispatchedUnverified:
+        result["verification"] = "sent"
+    case .refused:
+        throw fail("not_dispatched", "引擎拒绝派发")
+    case .partial, .indeterminate, .suspectedNoop:
+        result["verification"] = "unconfirmed"
+    @unknown default:
+        throw fail("input_unknown", "未知的操作回执")
+    }
+    return result
+}
+
 func chordKey(_ raw: String) -> String {
     let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     switch lower {
@@ -175,7 +201,12 @@ struct TargetInfo {
     }
 
     var usesForegroundClick: Bool {
-        windowRole == "sheet" || (windowRole == "window" && owner == 0 && !filePicker)
+        windowRole == "sheet"
+    }
+
+    func matchesBounds(_ live: CGRect) -> Bool {
+        abs(bounds.minX - live.minX) <= 0.5 && abs(bounds.minY - live.minY) <= 0.5 &&
+        abs(bounds.width - live.width) <= 0.5 && abs(bounds.height - live.height) <= 0.5
     }
 
     func hitFailure(_ point: CGPoint, mouseWindow: Int, ownerPID: Int, bounds live: CGRect,
@@ -185,9 +216,7 @@ struct TargetInfo {
         guard mouseWindow == windowId else { return "hit_window" }
         guard ownerPID == Int(pid) else { return "hit_owner" }
         // Host bounds are rounded to whole screen points.
-        guard abs(bounds.minX - live.minX) <= 0.5, abs(bounds.minY - live.minY) <= 0.5,
-              abs(bounds.width - live.width) <= 0.5, abs(bounds.height - live.height) <= 0.5
-        else { return "hit_bounds" }
+        guard matchesBounds(live) else { return "hit_bounds" }
         if windowRole == "sheet", !sheetVerified { return "hit_sheet" }
         return nil
     }
@@ -219,7 +248,7 @@ struct WindowObservation {
 
     func resolve(_ token: String, for target: TargetInfo) -> DetectedElement? {
         guard self.matches(target) else { return nil }
-        return self.elements.first { self.token($0) == token }
+        return self.elements.first { $0.attributes["source"] != "ocr" && self.token($0) == token }
     }
 }
 
@@ -234,6 +263,7 @@ final class Helper {
     let screens: ScreenService
     let permissions: PermissionsService
     let ocrService: OCRService
+    let observer: DesktopObservationService
 
     // The helper serves one selection. Never reuse engine-local IDs across observations.
     private var observation: WindowObservation?
@@ -254,6 +284,9 @@ final class Helper {
         self.screens = ScreenService()
         self.permissions = PermissionsService()
         self.ocrService = OCRService()
+        self.observer = DesktopObservationService(
+            screenCapture: self.capture, automation: self.automation, applications: apps,
+            screens: self.screens, snapshotManager: snapshots, ocrRecognizer: self.ocrService)
     }
 
     func requireTarget(_ params: [String: Any]) throws -> TargetInfo {
@@ -281,11 +314,53 @@ final class Helper {
             allowApplicationScopedAccessibilityFallback: false)
     }
 
-    func captureWindow(_ target: TargetInfo) async throws -> CaptureResult {
-        try await self.capture.captureWindow(
-            windowID: CGWindowID(target.windowId),
-            visualizerMode: .none,
-            scale: .logical1x)
+    // Peekaboo resolves the exact target, coordinates capture and AX, repairs
+    // semantic labels and attests the capture. Only publish in-memory evidence.
+    nonisolated static func observationRequest(windowID: CGWindowID, mode: DetectionMode,
+                                               scale: CaptureScalePreference, budget: AXTraversalBudget,
+                                               snapshotID: String?) -> DesktopObservationRequest {
+        DesktopObservationRequest(
+            target: .windowID(windowID),
+            capture: DesktopCaptureOptions(scale: scale),
+            detection: DesktopDetectionOptions(
+                mode: mode, traversalBudget: budget, requiresFreshAccessibilityTree: mode != .none),
+            output: DesktopObservationOutputOptions(snapshotID: snapshotID, includeImageData: true),
+            timeout: DesktopObservationTimeouts(ocr: 8))
+    }
+
+    private func observeWindow(_ target: TargetInfo, _ params: [String: Any],
+                               mode: DetectionMode, scale: CaptureScalePreference = .logical1x)
+        async throws -> DesktopObservationResult {
+        self.observation = nil
+        let before = try checkedIdentity(target)
+        var id: String?
+        if mode != .none { id = try await snapshots.createSnapshot() }
+        let budget = AXTraversalBudget(
+            maxDepth: anyInt(params["maxDepth"]) ?? AXTraversalBudget.defaultMaxDepth,
+            maxElementCount: anyInt(params["maxNodes"]) ?? AXTraversalBudget.defaultMaxElementCount)
+        let result = try await observer.observe(Self.observationRequest(
+            windowID: CGWindowID(target.windowId), mode: mode, scale: scale, budget: budget, snapshotID: id))
+        let after = try checkedIdentity(target)
+        guard before == after, result.target.window?.windowID == target.windowId,
+              result.target.app?.processIdentifier == target.pid,
+              let bounds = result.target.window?.bounds, target.matchesBounds(bounds)
+        else { throw fail("not_found", "观察时窗口身份或位置变化") }
+        if let id {
+            guard let map = result.elements, map.snapshotId == id,
+                  map.metadata.windowContext?.windowID == target.windowId,
+                  map.metadata.windowContext?.applicationProcessId == target.pid
+            else { throw fail("not_found", "观察结果不属于当前窗口") }
+            try await snapshots.storeDetectionResult(snapshotId: id, result: map)
+            remember(id, map, target: target)
+        }
+        return result
+    }
+
+    nonisolated static func truncation(_ info: DetectionTruncationInfo?) -> [String: Bool] {
+        guard let info else { return [:] }
+        return ["depth": info.maxDepthReached, "elements": info.maxElementCountReached,
+                "children": info.maxChildrenPerNodeReached, "deadline": info.deadlineReached,
+                "incompleteAX": info.incompleteAccessibilityRead]
     }
 
     func elementPayload(_ element: DetectedElement) -> [String: Any] {
@@ -307,6 +382,11 @@ final class Helper {
             "isActionable": element.isActionable,
             "secure": secure,
         ]
+        if attributes["source"] == "ocr" {
+            row.removeValue(forKey: "elementId")
+            row["source"] = "ocr"
+            row["isActionable"] = false
+        }
         if !secure, let value = element.value { row["value"] = value }
         if let identifier = attributes["identifier"], !identifier.isEmpty { row["identifier"] = identifier }
         if !subrole.isEmpty { row["subrole"] = subrole }
@@ -495,17 +575,10 @@ final class Helper {
 
     func makeObservation(_ params: [String: Any], includeImage: Bool) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
-        let maxDepth = anyInt(params["maxDepth"]) ?? 12
-        let maxNodes = anyInt(params["maxNodes"]) ?? 1000
-        self.observation = nil
-        let snapshotId = try await self.snapshots.createSnapshot()
-        let capture = try await self.captureWindow(target)
-        let context = self.windowContext(target, maxDepth: maxDepth, maxNodes: maxNodes)
-        let detection = try await self.automation.detectElements(
-            in: capture.imageData,
-            snapshotId: snapshotId,
-            windowContext: context)
-        self.remember(snapshotId, detection, target: target)
+        let observed = try await observeWindow(target, params, mode: includeImage ? .accessibilityAndOCR : .accessibility)
+        guard let detection = observed.elements else { throw fail("not_found", "缺少窗口观察") }
+        let snapshotId = detection.snapshotId
+        let capture = observed.capture
         let width = max(0, Int(capture.metadata.size.width.rounded()))
         let height = max(0, Int(capture.metadata.size.height.rounded()))
         var meta: [String: Any] = [
@@ -514,15 +587,9 @@ final class Helper {
             "windowObservation": target.windowObservation,
             "elements": detection.elements.all.map { self.elementPayload($0) },
             "truncated": detection.metadata.truncationInfo?.isTruncated ?? false,
+            "truncation": Self.truncation(detection.metadata.truncationInfo),
         ]
         if includeImage {
-            // Reuse this exact capture. The host discards all labels except
-            // those matching the user request, and never clicks on its own.
-            if target.windowRole == "window", target.owner == 0, !target.filePicker,
-               ["wechat", "微信", "weixin"].contains(target.app.lowercased()),
-               let result = try? await self.ocrService.recognizeText(in: capture.imageData, timeoutSeconds: 2) {
-                meta["_visibleLabels"] = Array(Self.ocrLines(result, bounds: target.bounds, query: "").prefix(128))
-            }
             meta["screenshot"] = [
                 "bounds": boundsDictionary(target.bounds),
                 "width": width,
@@ -536,7 +603,7 @@ final class Helper {
 
     func screenshot(_ params: [String: Any]) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
-        let capture = try await self.captureWindow(target)
+        let capture = try await observeWindow(target, params, mode: .none).capture
         let width = max(0, Int(capture.metadata.size.width.rounded()))
         let height = max(0, Int(capture.metadata.size.height.rounded()))
         let meta: [String: Any] = [
@@ -556,14 +623,8 @@ final class Helper {
         let target = try self.requireTarget(params)
         // Prefer the native Retina image for small labels. Bound peak memory
         // and keep the existing logical scale for screenshots delivered to a model.
-        let capture: CaptureResult
-        if !includeImage, target.bounds.width * target.bounds.height <= 2_500_000,
-           ["微信", "wechat", "weixin"].contains(target.app.lowercased()) {
-            capture = try await self.capture.captureWindow(
-                windowID: CGWindowID(target.windowId), visualizerMode: .none, scale: .native)
-        } else {
-            capture = try await self.captureWindow(target)
-        }
+        let native = !includeImage && target.bounds.width * target.bounds.height <= 2_500_000
+        let capture = try await observeWindow(target, params, mode: .none, scale: native ? .native : .logical1x).capture
         let result = try await self.recognize(capture)
         let query = anyString(params["query"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let matched = Self.ocrLines(result, bounds: target.bounds, query: query)
@@ -632,21 +693,15 @@ final class Helper {
         let target = try self.requireTarget(params)
         let query = (anyString(params["query"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { throw fail("invalid", "query 不能为空") }
-        let maxDepth = anyInt(params["maxDepth"]) ?? 12
-        let maxNodes = anyInt(params["maxNodes"]) ?? 1000
-        self.observation = nil
-        let snapshotId = try await self.snapshots.createSnapshot()
-        let capture = try await self.captureWindow(target)
-        let context = self.windowContext(target, maxDepth: maxDepth, maxNodes: maxNodes)
-        let detection = try await self.automation.detectElements(
-            in: capture.imageData,
-            snapshotId: snapshotId,
-            windowContext: context)
-        self.remember(snapshotId, detection, target: target)
+        let allowOCR = anyBool(params["ocrFallback"]) ?? true
+        let observed = try await observeWindow(target, params, mode: allowOCR ? .accessibilityAndOCR : .accessibility)
+        guard let detection = observed.elements else { throw fail("not_found", "缺少窗口观察") }
+        let snapshotId = detection.snapshotId
         let controlType = (anyString(params["controlType"]) ?? "").lowercased()
         let needle = query.lowercased()
         let matches = detection.elements.all.filter { element in
             let attributes = element.attributes
+            if attributes["source"] == "ocr" { return false }
             if !controlType.isEmpty {
                 let role = (attributes["role"] ?? element.type.rawValue).lowercased()
                 if !role.contains(controlType) && !element.type.rawValue.lowercased().contains(controlType) {
@@ -673,10 +728,11 @@ final class Helper {
             "query": query,
             "matches": matches.prefix(limit).map { self.elementPayload($0) },
             "count": matches.count,
+            "truncated": detection.metadata.truncationInfo?.isTruncated ?? false,
+            "truncation": Self.truncation(detection.metadata.truncationInfo),
             "source": "ax",
         ]
-        if matches.isEmpty, anyBool(params["ocrFallback"]) ?? true {
-            let result = try await self.recognize(capture)
+        if matches.isEmpty, allowOCR, let result = observed.ocr {
             meta.merge(Self.ocrFallback(result, bounds: target.bounds, query: query,
                                         limit: limit, controlType: controlType)) { _, new in new }
         }
@@ -714,10 +770,20 @@ final class Helper {
         return contentBlocks(meta)
     }
 
-    private func containsProtectedFields(_ target: TargetInfo) async throws -> Bool {
-        let detection = try await self.automation.inspectAccessibilityTree(
-            windowContext: self.windowContext(target, maxDepth: 12, maxNodes: 1000))
-        return detection.elements.all.contains { element in
+    private func inspectTarget(_ target: TargetInfo) async throws -> ElementDetectionResult {
+        var detection = try await self.automation.inspectAccessibilityTree(windowContext: self.windowContext(target))
+        if detection.metadata.truncationInfo?.isTruncated == true {
+            detection = try await self.automation.inspectAccessibilityTree(
+                windowContext: self.windowContext(target, maxDepth: 20, maxNodes: 5000))
+        }
+        guard detection.metadata.truncationInfo?.isTruncated != true else {
+            throw fail("window_check", "保护检查未完成")
+        }
+        return detection
+    }
+
+    private func hasSecureField(_ detection: ElementDetectionResult) -> Bool {
+        detection.elements.all.contains { element in
             let attributes = element.attributes
             return attributes["role"] == "AXSecureTextField" ||
                 attributes["subrole"] == "AXSecureTextField" ||
@@ -729,7 +795,7 @@ final class Helper {
     func hasProtectedContent(_ params: [String: Any]) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         let secure: Bool
-        do { secure = try await self.containsProtectedFields(target) }
+        do { secure = hasSecureField(try await inspectTarget(target)) }
         catch { throw fail("window_check", "无法核验窗口控件，请手动置前后重新观察") }
         return contentBlocks([
             "ok": true,
@@ -819,14 +885,15 @@ final class Helper {
                 try foregroundClick(point, target: target, type: type)
                 return actionContent()
             }
+            try checkHit(point, target: target, sheet: nil)
             clickTarget = .coordinates(point)
         } else {
             throw fail("invalid", "需要 elementId 或坐标 x/y")
         }
         let identity = try checkedIdentity(target)
-        try await self.automation.click(target: clickTarget, clickType: type, snapshotId: self.observation?.id,
+        let result = try await self.automation.clickWithOutcome(target: clickTarget, clickType: type, snapshotId: self.observation?.id,
             expectedWindowIdentity: identity, expectedWindowBounds: identity.capturedBounds ?? target.bounds)
-        return actionContent()
+        return actionContent(try actionReceipt(result.outcome))
     }
 
     func move(_ params: [String: Any]) async throws -> [String: Any] {
@@ -835,12 +902,12 @@ final class Helper {
             throw fail("invalid", "需要坐标 x/y")
         }
         _ = target
-        try await self.automation.moveMouse(
+        let result = try await self.automation.moveMouseWithOutcome(
             to: CGPoint(x: Double(x), y: Double(y)),
             duration: 0,
             steps: 1,
             profile: .linear)
-        return actionContent()
+        return actionContent(try actionReceipt(result.outcome))
     }
 
     func drag(_ params: [String: Any]) async throws -> [String: Any] {
@@ -864,8 +931,8 @@ final class Helper {
             modifiers: nil,
             button: .left,
             profile: .linear)
-        try await self.automation.drag(request)
-        return actionContent()
+        let result = try await self.automation.dragWithOutcome(request)
+        return actionContent(try actionReceipt(result.outcome))
     }
 
     func scroll(_ params: [String: Any]) async throws -> [String: Any] {
@@ -898,7 +965,8 @@ final class Helper {
                 delay: 0,
                 snapshotId: snapshotId,
                 foreground: false)
-            try await self.automation.scroll(request)
+            let result = try await self.automation.scrollWithOutcome(request)
+            return actionContent(try actionReceipt(result.outcome))
         } else if let pointX, let pointY {
             let request = ScrollRequest(
                 direction: direction,
@@ -909,7 +977,8 @@ final class Helper {
                 delay: 0,
                 snapshotId: snapshotId,
                 foreground: false)
-            try await self.automation.scroll(request)
+            let result = try await self.automation.scrollWithOutcome(request)
+            return actionContent(try actionReceipt(result.outcome))
         } else if let snapshotId {
             let center = CGPoint(x: target.bounds.midX, y: target.bounds.midY)
             let request = ScrollRequest(
@@ -921,11 +990,11 @@ final class Helper {
                 delay: 0,
                 snapshotId: snapshotId,
                 foreground: false)
-            try await self.automation.scroll(request)
+            let result = try await self.automation.scrollWithOutcome(request)
+            return actionContent(try actionReceipt(result.outcome))
         } else {
             throw fail("invalid", "滚动需要元素、坐标或先观察窗口")
         }
-        return actionContent()
     }
 
     private func checkProtectedFocus(_ target: TargetInfo) throws {
@@ -941,11 +1010,11 @@ final class Helper {
     }
 
     private func keyboardIdentity(_ target: TargetInfo) async throws
-        -> (WindowMutationIdentity, WindowFocus, AXUIElement?) {
-        let protected: Bool
-        do { protected = try await self.containsProtectedFields(target) }
+        -> (WindowMutationIdentity, WindowFocus, AXUIElement?, ElementDetectionResult) {
+        let tree: ElementDetectionResult
+        do { tree = try await inspectTarget(target) }
         catch { throw fail("not_dispatched", "无法验证受保护内容") }
-        if protected { throw fail("protected", "目标含受保护内容") }
+        if hasSecureField(tree) { throw fail("protected", "目标含受保护内容") }
         try checkProtectedFocus(target)
         let identity = try self.checkedIdentity(target)
         let (focus, receiver, _) = try self.checkFront(target)
@@ -953,7 +1022,7 @@ final class Helper {
             attribute(receiver, "AXSubrole") as? String == "AXSecureTextField" {
             throw fail("protected", "目标含受保护内容")
         }
-        return (identity, focus, receiver)
+        return (identity, focus, receiver, tree)
     }
 
     private func verifyReceiver(_ field: AXUIElement, target: TargetInfo) throws {
@@ -1055,37 +1124,56 @@ final class Helper {
         guard let text = anyString(params["text"]), !text.isEmpty else {
             throw fail("invalid", "text 不能为空")
         }
-        let (_, focus, receiver) = try await self.keyboardIdentity(target)
-        guard let field = receiver, textReceiver(field) else { throw fail("no_text_receiver", "未验证输入控件") }
-        let before = attribute(field, "AXValue") as? String
-        // Short searches fit one Unicode event even if AXSelectedText isn't
-        // writable. Keep long text and panels on the single AX write path.
-        if focus.role == "window", focus.owner == nil, !focus.picker, text.utf16.count <= 20,
-           text.rangeOfCharacter(from: .controlCharacters) == nil {
-            try foregroundKey(0, flags: [], text: text, target: target, field: field)
+        let (identity, focus, receiver, tree) = try await keyboardIdentity(target)
+        let before = receiver.flatMap { attribute($0, "AXValue") as? String }
+        var fields: [String: Any] = [:]
+        // Decide once, before delivery. Never repeat a possibly dispatched input.
+        if focus.role == "window", focus.owner == nil, !focus.picker,
+           let context = tree.metadata.windowContext,
+           let focused = try? FocusedElementReceiptResolver.uniqueReceipt(elements: tree.elements.all, context: context),
+           focused.processIdentifier == target.pid, focused.windowID == target.windowId,
+           let bounds = identity.capturedBounds, target.matchesBounds(bounds),
+           ["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].contains(focused.role) {
+            let destination = ExactWindowKeyboardTarget(
+                windowIdentity: identity, windowBounds: bounds, focusedElement: focused)
+            if let receiver { try verifyReceiver(receiver, target: target) }
+            try checkFront(target)
+            let result = try await automation.typeActionsWithOutcome(
+                [.text(text)], cadence: .fixed(milliseconds: 0), snapshotId: nil, target: destination)
+            fields = try actionReceipt(result.outcome)
         } else {
-            try insertText(text, field: field, target: target)
+            // Sheets and custom editors may not expose a standard AX focus receipt.
+            guard let field = receiver, textReceiver(field) else { throw fail("no_text_receiver", "未验证输入控件") }
+            if focus.role == "window", focus.owner == nil, !focus.picker, text.utf16.count <= 20,
+               text.rangeOfCharacter(from: .controlCharacters) == nil {
+                try foregroundKey(0, flags: [], text: text, target: target, field: field)
+            } else {
+                try insertText(text, field: field, target: target)
+            }
         }
         // Input has already been dispatched. Losing focus now is not a retryable refusal.
-        if before != nil {
+        if let field = receiver, before != nil {
             for attempt in 0..<3 {
                 if attempt > 0 { try? await Task.sleep(for: .milliseconds(45)) }
                 do { try verifyReceiver(field, target: target) }
                 catch { break }
                 if WindowFocus.inserted(text, before: before, after: attribute(field, "AXValue") as? String) {
-                    return actionContent(["verified": true])
+                    fields["verified"] = true
+                    fields["verification"] = "observed"
+                    return actionContent(fields)
                 }
             }
         }
-        return actionContent(["verification": "unconfirmed"])
+        fields["verification"] = "unconfirmed"
+        return actionContent(fields)
     }
 
     func keypress(_ params: [String: Any]) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
         let keys = array(params["keys"]).compactMap { anyString($0) }
         guard !keys.isEmpty, params["thenKeys"] == nil else { throw fail("invalid", "每次仅支持一组按键") }
-        let (identity, focus, field) = try await self.keyboardIdentity(target)
-        if focus.canFind(keys), !target.requireSearchFocus {
+        let (identity, focus, field, _) = try await self.keyboardIdentity(target)
+        if focus.source == "axElement", focus.canFind(keys), !target.requireSearchFocus {
             try foregroundKey(3, flags: .maskCommand, target: target, field: field)
             return actionContent(["chordsSent": 1])
         }
@@ -1094,12 +1182,12 @@ final class Helper {
             try dispatchPanelOrTextKey(keys.map(chordKey), target: target, field: field)
             return actionContent(["chordsSent": 1])
         }
-        try await self.automation.hotkey(
+        let result = try await self.automation.hotkeyWithOutcome(
             keys: keys.map(chordKey).joined(separator: ","),
             holdDuration: 40,
             expectedWindowIdentity: identity,
             expectedWindowBounds: identity.capturedBounds ?? target.bounds)
-        return actionContent(["chordsSent": 1])
+        return actionContent(try actionReceipt(result.outcome, ["chordsSent": 1]))
     }
 
     func focus(_ params: [String: Any]) async throws -> [String: Any] {
@@ -1113,12 +1201,12 @@ final class Helper {
             throw fail("not_found", "目标窗口身份不可用")
         }
         let windowBounds = identity.capturedBounds ?? target.bounds
-        _ = try await self.automation.focusExactElementWithOutcome(
+        let result = try await self.automation.focusExactElementWithOutcome(
             target: .elementId(elementId),
             snapshotId: snapshotId,
             expectedWindowIdentity: identity,
             expectedWindowBounds: windowBounds)
-        return actionContent()
+        return actionContent(try actionReceipt(result.outcome))
     }
 
     func invoke(_ params: [String: Any]) async throws -> [String: Any] {
@@ -1136,11 +1224,11 @@ final class Helper {
         case "scroll_into_view", "scrollintoview": actionName = "AXScrollToVisible"
         default: actionName = "AXPress"
         }
-        try await self.automation.performAction(
+        let result = try await self.automation.performActionWithOutcome(
             target: elementId,
             actionName: actionName,
             snapshotId: snapshotId)
-        return actionContent()
+        return actionContent(try actionReceipt(result.outcome))
     }
 
     func setValue(_ params: [String: Any]) async throws -> [String: Any] {
@@ -1153,11 +1241,11 @@ final class Helper {
         }
         let snapshotId = self.observation?.id
         guard let snapshotId else { throw fail("not_found", "请先观察窗口") }
-        try await self.automation.setValue(
+        let result = try await self.automation.setValueWithOutcome(
             target: elementId,
             value: .string(value),
             snapshotId: snapshotId)
-        return actionContent()
+        return actionContent(try actionReceipt(result.outcome))
     }
 
     func activateWindow(_ params: [String: Any]) async throws -> [String: Any] {
@@ -1261,6 +1349,11 @@ final class Helper {
 
     func handle(op: String, params: [String: Any]) async throws -> [String: Any] {
         var params = params
+        // A mutation consumes the element tokens, including on partial failure.
+        defer {
+            if ["click", "double_click", "drag", "scroll", "type_text", "keypress", "focus",
+                "invoke", "set_value"].contains(op) { self.observation = nil }
+        }
         if params["windowId"] != nil {
             let target = try self.requireTarget(params)
             if let previous = self.observation, !previous.matches(target) {
@@ -1388,9 +1481,10 @@ struct BudingxComputerHelper {
             let code: String
             if let refusal = error as? HelperError {
                 code = refusal.code
+            } else if let failure = error as? DesktopActionFailure {
+                code = failure.outcome.dispatchState.mutationDispatched ? "input_unknown" : "not_dispatched"
             } else if ["click", "double_click", "keypress", "type_text"].contains(op) {
-                let failure = error as? DesktopActionFailure
-                code = failure?.outcome.dispatchState.mutationDispatched == false ? "not_dispatched" : "input_unknown"
+                code = "input_unknown"
             } else {
                 code = "failed"
             }

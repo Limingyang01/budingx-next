@@ -37,6 +37,9 @@ lineReader.on('line', line => {
     return
   }
   if (op === 'keypress') {
+    if (process.argv.includes('--partial-chord'))
+      return send({id,ok:true,result:text({ok:true,chordsSent:1,verification:'unconfirmed',
+        receipt:{state:'partial',retrySafety:'unsafe'}})})
     lostFocus = process.argv.includes('--switch-focus')
     send({ id, ok: true, result: text({ ok: true, chordsSent: 1 }) })
     return
@@ -102,7 +105,8 @@ lineReader.on('line', line => {
   if (op === 'find') {
     send({ id, ok: true, result: text({
       ok: true, snapshotId: 'ps1_' + 'a'.repeat(32), query: params.query,
-      matches: [{ elementId: 'e1', role: 'AXButton', label: 'Save' }], count: 1, source: 'ax'
+      truncated: params.query === 'partial',
+      matches: params.query === 'partial' ? [] : [{ elementId: 'e1', role: 'AXButton', label: 'Save' }], count: 1, source: 'ax'
     }) })
     return
   }

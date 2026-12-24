@@ -758,7 +758,11 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
           }))
           if (result?.ok !== true || result.chordsSent !== 1)
             return textContent({ ok: true, chordsSent, verification: 'unconfirmed' })
+          if (result.verification === 'unconfirmed')
+            return textContent({ ok: true, chordsSent, verification: 'unconfirmed', receipt: result.receipt })
           chordsSent++
+          if (!rest.length && result.receipt)
+            return textContent({ ok: true, chordsSent, verification: result.verification, receipt: result.receipt })
         }
         return textContent({ ok: true, chordsSent })
       }
@@ -786,7 +790,8 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
             const data = parseText(await client.request('find', paramsFor({
               query, ocrFallback: false, ...(raw.controlType ? { controlType: raw.controlType } : {})
             }), callSignal))
-            if (Array.isArray(data?.matches)) matched = data.matches.length > 0
+            if (Array.isArray(data?.matches) && (data.matches.length || data.truncated === false))
+              matched = data.matches.length > 0
           } else if (condition === 'text') {
             if (!query) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, 'text 条件需要 query')
             const data = parseText(await client.request('ocr', paramsFor({ query }), callSignal))

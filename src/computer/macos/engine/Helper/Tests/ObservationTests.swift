@@ -4,6 +4,33 @@ import XCTest
 @testable import BudingxComputerHelper
 
 final class ObservationTests: XCTestCase {
+    func testExactObservationOnlyRequestsAXWhenDetectingElements() {
+        for mode in [DetectionMode.none, .accessibility, .accessibilityAndOCR] {
+            let request = Helper.observationRequest(windowID: 17, mode: mode, scale: .logical1x,
+                                                    budget: AXTraversalBudget(), snapshotID: nil)
+            XCTAssertEqual(request.target, .windowID(17))
+            XCTAssertEqual(request.detection.requiresFreshAccessibilityTree, mode != .none)
+            XCTAssertFalse(request.output.saveSnapshot)
+            XCTAssertFalse(request.output.saveRawScreenshot)
+            XCTAssertFalse(request.detection.allowWebFocusFallback)
+        }
+    }
+
+    func testEngineEvidenceAndTruncationSurviveTheAdapter() throws {
+        let delivered = try actionReceipt(.dispatchedUnverified(
+            delivery: .init(mechanism: .windowTargetedEvents, mode: .background), evidence: .deliveryAccepted))
+        XCTAssertEqual(delivered["verification"] as? String, "sent")
+        let receipt = try XCTUnwrap(delivered["receipt"] as? [String: String])
+        XCTAssertEqual(receipt["retrySafety"], "unsafe")
+        XCTAssertEqual(receipt["mode"], "background")
+        XCTAssertEqual(try actionReceipt(.confirmedNoChange())["verification"] as? String, "observed")
+        XCTAssertThrowsError(try actionReceipt(nil))
+        XCTAssertEqual(Helper.truncation(.init(maxElementCountReached: true))["elements"], true)
+        let main = try XCTUnwrap(TargetInfo(params: ["pid": 42, "windowId": 7,
+            "bounds": ["x": 10, "y": 20, "width": 300, "height": 200]]))
+        XCTAssertFalse(main.usesForegroundClick)
+    }
+
     func testForegroundPointRequiresExactVisibleWindowAndOwner() throws {
         let target = try XCTUnwrap(TargetInfo(params: ["pid": 42, "windowId": 7,
             "bounds": ["x": -100, "y": 0, "width": 100, "height": 80]]))

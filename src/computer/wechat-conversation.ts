@@ -91,10 +91,11 @@ function matchLabels(rows: Label[], target: string, bounds: Rectangle): Conversa
     return { state: 'unavailable', reason: 'search_results' }
   if (search.length > 1) return { state: 'unavailable', reason: 'search_multiple' }
   const anchor = search[0]
-  const headings = top.filter(r => !/^[+…•·⋯.]+$/.test(r.text) && (anchor
+  const headings = top.filter(r => r.confidence >= 0.6 && !/^[+…•·⋯.]+$/.test(r.text) && (anchor
     ? r.left > anchor.left + 5 * anchor.height && r.left < bounds.left + bounds.width * 0.65 &&
       Math.abs(r.y - anchor.y) <= anchor.height
     : isHeader(r, bounds))).sort((a,b) => a.left - b.left)
+  if (anchor && headings.length > 1) return { state: 'ambiguous' }
   if (!anchor && headings.length !== 1) return { state: 'unavailable', reason: 'search_missing' }
   const heading = headings[0]
   if (!heading) return { state: 'unavailable', reason: 'heading_missing' }
@@ -114,7 +115,7 @@ function matchLabels(rows: Label[], target: string, bounds: Rectangle): Conversa
     return preview || timed
   })
   if (candidates.length > 1) return { state:'ambiguous' }
-  if (!anchor && heading.text === target) return { state: 'header', x: heading.x, y: heading.y }
+  if ((!anchor || anchor.confidence < 0.6) && heading.text === target && heading.confidence >= 0.8) return { state: 'header', x: heading.x, y: heading.y }
   if (!anchor && !candidates.length) return { state: 'unavailable', reason: 'search_missing' }
   if (heading.text === target && heading.confidence >= 0.8) return { state:'selected' }
   if (!candidates.length || candidates[0].confidence < 0.75) return { state:'not_found' }

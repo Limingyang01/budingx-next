@@ -453,3 +453,21 @@ test('macOS search text pins the search receiver through helper dispatch',async 
   const events=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse)
   assert.equal(events.find(row=>row.op==='type_text').params.requireSearchFocus,true)
 })
+
+test('a truncated AX search cannot prove element disappearance',async t=>{
+  const peer=await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(()=>peer.close())
+  const result=await peer.callTool('computer_wait_for',{condition:'element',query:'partial',appear:false,
+    timeoutMs:100,intervalMs:50,_budingx_target:target})
+  assert.equal(JSON.parse(result.content[0].text).conclusive,false)
+})
+
+test('a partial Peekaboo receipt ends a chord sequence without sending the suffix',async t=>{
+  const {call,log}=await macHost(t,'--partial-chord')
+  await call('Computer',{action:'observe',app:'Notes'})
+  const result=JSON.parse(await call('computer_keypress',{keys:['down'],thenKeys:[['enter']]}))
+  assert.equal(result.verification,'unconfirmed')
+  assert.equal(result.receipt.retrySafety,'unsafe')
+  const events=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(events.filter(row=>row.op==='keypress').length,1)
+})

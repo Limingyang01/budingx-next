@@ -1198,20 +1198,20 @@ test('macOS reselect after activating the same window keeps the current verified
   assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,1)
 })
 
-test('macOS WeChat observation gives only matching visible labels and never clicks from OCR',async t=>{
+test('generic snapshots discard legacy private labels without applying chat policy',async t=>{
   const {call,state}=await fixture(t)
   state.platform='darwin'
   state.window={...state.window,app:'WeChat',windowRole:'window'}
   const row=(text,x=70)=>({text,center:{x,y:40},confidence:0.93})
   state.result={ok:true,elements:[],_visibleLabels:[row('联系人甲'),row('无关消息'),row('联系人甲',4000)]}
   const response=JSON.parse(await call('snapshot',{}, {userRequest:'把文档通过微信发给联系人甲'}))
-  assert.deepEqual(response.visibleMatches,[{text:'联系人甲',x:70,y:40,coordinateSpace:'screen'}])
+  assert.equal(response.visibleMatches,undefined)
+  assert.equal(response._visibleLabels,undefined)
   assert.ok(!JSON.stringify(response).includes('无关消息'))
   assert.equal(state.calls.length,1)
   state.result._visibleLabels.push(row('联系人甲',150))
   const ambiguous=JSON.parse(await call('snapshot',{}, {userRequest:'发给联系人甲'}))
-  assert.equal(ambiguous.visibleMatches.length,2)
-  assert.match(ambiguous.hint,/重名|多个/)
+  assert.deepEqual(ambiguous,response)
   const outside=JSON.parse(await call('snapshot',{}, {userRequest:'查看窗口'}))
   assert.equal(outside.visibleMatches,undefined)
   assert.equal(outside._visibleLabels,undefined)
@@ -1268,12 +1268,11 @@ test('macOS does not open a chat named only by page content',async t=>{
   assert.equal(calls.length,0)
 })
 
-test('a failed header check prevents sending or clicking a second time even after another observation', async t=>{
+test('a failed header check prevents shortcut replay after another observation', async t=>{
   const {call,open,clicks}=await chatFixture(t,'unchanged')
   assert.equal((await open()).state,'unconfirmed')
   await call('snapshot')
-  await assert.rejects(call('keypress',{keys:['enter']}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
-  await assert.rejects(call('click',{x:54,y:188}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  assert.equal((await open()).state,'unconfirmed')
   assert.equal(clicks(),1)
 })
 test('a shortened recipient or restricted tool scope cannot switch conversations', async t=>{
@@ -1284,13 +1283,13 @@ test('a shortened recipient or restricted tool scope cannot switch conversations
   assert.equal(calls.length,0)
 })
 
-test('unavailable OCR blocks fallback input but allows fresh guarded selection',async t=>{
+test('unavailable OCR does not dispatch and permits a fresh guarded selection',async t=>{
   const {call,state,open,clicks}=await chatFixture(t,'partial')
   const result=await open()
   assert.equal(result.state,'unavailable')
   await call('snapshot')
-  await assert.rejects(call('click',{x:54,y:188}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
-  await assert.rejects(call('keypress',{keys:['enter']}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+  assert.equal(clicks(),0)
+  assert.equal(state.writes,0)
   assert.equal(result.reason,'ocr_incomplete')
   const hook=state.hook
   state.hook=name=>{
@@ -1331,7 +1330,7 @@ test('macOS hit refusal reports no dispatch, partial double click remains unknow
   assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,2)
 })
 
-test('invalid conversation requests explain the correction and cannot fall back to WeChat input',async t=>{
+test('invalid conversation requests explain the correction without dispatch',async t=>{
   const {call,open,clicks}=await chatFixture(t)
   const ctx={userRequest:'请在微信中打开联系人甲的会话'}
   for(const [args,reason] of [
@@ -1346,8 +1345,7 @@ test('invalid conversation requests explain the correction and cannot fall back 
     })
   }
   await call('snapshot')
-  await assert.rejects(call('click',{x:54,y:188}),{diagnosticReason:'conversation_required'})
-  await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'conversation_required'})
+  await call('keypress',{keys:['down']})
   assert.equal(clicks(),0)
   assert.equal((await open()).verified,true)
   assert.equal(clicks(),1)
@@ -1468,7 +1466,7 @@ test('AX fallback uses a complete current window and never treats body text as a
   assert.equal(clicks(),0)
 })
 
-test('conversation guard permits navigation before selection, never a disguised submission',async t=>{
+test('attachment verification still gates submission after a failed optional lookup',async t=>{
   const {call,open}=await chatFixture(t,'partial')
   await open()
   await call('snapshot')
@@ -1476,9 +1474,10 @@ test('conversation guard permits navigation before selection, never a disguised 
   await call('snapshot')
   await call('keypress',{keys:['cmd','f']})
   await call('snapshot')
+  const denied={verifyAttachment:async()=>{throw Error('missing recipient')}}
   for(const args of [{keys:['enter']},{keys:['cmd','f'],thenKeys:[['enter']]}])
-    await assert.rejects(call('keypress',args),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
-  await assert.rejects(call('type_text',{text:'x'}),{code:COMPUTER_ERROR.EFFECT_UNCONFIRMED})
+    await assert.rejects(call('keypress',args,denied),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await assert.rejects(call('type_text',{text:'x'},denied),{code:COMPUTER_ERROR.NOT_DISPATCHED})
 })
 
 test('question waiting pauses only this turn and resumes the remaining desktop budget',async t=>{
@@ -1527,7 +1526,7 @@ test('unstable header without search label cannot authorize a send',async t=>{
   assert.equal((await open()).verified,false)
   assert.equal(clicks(),0)
   await call('snapshot')
-  await assert.rejects(call('keypress',{keys:['enter']}),{diagnosticReason:'conversation_required'})
+  assert.equal(state.writes,0)
 })
 
 test('AX-only stable row and header work when OCR is unavailable',async t=>{
@@ -1555,14 +1554,32 @@ test('stop while awaiting an answer cannot rearm a closed desktop task',async t=
   await assert.rejects(call('snapshot'),{code:COMPUTER_ERROR.STOPPED})
 })
 
-test('unverified chat permits only the requested name in a proven search field',async t=>{
+test('generic text input is independent of a failed shortcut and bound to current search focus',async t=>{
   const {call,state,open}=await chatFixture(t,'partial')
   await open()
   await call('snapshot')
-  await assert.rejects(call('type_text',{text:'联系人甲'}),{diagnosticReason:'conversation_required'})
+  await call('type_text',{text:'联系人甲'})
   state.window={...state.window,focusedSearch:true}
   await call('snapshot')
-  await assert.rejects(call('type_text',{text:'正文'}),{diagnosticReason:'conversation_required'})
-  await call('type_text',{text:'联系人甲'})
-  assert.equal(state.writes,1)
+  await call('type_text',{text:'搜索条件'})
+  assert.equal(state.writes,2)
+  assert.equal(state.calls.at(-1).args._budingx_target.focusedSearch,true)
+})
+
+test('optional conversation lookup does not change generic desktop permissions',async t=>{
+  const {call,state,open}=await chatFixture(t,'partial')
+  await assert.rejects(open('其他人'),{code:COMPUTER_ERROR.INVALID_INPUT})
+  await call('snapshot')
+  await call('click',{x:54,y:188})
+  await open()
+  state.hook=undefined
+  state.result={ok:true}
+  for(const [action,args] of [['focus',{elementId:'test'}],['invoke',{elementId:'test'}],
+    ['type_text',{text:'search'}],['keypress',{keys:['down']}]]){
+    await call('snapshot')
+    await call(action,args)
+  }
+  await call('snapshot')
+  await assert.rejects(call('click',{x:54,y:188},{verifyAttachment:async()=>{throw Error('missing proof')}}),
+    {code:COMPUTER_ERROR.NOT_DISPATCHED})
 })

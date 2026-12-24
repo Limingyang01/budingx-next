@@ -71,3 +71,12 @@ test('recipient declarations preserve repeated characters and reject shortened n
   for(const request of ['联系人是安安安','联系人是小安安','联系人是安安同学','消息里提到了安安'])
     assert.equal(namesContact(request,'安安'),false,request)
 })
+
+test('low confidence search cannot promote a noisy or conflicting title',()=>{
+  const bounds={left:0,top:0,width:900,height:600}
+  const label=(text,x,confidence)=>({text,confidence,bounds:{x,y:20,width:60,height:18}})
+  const match=(...lines)=>locateConversation({source:'ocr',complete:true,lines},'张三',bounds)
+  assert.equal(match(label('搜索',90,.3),label('张三',220,.91),label('李四',360,.95)).state,'ambiguous')
+  assert.equal(match(label('搜索',90,.95),label('噪声',230,.35),label('张三',360,.95)).state,'selected')
+  assert.equal(match(label('搜索',90,.3),label('张三',360,.95)).state,'header')
+})

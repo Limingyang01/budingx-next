@@ -66,7 +66,6 @@ const conversationHints = {
 function safeHint(reason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
   if (reason === 'hit_sheet') return '无法确认点击位置属于当前弹窗，未派发。请重新观察并核对弹窗控件，不要重复点击。'
   if (reason === 'sheet_unconfirmed') return sheetRecovery
-  if (reason === 'conversation_required') return '请观察微信主窗口后用 open_conversation 核验收件人。未核验前仅可导航或在已确认的搜索框输入联系人全名，不能发送。'
   if (reason && Object.hasOwn(conversationHints, reason))
     return conversationHints[reason as keyof typeof conversationHints] +
       '先 observe 微信主窗口，再仅传 {"action":"open_conversation","contact":"用户点名的完整名称"}。不要猜测坐标或发送。'
