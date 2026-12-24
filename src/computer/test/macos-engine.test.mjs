@@ -482,3 +482,20 @@ test('partial click keeps native evidence on failures without ever replaying',as
     })
   }finally{await client.close()}
 })
+
+test('only host metadata can authorize a single Go to Folder chord on an unclassified sheet',async t=>{
+  const {call,ctx,log}=await macHost(t,'--sheet')
+  await call('Computer',{action:'observe',app:'Notes'})
+  await call('computer_click',{x:40,y:50})
+  await call('computer_snapshot')
+  const keys=['cmd','shift','g']
+  await assert.rejects(call('computer_keypress',{keys,attachmentNavigation:true}))
+  await call('computer_snapshot')
+  ctx.verifyAttachment=async()=>({attachmentNavigation:true})
+  await call('computer_keypress',{keys})
+  const events=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse)
+  const posted=events.filter(row=>row.op==='keypress')
+  assert.equal(posted.length,1)
+  assert.equal(posted[0].params.attachmentNavigation,true)
+  assert.deepEqual(posted[0].params.keys,keys)
+})

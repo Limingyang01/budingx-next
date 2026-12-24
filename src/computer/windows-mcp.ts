@@ -886,7 +886,9 @@ export function createWindowsMcpToolHost(options: Options) {
         await prepare(task.signal)
         live(task)
         task.steps++
-        const macSheet = task.native.platform === 'darwin' && window.windowRole === 'sheet'
+        // A failed scroll invalidates the frame, but cannot submit a dialog.
+        const macSheet = task.native.platform === 'darwin' && window.windowRole === 'sheet' &&
+          short !== 'scroll' && short !== 'move'
         const state = read ? 'observing' : 'acting'
         await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
           state: task.uncertain ? 'paused' : state })
@@ -903,13 +905,15 @@ export function createWindowsMcpToolHost(options: Options) {
           state, step: task.steps, elapsedMs: 0 })
         const key = ctx.callId ?? randomUUID()
         live(task)
+        let attachmentNavigation = false
         if (['type_text', 'set_value', 'keypress', 'click', 'double_click', 'invoke'].includes(short)) {
-          await ctx.verifyAttachment?.(short, input, before, attachmentConfirmation,
+          const decision = await ctx.verifyAttachment?.(short, input, before, attachmentConfirmation,
             contact => verifyRecipient(task, ctx, before, contact)).catch(error => {
             if (error instanceof Error && 'code' in error && error.code === 'BROWSER_ATTACHMENT_UNVERIFIED')
               throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, error.message)
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '请用本次下载的完整路径选文件，返回文件传输助手后重新截图核对并传 attachmentConfirmation。结果未知禁止重发。')
           })
+          attachmentNavigation = decision?.attachmentNavigation === true
           live(task)
         }
         task.journal.write(task.steps, name, 'pending', { key: actionKey(key) })
@@ -921,7 +925,7 @@ export function createWindowsMcpToolHost(options: Options) {
           const invoke = async () => {
             live(task)
             return peer!.callTool(name, { ...input, _budingx_target: {
-              ...before, configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal).catch(error => {
+              ...before, ...(attachmentNavigation ? { attachmentNavigation: true } : {}), configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal).catch(error => {
               if (!read && !task.signal.aborted && error instanceof ComputerError &&
                   (error.code === COMPUTER_ERROR.NOT_DISPATCHED || (task.native.platform === 'darwin' &&
                     (short === 'keypress' || short === 'type_text' || short === 'click') &&
@@ -1124,19 +1128,26 @@ export function createWindowsMcpToolHost(options: Options) {
               task.needsObservation = false
               task.observedBounds = { ...after.bounds }
               ctx.desktopWindow?.(after)
-              ctx.observeAttachment?.(after, !!task.nativeFrame)
+              const attachmentHint = ctx.observeAttachment?.(after, !!task.nativeFrame)
+              if (typeof attachmentHint === 'string' && !task.uncertain) {
+                const meta = JSON.parse(typeof result === 'string' ? result : result.text)
+                delete meta.hint
+                const text = JSON.stringify({ attachmentHint, ...meta })
+                result = typeof result === 'string' ? text : { ...result, text }
+              }
               ctx.desktopObserved?.()
             }
             return result
           }
           const geometryChanged = !sameBounds(window.bounds, after.bounds)
-          if (short === 'close_window' || geometryChanged || verification === 'unconfirmed') task.needsObservation = true
+          if (attachmentNavigation || short === 'close_window' || geometryChanged || verification === 'unconfirmed') task.needsObservation = true
           task.uncertain = verification === 'unconfirmed'
           live(task)
           task.journal.write(task.steps, name, 'observed')
           finishWrite(task)
           ctx.desktopReceipt?.({ status: verification! })
           return JSON.stringify({ ...receipt!, ok: true, verification,
+            ...(attachmentNavigation ? { observationRequired: true, status: '已请求前往文件夹。请重新截图，确认文件面板和路径框后再输入已核验路径。未识别时请用户协助，不重复操作。' } : {}),
             ...(attachmentConfirmation ? { readback: '请立即截图核对正确会话中的新附件气泡和发送状态，派发不等于送达，不得重发。' } : {}),
             ...(changedSurface ? { focusChanged: true, observationRequired: true,
               status: '窗口已切换，请先重新观察，不要重复操作' } : {}),

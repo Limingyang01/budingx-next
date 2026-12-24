@@ -1650,3 +1650,112 @@ test('desktop document to a named chat: verify local file, picker, recipient, si
   await assert.rejects(run('Computer',request))
   assert.equal(state.calls.filter(c=>c.name.endsWith('_keypress')).length,2)
 })
+
+async function roundEightSheet(t) {
+  const {createAttachmentGuard}=await import('../../tui/dist/browser/desktop-download.js')
+  const {home,state,call}=await fixture(t,{},publicPrefix)
+  await mkdir(join(home,'Desktop'))
+  const path=join(home,'Desktop','sample.txt')
+  await writeFile(path,'hello')
+  state.platform='darwin'
+  state.image={x:20,y:10,width:200,height:100}
+  const chat={...state.window,app:'WeChat',title:'联系人甲',windowRole:'window',filePicker:false}
+  state.window=chat
+  const guard=createAttachmentGuard(false,home)
+  const ctx={userRequest:'将桌面上名为 sample.txt 的文档通过微信发给联系人甲',vision:true,
+    prepareAttachment:guard.prepareLocal,verifyAttachment:guard.verify,observeAttachment:guard.observe,
+    attachmentNotDispatched:guard.notDispatched}
+  const run=(name,args={})=>call(name,args,ctx)
+  await run('screenshot')
+  await run('Computer',{action:'prepare_attachment',fileName:'sample.txt',contact:'联系人甲'})
+  assert.equal(guard.diagnostics().attachmentStage,'file_ready')
+  state.window={...chat,windowRole:'sheet',mainWindow:false,title:'',focusSource:'axWindow',onScreen:true}
+  await run('screenshot')
+  return {state,run,guard,chat,path}
+}
+
+test('round 8: prepared file can open Go to Folder on the observed attached sheet, never type until recognized',async t=>{
+  const {state,run,guard,chat,path}=await roundEightSheet(t)
+  const go={keys:['command','shift','g']}
+  for(const input of [{keys:['enter']},{...go,thenKeys:[['return']]},{keys:['cmd','v']}])
+    await assert.rejects(run('keypress',input),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await assert.rejects(run('type_text',{text:path}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await assert.rejects(run('click',{x:60,y:30}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await run('keypress',go)
+  assert.equal(state.calls.at(-1).args._budingx_target.attachmentNavigation,true)
+  assert.equal(guard.diagnostics().attachmentStage,'awaiting_picker')
+  const waiting=JSON.parse((await run('screenshot')).text)
+  assert.match(waiting.attachmentHint,/求助/)
+  await assert.rejects(run('keypress',go),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await assert.rejects(run('type_text',{text:path}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  state.window={...state.window,filePicker:true}
+  const panel=JSON.parse((await run('screenshot')).text)
+  assert.match(panel.attachmentHint,/完整路径/)
+  await run('type_text',{text:path})
+  await run('screenshot')
+  await run('keypress',{keys:['enter']})
+  state.window=chat
+  await run('screenshot')
+  await run('keypress',{keys:['enter'],attachmentConfirmation:{fileName:'sample.txt',bytes:5,recipient:'联系人甲'}})
+  await run('screenshot')
+  assert.equal(guard.diagnostics().attachmentStage,'send_recheck')
+  assert.equal(state.writes,4)
+})
+
+test('round 8: a failed sheet scroll requires a fresh observation, not a permanent write lock',async t=>{
+  const {run,state}=await roundEightSheet(t)
+  state.hook=name=>{if(name.endsWith('_scroll'))throw new ComputerError(COMPUTER_ERROR.ENGINE_ERROR)}
+  await assert.rejects(run('scroll',{x:60,y:30,deltaY:80}),{code:COMPUTER_ERROR.ENGINE_ERROR})
+  const go={keys:['cmd','shift','g']}
+  await assert.rejects(run('keypress',go),{code:COMPUTER_ERROR.STALE_ELEMENT})
+  await run('screenshot')
+  await run('keypress',go)
+  assert.equal(state.writes,1)
+})
+
+test('round 8: unrecognized sheets cannot borrow another process or unrelated window for navigation',async t=>{
+  const {run,state}=await roundEightSheet(t)
+  state.window={...state.window,ownerHwnd:'99'}
+  await run('screenshot')
+  await assert.rejects(run('keypress',{keys:['cmd','shift','g']}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  assert.equal(state.writes,0)
+})
+
+test('round 8: pending navigation can only retry after an explicit pre-dispatch refusal',async t=>{
+  const {run,state,guard}=await roundEightSheet(t)
+  const go={keys:['cmd','shift','g']}
+  state.hook=()=>{throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)}
+  await assert.rejects(run('keypress',go),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  assert.equal(guard.diagnostics().attachmentStage,'file_ready')
+  state.hook=undefined
+  await run('screenshot')
+  await run('keypress',go)
+  await run('screenshot')
+  await assert.rejects(run('keypress',go),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  assert.equal(guard.diagnostics().attachmentBlockedReason,'picker_unconfirmed')
+  assert.equal(guard.diagnostics().attachmentFileReady,true)
+  assert.equal(state.writes,2)
+})
+
+test('round 8: a child sheet can lead to a nested picker, but never an unrelated picker',async t=>{
+  const {run,state,path}=await roundEightSheet(t)
+  const child={...state.window,hwnd:'8',ownerHwnd:'7'}
+  state.windows=[state.window,child]
+  state.window=child
+  await run('Computer',{action:'windows'})
+  await run('Computer',{action:'select',window:'8'})
+  await run('screenshot')
+  await run('keypress',{keys:['cmd','shift','g']})
+  const nested={...child,hwnd:'9',ownerHwnd:'8',filePicker:true}
+  const unrelated={...nested,hwnd:'10',ownerHwnd:'42'}
+  state.windows=[child,nested,unrelated]
+  await run('Computer',{action:'windows'})
+  for(const next of [unrelated,nested]){
+    state.window=next
+    await run('Computer',{action:'select',window:next.hwnd})
+    await run('screenshot')
+    if(next===unrelated)await assert.rejects(run('type_text',{text:path}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+    else await run('type_text',{text:path})
+  }
+  assert.equal(state.writes,2)
+})

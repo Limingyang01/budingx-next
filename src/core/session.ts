@@ -165,7 +165,7 @@ export type SessionOptions = {
     observe: NonNullable<ToolContext['observeAttachment']>
     record: NonNullable<ToolContext['downloadReceipt']>
     verify: NonNullable<ToolContext['verifyAttachment']>
-    diagnostics?(): { attachmentStage: string; attachmentBlockedReason?: string }
+    diagnostics?(): { attachmentStage: string; attachmentFileReady?: boolean; attachmentBlockedReason?: string }
     notDispatched?(): void
   }
   resolveComputerCapability?: () => {
@@ -3091,7 +3091,8 @@ export class Session {
       const state = turn.attachments?.diagnostics?.()
       if (state && state.attachmentStage !== 'inactive') diagnostic({
         attachmentStage: state.attachmentStage,
-        ...(state.attachmentBlockedReason ? { attachmentBlockedReason: state.attachmentBlockedReason } : {})
+        ...(typeof state.attachmentFileReady === 'boolean' ? { attachmentFileReady: state.attachmentFileReady } : {}),
+        ...(state.attachmentBlockedReason && errorCode === 'BUDINGX_COMPUTER_015' ? { attachmentBlockedReason: state.attachmentBlockedReason } : {})
       })
     }
     // SP006 §9：PostToolUse 只旁听执行结果，失败走 PostToolUseFailure。

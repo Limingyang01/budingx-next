@@ -682,7 +682,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
     const callTool = async (name: string, rawArguments: unknown, callSignal?: AbortSignal): Promise<HelperResult> => {
       const raw = rawArguments && typeof rawArguments === 'object' && !Array.isArray(rawArguments)
         ? { ...(rawArguments as Record<string, unknown>) } : {}
-      const target = raw._budingx_target as DesktopWindow | undefined
+      const target = raw._budingx_target as (DesktopWindow & { attachmentNavigation?: boolean }) | undefined
       delete raw._budingx_target
       if (name === 'ControlStatus') return { content: [] }
       if (name === 'BudingxActivate') {
@@ -751,7 +751,8 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
           }
           const requireSearchFocus = target.focusedSearch && keys.some((k: string) => /^(enter|return)$/i.test(k.trim()))
-          const params = windowParams({ keys, ...(requireSearchFocus ? { requireSearchFocus } : {}) }, target)
+          const params = windowParams({ keys, ...(requireSearchFocus ? { requireSearchFocus } : {}),
+            ...(target.attachmentNavigation && !rest.length ? { attachmentNavigation: true } : {}) }, target)
           const result = parseText(await client.request('keypress', params, callSignal, timeoutMs).catch(error => {
             // A refusal for a later chord cannot undo earlier dispatches.
             if (chordsSent && error instanceof ComputerError && (error.code === COMPUTER_ERROR.FOCUS_CHANGED ||

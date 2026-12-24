@@ -94,6 +94,30 @@ final class ObservationTests: XCTestCase {
         XCTAssertFalse(accepts("AXSecureTextField", true, true, true))
     }
 
+    func testNativeOpenPanelAndGoToFolderEvidence() {
+        for identifier in ["NSOpenPanel", "open-panel", "com.apple.NSOpenPanel"] {
+            XCTAssertTrue(WindowFocus.identifiesOpenPanel(identifier))
+        }
+        for identifier in ["", "save-panel", "NSSavePanel", "AXSheet"] {
+            XCTAssertFalse(WindowFocus.identifiesOpenPanel(identifier))
+        }
+        XCTAssertTrue(WindowFocus.hasOpenPanelControls(primary: "打开", cancel: true, browser: true, pathField: false))
+        XCTAssertTrue(WindowFocus.hasOpenPanelControls(primary: "Go", cancel: true, browser: false, pathField: true))
+        XCTAssertFalse(WindowFocus.hasOpenPanelControls(primary: "Open", cancel: true, browser: false, pathField: false))
+        XCTAssertFalse(WindowFocus.hasOpenPanelControls(primary: "保存", cancel: true, browser: true, pathField: true))
+    }
+
+    func testOnlyGoToFolderCanUseThePreparedSheetException() {
+        let sheet = WindowFocus(id: 7, owner: nil, role: "sheet", source: "axWindow", search: false, picker: false)
+        let chat = WindowFocus(id: 7, owner: nil, role: "window", source: "axWindow", search: false, picker: false)
+        let go = ["Command", "Shift", "G"]
+        XCTAssertTrue(sheet.canNavigateToFolder(go, prepared: true))
+        XCTAssertFalse(sheet.canNavigateToFolder(go, prepared: false))
+        XCTAssertFalse(chat.canNavigateToFolder(go, prepared: true))
+        XCTAssertFalse(sheet.canNavigateToFolder(["enter"], prepared: true))
+        XCTAssertFalse(sheet.canNavigateToFolder(go + ["return"], prepared: true))
+    }
+
     func testForegroundFindOnlyForOrdinaryWindows() {
         let window = WindowFocus(id: 7, owner: nil, role: "window", source: "axWindow", search: false, picker: false)
         let sheet = WindowFocus(id: 7, owner: 6, role: "sheet", source: "axWindow", search: false, picker: true)

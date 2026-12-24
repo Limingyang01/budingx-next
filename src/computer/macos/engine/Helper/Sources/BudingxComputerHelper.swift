@@ -142,6 +142,23 @@ struct WindowFocus {
     let search: Bool
     let picker: Bool
 
+    func canNavigateToFolder(_ keys: [String], prepared: Bool) -> Bool {
+        (picker || (prepared && role == "sheet")) && keys.map(chordKey).sorted() == ["cmd", "g", "shift"]
+    }
+
+    // Match Peekaboo's open-panel identifiers. Never grant file input on
+    // a save panel, an arbitrary sheet title, or the navigation chord alone.
+    static func identifiesOpenPanel(_ identifier: String) -> Bool {
+        identifier == "open-panel" || identifier.contains("NSOpenPanel")
+    }
+
+    static func hasOpenPanelControls(primary: String, cancel: Bool, browser: Bool, pathField: Bool) -> Bool {
+        guard cancel else { return false }
+        let title = primary.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if pathField && ["go", "前往", "前往文件夹", "前往檔案夾"].contains(title) { return true }
+        return browser && ["open", "打开", "打開", "choose", "选择", "選擇"].contains(title)
+    }
+
     func canFind(_ keys: [String]) -> Bool {
         role == "window" && owner == nil && !picker && keys.map(chordKey).sorted() == ["cmd", "f"]
     }
@@ -433,20 +450,45 @@ final class Helper {
     }
 
     private func isOpenPanel(_ panel: AXUIElement, pid: pid_t) -> Bool {
-        if attribute(panel, "AXIdentifier") as? String == "NSOpenPanel" { return true }
-        guard let button = related(panel, "AXDefaultButton"), belongs(button, to: pid),
-              let cancel = related(panel, "AXCancelButton"), belongs(cancel, to: pid),
-              let title = attribute(button, "AXTitle") as? String,
-              ["Open", "打开", "打開", "Choose", "选择", "選擇"].contains(title) else { return false }
-        var pending = [panel]
-        for _ in 0..<48 {
-            guard let node = pending.popLast(), belongs(node, to: pid) else { break }
-            if let role = attribute(node, "AXRole") as? String,
-               ["AXBrowser", "AXOutline", "AXTable"].contains(role) { return true }
-            let children = (attribute(node, "AXChildren") as? [AXUIElement]) ?? []
-            pending.append(contentsOf: children.prefix(16))
+        guard belongs(panel, to: pid) else { return false }
+        let identifier = attribute(panel, "AXIdentifier") as? String ?? ""
+        if identifier == "save-panel" || identifier.contains("NSSavePanel") { return false }
+        if WindowFocus.identifiesOpenPanel(identifier) { return true }
+        var primary = ""
+        var cancel = false
+        if let button = related(panel, "AXDefaultButton"), belongs(button, to: pid) {
+            primary = attribute(button, "AXTitle") as? String ?? ""
         }
-        return false
+        if let button = related(panel, "AXCancelButton") { cancel = belongs(button, to: pid) }
+        var browser = false
+        var pathField = false
+        var pending = [panel]
+        var index = 0
+        // Inspect siblings before deep file lists. Some panels expose only
+        // OKButton/CancelButton descendants instead of AXDefaultButton.
+        while index < pending.count && index < 96 {
+            let node = pending[index]
+            index += 1
+            guard belongs(node, to: pid) else { continue }
+            let role = attribute(node, "AXRole") as? String ?? ""
+            if ["AXBrowser", "AXOutline", "AXTable"].contains(role) {
+                browser = true
+                continue
+            }
+            if role == "AXButton" || role == "AXTextField" {
+                let name = attribute(node, "AXIdentifier") as? String
+                if role == "AXButton", name == "CancelButton" { cancel = true }
+                if role == "AXButton", name == "OKButton", primary.isEmpty {
+                    primary = attribute(node, "AXTitle") as? String ?? ""
+                }
+                if role == "AXTextField", name == "PathTextField" { pathField = true }
+                continue
+            }
+            if index > 1 && (role == "AXWindow" || role == "AXSheet") { continue }
+            let children = attribute(node, "AXChildren") as? [AXUIElement] ?? []
+            pending.append(contentsOf: children.prefix(min(24, 96 - pending.count)))
+        }
+        return WindowFocus.hasOpenPanelControls(primary: primary, cancel: cancel, browser: browser, pathField: pathField)
     }
 
     // Only AX relationships can prove ownership. A frontmost process alone cannot.
@@ -475,7 +517,8 @@ final class Helper {
             owner = parentID
         }
         let dialog = ["AXDialog", "AXSystemDialog"].contains(attribute(root, "AXSubrole") as? String ?? "")
-        var picker = (sheet || dialog) && isOpenPanel(root, pid: pid)
+        let rootID = attribute(root, "AXIdentifier") as? String ?? ""
+        var picker = (sheet || dialog || WindowFocus.identifiesOpenPanel(rootID)) && isOpenPanel(root, pid: pid)
         // AXSheets may expose a separate CGWindow or share the parent's ID.
         for _ in 0..<2 {
             let sheets = attribute(panel, "AXSheets") as? [AXUIElement] ?? []
@@ -959,6 +1002,16 @@ final class Helper {
             return actionContent(["moved": false])
         }
         let amount = max(1, Int((Double(magnitude) / 120.0).rounded()))
+        // A screenshot has no AX snapshot ID. Peekaboo background scrolling
+        // needs a fresh exact-window receipt even for a coordinate target.
+        if observation == nil, elementId.isEmpty {
+            do {
+                _ = try await observeWindow(target, params, mode: .accessibility)
+            } catch {
+                throw fail("not_dispatched", "滚动前无法获取当前窗口的控件快照")
+            }
+            try checkFront(target)
+        }
         let snapshotId = self.observation?.id
         if !elementId.isEmpty {
             let request = ScrollRequest(
@@ -1099,13 +1152,14 @@ final class Helper {
         up.post(tap: .cghidEventTap)
     }
 
-    private func dispatchPanelOrTextKey(_ keys: [String], target: TargetInfo, field: AXUIElement) throws {
+    private func dispatchPanelOrTextKey(_ keys: [String], target: TargetInfo, field: AXUIElement?,
+                                        navigationPanel: AXUIElement? = nil) throws {
         let code: CGKeyCode
         let flags: CGEventFlags
-        if target.filePicker, keys.sorted() == ["cmd", "g", "shift"] {
+        if navigationPanel != nil, keys.sorted() == ["cmd", "g", "shift"] {
             code = 5
             flags = [.maskCommand, .maskShift]
-        } else if keys == ["return"], target.filePicker || textReceiver(field) {
+        } else if keys == ["return"], let field, target.filePicker || textReceiver(field) {
             code = 36
             flags = []
         } else if target.filePicker, keys == ["escape"] || keys == ["esc"] {
@@ -1119,7 +1173,13 @@ final class Helper {
         else { throw fail("not_dispatched", "无法生成按键") }
         down.flags = flags
         up.flags = flags
-        try verifyReceiver(field, target: target)
+        if let navigationPanel {
+            try checkProtectedFocus(target)
+            let current = try checkFront(target)
+            guard CFEqual(navigationPanel, current.panel) else { throw fail("focus", "弹窗已变化") }
+        } else if let field {
+            try verifyReceiver(field, target: target)
+        } else { throw fail("focus", "未验证按键接收控件") }
         down.postToPid(target.pid)
         up.postToPid(target.pid)
     }
@@ -1180,6 +1240,11 @@ final class Helper {
         let (identity, focus, field, _) = try await self.keyboardIdentity(target)
         if focus.source == "axElement", focus.canFind(keys), !target.requireSearchFocus {
             try foregroundKey(3, flags: .maskCommand, target: target, field: field)
+            return actionContent(["chordsSent": 1])
+        }
+        if focus.canNavigateToFolder(keys, prepared: anyBool(params["attachmentNavigation"]) == true) {
+            let panel = try checkFront(target).panel
+            try dispatchPanelOrTextKey(keys.map(chordKey), target: target, field: nil, navigationPanel: panel)
             return actionContent(["chordsSent": 1])
         }
         if focus.picker || target.requireSearchFocus || (focus.source == "axElement" && keys.map(chordKey) == ["return"]) {

@@ -114,6 +114,7 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
   let picker: AttachmentTarget | undefined
   let parent: string | undefined
   let attempted = false
+  let navigationSheet: AttachmentTarget | undefined
   let stage = strict ? 'waiting_file' : 'inactive'
   let blocked = ''
   let rollback: (() => void) | undefined
@@ -121,13 +122,18 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
     blocked = reason
     throw new BrowserError('BROWSER_ATTACHMENT_UNVERIFIED', message)
   }
+  function attachedSheet(target: AttachmentTarget) {
+    return !!chat && target.windowRole === 'sheet' && sameProcess(chat, target) &&
+      (target.ownerHwnd ? target.ownerHwnd === chat.hwnd : target.hwnd === chat.hwnd)
+  }
   function trackPicker(target: AttachmentTarget) {
-    if (localRecipient && chat && !picker && target.hwnd !== chat.hwnd && target.ownerHwnd !== chat.hwnd) return false
+    if (localRecipient && chat && !picker && target.hwnd !== chat.hwnd && target.ownerHwnd !== chat.hwnd &&
+        (!navigationSheet || (target.hwnd !== navigationSheet.hwnd && target.ownerHwnd !== navigationSheet.hwnd))) return false
     if (picker && !sameProcess(picker, target)) return false
     if (picker && target.hwnd !== picker.hwnd && target.ownerHwnd !== picker.hwnd &&
         picker.ownerHwnd !== target.hwnd && target.ownerHwnd !== parent && target.hwnd !== parent) return false
     if (!picker && chat && !sameProcess(chat, target)) return false
-    parent ??= target.ownerHwnd || chat?.hwnd || (target.windowRole === 'sheet' ? target.hwnd : undefined)
+    parent ??= (localRecipient && chat?.hwnd) || target.ownerHwnd || chat?.hwnd || (target.windowRole === 'sheet' ? target.hwnd : undefined)
     if (target.windowRole && !parent) return false
     picker = target
     return true
@@ -161,7 +167,7 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       blocked = ''
       return { path, bytes: current.bytes }
     },
-    diagnostics: () => ({ attachmentStage: stage, ...(blocked ? { attachmentBlockedReason: blocked } : {}) }),
+    diagnostics: () => ({ attachmentStage: stage, attachmentFileReady: !!current, ...(blocked ? { attachmentBlockedReason: blocked } : {}) }),
     notDispatched() {
       rollback?.()
       rollback = undefined
@@ -171,12 +177,21 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       observed = visual && wechat(target) ? target : undefined
       if (attempted && localRecipient && observed && sameWindow(chat, target) && chat?.title === target.title) stage = 'send_recheck'
       if (!strict || attempted || !wechat(target)) return
-      if (localRecipient && !isPicker(target) && !sameWindow(chat,target)) return
+      if (localRecipient && !isPicker(target) && !sameWindow(chat,target)) {
+        if (selected || !attachedSheet(target)) return
+        if (navigationSheet) return '仍未识别到文件面板。立即向用户求助，请用户打开路径框后再观察。不要重复按键、输入路径或发送。'
+        return visual ? '同一会话出现附属弹窗。若确为文件选择面板，单独按 Cmd+Shift+G，再截图确认路径框。' :
+          '请先截图核对弹窗，尚不能输入路径。'
+      }
       if (isPicker(target)) {
-        if (trackPicker(target)) stage = selected ? 'path_entered' : 'picker'
+        if (!trackPicker(target)) return
+        stage = selected ? 'path_entered' : 'picker'
+        if (localRecipient && !selected) return '已识别文件面板。确认路径框后输入已核验的完整路径。若路径框未打开，单独按 Cmd+Shift+G。'
       } else if (selected) stage = 'verify_attachment'
       else if (!target.windowRole || target.windowRole === 'window') {
         if (!localRecipient) chat = target
+        if (localRecipient && current) stage = 'file_ready'
+        navigationSheet = undefined
         picker = undefined
         parent = undefined
         if (target.focusedSearch) stage = 'search'
@@ -195,7 +210,26 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       const args = input as { value?: unknown; text?: unknown; keys?: string[]; thenKeys?: unknown }
       const text = action === 'set_value' ? args.value : action === 'type_text' ? args.text : undefined
       const sending = strict && target && wechat(target)
+      const keys = (args.keys ?? []).map(k => k.trim().toLowerCase())
+      const goToFolder = action === 'keypress' && keys.length === 3 &&
+        keys.map(k => k === 'command' ? 'cmd' : k).sort().join('+') === 'cmd+g+shift'
       if (localRecipient && !sending && text !== current?.path) return
+      // A new AXSheet can precede recognition of NSOpenPanel. Authorize one
+      // navigation chord, never a path, confirmation, click or arbitrary key.
+      if (localRecipient && current && sending && !attempted && !selected &&
+          !isPicker(target) && attachedSheet(target)) {
+        if (!navigationSheet && goToFolder && !args.thenKeys && !confirmation && target.foreground && target.onScreen !== false &&
+            sameWindow(observed, target) && observed?.title === target.title && observed.ownerHwnd === target.ownerHwnd) {
+          if (await availability(current) !== 'available') return reject('file_changed', '文件已变化，请重新核对。')
+          navigationSheet = target
+          stage = 'awaiting_picker'
+          rollback = () => { navigationSheet = undefined; stage = 'file_ready' }
+          return { attachmentNavigation: true }
+        }
+        return reject('picker_unconfirmed', navigationSheet
+          ? '已尝试前往文件夹。请重新观察；仍未识别文件面板时请用户手动打开路径框，不要重复按键或输入路径。'
+          : '当前弹窗未确认为文件面板。请先截图核对，若确为打开面板，仅单独按 Cmd+Shift+G，再观察路径框。')
+      }
       if (localRecipient && (!chat || !target || !sending || !sameProcess(chat,target) ||
           (!isPicker(target) && !sameWindow(chat,target))))
         return reject('wrong_chat','请返回本轮核对过的收件人窗口。')
@@ -220,13 +254,14 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
         return reject('file_changed', '文件已变化或回执已失效，请重新核对，不要发送。')
       if (!sending) return
       if (!current) return reject('no_receipt', '请先取得本次下载完成的文件回执。')
-      const keys = (args.keys ?? []).map(k => k.trim().toLowerCase())
       const enter = action === 'keypress' && keys.length === 1 && ['enter','return'].includes(keys[0]!)
       if (args.thenKeys || keys.includes('insert') || (keys.includes('v') && keys.length > 1))
         return reject('unsafe_chord', '请逐步操作并观察结果。请在文件选择面板用 type_text 输入已校验路径，勿粘贴未知剪贴板内容。')
       if (isPicker(target)) {
         if (!trackPicker(target) || confirmation) return reject('wrong_picker', '请核对文件面板归属。确认打开和发送须分开操作。')
         stage = selected ? 'path_entered' : 'picker'
+        if (localRecipient && !selected && target.filePicker && goToFolder)
+          return { attachmentNavigation: true }
         return
       }
       if (!selected) {
