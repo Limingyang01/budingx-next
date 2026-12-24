@@ -95,7 +95,7 @@ export function visibleSchema(schema: unknown, short = '') {
     properties.attachmentConfirmation = {
       type: 'object', required: ['recipient', 'fileName', 'bytes'],
       properties: { recipient: { type: 'string' }, fileName: { type: 'string' }, bytes: { type: 'integer' } },
-      description: '下载后发送微信文件传输助手时，仅在最新截图确认聊天和待发送附件后传入收件人、文件名和回执字节数。仅发送一次。'
+      description: '发送已准备的桌面文件或下载后发送微信文件传输助手时，仅在最新截图确认聊天和待发送附件后传入收件人、文件名和回执字节数。仅发送一次。'
     }
   if (short === 'click') delete properties.modifiers
   if (short === 'keypress') delete properties.holdMs

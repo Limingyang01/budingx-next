@@ -93,16 +93,21 @@ func actionContent(_ fields: [String: Any] = [:]) -> [String: Any] {
 }
 
 // Preserve the engine's dispatch evidence separately from any business effect.
-func actionReceipt(_ outcome: DesktopActionOutcome?, _ fields: [String: Any] = [:]) throws -> [String: Any] {
-    guard let outcome else { throw fail("input_unknown", "缺少操作回执") }
-    var result = fields
-    var receipt = ["state": outcome.state.rawValue, "evidence": outcome.evidence.rawValue,
+func engineReceipt(_ outcome: DesktopActionOutcome) -> [String: Any] {
+    var receipt: [String: Any] = ["state": outcome.state.rawValue, "evidence": outcome.evidence.rawValue,
                    "retrySafety": outcome.retrySafety.rawValue]
     if let delivery = outcome.delivery {
         receipt["mechanism"] = delivery.mechanism.rawValue
         receipt["mode"] = delivery.mode.rawValue
     }
-    result["receipt"] = receipt
+    if let count = outcome.dispatchState.unitCount { receipt["units"] = count.rawValue }
+    return receipt
+}
+
+func actionReceipt(_ outcome: DesktopActionOutcome?, _ fields: [String: Any] = [:]) throws -> [String: Any] {
+    guard let outcome else { throw fail("input_unknown", "缺少操作回执") }
+    var result = fields
+    result["receipt"] = engineReceipt(outcome)
     switch outcome.state {
     case .confirmedChange, .confirmedNoChange:
         result["verification"] = "observed"
@@ -1488,7 +1493,9 @@ struct BudingxComputerHelper {
             } else {
                 code = "failed"
             }
-            writeFrame(["id": id, "ok": false, "error": ["code": code]])
+            var detail: [String: Any] = ["code": code]
+            if let failure = error as? DesktopActionFailure { detail["receipt"] = engineReceipt(failure.outcome) }
+            writeFrame(["id": id, "ok": false, "error": detail])
         }
     }
 

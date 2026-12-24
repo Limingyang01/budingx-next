@@ -32,6 +32,8 @@ lineReader.on('line', line => {
   }
   if (op === 'snapshot' && globalThis.stopEvent) return send(globalThis.stopEvent)
   if (op === hangOp) return
+  if (failMode==='partial_click' && op==='click')
+    return send({id,ok:false,error:{code:'input_unknown',receipt:{state:'partial',retrySafety:'unsafe',mechanism:'window_targeted_events'}}})
   if (failMode && op !== 'ping') {
     send({ id, ok: false, error: { code: failMode, message: 'fixture ' + failMode } })
     return

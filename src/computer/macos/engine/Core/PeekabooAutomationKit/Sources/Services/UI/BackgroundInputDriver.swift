@@ -1,3 +1,4 @@
+import class AppKit.NSWorkspace
 import ApplicationServices
 @preconcurrency import AXorcist
 import CoreGraphics
@@ -1627,8 +1628,29 @@ extension BackgroundInputDriver {
 
         let candidates = self.hitTestCandidates(at: point, targetProcessIdentifier: targetProcessIdentifier)
         guard let resolved = Self.positionalClickTarget(inCandidates: candidates, at: point, button: button) else {
-            throw PeekabooError.serviceUnavailable(
-                Self.noActionableElementMessage(at: point, targetProcessIdentifier: targetProcessIdentifier))
+            // Budingx: a custom-drawn surface may have no AXPress, selectable row or
+            // focusable field. Select the existing exact-window route BEFORE any
+            // dispatch. Never retry an AX failure, including an unknown outcome.
+            guard let resolvedWindowID, resolvedWindowID == targetWindowID,
+                  let expectedWindowIdentity, let expectedWindowBounds,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
+                  candidates.first?.isEnabled != false,
+                  candidates.first?.role != "AXSecureTextField",
+                  candidates.first?.subrole != "AXSecureTextField"
+            else {
+                throw DesktopActionFailure.preDispatchRefusal(
+                    reason: .targetUnavailable,
+                    message: "No eligible single-click route for the current window")
+            }
+            return try await WindowRoutedPointerDriver().click(
+                at: point, button: .left, count: 1, targetProcessIdentifier: targetProcessIdentifier,
+                targetWindowID: resolvedWindowID, expectedWindowIdentity: expectedWindowIdentity,
+                expectedWindowBounds: expectedWindowBounds, beforeButtonDown: {
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
+                          SystemIdentityResolver.validateWindowMutationIdentity(
+                              expectedWindowIdentity, expectedBounds: expectedWindowBounds)
+                    else { throw PeekabooError.snapshotStale("Window changed before mouse-down") }
+                })
         }
         if let targetWindowID {
             guard let expectedWindowIdentity,

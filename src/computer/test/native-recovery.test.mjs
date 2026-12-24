@@ -56,6 +56,13 @@ async function fixture(t, extra = {}, enginePrefix = prefix) {
 
 test('desktop trace correlates incoming, parsed, rewritten and dispatched arguments without values', async t => {
   const { host, state } = await fixture(t)
+  state.platform='darwin'
+  state.hook=name=>{
+    state.result=name.endsWith('_click')
+      ? {ok:true,receipt:{state:'dispatched_unverified',mechanism:'window_targeted_events',retrySafety:'unsafe',
+        mode:'background',evidence:'delivery_accepted',extra:'private-query'}}
+      : {ok:true,truncated:true,truncation:{depth:true,elements:true,private:true}}
+  }
   const spans = []
   const tracer = {
     begin(name, attrs) {
@@ -127,6 +134,11 @@ test('desktop trace correlates incoming, parsed, rewritten and dispatched argume
   assert.equal(attrs[4].toolTypes, 'x:number,y:number')
   assert.equal(attrs[4].dispatchState, 'sent')
   assert.equal(attrs[4].desktopReceipt, 'sent')
+  assert.equal(attrs[1].axTruncation,'depth_elements')
+  assert.equal(attrs[4].engineState,'dispatched_unverified')
+  assert.equal(attrs[4].engineMechanism,'window_targeted_events')
+  assert.equal(attrs[4].engineRetrySafety,'unsafe')
+  assert.equal(attrs[4].engineEvidence,'delivery_accepted')
   assert.equal(attrs[4].modelRequest, 5)
   assert.equal(attrs[4].argumentFragments, 2)
   assert.equal(attrs[4].placeholderDropped, true)
@@ -1582,4 +1594,59 @@ test('optional conversation lookup does not change generic desktop permissions',
   await call('snapshot')
   await assert.rejects(call('click',{x:54,y:188},{verifyAttachment:async()=>{throw Error('missing proof')}}),
     {code:COMPUTER_ERROR.NOT_DISPATCHED})
+})
+
+test('desktop document to a named chat: verify local file, picker, recipient, single dispatch and readback',async t=>{
+  const {createAttachmentGuard}=await import('../../tui/dist/browser/desktop-download.js')
+  const {home,state,call}=await fixture(t,{},publicPrefix)
+  await mkdir(join(home,'Desktop'))
+  const path=join(home,'Desktop','sample.txt')
+  await writeFile(path,'hello')
+  state.platform='darwin'
+  state.image={x:20,y:10,width:200,height:100}
+  const chat={...state.window,app:'WeChat',title:'联系人甲',windowRole:'window',filePicker:false}
+  state.window=chat
+  const picker={...chat,title:'Open',windowRole:'sheet',filePicker:true}
+  const guard=createAttachmentGuard(false,home)
+  const ctx={userRequest:'将桌面上名为 sample.txt 的文档通过微信发给联系人甲',vision:true,
+    prepareAttachment:guard.prepareLocal,verifyAttachment:guard.verify,observeAttachment:guard.observe,
+    attachmentNotDispatched:guard.notDispatched}
+  const run=(n,args={})=>call(n,args,ctx)
+  const request={action:'prepare_attachment',fileName:'sample.txt',contact:'联系人甲'}
+  await run('screenshot')
+  for(const invalid of [{fileName:'../sample.txt'},{fileName:'ample.txt'},{contact:'联系人'}])
+    await assert.rejects(run('Computer',{...request,...invalid}))
+  await assert.rejects(call('Computer',request,{...ctx,userRequest:'将桌面上的 sample.txt 通过微信发给联系人乙，联系人甲只抄送文字'}))
+  const prepared=JSON.parse(await run('Computer',request))
+  assert.equal(prepared.bytes,5)
+  assert.equal(prepared.path,path)
+  assert.equal(guard.diagnostics().attachmentStage,'file_ready')
+  await assert.rejects(run('type_text',{text:path}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  state.window=picker
+  await run('screenshot')
+  await assert.rejects(run('type_text',{text:path+'.other'}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await run('type_text',{text:path})
+  await run('screenshot')
+  await assert.rejects(run('type_text',{text:'unrelated.txt'}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await run('keypress',{keys:['enter']})
+  state.window=chat
+  await run('screenshot')
+  const confirmation={fileName:'sample.txt',recipient:'联系人甲',bytes:5}
+  const send=(proof=confirmation)=>run('keypress',{keys:['enter'],attachmentConfirmation:proof})
+  state.window={...chat,title:'其他人'}
+  await run('screenshot')
+  await assert.rejects(send(),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  state.window=chat
+  await run('screenshot')
+  await assert.rejects(send({...confirmation,recipient:'他人'}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await writeFile(path,'other')
+  await assert.rejects(send(),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await writeFile(path,'hello')
+  await send()
+  assert.equal(guard.diagnostics().attachmentStage,'send_attempted')
+  await run('screenshot')
+  assert.equal(guard.diagnostics().attachmentStage,'send_recheck')
+  await assert.rejects(send(),{code:COMPUTER_ERROR.NOT_DISPATCHED})
+  await assert.rejects(run('Computer',request))
+  assert.equal(state.calls.filter(c=>c.name.endsWith('_keypress')).length,2)
 })

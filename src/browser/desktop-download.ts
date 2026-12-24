@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
+import { homedir } from 'node:os'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -104,7 +105,8 @@ function isPicker(target: AttachmentTarget) {
   return !!target.ownerHwnd || /^(选择文件|打开|open|choose file|选择要发送的文件)$/i.test(target.title)
 }
 
-export function createAttachmentGuard(strict = false) {
+export function createAttachmentGuard(strict = false, home = homedir()) {
+  let localRecipient: string | undefined
   let current: File | undefined
   let selected: File | undefined
   let observed: AttachmentTarget | undefined
@@ -120,6 +122,7 @@ export function createAttachmentGuard(strict = false) {
     throw new BrowserError('BROWSER_ATTACHMENT_UNVERIFIED', message)
   }
   function trackPicker(target: AttachmentTarget) {
+    if (localRecipient && chat && !picker && target.hwnd !== chat.hwnd && target.ownerHwnd !== chat.hwnd) return false
     if (picker && !sameProcess(picker, target)) return false
     if (picker && target.hwnd !== picker.hwnd && target.ownerHwnd !== picker.hwnd &&
         picker.ownerHwnd !== target.hwnd && target.ownerHwnd !== parent && target.hwnd !== parent) return false
@@ -130,6 +133,34 @@ export function createAttachmentGuard(strict = false) {
     return true
   }
   return {
+    async prepareLocal(fileName: string, recipient: string, target: AttachmentTarget) {
+      if (strict || current || selected || attempted || !wechat(target) || target.windowRole !== 'window' ||
+          !target.foreground || target.filePicker || target.focusedSearch || target.ownerHwnd ||
+          !recipient || !fileName || basename(fileName) !== fileName || /^[.]/.test(fileName) ||
+          /[\\/:\p{Cc}\p{Cf}]/u.test(fileName)) return reject('invalid_local_file','请先核对桌面文件与收件人。')
+      const directory = join(home, 'Desktop')
+      const path = join(directory, fileName)
+      if (!(await lstat(directory)).isDirectory() || relative(directory,await realpath(directory)))
+        return reject('invalid_local_file','无法确认桌面目录。')
+      const stat = await lstat(path)
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 64 * 1024 * 1024)
+        return reject('invalid_local_file','仅支持桌面目录下不超过 64 MiB 的普通文件。')
+      const source = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      try {
+        const opened = await source.stat()
+        if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.size !== stat.size)
+          return reject('file_changed','文件已变化，停止操作。')
+        const file = { path, bytes: stat.size, sha256: createHash('sha256').update(await source.readFile()).digest('hex') }
+        if (await availability(file) !== 'available') return reject('file_changed','文件已变化，停止操作。')
+        current = file
+      } finally { await source.close() }
+      strict = true
+      localRecipient = recipient
+      chat = target
+      stage = 'file_ready'
+      blocked = ''
+      return { path, bytes: current.bytes }
+    },
     diagnostics: () => ({ attachmentStage: stage, ...(blocked ? { attachmentBlockedReason: blocked } : {}) }),
     notDispatched() {
       rollback?.()
@@ -138,34 +169,43 @@ export function createAttachmentGuard(strict = false) {
     observe(target: AttachmentTarget, visual: boolean) {
       blocked = ''
       observed = visual && wechat(target) ? target : undefined
+      if (attempted && localRecipient && observed && sameWindow(chat, target) && chat?.title === target.title) stage = 'send_recheck'
       if (!strict || attempted || !wechat(target)) return
+      if (localRecipient && !isPicker(target) && !sameWindow(chat,target)) return
       if (isPicker(target)) {
         if (trackPicker(target)) stage = selected ? 'path_entered' : 'picker'
       } else if (selected) stage = 'verify_attachment'
       else if (!target.windowRole || target.windowRole === 'window') {
-        chat = target
+        if (!localRecipient) chat = target
         picker = undefined
         parent = undefined
         if (target.focusedSearch) stage = 'search'
       }
     },
     record(receipt: Receipt) {
+      if (localRecipient) return
       const file = receipt.artifact
       current = receipt.state === 'completed' && file?.path && file.sha256
         ? { path: file.path, bytes: file.bytes, sha256: file.sha256 } : undefined
       if (strict && !selected && !attempted) stage = current ? 'file_ready' : 'waiting_file'
     },
-    async verify(action: string, input: unknown, target?: AttachmentTarget, confirmation?: unknown) {
+    async verify(action: string, input: unknown, target?: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>) {
       rollback = undefined
       blocked = ''
       const args = input as { value?: unknown; text?: unknown; keys?: string[]; thenKeys?: unknown }
       const text = action === 'set_value' ? args.value : action === 'type_text' ? args.text : undefined
       const sending = strict && target && wechat(target)
+      if (localRecipient && !sending && text !== current?.path) return
+      if (localRecipient && (!chat || !target || !sending || !sameProcess(chat,target) ||
+          (!isPicker(target) && !sameWindow(chat,target))))
+        return reject('wrong_chat','请返回本轮核对过的收件人窗口。')
       if (sending && attempted)
         reject('already_attempted', '已尝试发送，请观察聊天记录核对结果，禁止重复发送。')
+      if (localRecipient && typeof text === 'string' && (selected || text !== current?.path))
+        return reject('file_mismatch', '只能在文件选择面板输入一次已核验的完整路径。')
       if (typeof text === 'string' && isAbsolute(text) && (strict || current)) {
         if (!current || current.path !== text || await availability(current) !== 'available')
-          return reject('file_mismatch', '路径与本次下载不一致或文件已变化，请核对正式文件。')
+          return reject('file_mismatch', '路径与本次文件回执不一致或文件已变化，请核对正式文件。')
         if (sending && (!isPicker(target) || !trackPicker(target)))
           return reject('not_picker', '请先打开并观察文件选择面板，勿把附件路径输入聊天框。')
         const previous = selected
@@ -190,7 +230,7 @@ export function createAttachmentGuard(strict = false) {
         return
       }
       if (!selected) {
-        if (confirmation) return reject('not_selected', '请先在文件选择面板选中本次下载文件。')
+        if (confirmation) return reject('not_selected', '请先在文件选择面板选中本次核验的文件。')
         if (action === 'keypress' && keys.some(k => k === 'enter' || k === 'return')) {
           if (!enter || !target.focusedSearch || !sameWindow(observed, target) || !observed?.focusedSearch)
             return reject('search_focus', '未验证搜索框焦点。请先观察并点击匹配的联系人，不要在聊天输入框按回车。')
@@ -204,9 +244,13 @@ export function createAttachmentGuard(strict = false) {
         return reject('observe_chat', '请返回原聊天窗口，重新截图确认收件人和待发送附件。')
       const proof = confirmation as {recipient?: string; fileName?: string; bytes?: number} | undefined
       if (proof?.fileName !== basename(selected.path) || proof.bytes !== selected.bytes ||
-          !['文件传输助手', 'File Transfer'].includes(proof.recipient ?? '') ||
+          !(localRecipient ? proof.recipient === localRecipient : ['文件传输助手', 'File Transfer'].includes(proof.recipient ?? '')) ||
           !(action === 'click' || action === 'invoke' || enter))
-        return reject('proof_mismatch', '请核对文件传输助手与附件，发送时传 attachmentConfirmation，含 recipient、fileName、bytes。')
+        return reject('proof_mismatch', '请核对收件人与附件，发送时传 attachmentConfirmation，含 recipient、fileName、bytes。')
+      if (localRecipient && (!verifyRecipient || !await verifyRecipient(localRecipient)))
+        return reject('recipient_mismatch','未能重新核验当前聊天收件人，已停止发送。')
+      if (localRecipient && await availability(selected) !== 'available')
+        return reject('file_changed','收件人核验期间文件已变化，已停止发送。')
       // Reserve before dispatch. Only an explicit no-dispatch receipt can release it.
       attempted = true
       stage = 'send_attempted'

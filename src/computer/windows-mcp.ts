@@ -17,7 +17,7 @@ import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController } from './permissions.js'
 import type { ProvisioningController } from './provisioning.js'
 import { ComputerJournal } from './task-journal.js'
-import { accessibleConversation, locateConversation, namesContact } from './wechat-conversation.js'
+import { accessibleConversation, locateConversation, namesContact, namesDesktopTransfer } from './wechat-conversation.js'
 import { cleanDisplayText } from './task-input.js'
 import { WindowsComputerDriver } from './windows-driver.js'
 
@@ -904,7 +904,8 @@ export function createWindowsMcpToolHost(options: Options) {
         const key = ctx.callId ?? randomUUID()
         live(task)
         if (['type_text', 'set_value', 'keypress', 'click', 'double_click', 'invoke'].includes(short)) {
-          await ctx.verifyAttachment?.(short, input, before, attachmentConfirmation).catch(error => {
+          await ctx.verifyAttachment?.(short, input, before, attachmentConfirmation,
+            contact => verifyRecipient(task, ctx, before, contact)).catch(error => {
             if (error instanceof Error && 'code' in error && error.code === 'BROWSER_ATTACHMENT_UNVERIFIED')
               throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, error.message)
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '请用本次下载的完整路径选文件，返回文件传输助手后重新截图核对并传 attachmentConfirmation。结果未知禁止重发。')
@@ -957,6 +958,11 @@ export function createWindowsMcpToolHost(options: Options) {
           live(task)
           let result = windowsMcpResult(rawResult)
           const data = !read || short === 'wait_for' ? JSON.parse(typeof result === 'string' ? result : result.text) : undefined
+          if (task.native.platform === 'darwin' && ctx.desktopEvidence) {
+            if (data) ctx.desktopEvidence(data)
+            else if (['snapshot','accessibility_tree','find'].includes(short))
+              ctx.desktopEvidence(JSON.parse(typeof result === 'string' ? result : result.text))
+          }
           let receipt: Record<string, unknown> | undefined
           let verification: 'observed' | 'sent' | 'unconfirmed' | undefined
           if (!read) {
@@ -1131,6 +1137,7 @@ export function createWindowsMcpToolHost(options: Options) {
           finishWrite(task)
           ctx.desktopReceipt?.({ status: verification! })
           return JSON.stringify({ ...receipt!, ok: true, verification,
+            ...(attachmentConfirmation ? { readback: '请立即截图核对正确会话中的新附件气泡和发送状态，派发不等于送达，不得重发。' } : {}),
             ...(changedSurface ? { focusChanged: true, observationRequired: true,
               status: '窗口已切换，请先重新观察，不要重复操作' } : {}),
             ...(geometryChanged ? { geometryChanged: true } : {}),
@@ -1143,6 +1150,8 @@ export function createWindowsMcpToolHost(options: Options) {
               : {}) })
         } catch (error) {
           task.needsObservation = true
+          if (error instanceof ComputerError && error.engineReceipt)
+            ctx.desktopEvidence?.({ receipt: error.engineReceipt })
           // Only the macOS helper's pre-event guards emit hit_*.
           // A partially posted double click returns input_unknown instead.
           const hitRefusal = task.native.platform === 'darwin' && error instanceof ComputerError &&
@@ -1150,6 +1159,7 @@ export function createWindowsMcpToolHost(options: Options) {
           const refused = !read && !task.signal.aborted && error instanceof ComputerError &&
             (error.code === COMPUTER_ERROR.NOT_DISPATCHED || hitRefusal)
           if (refused) {
+            if (hitRefusal) ctx.attachmentNotDispatched?.()
             if (!hitRefusal && (task.native.platform !== 'darwin' || !frame || !ctx.desktopRecoveryFrame))
               return rejectWrite(task, name, ctx, error)
             invalidateObservation(task)
@@ -1353,7 +1363,20 @@ export function createWindowsMcpToolHost(options: Options) {
   }
   // The coordinator owns the serial lock. Reuse normal policy, overlay, native
   // hit testing, action journal and attachment checks for every internal step.
-  async function openConversation(task: Task, ctx: ToolContext, contact: string) {
+  async function verifyRecipient(task: Task, ctx: ToolContext, expected: DesktopWindow, contact: string) {
+    await verifyReadTarget(task, expected)
+    if (!isWeChat(expected) || expected.windowRole !== 'window' || expected.ownerHwnd ||
+        expected.filePicker || expected.focusedSearch || task.native.platform !== 'darwin') return false
+    if (expected.title.trim().normalize('NFC') === contact) {
+      ctx.conversationResult?.('selected', false, true)
+      return true
+    }
+    const result = JSON.parse(await openConversation(task, ctx, contact, true))
+    await verifyReadTarget(task, expected)
+    return result.verified === true
+  }
+
+  async function openConversation(task: Task, ctx: ToolContext, contact: string, verifyOnly = false) {
     const window = await target(task)
     if (task.native.platform !== 'darwin' || !isWeChat(window) ||
         window.windowRole !== 'window' || window.filePicker || window.ownerHwnd)
@@ -1422,6 +1445,10 @@ export function createWindowsMcpToolHost(options: Options) {
           : state === 'unconfirmed' ? '目标会话尚未核验。请核对原窗口和联系人，禁止重复点击或发送。'
           : '未确认唯一会话，未点击。请根据最新观察使用通用工具定位，发送前核对收件人。无法核验时请用户确认。' })
     }
+    if (verifyOnly) {
+      const match = await observe()
+      return report(match.state === 'row' ? 'not_found' : match.state)
+    }
     if (task.pendingConversation && (task.pendingConversation.target !== identity(window) ||
         task.pendingConversation.contact !== contact)) return report('unconfirmed')
     let first = await observe()
@@ -1456,12 +1483,13 @@ export function createWindowsMcpToolHost(options: Options) {
     return report('unconfirmed', true)
   }
 
-  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop', 'open_conversation']
+  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop', 'open_conversation', 'prepare_attachment']
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
-    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。发送前须核对收件人，结果未知禁止重发。',
+    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先观察目标聊天窗口，再用 prepare_attachment 核对文件与收件人。发送前须核对收件人，结果未知禁止重发。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
-      contact: { type: 'string', description: 'open_conversation 必填。只传 action 和 contact，照录本轮用户明确点名的微信会话全名。未点名请向用户询问。' },
+      fileName: { type: 'string', description: 'prepare_attachment 专用。仅本轮用户指定的桌面文件名，不传路径。' },
+      contact: { type: 'string', description: 'prepare_attachment 和 open_conversation 必填。open_conversation 只传 action 和 contact，照录本轮用户明确点名的微信会话全名。未点名请向用户询问。' },
       window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
@@ -1478,6 +1506,30 @@ export function createWindowsMcpToolHost(options: Options) {
         return '已停止 Computer Use'
       }
       const task = await begin(ctx)
+      if (input.action === 'prepare_attachment') {
+        ctx.desktopStage?.('validation')
+        const file = typeof input.fileName === 'string' ? input.fileName : ''
+        const contact = typeof input.contact === 'string' ? input.contact.trim().normalize('NFC') : ''
+        if (!ctx.prepareAttachment || task.native.platform !== 'darwin' ||
+            !namesDesktopTransfer(ctx.userRequest ?? '', file, contact) || cleanDisplayText(contact) !== contact ||
+            Object.keys(input).some(k => !['action', 'contact', 'fileName'].includes(k)))
+          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,'请明确指定桌面文件名和微信收件人。只接受文件名，不传路径。')
+        const window = await target(task)
+        ctx.desktopWindow?.(window)
+        if (!task.observedBounds || task.needsObservation || !sameBounds(task.observedBounds, window.bounds) ||
+            !await verifyRecipient(task, ctx, window, contact))
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,'请先观察并核对当前聊天对象，再准备附件。')
+        try {
+          const info = await ctx.prepareAttachment(file, contact, window)
+          live(task)
+          return JSON.stringify({ok:true, fileName:file, ...info, recipientVerified:true,
+            status:'打开附件选择面板并观察，使用 Cmd+Shift+G 和 type_text 输入返回的完整路径，逐步确认。回到原聊天后截图核对收件人和待发文件。仅在发送时提供 attachmentConfirmation 的 recipient、fileName、bytes。发送后截图核对，切勿重发。'})
+        } catch (error) {
+          live(task)
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
+            (error as {code?:string})?.code==='BROWSER_ATTACHMENT_UNVERIFIED' ? (error as Error).message : '桌面文件不可用，未准备附件。')
+        }
+      }
       if (input.action === 'open_conversation') {
         ctx.desktopStage?.('validation')
         const contact = typeof input.contact === 'string' ? input.contact.trim().normalize('NFC') : ''

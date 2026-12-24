@@ -73,6 +73,7 @@ function safeHint(reason?: import('../core/tool-diagnostics.js').DiagnosticReaso
 
 export class ComputerError extends Error {
   readonly code: ComputerErrorCode
+  engineReceipt?: unknown
 
   // Only the fixed catalog entry is safe for the turn-level error summary.
   get publicReason(): string {

@@ -1,7 +1,7 @@
 const diagnosticKeys = ['modelRequest', 'provider', 'action', 'argumentFormat', 'argumentFragments', 'argumentBytes',
     'placeholderDropped', 'assembledBytes', 'argumentState', 'parsedFields', 'unknownFieldCount',
     'hookRewritten', 'effectiveFields', 'effectiveState', 'effectiveUnknownCount', 'stage', 'reason',
-    'parsedTypes', 'effectiveTypes', 'toolFields', 'toolTypes', 'toolUnknownCount', 'requiredTarget', 'dispatchState',
+    'parsedTypes', 'effectiveTypes', 'toolFields', 'toolTypes', 'toolUnknownCount', 'requiredTarget', 'dispatchState', 'engineState', 'engineEvidence', 'engineMechanism', 'engineMode', 'engineRetrySafety', 'engineUnits', 'axTruncation',
     'commandExitCode', 'commandOutcome', 'commandPending', 'downloadState', 'downloadSource', 'downloadBytes', 'downloadCode',
     'clickLocateMs', 'clickActivateMs', 'clickGuardMs', 'clickDispatchMs', 'clickVerifyMs', 'clickCleanupMs', 'mouseMoveMs', 'mouseDownMs', 'mouseUpMs', 'clickRecheckMs', 'downloadWatch',
     'viewportWidth', 'viewportHeight', 'viewportScale', 'downloadBegin', 'frameMatched', 'originMatched', 'beginMs',

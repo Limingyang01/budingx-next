@@ -119,3 +119,17 @@ test('configured dev pins only the five tracing settings before loading optional
   assert.equal(env.BUDINGX_LANGFUSE_CAPTURE_CONTENT,'0')
   assert.doesNotMatch(JSON.stringify(env),/forbidden/)
 })
+
+test('desktop diagnostic export preserves native delivery and truncation evidence separately from host status',()=>{
+  const result=diagnosticReport([row('agent.run','t'),row('tool.computer_click','t',{
+    [prefix+'engineState']:'partial',[prefix+'engineMechanism']:'window_targeted_events',
+    [prefix+'engineRetrySafety']:'unsafe',[prefix+'axTruncation']:'depth_children',
+    [prefix+'dispatchState']:'unknown',[prefix+'engineUnits']:2,[prefix+'recipient']:'PRIVATE_NAME'
+  })],'live')
+  const event=result.runs[0].events.at(-1)
+  assert.equal(event.engineState,'partial')
+  assert.equal(event.engineUnits,2)
+  assert.equal(event.dispatchState,'unknown')
+  assert.equal(event.axTruncation,'depth_children')
+  assert.doesNotMatch(JSON.stringify(result),/PRIVATE/)
+})

@@ -18,7 +18,7 @@ import { COMPUTER_NATIVE_PREFIX, WINCU_NATIVE_TOOLS } from './wincu.js'
 
 type HelperContentBlock = { type: string; text?: string; mimeType?: string; data?: string }
 type HelperResult = { content?: HelperContentBlock[] }
-type HelperReply = { id?: unknown; ok?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } | null }
+type HelperReply = { id?: unknown; ok?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown; receipt?: unknown } | null }
 type Pending = {
   resolve: (value: HelperResult) => void
   reject: (error: ComputerError) => void
@@ -270,7 +270,9 @@ export class MacHelperClient {
           ? reply.result as HelperResult : {}
         request.resolve(result)
       } else {
-        request.reject(helperError(reply.error))
+        const error = helperError(reply.error)
+        if (reply.error?.receipt) error.engineReceipt = reply.error.receipt
+        request.reject(error)
       }
     }
     if (this.buffer.length > maxFrame) this.terminate(new ComputerError(COMPUTER_ERROR.HELPER_CRASHED))

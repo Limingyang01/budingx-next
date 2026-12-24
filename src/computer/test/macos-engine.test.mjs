@@ -471,3 +471,14 @@ test('a partial Peekaboo receipt ends a chord sequence without sending the suffi
   const events=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse)
   assert.equal(events.filter(row=>row.op==='keypress').length,1)
 })
+
+test('partial click keeps native evidence on failures without ever replaying',async()=>{
+  const client=new MacHelperClient(process.execPath,[fixture],{...process.env,FIXTURE_FAIL:'partial_click'})
+  try{
+    await assert.rejects(client.request('click',{}),err=>{
+      assert.equal(err.code,COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+      assert.equal(err.engineReceipt.state,'partial')
+      return true
+    })
+  }finally{await client.close()}
+})

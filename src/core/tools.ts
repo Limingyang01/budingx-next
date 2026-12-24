@@ -38,8 +38,9 @@ export type ToolContext = {
   conversationResult?(state: string, dispatched: boolean, verified: boolean, reason?: string): void
   desktopWindow?(target: AttachmentTarget): void
   attachmentNotDispatched?(): void
+  prepareAttachment?(fileName: string, recipient: string, target: AttachmentTarget): Promise<{ path: string; bytes: number }>
   observeAttachment?(target: AttachmentTarget, visual: boolean): void
-  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown): Promise<void>
+  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>): Promise<void>
   commandReceipt?(result: CommandResult): void
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean
@@ -56,6 +57,7 @@ export type ToolContext = {
   traceToolInput?(name: string, input: unknown): void
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void
   /** Metadata-only desktop action receipt; never includes input text or screen content. */
+  desktopEvidence?(result: unknown): void
   desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown' }): void
   desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' | 'snapshotEngine', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */

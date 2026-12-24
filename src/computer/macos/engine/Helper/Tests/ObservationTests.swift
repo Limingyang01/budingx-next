@@ -16,6 +16,18 @@ final class ObservationTests: XCTestCase {
         }
     }
 
+    func testFailedClickKeepsOnlyStructuredEngineEvidence() {
+        let receipt = engineReceipt(.refused(reason: .targetUnavailable))
+        XCTAssertEqual(receipt["state"] as? String, "refused")
+        XCTAssertEqual(receipt["retrySafety"] as? String, "safe")
+        XCTAssertNil(receipt["message"])
+        let sent = engineReceipt(.dispatchedUnverified(
+            delivery: .init(mechanism: .windowTargetedEvents, mode: .background),
+            evidence: .deliveryAccepted, unitCount: .one))
+        XCTAssertEqual(sent["units"] as? Int, 1)
+        XCTAssertEqual(sent["retrySafety"] as? String, "unsafe")
+    }
+
     func testEngineEvidenceAndTruncationSurviveTheAdapter() throws {
         let delivered = try actionReceipt(.dispatchedUnverified(
             delivery: .init(mechanism: .windowTargetedEvents, mode: .background), evidence: .deliveryAccepted))

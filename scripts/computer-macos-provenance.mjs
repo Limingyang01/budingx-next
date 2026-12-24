@@ -41,6 +41,7 @@ const manifest = {
     },
   },
   modifications: [
+    'BackgroundInputDriver.swift: use the existing exact-window single-click driver before dispatch when AX has no action on the foreground surface. Never retry a dispatched action.',
     'Lower the accurate-mode minimum text height for small labels and prefer supported Chinese and English recognition languages in ObservationOCRService.swift; preserve system defaults when Chinese is unavailable.',
     'Trimmed SwiftPM manifests to the production library targets required by the private helper; upstream tests, test support, CLI, App, AgentRuntime, Provider, MCP, Browser, daemon/Bridge and visualizer are excluded.',
     'Added Budingx original Helper/Sources/BudingxComputerHelper.swift, TaskOverlay.swift and Helper/Tests/ (not upstream source).',

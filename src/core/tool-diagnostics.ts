@@ -91,3 +91,26 @@ export function browserMetrics(input: unknown): TraceAttributes {
   }
   return result
 }
+
+// Project only engine enums. Never export native error descriptions or labels.
+export function engineMetadata(value: unknown): TraceAttributes {
+  const data = value as {receipt?: Record<string, unknown>; truncation?: Record<string, unknown>}
+  const output: TraceAttributes = {}
+  const receipt = data?.receipt
+  const pick = (field: string, key: string, allowed: string[]) => {
+    const v = receipt?.[field]
+    if (typeof v === 'string' && allowed.includes(v)) output[key] = v
+  }
+  pick('state','engineState',['confirmed_change','confirmed_no_change','partial','dispatched_unverified','suspected_noop','refused','indeterminate'])
+  pick('evidence','engineEvidence',['verified_change','verified_no_change','primary_change_verified_cleanup_failed',
+    'delivery_accepted','operation_still_running','observed_no_change','request_refused','response_lost','completion_unknown'])
+  pick('mechanism','engineMechanism',['composite','accessibility_action','accessibility_value','process_targeted_events',
+    'window_targeted_events','global_events','clipboard_transaction','native_framework','browser_protocol','capture_pipeline'])
+  pick('mode','engineMode',['background','foreground'])
+  pick('retrySafety','engineRetrySafety',['safe','unsafe','not_applicable'])
+  if (typeof receipt?.units === 'number' && Number.isSafeInteger(receipt.units) && receipt.units > 0)
+    output.engineUnits = receipt.units
+  const reasons = ['depth','elements','children','deadline','incompleteAX'].filter(k=>data?.truncation?.[k]===true)
+  if (reasons.length) output.axTruncation = reasons.join('_')
+  return output
+}

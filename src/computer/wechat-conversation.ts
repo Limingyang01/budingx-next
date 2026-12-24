@@ -121,3 +121,21 @@ function matchLabels(rows: Label[], target: string, bounds: Rectangle): Conversa
   if (!candidates.length || candidates[0].confidence < 0.75) return { state:'not_found' }
   return { state:'row', x:candidates[0].x, y:candidates[0].y }
 }
+
+// The name must belong to the send instruction, not merely appear elsewhere.
+export function namesDesktopTransfer(request: string, file: string, contact: string) {
+  const text = request.normalize('NFC')
+  const name = file.normalize('NFC')
+  const at = text.indexOf(name)
+  if (!name || at < 0 || !namesContact(text, contact) || !/(微信|wechat|weixin)/i.test(text) ||
+      !/(桌面|desktop)/i.test(text) || /(?:不要|禁止|别|勿|不)(?:发送|发给|传给|发)|do not send/i.test(text)) return false
+  const before = text.slice(0, at)
+  const after = text.slice(at + name.length)
+  if (/[\p{L}\p{N}_.\/\\-]$/u.test(before) && !/(?:桌面上?的?|名为|叫做)$/u.test(before)) return false
+  if (/^[\p{L}\p{N}_.-]/u.test(after) && !/^(?:的|通过|文件|发给|发送)/u.test(after)) return false
+  const destinations = [...text.matchAll(/(?:发给|发送给|传给|发至|发送至|\bto\s+)\s*[「“‘"']?/giu)]
+  if (destinations.length !== 1 || !/(?:发给|发送给|传给|发至|发送至|\bsend\b|\bshare\b)/iu.test(text)) return false
+  const verb = destinations[0]
+  const rest = text.slice(verb.index! + verb[0].length)
+  return rest.startsWith(contact) && !/^[\p{L}\p{N}_]/u.test(rest.slice(contact.length))
+}
