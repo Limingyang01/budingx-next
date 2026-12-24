@@ -2,6 +2,15 @@
 
 2026-12-15 · SP013 · 分支 `feature/SP013/macos-computer-use` · 目标版本 0.13.5（prepared） · [需求](requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md)
 
+## 2026-12-24 · 第八轮场景 3 文件面板复测
+
+修复提交 `7f4451b`。基线 `f7acc7f` 的脱敏 JSON 记录附件已就绪、前台 sheet 未识别为文件选择器，两次按键被 wrong_chat 拒绝且未调用引擎。随后的滚动失败使弹窗写保护持续到超时。未采集按键内容或 AX 标识，不能断言具体按键与原生面板类型。
+
+- Windows 开发构建通过。桌面、附件、会话与 Langfuse 聚焦测试 253/253。npm test 共 2259 项，2257 通过、2 跳过、0 失败。
+- [Intel](https://github.com/Limingyang01/budingx-next/actions/runs/51542487557/job/159294525525) Swift 编译、强制 XCTest 与启动检查通过。[Apple Silicon](https://github.com/Limingyang01/budingx-next/actions/runs/51542487557/job/159294526314) 本次未分配到托管机器，未执行测试。
+- 实机使用 npm run langfuse:dev。观察到 attachmentStage=file_ready 后，若 filePicker=false 且为同一聊天的附属弹窗，可核对截图后单独执行 Cmd+Shift+G。awaiting_picker 代表已请求导航。必须重新观察到 filePicker=true 并确认路径输入控件，才继续输入已核验路径。若仍未识别，请用户协助，不能靠重复尝试推进。
+- 回到原会话重新截图核对附件，确认 send_attempted 后只观察 send_recheck 及新消息状态。测试回执不能证明真实文件送达，Mac 微信端到端 UNVERIFIED。
+
 ## 2026-12-24 · 第七轮场景 3 修复复测
 
 版本 `feature/SP013/0.13.5` 的 `64d9d30`。基线第七轮用户已验收文本编辑和微信读消息。发送桌面文件时遇到 5 次结果未知的单击，未进入文件选择面板。保留两项已通过场景的通用路径，以最新版本回归结果为准。
