@@ -1,5 +1,7 @@
 # macOS Computer Use STATUS
 
+2026-12-24 · [macOS Computer Use 走通方案修订](solution-plan-2026-12-24.md)（仅方案，待评估；不授权开发或合入）。
+
 2026-12-16 · [真机报告跟进与工具修复](../tool-feedback/STATUS.md)。报告针对 `8b70ab4`，3 项通过、1 项失败、20 项未验证。当前修订修改了 Swift helper，需重新构建并按[验收清单](manual-test-0.13.5.md)复测。
 
 2026-12-15 · SP013 · 目标版本 0.13.5 · 功能分支 `feature/SP013/macos-computer-use`（基线 master `14bdd62`）
