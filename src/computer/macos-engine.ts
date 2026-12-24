@@ -296,8 +296,8 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
         description = '观察授权窗口：返回可访问元素（elementId/role/label/bounds）并可附带窗口截图。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
           includeScreenshot: { type: 'boolean', default: true },
-          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 6 },
-          maxNodes: { type: 'integer', minimum: 1, maximum: 2000, default: 500 },
+          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 12 },
+          maxNodes: { type: 'integer', minimum: 1, maximum: 2000, default: 1000 },
         } }
         break
       case 'screenshot':
@@ -308,8 +308,8 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
       case 'accessibility_tree':
         description = '只读取授权窗口的可访问性树与元素 ID，不截图。'
         inputSchema = { type: 'object', additionalProperties: false, properties: {
-          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 6 },
-          maxNodes: { type: 'integer', minimum: 1, maximum: 3000, default: 500 },
+          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 12 },
+          maxNodes: { type: 'integer', minimum: 1, maximum: 3000, default: 1000 },
         } }
         break
       case 'find':
@@ -318,8 +318,8 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
           query: { type: 'string' },
           controlType: { type: 'string' },
           ocrFallback: { type: 'boolean', default: true },
-          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 8 },
-          maxNodes: { type: 'integer', minimum: 1, maximum: 5000, default: 1200 },
+          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 12 },
+          maxNodes: { type: 'integer', minimum: 1, maximum: 5000, default: 1000 },
           maxResults: { type: 'integer', minimum: 1, maximum: 200, default: 25 },
         } }
         break
@@ -429,8 +429,8 @@ export function macComputerToolDescriptors(): WindowsMcpToolDescriptor[] {
           appear: { type: 'boolean', default: true },
           timeoutMs: { type: 'integer', minimum: 100, maximum: 60000, default: 5000 },
           intervalMs: { type: 'integer', minimum: 50, maximum: 5000, default: 250 },
-          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 8 },
-          maxNodes: { type: 'integer', minimum: 1, maximum: 5000, default: 1200 },
+          maxDepth: { type: 'integer', minimum: 0, maximum: 12, default: 12 },
+          maxNodes: { type: 'integer', minimum: 1, maximum: 5000, default: 1000 },
         } }
         break
       case 'close_window':

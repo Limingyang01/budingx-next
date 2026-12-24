@@ -46,6 +46,25 @@ test('OCR header diagnostics and spaced search glyphs',()=>{
   assert.equal(match(anchor,title,line('搜索网络结果',105)).reason,'search_results')
 })
 
+test('a low-confidence OCR search label still anchors the visible conversation row', () => {
+  const bounds = { left: 0, top: 0, width: 900, height: 600 }
+  const line = (text, x, y, confidence = 0.95) =>
+    ({ text, confidence, bounds: { x, y, width: 60, height: 18 } })
+  // The search glyph can score around 0.30 on real frames; the title may be
+  // below the stricter header-only floor but still available when anchored.
+  const frame = {
+    source: 'ocr',
+    complete: true,
+    lines: [
+      line('Q 搜索', 90, 20, 0.30),
+      line('李四', 360, 20, 0.70),
+      line('张三', 80, 60, 0.95),
+      line('明天见', 80, 78, 0.95),
+    ],
+  }
+  assert.deepEqual(locateConversation(frame, '张三', bounds), { state: 'row', x: 110, y: 69 })
+})
+
 test('recipient declarations preserve repeated characters and reject shortened names',()=>{
   for(const request of ['联系人是安安','微信联系人叫安安，打开会话','打开微信的安安的聊天记录','给安安发条消息'])
     assert.equal(namesContact(request,'安安'),true,request)

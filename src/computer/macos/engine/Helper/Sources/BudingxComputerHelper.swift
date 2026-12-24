@@ -263,7 +263,7 @@ final class Helper {
         return target
     }
 
-    func windowContext(_ target: TargetInfo, maxDepth: Int = 6, maxNodes: Int = 500) -> WindowContext {
+    func windowContext(_ target: TargetInfo, maxDepth: Int = 12, maxNodes: Int = 1000) -> WindowContext {
         WindowContext(
             applicationName: target.app,
             applicationBundlePath: target.path.isEmpty ? nil : target.path,
@@ -495,8 +495,8 @@ final class Helper {
 
     func makeObservation(_ params: [String: Any], includeImage: Bool) async throws -> [String: Any] {
         let target = try self.requireTarget(params)
-        let maxDepth = anyInt(params["maxDepth"]) ?? 6
-        let maxNodes = anyInt(params["maxNodes"]) ?? 500
+        let maxDepth = anyInt(params["maxDepth"]) ?? 12
+        let maxNodes = anyInt(params["maxNodes"]) ?? 1000
         self.observation = nil
         let snapshotId = try await self.snapshots.createSnapshot()
         let capture = try await self.captureWindow(target)
@@ -632,8 +632,8 @@ final class Helper {
         let target = try self.requireTarget(params)
         let query = (anyString(params["query"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { throw fail("invalid", "query 不能为空") }
-        let maxDepth = anyInt(params["maxDepth"]) ?? 8
-        let maxNodes = anyInt(params["maxNodes"]) ?? 1200
+        let maxDepth = anyInt(params["maxDepth"]) ?? 12
+        let maxNodes = anyInt(params["maxNodes"]) ?? 1000
         self.observation = nil
         let snapshotId = try await self.snapshots.createSnapshot()
         let capture = try await self.captureWindow(target)
@@ -716,7 +716,7 @@ final class Helper {
 
     private func containsProtectedFields(_ target: TargetInfo) async throws -> Bool {
         let detection = try await self.automation.inspectAccessibilityTree(
-            windowContext: self.windowContext(target, maxDepth: 8, maxNodes: 1200))
+            windowContext: self.windowContext(target, maxDepth: 12, maxNodes: 1000))
         return detection.elements.all.contains { element in
             let attributes = element.attributes
             return attributes["role"] == "AXSecureTextField" ||

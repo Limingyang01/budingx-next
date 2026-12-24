@@ -118,3 +118,9 @@
 - 沿用现有观察、辅助功能树、原生命中与权限检查，不改 Peekaboo 源码。缺少搜索栏时复核唯一标题或稳定列表行，完整 AX 树可提供标题和行证据。只读核验不要求点击权限。未尝试切换前可滚动、移动指针或 Cmd+F，已核验的搜索框只接受点名全称。保留重名、焦点、未确认不重放及附件检查。
 - 复用会话提问事件暂停对应桌面任务计时，回答或取消后按剩余时间恢复并作废旧观察，停止及撤权仍生效。同步 PRODUCT.md v1.88。
 - 回归先复现搜索标签缺失、AX 不回退、导航受阻、追问等待计时和搜索框输入问题。Windows 开发构建通过，聚焦 138/138，完整 npm test 2242 通过、2 跳过、0 失败。模拟时钟验证运行 380 秒、等待 600 秒后剩余 100 秒。真实 Mac 微信、模型选择路径和附件交付 UNVERIFIED，未操作真实联系人。
+
+### 2026-12-24 · 0.13.5 macOS 定位阈值与观察预算对齐
+
+- 用户提供 2026-12-23 落地方案（9 次实测失败复盘）。核对当前分支 `1f8241b` 后确认：OCR 搜索锚点门槛仍为 0.6，会把实测约 0.30 的「Q 搜索」过滤掉；helper 的 `snapshot`/`accessibility_tree`/`find` 默认 AX 预算仍为 6/500、8/1200，与 vendored Peekaboo 的 12/1000 不一致。方案中的文件/行号已随近期提交变化（helper 已重命名 `BudingxComputerHelper.swift`，并已有观察 token、命中检测、AX 回退、弹窗暂停等保护）。
+- 本次将 `wechat-conversation.ts` 顶部 OCR 过滤门槛调整为 0.3，保留几何位置、完整名称/时间/预览与歧义校验；将 helper 与工具描述默认 AX 预算统一为 12/1000，并重新生成 `sources.json`。未放开 `conversation_required` 输入守卫：当前产品契约与测试要求核验收件人前不能发送，且现有实现没有可独立证明“发送”动作的语义；盲目放行 click/type/invoke 会重新引入错发风险，应优先用定位修复或受限导航方案处理。
+- 本地验证：`npm run build` 通过；`node --test --test-concurrency=4 src/computer/test/*.test.mjs src/core/test/tool-loop-breaker.test.mjs` 265 项，264 通过、0 失败、1 项既有跳过；新增低置信度搜索锚点用例先失败后通过。Swift 改动待功能分支 macOS CI 重新编译；真机 OCR 置信度分布与 AX 预算收益仍 UNVERIFIED。PRODUCT.md 无需更新（内部定位与观察预算调整，不改变命令、配置、权限或用户可见流程）。

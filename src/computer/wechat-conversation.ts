@@ -81,7 +81,10 @@ export function accessibleConversation(data: unknown, contact: string, bounds: R
 
 function matchLabels(rows: Label[], target: string, bounds: Rectangle): ConversationMatch {
   if (!rows.length) return { state: 'unavailable', reason: 'ocr_empty' }
-  const top = rows.filter(r => r.y - bounds.top < Math.min(76, bounds.height * 0.1) && r.confidence >= 0.6)
+  // Align with Peekaboo's OCR element floor (0.3): an OCR label such as
+  // "Q 搜索" can legitimately score below 0.6 while still being a strong
+  // spatial anchor. Keep the geometric and exact-name checks below.
+  const top = rows.filter(r => r.y - bounds.top < Math.min(76, bounds.height * 0.1) && r.confidence >= 0.3)
   const search = top.filter(r => r.left < bounds.left + 0.35 * bounds.width &&
     /^(?:[QO🔍]\s*)?(?:搜\s*[索尋]|Search)$/iu.test(r.text))
   if (rows.some(r => /^(搜索网络结果|搜尋網路結果|Searchtheweb)$/iu.test(r.text.replace(/\s+/gu, ''))))
