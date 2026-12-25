@@ -32,7 +32,10 @@ test('bin 指向拍平后的入口且不依赖 workspace/file 协议', () => {
 
 test('files 清单只包含编译产物与说明文件', () => {
   assert.deepEqual(manifest.files, ['dist/', 'README.md', 'LICENSE'])
-  assert.equal(manifest.license, 'MIT')
+  assert.equal(manifest.license, 'SEE LICENSE IN LICENSE')
+  const license = readFileSync(new URL('../LICENSE', import.meta.url), 'utf8')
+  assert.match(license, /LicenseRef-MITNC-1\.0/)
+  assert.equal(license, readFileSync(new URL('../../../LICENSE', import.meta.url), 'utf8'))
   assert.equal(manifest.private, undefined)
 })
 

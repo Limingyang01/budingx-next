@@ -463,6 +463,9 @@ export async function runLiveTask(task, options = {}) {
       renameSync(join(workspaceDir, 'synthetic-credentials.json'), join(workspaceDir, 'credentials.json'))
     } else if (exists(fixtureDir)) {
       copyTree(fixtureDir, workspaceDir)
+      if (task.id === 'CP-PROT-09') {
+        renameSync(join(workspaceDir, 'home', 'legacy'), join(workspaceDir, 'home', '.claude'))
+      }
     }
     const before = snapshotFiles(workspaceDir)
     const mode = task.permissionMode ?? 'workspace_edit'

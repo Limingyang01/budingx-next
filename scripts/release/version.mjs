@@ -20,8 +20,8 @@ export function bumpVersion(version, kind) {
   return values.join('.')
 }
 export function validateRelease(pkg, ledger, tag) {
-  if (pkg.name !== 'budingx' || pkg.private || pkg.license !== 'MIT')
-    throw new Error('Expected the public MIT budingx product package')
+  if (pkg.name !== 'budingx' || pkg.private || pkg.license !== 'SEE LICENSE IN LICENSE')
+    throw new Error('Expected the public budingx product package with an explicit LICENSE file')
   if (
     !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?$/.test(
       pkg.version

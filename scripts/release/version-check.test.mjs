@@ -19,7 +19,7 @@ function fixture(overrides = {}) {
       {
         name: 'budingx',
         version: VERSION,
-        license: 'MIT',
+        license: 'SEE LICENSE IN LICENSE',
         engines: { node: '>=22.18.0' }
       },
       null,

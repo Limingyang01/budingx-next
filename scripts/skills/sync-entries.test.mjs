@@ -31,9 +31,10 @@ function fixture(t) {
   return root
 }
 
-test('generates all three entry families, resolves canonical references and is idempotent', (t) => {
+test('generates both entry families, resolves canonical references and is idempotent', (t) => {
   const root = fixture(t)
   assert.equal(syncEntries(root).length, SKILLS.length * FAMILIES.length)
+  assert.equal(existsSync(path.join(root, '.claude')), false)
   for (const family of FAMILIES) {
     for (const name of SKILLS) {
       const entry = path.join(root, family, 'skills', name, 'SKILL.md')

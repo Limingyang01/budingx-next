@@ -8,7 +8,8 @@
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.100（0.13.5 执行中插话和中断后继续）
+> **说明书版本**：v1.101（0.13.5 许可与开发入口）
+> **许可**：自有新增内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 源码可用许可。历史 MIT 内容和第三方组件保留原许可。
 > **更新日期**：2026-12-15
 > **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
 

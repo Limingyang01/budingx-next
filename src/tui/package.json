@@ -3,7 +3,7 @@
   "version": "0.13.5",
   "description": "An independent Node.js terminal agent with OpenAI-compatible chat, workspace file tools, approval previews, and undo.",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=22.18.0"
   },

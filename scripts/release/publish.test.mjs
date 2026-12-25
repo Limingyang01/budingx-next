@@ -19,7 +19,7 @@ function fixture() {
       {
         name: 'budingx',
         version: VERSION,
-        license: 'MIT',
+        license: 'SEE LICENSE IN LICENSE',
         bin: { budingx: 'dist/tui/cli.js' },
         engines: { node: '>=22.18.0' },
         dependencies: { ink: '8.0.0' }
@@ -29,7 +29,7 @@ function fixture() {
     )
   )
   writeFileSync(path.join(product, 'README.md'), '# budingx\n')
-  writeFileSync(path.join(product, 'LICENSE'), 'MIT\n')
+  writeFileSync(path.join(product, 'LICENSE'), 'MIT + NO CLAUDE License (MITNC-1.0)\n')
   writeFileSync(path.join(product, 'dist', 'tui', 'cli.js'), 'console.log("cli")\n')
   writeFileSync(
     path.join(root, 'release-ledger.json'),
