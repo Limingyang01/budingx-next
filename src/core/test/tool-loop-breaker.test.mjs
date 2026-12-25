@@ -52,6 +52,46 @@ function waitFor(session, predicate) {
   })
 }
 
+for (const corrected of [false, true]) test('Windows covered click gets one recovery after a verified observation: ' + corrected, async t => {
+  const requests = []
+  let attempts = 0
+  const session = new Session({
+    provider: { async *stream(request) {
+      requests.push(request)
+      const step = requests.length
+      if (step <= 5) {
+        const read = step === 3
+        yield { type: 'tool_call_delta', index: 0, callId: 'c' + step,
+          nameDelta: read ? 'computer_screenshot' : 'computer_click',
+          argsDelta: read ? '{}' : JSON.stringify({ x: corrected && step === 5 ? 45 : 25, y: 33, coordinateSpace: 'image' }) }
+      } else yield { type: 'text_delta', text: 'done' }
+      yield { type: 'message_completed', finishReason: step <= 5 ? 'tool_calls' : 'stop' }
+    } },
+    resolveSnapshot: () => SNAPSHOT,
+    resolveComputerCapability: () => ({ platform: 'Windows', supported: true, enabled: true, hasApplications: true }),
+    approval: { async request() { return { outcome: 'allow', via: 'user' } } },
+    tools: [
+      { name: 'computer_click', desktopTool: true, describe: () => 'click', async execute(input) {
+        attempts++
+        if (input.x === 45) return 'sent'
+        throw new ComputerError(COMPUTER_ERROR.POINT_COVERED)
+      } },
+      { name: 'computer_screenshot', desktopTool: true, describe: () => 'screen', async execute(_, ctx) {
+        ctx.desktopObserved()
+        return 'fresh'
+      } }
+    ]
+  })
+  t.after(() => session.dispose())
+  const done = waitFor(session, e => e.type === 'turn_finalized')
+  session.submit('检查搜索结果')
+  const final = await done
+  assert.match(requests[1].messages.at(-1).content, /coordinateSpace.*image/)
+  assert.equal(final.outcome, corrected ? 'completed' : 'error')
+  assert.equal(attempts, 4)
+  if (!corrected) assert.equal(final.error.code, ERROR_CODES.coreToolLoopDetected)
+})
+
 for (const correct of [true, false]) test('one correction after valid target, stale frame and fresh observation: ' + correct, async t => {
   const placeholder = { redactedFields: ['x', 'y', 'coordinateSpace'] }
   const click = { x: 25, y: 33, coordinateSpace: 'image' }

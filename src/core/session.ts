@@ -223,7 +223,7 @@ type ActiveTurn = {
   downloadState?: string
   computerOffered?: boolean
   browserHandoff?: 'awaiting_observation' | 'observed'
-  desktopCorrection?: { scope: string; signature: string; stale: boolean } | 'used'
+  desktopCorrection?: { scope: string; signature: string; needsObservation: boolean } | 'used'
   tools?: ToolHandler[]
   desktopReceipts?: { observed: number; sent: number; unconfirmed: number; not_dispatched: number; unknown: number }
   desktopToolCalls?: number
@@ -3117,15 +3117,28 @@ export class Session {
           '）。先判断上一步是否生效，禁止重放结果不明的动作。后续独立操作请依据新图使用 coordinateSpace="image"。'
       }
       if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
+      const windowsClick = handler.desktopTool && call.name === 'computer_click' &&
+        this.options.resolveComputerCapability?.().platform === 'Windows'
+      const covered = windowsClick && errorCode === 'BUDINGX_COMPUTER_016'
+      const staleClick = windowsClick && errorCode === 'BUDINGX_COMPUTER_005'
+      if (covered || staleClick) {
+        content += covered
+          ? '\n先用 Computer list_windows 检查搜索结果或弹窗是否属于另一个已授权窗口，使用 Computer observe 指定正确的 window。'
+          : '\n旧图坐标已失效。下一步先用 computer_screenshot 或 Computer observe 获取当前窗口的新图。'
+        content += '核对实际界面，优先用最新控件 elementId；按新图定位时传 coordinateSpace="image" 和图内 x、y。不要照抄旧坐标或重放结果未知的动作。'
+      }
       if (turn.transferRecovery !== 'ineligible' && action === 'observe' && errorCode === 'BUDINGX_COMPUTER_023')
         turn.transferRecovery = 'waiting'
       if (handler.desktopTool && turn.desktopCorrection !== 'used') {
         const scope = this.failureScope(call.name, call.arguments)
         if (error instanceof Error && 'diagnosticReason' in error && error.diagnosticReason === 'history_metadata_only') {
-          turn.desktopCorrection = { scope, signature: this.toolSignature(call.name, call.arguments), stale: false }
+          turn.desktopCorrection = { scope, signature: this.toolSignature(call.name, call.arguments), needsObservation: false }
+        } else if (covered || (staleClick && !turn.desktopCorrection)) {
+          const signature = (staleClick ? 'stale:' : '') + this.toolSignature(call.name, call.arguments)
+          turn.desktopCorrection = { scope, signature, needsObservation: true }
         } else if (errorCode === 'BUDINGX_COMPUTER_005' && turn.desktopCorrection?.scope === scope &&
                    input && typeof input === 'object' && ('elementId' in input || ('x' in input && 'y' in input))) {
-          turn.desktopCorrection.stale = true
+          turn.desktopCorrection.needsObservation = true
         }
       }
     }
@@ -3184,12 +3197,11 @@ export class Session {
       // action's failures, but don't let an intervening snapshot clear clicks.
       this.repeatedToolFailures.delete(this.failureScope(call.name, call.arguments))
       this.toolFailureStreaks.delete(call.name)
-      // One credit per turn for correcting a metadata-only call, reaching a
-      // stale target and then obtaining a fresh observation. Never replay input.
+      // One correction per turn after a verified observation. Never replay input.
       const correction = turn.desktopCorrection
       if (correction && correction !== 'used') {
         if (correction.scope === this.failureScope(call.name, call.arguments)) turn.desktopCorrection = undefined
-        else if (desktopObserved && correction.stale) {
+        else if (desktopObserved && correction.needsObservation) {
           const failures = this.repeatedToolFailures.get(correction.scope)
           const count = failures?.get(correction.signature)
           if (failures && count) {

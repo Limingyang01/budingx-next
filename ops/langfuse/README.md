@@ -97,7 +97,7 @@ node scripts/langfuse/init-local.mjs
 docker compose -p budingx-langfuse --env-file .runtime/langfuse/local.env -f ops/langfuse/compose.yaml up -d
 ```
 
-脚本在 Windows 找不到 Docker CLI 时使用 WSL。WSL 模式会启动隐藏的保活连接，使启动脚本退出后服务继续可用；记录在 `wsl-keeper.json`。它不更改全局启动项，不控制任何桌面窗口。Windows 重启后重新执行 start。
+脚本在 Windows 找不到 Docker CLI 时使用 WSL。WSL 模式会启动隐藏的保活连接，记录在 `wsl-keeper.json`。默认先查找当前仓库已运行的 Compose 项目，再查找已停止的项目。存在多个候选时可用 `-Project` 指定目标。Windows 重启后重新执行 start。
 
 ## 3. 登录与追踪配置
 
