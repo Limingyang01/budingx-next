@@ -53,7 +53,7 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
   BUDINGX_COMPUTER_023: '当前无法在后台启动该应用。请手动打开目标应用及所需窗口，再用 Computer observe 观察，不要反复启动'
 }
 
-export const sheetRecovery = '弹窗操作结果未知。停止输入，请用户核对并处理弹窗，回到应用主窗口后用 observe 重新观察。'
+export const sheetRecovery = '弹窗操作结果未知。停止输入，不要按回车、点击或重放操作。用 observe 核对一次，若仍停在弹窗，直接报告未确认的步骤。'
 
 const conversationHints = {
   missing_contact: '缺少 contact。',

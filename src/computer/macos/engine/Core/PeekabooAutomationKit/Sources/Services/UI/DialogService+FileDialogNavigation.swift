@@ -349,6 +349,13 @@ extension DialogService {
                         try self.requireFileNavigationSheet(navigationSheet, execution: execution)
                     }
                 },
+                beforeCommit: {
+                    guard let execution, let navigationSheet else { return }
+                    try await Self.waitForNavigationPath(path) {
+                        try self.requireFileNavigationSheet(navigationSheet, execution: execution)
+                        return navigationSheet.field.value() as? String
+                    }
+                },
                 reassertFocus: {
                     if let execution {
                         navigationSheet = try await self.resolveFileNavigationSheet(execution)
@@ -357,9 +364,11 @@ extension DialogService {
                     return try await self.ensureDialogFocus(dialog: dialog, appName: appName)
                 })
             sequence.record(.outcome(keyboardOutcome))
+            self.pickerPhase = "sheet_close"
             try await Task.sleep(for: .milliseconds(450))
             if let execution, let navigationSheet {
                 try await self.waitForFileNavigationSheetToClose(navigationSheet, execution: execution)
+                self.pickerPhase = "panel_check"
                 try self.requireFileExecutionFocus(execution)
             }
             return sequence.successResolution().outcome
@@ -390,15 +399,38 @@ extension DialogService {
         throw self.targetUnavailable("Go to Folder did not close after committing the requested path.")
     }
 
+    static func waitForNavigationPath(
+        _ path: String,
+        timeout: Duration = .seconds(2),
+        pollInterval: Duration = .milliseconds(100),
+        read: () throws -> String?) async throws
+    {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        var matched = false
+        repeat {
+            try Task.checkCancellation()
+            let exact = try read() == path
+            if exact && matched { return }
+            matched = exact
+            let now = ContinuousClock.now
+            guard now < deadline else { break }
+            try await Task.sleep(for: min(pollInterval, now.duration(to: deadline)))
+        } while ContinuousClock.now < deadline
+        throw DesktopActionFailure.preDispatchRefusal(
+            reason: .targetUnavailable, message: "Go to Folder did not confirm the requested path.")
+    }
+
     func performGoToFolderKeyboardNavigation(
         path: String,
         beforeOpen: () throws -> Void = {},
         beforeInput: () throws -> Void = {},
+        beforeCommit: () async throws -> Void = {},
         reassertFocus: () async throws -> DesktopActionOutcome?) async throws -> DesktopActionOutcome
     {
         var sequence = DesktopActionSequenceAccumulator()
         do {
             try beforeOpen()
+            self.pickerPhase = "sheet_discovery"
             try sequence.record(.outcome(self.fileDialogGlobalInput(operation: "open Go to Folder") {
                 try self.syntheticInputDriver.hotkey(keys: ["cmd", "shift", "g"], holdDuration: 0.05)
             }))
@@ -407,6 +439,7 @@ extension DialogService {
                 sequence.record(.outcome(outcome))
             }
             try beforeInput()
+            self.pickerPhase = "path_input"
             try sequence.record(.outcome(self.fileDialogGlobalInput(operation: "select Go to Folder text") {
                 try self.syntheticInputDriver.hotkey(keys: ["cmd", "a"], holdDuration: 0.05)
             }))
@@ -418,7 +451,10 @@ extension DialogService {
             {
                 try self.syntheticInputDriver.type(path, delayPerCharacter: 0.005)
             }))
+            self.pickerPhase = "path_check"
+            try await beforeCommit()
             try beforeInput()
+            self.pickerPhase = "path_return"
             try sequence.record(.outcome(self.fileDialogGlobalInput(operation: "commit Go to Folder") {
                 try self.syntheticInputDriver.tapKey(.return, modifiers: [])
             }))

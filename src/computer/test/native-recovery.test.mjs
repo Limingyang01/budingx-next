@@ -6,7 +6,7 @@ import test from 'node:test'
 import { encodePng } from '../../tui/dist/imaging/png.js'
 import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
-import { failureMetadata } from '../../tui/dist/core/tool-diagnostics.js'
+import { engineMetadata, failureMetadata } from '../../tui/dist/core/tool-diagnostics.js'
 import { Session } from '../../tui/dist/core/session.js'
 import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 
@@ -1925,6 +1925,29 @@ test('round 9: native file selection uses only the prepared file and sends nothi
   await run('screenshot')
   await assert.rejects(run('keypress',send))
   assert.equal(state.writes,1)
+})
+
+test('round 14: native picker failure reports a bounded phase and stops blind input', async t => {
+  const { state, run, ctx } = await roundNinePicker(t)
+  const evidence = {}
+  ctx.desktopEvidence = value => Object.assign(evidence, engineMetadata(value))
+  state.hook = name => {
+    if (name !== 'BudingxSelectAttachment') return
+    const error = new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+    error.engineReceipt = { pickerPhase: 'sheet_focus', units: 1, evidence: 'completion_unknown' }
+    throw error
+  }
+  await assert.rejects(run('Computer', { action: 'select_attachment' }), error => {
+    assert.equal(error.diagnosticReason, 'sheet_unconfirmed')
+    assert.match(error.message, /不要.*回车/)
+    return true
+  })
+  assert.equal(evidence.pickerAction, 'sheet_focus')
+  assert.equal(evidence.engineUnits, 1)
+  assert.deepEqual(engineMetadata({ receipt: { pickerPhase: '/private/path' } }), {})
+  await run('screenshot')
+  await assert.rejects(run('keypress', { keys: ['enter'] }), { diagnosticReason: 'sheet_unconfirmed' })
+  assert.equal(state.writes, 0)
 })
 
 test('round 9: an unknown native file selection cannot be replayed or followed by Enter',async t=>{

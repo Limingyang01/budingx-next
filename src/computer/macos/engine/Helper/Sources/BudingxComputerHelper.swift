@@ -19,6 +19,11 @@ struct HelperError: Error {
     let message: String
 }
 
+private struct PickerFailure: Error {
+    let failure: DesktopActionFailure
+    let phase: String?
+}
+
 func fail(_ code: String, _ message: String) -> HelperError {
     HelperError(code: code, message: message)
 }
@@ -1454,12 +1459,17 @@ final class Helper {
         let panel = try checkFront(target).panel
         try checkProtectedFocus(target)
         let dialogs = DialogService(applicationService: apps)
-        let result = try await dialogs.openPreparedAttachment(request) { [self] in
-            try checkProtectedFocus(target)
-            let live = try checkFront(target)
-            guard CFEqual(panel, live.panel), isOpenPanel(live.panel, pid: target.pid) else {
-                throw fail("focus", "文件面板已变化")
+        let result: DialogActionResult
+        do {
+            result = try await dialogs.openPreparedAttachment(request) { [self] in
+                try checkProtectedFocus(target)
+                let live = try checkFront(target)
+                guard CFEqual(panel, live.panel), isOpenPanel(live.panel, pid: target.pid) else {
+                    throw fail("focus", "文件面板已变化")
+                }
             }
+        } catch let failure as DesktopActionFailure {
+            throw PickerFailure(failure: failure, phase: dialogs.pickerPhase)
         }
         guard result.success, result.details["selected_file"] == path,
               let identity = result.targetWindowIdentity,
@@ -1604,9 +1614,11 @@ struct BudingxComputerHelper {
             writeFrame(["id": id, "ok": true, "result": result])
         } catch {
             let code: String
+            let picker = error as? PickerFailure
+            let actionFailure = picker?.failure ?? (error as? DesktopActionFailure)
             if let refusal = error as? HelperError {
                 code = refusal.code
-            } else if let failure = error as? DesktopActionFailure {
+            } else if let failure = actionFailure {
                 code = failure.outcome.dispatchState.mutationDispatched ? "input_unknown" : "not_dispatched"
             } else if ["select_attachment", "click", "double_click", "keypress", "type_text"].contains(op) {
                 code = "input_unknown"
@@ -1614,7 +1626,11 @@ struct BudingxComputerHelper {
                 code = "failed"
             }
             var detail: [String: Any] = ["code": code]
-            if let failure = error as? DesktopActionFailure { detail["receipt"] = engineReceipt(failure.outcome) }
+            if let failure = actionFailure {
+                var receipt = engineReceipt(failure.outcome)
+                receipt["pickerPhase"] = picker?.phase
+                detail["receipt"] = receipt
+            }
             writeFrame(["id": id, "ok": false, "error": detail])
         }
     }

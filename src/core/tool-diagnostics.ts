@@ -104,6 +104,8 @@ export function engineMetadata(value: unknown): TraceAttributes {
     const v = receipt?.[field]
     if (typeof v === 'string' && allowed.includes(v)) output[key] = v
   }
+  pick('pickerPhase','pickerAction',['sheet_discovery','sheet_focus','path_input','path_check','path_return',
+    'sheet_close','panel_check','selection_check','panel_open'])
   pick('state','engineState',['confirmed_change','confirmed_no_change','partial','dispatched_unverified','suspected_noop','refused','indeterminate'])
   pick('evidence','engineEvidence',['verified_change','verified_no_change','primary_change_verified_cleanup_failed',
     'delivery_accepted','operation_still_running','observed_no_change','request_refused','response_lost','completion_unknown'])

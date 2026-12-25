@@ -58,6 +58,8 @@ extension DialogError: LocalizedError {
 /// Default implementation of dialog management operations
 @MainActor
 public final class DialogService: DialogServiceProtocol {
+    // Budingx creates one service per selection. Only fixed phase names cross the helper boundary.
+    public internal(set) var pickerPhase: String?
     public let supportsSystemAlertDiscovery = true
     public let supportsBackgroundExactDialogInput = true
     public let supportsExactFileDialogExecution = true

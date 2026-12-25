@@ -83,8 +83,10 @@ extension DialogService {
         execution: FileExecution? = nil) async throws -> DialogActionResult
     {
         if let selectedFile {
+            self.pickerPhase = "selection_check"
             try await self.verifyFileSelection(selectedFile, in: dialog, execution: execution)
         }
+        self.pickerPhase = "panel_open"
         return try await self.clickButton(
             in: dialog,
             buttonText: buttonText,

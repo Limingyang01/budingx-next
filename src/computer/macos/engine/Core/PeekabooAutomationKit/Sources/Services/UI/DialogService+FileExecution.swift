@@ -198,6 +198,12 @@ extension DialogService {
             observations += 1
             switch try await self.observeFileNavigationSheet(execution, budget: budget) {
             case let .ready(sheet):
+                self.pickerPhase = "sheet_focus"
+                // The sheet can appear before its field has keyboard focus.
+                try await Self.waitForNavigationFocus(deadline: min(deadline, budget.deadline),
+                                                      pollInterval: pollInterval) {
+                    try self.requireFileNavigationSheet(sheet, execution: execution)
+                }
                 return sheet
             case let .refused(message):
                 throw self.targetUnavailable(message)
@@ -210,6 +216,26 @@ extension DialogService {
                 guard ContinuousClock.now < deadline else { throw self.targetUnavailable(message) }
             }
         }
+    }
+
+    static func waitForNavigationFocus(
+        deadline: ContinuousClock.Instant,
+        pollInterval: Duration,
+        verify: () throws -> Void) async throws
+    {
+        repeat {
+            try Task.checkCancellation()
+            do {
+                try verify()
+                return
+            } catch FocusError.focusVerificationFailed(_) {
+                let now = ContinuousClock.now
+                guard now < deadline else { break }
+                try await Task.sleep(for: min(pollInterval, now.duration(to: deadline)))
+            }
+        } while ContinuousClock.now < deadline
+        throw DesktopActionFailure.preDispatchRefusal(
+            reason: .targetUnavailable, message: "Go to Folder field did not gain focus.")
     }
 
     private func observeFileNavigationSheet(
@@ -254,6 +280,15 @@ extension DialogService {
         guard Self.rawElementPresence(sheet.dialog, in: execution.resolution.element) == .present else {
             throw self.targetUnavailable("Go to Folder is no longer attached to the retained file panel.")
         }
-        try self.requireFileExecutionFocus(execution, dialog: sheet.dialog, field: sheet.field)
+        do {
+            try self.requireFileExecutionFocus(execution, dialog: sheet.dialog, field: sheet.field)
+        } catch FocusError.focusVerificationFailed(_) {
+            // AXFocusedWindow may still be the open panel. Require the exact
+            // focused field inside its retained child sheet in both layouts.
+            guard Self.rawElementPresence(sheet.field, in: sheet.dialog) == .present else {
+                throw self.targetUnavailable("Go to Folder field left the retained sheet.")
+            }
+            try self.requireFileExecutionFocus(execution, field: sheet.field)
+        }
     }
 }

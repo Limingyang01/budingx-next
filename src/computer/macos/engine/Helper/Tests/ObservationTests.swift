@@ -1,9 +1,45 @@
 import Foundation
-import PeekabooAutomationKit
+@testable import PeekabooAutomationKit
 import XCTest
 @testable import BudingxComputerHelper
 
 final class ObservationTests: XCTestCase {
+    @MainActor
+    func testNavigationWaitsOnlyForTransientFocusFailure() async throws {
+        var checks = 0
+        try await DialogService.waitForNavigationFocus(
+            deadline: .now.advanced(by: .seconds(1)), pollInterval: .milliseconds(1))
+        {
+            checks += 1
+            if checks == 1 { throw FocusError.focusVerificationFailed(7) }
+        }
+        XCTAssertEqual(checks, 2)
+        do {
+            try await DialogService.waitForNavigationFocus(
+                deadline: .now.advanced(by: .seconds(1)), pollInterval: .milliseconds(1))
+            {
+                checks += 1
+                throw FocusError.windowNotFound(7)
+            }
+            XCTFail("A changed window must stop navigation")
+        } catch FocusError.windowNotFound(_) {}
+        XCTAssertEqual(checks, 3)
+    }
+
+    @MainActor
+    func testNavigationRequiresTwoConsecutiveExactPathReads() async throws {
+        let path = "/tmp/sample.txt"
+        var values = [nil, path, "/other/sample.txt", path, path]
+        try await DialogService.waitForNavigationPath(path, pollInterval: .milliseconds(1)) {
+            values.removeFirst()
+        }
+        XCTAssertTrue(values.isEmpty)
+        do {
+            try await DialogService.waitForNavigationPath(path, timeout: .milliseconds(10)) { "/other/sample.txt" }
+            XCTFail("Wrong directory must not authorize Return")
+        } catch {}
+    }
+
     func testAttachmentRequestPinsOriginalOwnerAndNeverActivatesOtherWindows() throws {
         let base: [String: Any] = ["windowId": 7, "pid": 42, "windowRole": "sheet",
             "bounds": ["x": 0, "y": 0, "width": 300, "height": 200]]
