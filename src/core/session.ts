@@ -159,6 +159,7 @@ export type SessionOptions = {
    * 每次请求重新读取，因此文件改动在下一回合生效。
    */
   resolveSystemContext?: () => string | { key: string; text: string } | undefined
+  hostSystem?: string
   /** Host capability metadata only. Reading it must not enumerate or operate desktop windows. */
   createAttachmentGuard?: (strict: boolean) => {
     prepareLocal?: ToolContext['prepareAttachment']
@@ -1941,7 +1942,11 @@ export class Session {
         : undefined,
       turn.automation === 'browser' ? '本任务只允许 Browser。搜索、展开、打开菜单时用 verify 或 expectDownload=false。直接使用 menu.items 中匹配的 ref，实际导出用 download 的 mode=trigger。pending 才用 waitDownload。completed 且 persistent=true 时直接报告文件名和完整保存路径，不要重复查询、点击、调用 Shell 或桌面。'
         : turn.automation === 'desktop' ? '本任务仅允许已授权桌面操作。'
-        : turn.automation === 'combined' ? '仅使用 Browser 和已授权桌面工具。优先用受管网页下载。macOS 微信先 observe，再调用 Computer open_conversation 并传 contact 全名，核验 verified 后再操作。勿在聊天输入框按回车切换会话。文件传输助手必须在文件选择框填写完整回执路径。macOS 如需前往文件夹，先确认文件面板，再单独按 Command+Shift+G，逐步观察路径框、输入和打开结果。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
+        : turn.automation === 'combined' ? '仅使用 Browser 和已授权桌面工具。优先用受管网页下载。' +
+          (this.options.resolveComputerCapability?.().platform === 'macOS'
+            ? '微信先 observe，再调用 Computer open_conversation 并传 contact 全名，核验 verified 后再操作。如需前往文件夹，先确认文件面板，再单独按 Command+Shift+G。'
+            : '') +
+          '勿在聊天输入框按回车切换会话。文件传输助手必须在文件选择框填写完整回执路径。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
       this.options.resolveComputerCapability?.().platform === 'macOS' && this.isWeChatTransfer(turn.resumedTransfer ?? turn.humanRequest ?? '')
         ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。打开附件面板后先截图，识别为文件面板时直接调用 Computer {"action":"select_attachment"}，不要先点击列表或文件。返回聊天后重新截图核对文件名和收件人，再按工具指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
         : undefined,
@@ -2023,11 +2028,15 @@ export class Session {
         role: 'system',
         content: '你是 budingx，一款在终端运行的编程助手。用户询问你的身份时，介绍 budingx。' +
           '用户询问底层模型时，按本次请求配置的模型 ID 回答：' + snapshot.model +
-          '。根据本轮实际提供的工具说明能力，使用用户的语言回答。'
+          '。根据本轮实际提供的工具说明能力，使用用户的语言回答。' +
+          (this.options.hostSystem ? '当前运行系统：' + this.options.hostSystem +
+            '。路径、快捷键和操作按该系统选择，只使用本轮工具声明列出的动作。' : '')
       }]
     }
     const computerCapability = this.options.resolveComputerCapability?.()
     if (computerCapability && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))) {
+      if (computerCapability.enabled && computerCapability.platform === 'Windows')
+        request.messages.push({ role: 'system', content: 'Windows 桌面使用 UIA 和屏幕物理像素。按截图定位传 coordinateSpace="image"。快捷键用分开的键名，如 ["ctrl","f"]。发送文件时使用应用的附件控件和文件选择框，切换窗口后重新观察。' })
       if (computerCapability.enabled && computerCapability.platform === 'macOS')
         request.messages.push({ role: 'system', content: '微信切到前台后，若用户点名了可见联系人，优先用 Computer {"action":"open_conversation","contact":"用户指定的完整名称"}。工具复核左侧列表、最多点击一次并核验右侧标题。未确认时不得发送，不要反复 select、搜索或重放点击。' })
       request.messages.push({ role: 'system', content:

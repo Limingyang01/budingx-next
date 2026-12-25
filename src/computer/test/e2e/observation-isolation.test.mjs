@@ -7,6 +7,24 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { normalizeWindowsKeys } from '../../../tui/dist/computer/native-policy.js'
 
+test('Windows PowerShell 5.1 loads the packaged OCR assembly using a synthetic PNG', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const { encodePng } = await import('../../../tui/dist/imaging/png.js')
+  const home = mkdtempSync(join(tmpdir(), 'budingx-ocr-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const script = fileURLToPath(new URL('../../../tui/dist/computer/engine/scripts/windows-uia.ps1', import.meta.url))
+  const png = encodePng(200, 100, Buffer.alloc(80000, 255)).toString('base64')
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', script, '-OcrReader'], {
+    env: { ...process.env, DSH_HOME: home, WCU_BACKEND_TRACE: '1' },
+    input: JSON.stringify({ png, language: '' }) + '\n', encoding: 'utf8', timeout: 20000, windowsHide: true
+  })
+  const reply = JSON.parse(output)
+  if (reply.error?.includes('No OCR language is installed')) return t.skip('No OCR language installed')
+  assert.equal(reply.error, undefined)
+  assert.match(reply.text, /^LANG\t[^\r\n]+\r?\nSCALE\t/)
+})
+
 test('Windows helper reports the native owner of a hidden owned form, not its siblings', {
   skip: process.platform !== 'win32'
 }, () => {

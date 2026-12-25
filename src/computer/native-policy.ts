@@ -57,7 +57,7 @@ export function desktopSummary(short: string, windows: boolean, platform?: 'Wind
 export function normalizeWindowsKeys(input: Record<string, unknown>) {
   const invalid = (): never => {
     throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
-      'keys 只表示一组组合键，如 ["ctrl","a"]。连续按键用 keys:["down"], thenKeys:[["enter"]]，桌面不支持长按')
+      'keys 只表示一组组合键，如 ["ctrl","a"]，不要把组合键写成一个字符串。连续按键用 keys:["down"], thenKeys:[["enter"]]，桌面不支持长按', 'invalid_keys')
   }
   function chord(raw: unknown) {
     if (!Array.isArray(raw) || !raw.length || raw.length > 8) return invalid()

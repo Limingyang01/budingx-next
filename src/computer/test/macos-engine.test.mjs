@@ -178,6 +178,25 @@ test('macOS cold start is restricted to the approved bundle and rechecks its win
   await assert.rejects(engine.launch({ path: '/Applications/Notes.app' }), { code: COMPUTER_ERROR.TARGET_DENIED })
 })
 
+test('Computer offers only actions supported by the desktop backend before connecting', () => {
+  for (const platformLabel of ['Windows', 'macOS']) {
+    const host = createWindowsMcpToolHost({
+      permissions: { enabled: true, isAppEnabled: () => true },
+      getMode: () => 'full_access', checkPolicy: () => true,
+      nativeCatalog: { platformLabel, tools: [] }
+    })
+    const coordinator = host.tools[0]
+    const fields = coordinator.parameters.properties
+    assert.ok(fields.action.enum.includes('observe'))
+    for (const action of ['open_conversation', 'prepare_attachment', 'select_attachment']) {
+      assert.equal(fields.action.enum.includes(action), platformLabel === 'macOS')
+      assert.equal(coordinator.summary.includes(action), platformLabel === 'macOS')
+    }
+    assert.equal('fileName' in fields, platformLabel === 'macOS')
+    assert.equal('contact' in fields, platformLabel === 'macOS')
+  }
+})
+
 test('macOS tool surface uses the shared neutral names and schema shape', () => {
   const descriptors = macComputerToolDescriptors()
   assert.equal(descriptors.length, 21)

@@ -1662,13 +1662,18 @@ export function createWindowsMcpToolHost(options: Options) {
     return report('unconfirmed', true)
   }
 
-  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop', 'open_conversation', 'prepare_attachment', 'select_attachment']
+  const mac = options.nativeCatalog?.platformLabel === 'macOS'
+  const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop']
+  if (mac) actions.push('open_conversation', 'prepare_attachment', 'select_attachment')
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
-    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先观察目标聊天窗口，再用 prepare_attachment 核对文件与收件人。打开文件面板后截图，用 select_attachment 选择已准备文件，不传路径。发送前须核对收件人，结果未知禁止重发。',
+    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。' +
+      (mac ? 'macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先观察目标聊天窗口，再用 prepare_attachment 核对文件与收件人。打开文件面板后截图，用 select_attachment 选择已准备文件，不传路径。发送前须核对收件人，结果未知禁止重发。' : ''),
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
-      fileName: { type: 'string', description: 'prepare_attachment 专用。仅当前任务中用户指定的桌面文件名，不传路径。' },
-      contact: { type: 'string', description: 'prepare_attachment 和 open_conversation 必填。open_conversation 只传 action 和 contact，照录当前任务中用户明确点名的微信会话全名。未点名请向用户询问。' },
+      ...(mac ? {
+        fileName: { type: 'string', description: 'prepare_attachment 专用。仅当前任务中用户指定的桌面文件名，不传路径。' },
+        contact: { type: 'string', description: 'prepare_attachment 和 open_conversation 必填。open_conversation 只传 action 和 contact，照录当前任务中用户明确点名的微信会话全名。未点名请向用户询问。' }
+      } : {}),
       window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
@@ -1685,6 +1690,10 @@ export function createWindowsMcpToolHost(options: Options) {
         return '已停止 Computer Use'
       }
       const task = await begin(ctx)
+      if (task.native.platform !== 'darwin' &&
+          ['prepare_attachment', 'select_attachment', 'open_conversation'].includes(String(input.action)))
+        throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
+          '当前系统不提供这个动作。请用 Computer observe 核对目标窗口，使用可见控件和文件选择框完成操作。不要重试此动作。', 'invalid_action')
       if (input.action === 'select_attachment') {
         if (Object.keys(input).length !== 1 || task.native.platform !== 'darwin' || !ctx.verifyAttachment ||
             !ctx.attachmentSelected || (ctx.allowedToolNames &&

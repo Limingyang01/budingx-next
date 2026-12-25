@@ -331,6 +331,15 @@ export type AgentRuntimeOptions = {
   computerBackend?: 'wincu' | 'upstream'
 }
 
+function hostSystemName(): string {
+  switch (process.platform) {
+    case 'win32': return 'Windows'
+    case 'darwin': return 'macOS'
+    case 'linux': return 'Linux'
+    default: return process.platform
+  }
+}
+
 /**
  * Build the Session with the SP003 workspace tools and permission policy
  * wired in (SP003 design §3.1). The permission file is read once here;
@@ -725,12 +734,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
   }
   const session = new Session({
+    hostSystem: hostSystemName(),
     id: sessionId,
     createAttachmentGuard,
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
     resolveComputerCapability: () => ({
-      platform: windowsMcpHost.platformLabel,
+      platform: windowsMcpHost.platformLabel ?? (macComputer ? 'macOS' : process.platform === 'win32' ? 'Windows' : undefined),
       supported: computerHost.permissions.platformSupported,
       enabled: computerHost.permissions.enabled && computerProvisioning.state === 'ready',
       intentEnabled: computerHost.permissions.enabled,
@@ -1392,6 +1402,7 @@ export function createConfiguredSession(
     })
   }
   return new Session({
+    hostSystem: hostSystemName(),
     provider: provider(),
     resolveProvider: provider,
     approval,

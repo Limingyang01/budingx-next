@@ -778,7 +778,7 @@ test('desktop normalizes arrow chords and rejects invalid follow-up chords befor
   const { call, state, host } = await fixture(t)
   await call('snapshot')
   await assert.rejects(call('keypress', { keys: ['Enter'], thenKeys: [['down', 'enter']] }),
-    { code: 'BUDINGX_COMPUTER_018', message: /thenKeys/ })
+    { code: 'BUDINGX_COMPUTER_018', message: /thenKeys/, diagnosticReason: 'invalid_keys' })
   assert.equal(state.writes, 0)
   await call('keypress', { keys: ['ArrowDown'], thenKeys: [['Shift', 'ArrowLeft']] })
   assert.deepEqual(state.calls.at(-1).args.keys, ['down'])
