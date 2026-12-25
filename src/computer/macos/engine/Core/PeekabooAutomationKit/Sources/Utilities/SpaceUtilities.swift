@@ -3,12 +3,14 @@
 import AppKit
 @preconcurrency import CoreFoundation
 import Foundation
+import OSLog
 import PeekabooFoundation
 
 // MARK: - Space Management Service
 
 @MainActor
 public final class SpaceManagementService {
+    private let logger = Logger(subsystem: "boo.peekaboo.core", category: "SpaceManagementService")
     private var _connection: CGSConnectionID?
     private let feedbackClient: any AutomationFeedbackClient
 
@@ -19,7 +21,7 @@ public final class SpaceManagementService {
             self._connection = _CGSDefaultConnection()
 
             if self._connection == 0 {
-                print("WARNING: Failed to get CGS connection")
+                self.logger.warning("Failed to get CGS connection")
             }
         }
         return self._connection!
@@ -37,12 +39,12 @@ public final class SpaceManagementService {
     /// Get information about all Spaces
     public func getAllSpaces() -> [SpaceInfo] {
         guard self.connection != 0 else {
-            print("ERROR: Invalid CGS connection")
+            self.logger.error("Invalid CGS connection")
             return []
         }
 
         guard let spacesRef = CGSCopySpaces(connection, kCGSAllSpacesMask) else {
-            print("ERROR: CGSCopySpaces returned nil")
+            self.logger.error("CGSCopySpaces returned nil")
             return []
         }
 
@@ -52,7 +54,7 @@ public final class SpaceManagementService {
     /// Get information about all Spaces organized by display
     public func getAllSpacesByDisplay() -> [CGDirectDisplayID: [SpaceInfo]] {
         guard self.connection != 0 else {
-            print("ERROR: Invalid CGS connection")
+            self.logger.error("Invalid CGS connection")
             return [:]
         }
 
@@ -68,7 +70,7 @@ public final class SpaceManagementService {
     /// Get the current active Space
     public func getCurrentSpace() -> SpaceInfo? {
         guard self.connection != 0 else {
-            print("ERROR: Invalid CGS connection")
+            self.logger.error("Invalid CGS connection")
             return nil
         }
 
@@ -83,7 +85,7 @@ public final class SpaceManagementService {
     /// Get Spaces that contain a specific window
     public func getSpacesForWindow(windowID: CGWindowID) -> [SpaceInfo] {
         guard self.connection != 0 else {
-            print("ERROR: Invalid CGS connection")
+            self.logger.error("Invalid CGS connection")
             return []
         }
 
@@ -219,7 +221,7 @@ public final class SpaceManagementService {
     /// Get the window level (z-order) for a window
     public func getWindowLevel(windowID: CGWindowID) -> Int32? {
         guard self.connection != 0 else {
-            print("ERROR: Invalid CGS connection")
+            self.logger.error("Invalid CGS connection")
             return nil
         }
 

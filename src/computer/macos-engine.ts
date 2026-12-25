@@ -15,6 +15,7 @@ import type {
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
 import type { WindowsMcpConnection, WindowsMcpToolDescriptor } from './windows-mcp.js'
 import { COMPUTER_NATIVE_PREFIX, WINCU_NATIVE_TOOLS } from './wincu.js'
+import { validateMacArguments } from './macos-tool-policy.js'
 
 type HelperContentBlock = { type: string; text?: string; mimeType?: string; data?: string }
 type HelperResult = { content?: HelperContentBlock[] }
@@ -58,10 +59,9 @@ function helperError(error: { code?: unknown; message?: unknown } | null | undef
     case 'covered': return new ComputerError(COMPUTER_ERROR.POINT_COVERED)
     case 'stopped': return new ComputerError(COMPUTER_ERROR.STOPPED)
     case 'ocr': return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR, '文字识别不可用，请查看辅助功能树或截图', 'ocr_unavailable')
-    case 'activation': return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, 'macOS 未确认目标窗口置前，请先检查当前桌面空间。')
-    case 'window_check': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY,
-      '无法完成窗口控件检查，请重新核对主窗口。', 'window_check_unavailable')
-    case 'manual': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
+    case 'activation': return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '用 Computer list_windows 刷新，再用 observe 核对选中的 window。')
+    case 'window_check': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, undefined, 'window_check_unavailable')
+    case 'manual': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, undefined, 'mac_launch_unconfirmed')
     case 'overlay': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
       '控制浮层未就绪或操作已暂停，请重新观察当前窗口。', 'overlay_not_ready')
     default: return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR)
@@ -701,7 +701,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       if (name === 'BudingxActivate') {
         if (!target) throw new ComputerError(COMPUTER_ERROR.NO_WINDOW)
         await checkMacPermissions(client, false, false, callSignal)
-        return await client.request('activate_window', windowParams({}, target), callSignal)
+        return await client.request('activate_window', windowParams({ offScreen: target.onScreen === false && !target.minimized }, target), callSignal)
       }
       const prefix = name.startsWith(COMPUTER_NATIVE_PREFIX) ? COMPUTER_NATIVE_PREFIX : 'windows_computer_use_'
       const short = name.startsWith(prefix) ? name.slice(prefix.length) : name
@@ -711,20 +711,9 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       if (!target) throw new ComputerError(COMPUTER_ERROR.NO_WINDOW)
       const timeoutMs = options.requestTimeoutMs ?? 60_000
       const paramsFor = (extra: Record<string, unknown> = {}) => windowParams({ ...raw, ...extra }, target)
-      const schema = macDescriptors.find(tool => tool.name === COMPUTER_NATIVE_PREFIX + short)!.inputSchema as {
-        properties: Record<string, { enum?: unknown[] }>
-        required?: string[]
-      }
+      const schema = macDescriptors.find(tool => tool.name === COMPUTER_NATIVE_PREFIX + short)!.inputSchema
       if (short === 'snapshot') delete raw.captureWindow // scopedInput forces this internally
-      const invalid = Object.keys(raw).some(key => {
-        if (!Object.hasOwn(schema.properties, key)) return true
-        const choices = schema.properties[key]?.enum
-        return choices && !choices.includes(raw[key])
-      })
-      if (invalid || schema.required?.some(key => raw[key] == null) ||
-          (short === 'drag' && (!Array.isArray(raw.path) || raw.path.length !== 2))) {
-        throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '不支持的工具参数，请按工具说明重新选择', 'invalid_parameters')
-      }
+      validateMacArguments(short, raw, schema)
       const capture = short === 'screenshot' || short === 'ocr' || (short === 'snapshot' && raw.includeScreenshot !== false) ||
         (short === 'wait_for' && raw.condition === 'text')
       const inputEvent = ['click', 'double_click', 'move', 'drag', 'scroll', 'type_text', 'keypress'].includes(short)
@@ -749,15 +738,10 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
         throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
       }
       if (short === 'keypress') {
-        const rest = raw.thenKeys ?? []
-        if (!Array.isArray(rest) || rest.length > 19 ||
-            [raw.keys, ...rest].some(keys => !Array.isArray(keys) || !keys.length || keys.length > 8 ||
-              keys.some(key => typeof key !== 'string' || !key.trim()))) {
-          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
-        }
+        const rest = (raw.thenKeys ?? []) as string[][]
         const interval = Math.max(0, Math.min(500, Number(raw.intervalMs ?? 60)))
         let chordsSent = 0
-        for (const keys of [raw.keys, ...rest]) {
+        for (const keys of [raw.keys as string[], ...rest]) {
           if (chordsSent) await delay(interval, undefined, { signal: callSignal })
           if (!await keyboardTargetReady()) {
             if (chordsSent) return textContent({ ok: true, chordsSent, verification: 'unconfirmed' })
@@ -877,7 +861,8 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       await checkMacPermissions(client, false, false, signal)
       const result = await client.request('launch', { path: app.path, activate: true }, signal)
       const data = parseText(result)
-      if (data?.ok !== true || data.launched !== true) throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
+      if (data?.ok !== true || data.launched !== true)
+        throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, undefined, 'mac_launch_unconfirmed')
     } finally {
       await client.close().catch(() => undefined)
     }

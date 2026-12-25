@@ -197,11 +197,14 @@ test('configured dev pins only the five tracing settings before loading optional
 test('desktop diagnostic export preserves native delivery and truncation evidence separately from host status',()=>{
   const result=diagnosticReport([row('agent.run','t'),row('tool.computer_click','t',{
     [prefix+'engineState']:'partial',[prefix+'engineMechanism']:'window_targeted_events',
+    [prefix+'activationPhase']:'space',[prefix+'spaceState']:'verified',
     [prefix+'engineRetrySafety']:'unsafe',[prefix+'axTruncation']:'depth_children',
     [prefix+'dispatchState']:'unknown',[prefix+'engineUnits']:2,[prefix+'recipient']:'PRIVATE_NAME'
   })],'live')
   const event=result.runs[0].events.at(-1)
   assert.equal(event.engineState,'partial')
+  assert.equal(event.activationPhase,'space')
+  assert.equal(event.spaceState,'verified')
   assert.equal(event.engineUnits,2)
   assert.equal(event.dispatchState,'unknown')
   assert.equal(event.axTruncation,'depth_children')

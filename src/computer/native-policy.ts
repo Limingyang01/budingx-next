@@ -1,4 +1,5 @@
 import type { Rectangle } from './driver.js'
+import { macToolHints } from './macos-tool-policy.js'
 import { ComputerError, COMPUTER_ERROR } from './errors.js'
 
 export const nativeReads = new Set(['snapshot', 'screenshot', 'find', 'element_info', 'ocr', 'wait', 'wait_for', 'accessibility_tree'])
@@ -46,11 +47,7 @@ export function desktopSummary(short: string, windows: boolean, platform?: 'Wind
   const description = platform === 'macOS' && short === 'keypress'
     ? '向当前焦点发送一组 keys，如 ["cmd","a"] 或 ["return"]。界面变化后先观察。'
     : platform === 'Windows' ? action : action.replace('Windows 支持 ArrowDown 等别名，禁止 Windows 键。', '')
-  const macHelp = platform !== 'macOS' ? '' : short === 'keypress'
-    ? ' 微信等自绘界面可单独按 ["cmd","f"] 定位搜索框，观察后再输入。搜索优先点击匹配行。文件面板中可单独传 keys:["cmd","shift","g"]，观察路径框后输入，再单独按 return，勿串联发送。'
-    : short === 'type_text' ? ' macOS 聊天先点输入框，核对已输入内容。文件路径只在已核验的文件选择面板输入。'
-    : short === 'find' ? ' 无 AX 匹配时看 OCR 的 matches、source 和 center。先核对文字，使用 coordinateSpace="screen" 与 center 的 x、y，不要把 OCR 当作 elementId。'
-    : short === 'snapshot' ? ' 微信选择可见联系人优先用 Computer open_conversation 传 contact 全名，核对 verified。不必重复 select。搜索浮层、文件面板改变后重新观察。' : ''
+  const macHelp = platform === 'macOS' ? macToolHints[short] ?? '' : ''
   return capability + '截图坐标用 image。' + description + macHelp + '\n需要完全权限、Computer Use 已开启并在 /computer-permissions 授权应用。先观察，只操作已选窗口。禁止操作终端、本产品、密码及系统授权界面。结果未确认时重新观察，不重复提交。Esc 或 Computer stop 急停。'
 }
 
@@ -82,7 +79,7 @@ export function normalizeWindowsKeys(input: Record<string, unknown>) {
   }
 }
 
-export function visibleSchema(schema: unknown, short = '') {
+export function visibleSchema(schema: unknown, short = '', platform?: 'Windows' | 'macOS') {
   const original = schema as { properties?: Record<string, unknown> }
   const properties = Object.fromEntries(Object.entries(original?.properties ?? {})
     .filter(([key]) => !reserved.has(key) && !key.startsWith('_')))
@@ -106,11 +103,14 @@ export function visibleSchema(schema: unknown, short = '') {
   if (short === 'type_text') properties.text = { type: 'string', minLength: 1 }
   if (pointerTools.has(short)) {
     properties.coordinateSpace = { type: 'string', enum: ['image', 'screen'],
-      description: 'image = 最新截图内像素（左上角 0,0），自动换算。screen = 屏幕物理像素（默认，适用于 OCR）。' }
+      description: 'image = 最新截图内像素（左上角 0,0），自动换算。screen = ' +
+        (platform === 'macOS' ? '屏幕逻辑点' : '屏幕物理像素') + '（默认，适用于 OCR）。' }
     if (properties.elementId) properties.elementId = { ...properties.elementId as object, minLength: 1,
       description: 'Use an elementId from the latest desktop snapshot, not a Browser ref. Omit x and y for this target.' }
     for (const axis of ['x', 'y']) if (properties[axis])
-      properties[axis] = { ...properties[axis] as object, description: 'Integer pixel in coordinateSpace. Always supply both x and y for a coordinate target.' }
+      properties[axis] = { ...properties[axis] as object, description: platform === 'macOS'
+        ? '按 coordinateSpace 提供整数 x、y，两者同时传入。不要与 elementId 混用。'
+        : 'Integer pixel in coordinateSpace. Always supply both x and y for a coordinate target.' }
   }
   const pointOrElement = pointerTools.has(short) && properties.elementId && properties.x && properties.y
   return {

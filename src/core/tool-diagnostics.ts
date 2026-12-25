@@ -20,7 +20,7 @@ const reasons = [
   'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed', 'no_text_receiver',
   'missing_contact', 'invalid_contact', 'contact_too_long', 'contact_not_named', 'conversation_fields',
   'transfer_not_named', 'attachment_unavailable', 'native_refused', 'overlay_not_ready',
-  'sheet_unconfirmed', 'window_check_unavailable', 'desktop_steps', 'desktop_time',
+  'sheet_unconfirmed', 'window_check_unavailable', 'mac_launch_unconfirmed', 'desktop_steps', 'desktop_time',
   'hit_window', 'hit_owner', 'hit_bounds', 'hit_outside', 'hit_missing', 'hit_stop', 'hit_sheet',
   'missing_window', 'invalid_window', 'engine_refused', 'app_unavailable', 'app_ambiguous'
 ] as const
@@ -38,10 +38,12 @@ export function failureMetadata(error: unknown, code: string): TraceAttributes {
     ...(reason && required[reason] ? { requiredTarget: required[reason] } : {}) }
 }
 
-export function fieldShape(input: unknown) {
+const macFields = new Set(['fileName', 'maxDepth', 'maxNodes', 'intervalMs', 'milliseconds'])
+
+export function fieldShape(input: unknown, mac = false) {
   const object = input !== null && typeof input === 'object' && !Array.isArray(input)
   const keys = object ? Object.keys(input) : []
-  const fields = keys.filter(key => known.has(key)).sort()
+  const fields = keys.filter(key => known.has(key) || (mac && macFields.has(key))).sort()
   const types = fields.map(key => {
     const value = Object.getOwnPropertyDescriptor(input, key)?.value
     const type = value === null ? 'null' : Array.isArray(value) ? (value.length ? 'array' : 'empty_array')
@@ -56,9 +58,9 @@ export function fieldShape(input: unknown) {
   }
 }
 
-export function argumentMetadata(call: ToolCall, input: unknown, invalid = false): TraceAttributes {
+export function argumentMetadata(call: ToolCall, input: unknown, invalid = false, mac = false): TraceAttributes {
   const stats = call.diagnostics
-  const parsed = fieldShape(input)
+  const parsed = fieldShape(input, mac)
   const state = invalid ? 'invalid_json' : call.arguments ? parsed.state :
     stats?.argumentFormat === 'empty_object' ? 'empty_object' :
     stats?.argumentFormat === 'null' ? 'null' : stats?.argumentFragments ? 'empty_string' : 'omitted'
@@ -106,6 +108,8 @@ export function engineMetadata(value: unknown): TraceAttributes {
   }
   pick('pickerPhase','pickerAction',['sheet_discovery','sheet_focus','path_input','path_check','path_return',
     'sheet_close','panel_check','selection_check','panel_open'])
+  pick('activationPhase','activationPhase',['app','space','window','readback'])
+  pick('spaceState','spaceState',['not_requested','already_active','unavailable','switch_requested','verified','unconfirmed'])
   pick('state','engineState',['confirmed_change','confirmed_no_change','partial','dispatched_unverified','suspected_noop','refused','indeterminate'])
   pick('evidence','engineEvidence',['verified_change','verified_no_change','primary_change_verified_cleanup_failed',
     'delivery_accepted','operation_still_running','observed_no_change','request_refused','response_lost','completion_unknown'])

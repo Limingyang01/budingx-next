@@ -82,11 +82,13 @@ const conversationHints = {
   missing_contact: '缺少 contact。',
   invalid_contact: 'contact 必须是非空的纯文本名称。',
   contact_too_long: 'contact 超过 40 个字符，不能截短姓名。',
-  contact_not_named: '无法从当前任务的用户原文核对完整名称，请用户明确点名，不可猜测。',
+  contact_not_named: '无法从当前任务的用户原文核对完整名称，核对原请求中的姓名，不可猜测。',
   conversation_fields: '请移除 app、window 等额外字段。'
 } as const
 
 function safeHint(reason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
+  if (reason === 'mac_launch_unconfirmed') return '未取得可操作窗口。用 Computer list_windows 刷新，已有窗口用 observe 指定 window，未出现时用 status 核对状态。'
+  if (reason === 'window_check_unavailable') return '窗口存在，暂时无法核验控件。用 Computer list_windows 刷新，优先 observe 观察同应用可见主窗口。'
   if (reason === 'desktop_steps') return '本轮已达 120 步，请报告当前进度和待办，下一轮继续前先重新观察'
   if (reason === 'desktop_time') return '本轮桌面操作已达 15 分钟，请报告当前进度和待办，下一轮继续前先重新观察'
   if (reason === 'no_text_receiver') return '未找到可核验的输入框，文字未输入。请重新观察并定位可编辑控件。'
@@ -109,8 +111,15 @@ export class ComputerError extends Error {
   constructor(code: ComputerErrorCode, detail?: string,
     readonly diagnosticReason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
     detail ??= safeHint(diagnosticReason)
-    const summary = diagnosticReason === 'sheet_unconfirmed' && code === COMPUTER_ERROR.NOT_DISPATCHED
-      ? '弹窗保护已拦截本次输入' : MESSAGES[code]
+    let summary = MESSAGES[code]
+    if (code === COMPUTER_ERROR.OPEN_MANUALLY && safeHint(diagnosticReason)) {
+      summary = safeHint(diagnosticReason)!
+      if (detail === summary) detail = undefined
+    }
+    if (code === COMPUTER_ERROR.NOT_DISPATCHED) {
+      if (diagnosticReason === 'sheet_unconfirmed') summary = '弹窗保护已拦截本次输入'
+      if (diagnosticReason === 'invalid_parameters') summary = '参数校验失败，动作未派发'
+    }
     super(detail ? `${summary}（${detail}）` : summary)
     this.name = 'ComputerError'
     this.code = code

@@ -41,6 +41,7 @@ const manifest = {
     },
   },
   modifications: [
+    'SpaceUtilities.swift: log Space discovery failures to OSLog so stdout remains a framed helper channel.',
     'DialogService and FocusUtilities: prefer attached AXSheets, verify the retained editor against application or system focus, reuse exact paths before Return and report bounded picker phases.',
     'DialogService+FileDialogs.swift: require an existing selected file and retained owner checks before accepting a prepared attachment.',
     'BackgroundInputDriver.swift: use the existing exact-window single-click driver before dispatch when AX has no action on the foreground surface. Never retry a dispatched action.',

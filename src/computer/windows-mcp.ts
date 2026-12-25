@@ -1,12 +1,14 @@
 import { applicationPath, launchRegisteredApplication, matchesApplication, type ComputerApplication } from './application-inventory.js'
 import { actionKey } from './action-state.js'
 import { type DesktopFrame, desktopSummary, scopedInput, visibleSchema, nativeReads, observesWindow, normalizeWindowsKeys } from './native-policy.js'
+import { invalidMacInput, macCoordinator, validateMacArguments, validateMacCoordinator } from './macos-tool-policy.js'
 import { validateObservation } from './observation-policy.js'
 import { createHash, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { PermissionMode } from '../core/permissions.js'
 import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
+import { engineMetadata } from '../core/tool-diagnostics.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
 import { computerConfigPath, DESKTOP_TURN_MS, DESKTOP_TURN_STEPS, loadComputerConfig } from './config.js'
@@ -75,7 +77,7 @@ type Task = {
   launched: Set<string>
   steps: number
   uncertain: boolean
-  activationPending?: string
+  macActivations?: Map<string, { refreshed: boolean; retried: boolean; stage: string }>
   uncertainSheets: Map<string, { picker?: string; refreshed: boolean; hint?: string }>
   pendingConversation?: { target: string; contact: string }
   boundTarget?: DesktopWindow
@@ -339,6 +341,7 @@ export function createWindowsMcpToolHost(options: Options) {
         native, overlay, journal,
         remainingMs: DESKTOP_TURN_MS, runningSince: 0,
         once: new Set(), denied: new Set(), launched: new Set(), uncertainSheets: new Map(),
+        macActivations: native.platform === 'darwin' ? new Map() : undefined,
         steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }
       active = task
@@ -377,7 +380,9 @@ export function createWindowsMcpToolHost(options: Options) {
     const matches = catalog.applications.filter(app => applicationPath(app.path, task.native.platform) && matchesApplication(app, name))
     if (matches.length !== 1) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, matches.length
       ? '存在多个同名应用，请在权限面板核对路径并打开所需应用后选择窗口'
-      : '没有找到可验证的应用，请在 /computer-permissions 搜索或手动打开应用',
+      : task.native.platform === 'darwin'
+        ? '没有找到可验证的应用，先用 Computer list_windows 核对名称，再用 observe 传准确的 app'
+        : '没有找到可验证的应用，请在 /computer-permissions 搜索或手动打开应用',
       matches.length ? 'app_ambiguous' : 'app_unavailable')
     const app = matches[0]
     const path = applicationPath(app.path, task.native.platform)!
@@ -418,7 +423,8 @@ export function createWindowsMcpToolHost(options: Options) {
         if (!windows.length) await delay(300, undefined, { signal: task.signal })
       }
     }
-    if (!windows.length) throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
+    if (!windows.length) throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, undefined,
+      task.native.platform === 'darwin' ? 'mac_launch_unconfirmed' : undefined)
     const visible = (await discover(task, false)).filter(window => pathKey(window.path) === pathKey(path))
     if (!visible.length) return invalid('窗口受保护或已关闭，无法操作')
     return visible
@@ -469,7 +475,7 @@ export function createWindowsMcpToolHost(options: Options) {
     }
     if (!authorized(task, actual.path) || !options.checkPolicy(actual.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
-    if (actual.foreground && !actual.minimized && task.activationPending === identity(actual)) task.activationPending = undefined
+    if (actual.foreground && !actual.minimized) task.macActivations?.delete(identity(actual))
     if (surfaceChanged(task, expected, actual)) invalidateObservation(task)
     task.selected = actual
     return actual
@@ -478,7 +484,9 @@ export function createWindowsMcpToolHost(options: Options) {
     if (!task.native.hasProtectedContent) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED, '缺少密码保护检测')
     if (await task.native.hasProtectedContent(window)) {
       invalidateObservation(task)
-      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口包含密码控件，停止重试截图、激活和输入。请用户自行处理后重新观察', 'password_control')
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口包含密码控件，停止重试截图、激活和输入。' +
+        (task.native.platform === 'darwin' ? '用 Computer list_windows 查找其他已授权且无敏感内容的窗口' :
+          '请用户自行处理后重新观察'), 'password_control')
     }
     live(task)
   }
@@ -843,7 +851,7 @@ export function createWindowsMcpToolHost(options: Options) {
 
   function redactedFields(raw: unknown) {
     if (!raw || typeof raw !== 'object') return {}
-    const fields = ['window', 'app', 'elementId', 'x', 'y', 'coordinateSpace', 'keys', 'thenKeys',
+    const fields = ['window', 'app', ...(mac ? ['fileName', 'contact'] : []), 'elementId', 'x', 'y', 'coordinateSpace', 'keys', 'thenKeys',
       'deltaX', 'deltaY', 'text', 'value', 'query', 'path'].filter(key => Object.hasOwn(raw, key))
     return fields.length ? { redactedFields: fields } : {}
   }
@@ -863,9 +871,10 @@ export function createWindowsMcpToolHost(options: Options) {
     const publicName = publicNativeToolName(short)
     const read = nativeReads.has(short)
     const windowsKeys = short === 'keypress' && name.startsWith(WINCU_PREFIX)
+    const parameters = visibleSchema(descriptor.inputSchema, short, platformLabel)
     return {
       name: publicName, summary: desktopSummary(short, name.startsWith(WINCU_PREFIX), platformLabel),
-      parameters: visibleSchema(descriptor.inputSchema, short),
+      parameters,
       coordinatorOnly: true, desktopTool: true,
       capability: () => 'execute', describe: () => publicName, redactInput: redactedFields,
       target: () => active?.selected ? { kind: 'file', path: active.selected.path } : { kind: 'none' },
@@ -878,6 +887,8 @@ export function createWindowsMcpToolHost(options: Options) {
         }
         ctx.desktopStage?.('validation')
         const args = record(raw)
+        if (platformLabel === 'macOS' && !selectFile && descriptor.inputSchema)
+          validateMacArguments(short, args, parameters)
         const expectDownload = args.expectDownload === true
         const attachmentConfirmation = args.attachmentConfirmation
         delete args.attachmentConfirmation
@@ -1220,7 +1231,7 @@ export function createWindowsMcpToolHost(options: Options) {
           finishWrite(task)
           ctx.desktopReceipt?.({ status: verification! })
           return JSON.stringify({ ...receipt!, ok: true, verification,
-            ...(attachmentNavigation && !selectFile ? { observationRequired: true, status: '已请求前往文件夹。请重新截图，确认文件面板和路径框后再输入已核验路径。未识别时请用户协助，不重复操作。' } : {}),
+            ...(attachmentNavigation && !selectFile ? { observationRequired: true, status: '已请求前往文件夹。请重新截图，确认文件面板和路径框后再输入已核验路径。未识别时用 Computer list_windows 核对弹窗归属，不重复操作。' } : {}),
             ...(attachmentConfirmation ? { readback: '请立即截图核对正确会话中的新附件气泡和发送状态，派发不等于送达，不得重发。' } : {}),
             ...(changedSurface ? { focusChanged: true, observationRequired: true,
               status: '窗口已切换，请先重新观察，不要重复操作' } : {}),
@@ -1433,15 +1444,25 @@ export function createWindowsMcpToolHost(options: Options) {
     return liveMain
   }
 
+  function activationHint(task: Task, window: DesktopWindow) {
+    const pending = task.macActivations?.get(identity(window))
+    if (!pending) return '用 Computer observe 观察目标窗口。'
+    if (pending.retried) return '同窗恢复已用完。用 Computer list_windows 查找该应用其他可见窗口，勿重复 activate。'
+    if (!pending.refreshed) return '先用 Computer list_windows 刷新窗口，再用 observe 指定同一 window 恢复一次。'
+    return '窗口已刷新，用 Computer observe 指定这个 window 恢复一次。'
+  }
+
   async function activate(task: Task, ctx: ToolContext, allowRelated = false) {
     ctx.desktopStage?.('window_check')
     const started = performance.now()
     const window = await target(task, false)
     ctx.desktopWindow?.(window)
     const mac = task.native.platform === 'darwin'
-    const manual = () => new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED,
-      '无法确认目标窗口已置前。请用户切换到目标应用所在的桌面空间，再用 Computer observe 观察。不要重复 activate。', 'not_foreground')
-    if (mac && task.activationPending === identity(window)) throw manual()
+    const id = identity(window)
+    const pending = task.macActivations?.get(id)
+    const unresolved = () => new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED,
+      '未核实窗口置前，阶段 ' + task.macActivations?.get(id)?.stage + '。' + activationHint(task, window), 'not_foreground')
+    if (pending && (!pending.refreshed || pending.retried)) throw unresolved()
     task.needsObservation = true
     const key = ctx.callId ?? randomUUID()
     if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '激活动作已派发，不可重放')
@@ -1459,8 +1480,9 @@ export function createWindowsMcpToolHost(options: Options) {
             error.code !== COMPUTER_ERROR.OPEN_MANUALLY) throw error
         if (error.diagnosticReason !== 'window_check_unavailable' || current.onScreen !== false ||
             !(current.mainWindow || current.preferredWindow) || !regularMacWindow(current) || !current.processStartedAt ||
-            current.processStartedAt === '0' || task.uncertain || task.boundTarget) {
-          task.activationPending = identity(current)
+            current.processStartedAt === '0' || (task.uncertain && !pending) || task.boundTarget ||
+            task.uncertainSheets.size || task.pendingConversation) {
+          task.macActivations?.set(id, { refreshed: false, retried: !!pending, stage: 'protection' })
           throw error
         }
         // An off-Space AX tree may only become readable after focus. Only
@@ -1476,13 +1498,26 @@ export function createWindowsMcpToolHost(options: Options) {
     startWrite(task, 'activate', key)
     const dispatch = performance.now()
     ctx.desktopTiming?.('activationJournal', dispatch - checked)
+    let phase = 'readback'
+    if (pending) pending.retried = true
     try {
       try {
         ctx.desktopStage?.('activation')
-        await peer!.callTool('BudingxActivate', { _budingx_target: {
+        const result = await peer!.callTool('BudingxActivate', { _budingx_target: {
           ...current, configPath: computerConfigPath(options.home), parentPid: process.pid
         } }, task.signal)
+        if (mac && ctx.desktopEvidence) {
+          const response = windowsMcpResult(result)
+          if (typeof response === 'string' && response.startsWith('{')) {
+            try { ctx.desktopEvidence(JSON.parse(response)) } catch { /* Readback remains authoritative. */ }
+          }
+        }
       } catch (error) {
+        if (mac && error instanceof ComputerError) {
+          const evidence = engineMetadata({ receipt: error.engineReceipt })
+          phase = String(evidence.activationPhase ?? error.diagnosticReason ?? error.code)
+          if (error.engineReceipt) ctx.desktopEvidence?.({ receipt: error.engineReceipt })
+        }
         // An engine failure can arrive after the app has already switched Spaces.
         // Read back the selected window, never dispatch a second activation.
         if (!(mac && error instanceof ComputerError && error.code === COMPUTER_ERROR.ENGINE_ERROR) &&
@@ -1504,8 +1539,8 @@ export function createWindowsMcpToolHost(options: Options) {
         if (performance.now() >= deadline) {
           if (allowRelated && await recoverForeground(task, window, await discover(task, false))) break
           if (mac) {
-            task.activationPending = identity(window)
-            throw manual()
+            task.macActivations?.set(id, { refreshed: false, retried: !!pending, stage: phase })
+            throw unresolved()
           }
           throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, '请手动切换到已授权的目标窗口')
         }
@@ -1620,10 +1655,10 @@ export function createWindowsMcpToolHost(options: Options) {
       if (!verified || dispatched) invalidateObservation(task)
       return JSON.stringify({ ok: verified, action: 'open_conversation', state, reason, verified, dispatched,
         status: verified ? '已核对右侧会话标题。下一步先观察当前聊天窗口并复核收件人。'
-          : state === 'ambiguous' ? '多个同名会话，未点击。请用户确认具体联系人，勿发送。'
+          : state === 'ambiguous' ? '多个同名会话，未点击。用 computer_screenshot 核对任务中指定的联系人，勿发送。'
           : state === 'moved' ? '两次观察不一致，未点击。请先重新观察，不能发送。'
           : state === 'unconfirmed' ? '目标会话尚未核验。请核对原窗口和联系人，禁止重复点击或发送。'
-          : '未确认唯一会话，未点击。请根据最新观察使用通用工具定位，发送前核对收件人。无法核验时请用户确认。' })
+          : '未确认唯一会话，未点击。请根据最新观察使用通用工具定位，发送前核对收件人。无法核验时停止发送。' })
     }
     if (verifyOnly) {
       const match = await observe()
@@ -1641,7 +1676,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (first.state === 'selected') return report(first.state)
     if (task.pendingConversation) return report('unconfirmed')
     if (first.state !== 'row') return report(first.state)
-    if (!available('click')) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '核验到列表候选，但本轮未允许点击。请手动打开后重新核验。')
+    if (!available('click')) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '核验到列表候选，但本轮未允许点击。用 computer_snapshot 核对当前可用操作。')
     const second = await observe()
     if (second.state !== 'row') return report(second.state)
     if (Math.abs(first.x - second.x) > 2 || Math.abs(first.y - second.y) > 2) return report('moved')
@@ -1668,22 +1703,20 @@ export function createWindowsMcpToolHost(options: Options) {
   const actions = ['observe', 'windows', 'list_windows', 'select', 'activate', 'status', 'stop']
   if (mac) actions.push('open_conversation', 'prepare_attachment', 'select_attachment')
   tools.push(serialize({ name: 'Computer', coordinatorOnly: true, desktopTool: true, traceActions: actions,
-    summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。' +
-      (mac ? 'macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先观察目标聊天窗口，再用 prepare_attachment 核对文件与收件人。打开文件面板后截图，用 select_attachment 选择已准备文件，不传路径。发送前须核对收件人，结果未知禁止重发。' : ''),
-    parameters: { type: 'object', additionalProperties: false, properties: {
-      action: { type: 'string', enum: actions },
-      ...(mac ? {
-        fileName: { type: 'string', description: 'prepare_attachment 专用。仅当前任务中用户指定的桌面文件名，不传路径。' },
-        contact: { type: 'string', description: 'prepare_attachment 和 open_conversation 必填。open_conversation 只传 action 和 contact，照录当前任务中用户明确点名的微信会话全名。未点名请向用户询问。' }
-      } : {}),
-      window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
-    }, required: ['action'] },
+    ...(mac ? macCoordinator(actions) : {
+      summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。',
+      parameters: { type: 'object', additionalProperties: false, properties: {
+        action: { type: 'string', enum: actions },
+        window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
+      }, required: ['action'] },
+    }),
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
       try { return { action: coordinatorInput(raw).action, ...redactedFields(raw) } } catch { return {} }
     },
     async execute(raw, ctx) {
       const input = coordinatorInput(raw)
       ctx.traceToolInput?.('Computer', input)
+      if (mac) validateMacCoordinator(input, actions)
       if (input.action === 'stop') {
         if (!ctx.sessionId || !ctx.turnId) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
         stoppedTurns.set(ctx.sessionId, ctx.turnId)
@@ -1709,20 +1742,27 @@ export function createWindowsMcpToolHost(options: Options) {
         const contact = typeof input.contact === 'string' ? input.contact.trim().normalize('NFC') : ''
         if (!ctx.prepareAttachment || task.native.platform !== 'darwin')
           throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '当前无法准备桌面附件。', 'attachment_unavailable')
-        if (!file || !contact || cleanDisplayText(contact) !== contact ||
+        if (!file.trim()) return invalidMacInput('prepare_attachment 缺少 fileName。必填 fileName 和 contact，文件名不含路径。')
+        if (/[\\/:\p{Cc}\p{Cf}]/u.test(file) || file.startsWith('.'))
+          return invalidMacInput('fileName 仅传桌面文件名，不接受目录、完整路径或隐藏文件。')
+        if (!contact) return invalidMacInput('prepare_attachment 缺少 contact。补充原请求中的收件人全名，并保留 fileName。')
+        if (contact.length > 40 || cleanDisplayText(contact) !== contact ||
             Object.keys(input).some(k => !['action', 'contact', 'fileName'].includes(k)))
           throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '仅传 action、fileName 和 contact。', 'invalid_parameters')
-        if (!namesDesktopTransfer(ctx.userRequest ?? '', file, contact))
-          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请用户在同一条指令里明确指定桌面文件名和微信收件人。只接受文件名，不传路径。', 'transfer_not_named')
+        const request = ctx.userRequest ?? ''
+        const stem = basename(file, extname(file))
+        const exact = namesDesktopTransfer(request, file, contact)
+        if (!exact && !namesDesktopTransfer(request, stem, contact))
+          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请核对原请求中的文件名与发送目标。fileName 只传文件名，contact 只传收件人全名，勿加入应用名或“里的”。', 'transfer_not_named')
         const window = await target(task)
         ctx.desktopWindow?.(window)
         if (!task.observedBounds || task.needsObservation || !sameBounds(task.observedBounds, window.bounds) ||
             !await verifyRecipient(task, ctx, window, contact))
           throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,'请先观察并核对当前聊天对象，再准备附件。')
         try {
-          const info = await ctx.prepareAttachment(file, contact, window)
+          const info = await ctx.prepareAttachment(file, contact, window, exact && extname(file) ? undefined : stem)
           live(task)
-          return JSON.stringify({ok:true, fileName:file, ...info, recipientVerified:true,
+          return JSON.stringify({ok:true, fileName:basename(info.path), ...info, recipientVerified:true,
             status:'打开文件选择面板并截图后直接调用 Computer {"action":"select_attachment"}，不传路径，不要先点文件列表。仅在明确未派发时改用 Cmd+Shift+G。回到原聊天后截图核对收件人和待发文件。仅在发送时提供 attachmentConfirmation 的 recipient、fileName、bytes。发送后截图核对，切勿重发。'})
         } catch (error) {
           live(task)
@@ -1741,10 +1781,24 @@ export function createWindowsMcpToolHost(options: Options) {
         if (reason) throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, undefined, reason)
         return openConversation(task, ctx, contact)
       }
-      if (input.action === 'status') return '内置 Computer Use 引擎' + (peer ? '已连接；' : '尚未连接；') +
-        (task.uncertain ? '最近一次动作结果未确认，请先观察目标界面' : '任务运行中')
+      if (input.action === 'status') {
+        const status = '内置 Computer Use 引擎' + (peer ? '已连接；' : '尚未连接；') +
+          (task.uncertain ? '最近一次动作结果未确认，请先观察目标界面' : '任务运行中')
+        if (task.native.platform !== 'darwin') return status
+        if (!task.selected) return status + '。尚未选择窗口，用 Computer list_windows 或 observe 传 app。'
+        const selected = await target(task, false)
+        const pending = task.macActivations?.get(identity(selected))
+        return status + '。window=' + selected.hwnd + ' foreground=' + selected.foreground +
+          ' onScreen=' + (selected.onScreen ?? 'unknown') + ' minimized=' + selected.minimized +
+          (pending ? ' activation=' + pending.stage : '') + '。' + activationHint(task, selected)
+      }
       if (input.action === 'windows') {
-        return JSON.stringify(windowList(windowChoices(task, await discover(task))))
+        const windows = windowChoices(task, await discover(task))
+        if (task.macActivations) for (const window of windows) {
+          const pending = task.macActivations.get(identity(window))
+          if (pending && !pending.retried) pending.refreshed = true
+        }
+        return JSON.stringify(windowList(windows))
       }
       if (input.action === 'select') {
         ctx.desktopStage?.('validation')
@@ -1752,7 +1806,8 @@ export function createWindowsMcpToolHost(options: Options) {
           invalidateObservation(task)
           return JSON.stringify({
             selectionRequired: true, windows: windowList(windowChoices(task, await discover(task, false))),
-            status: '尚未选择。请用 observe 并将目标 hwnd 字符串传入 window。'
+            status: task.native.platform === 'darwin' ? '尚未选择。请用 observe 并将目标窗口标识字符串传入 window。'
+              : '尚未选择。请用 observe 并将目标 hwnd 字符串传入 window。'
           })
         }
         if (typeof input.window !== 'string') throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, 'window 必须是 hwnd 字符串')

@@ -137,14 +137,16 @@ export function namesDesktopTransfer(request: string, file: string, contact: str
   const name = file.normalize('NFC')
   const at = text.indexOf(name)
   if (!name || at < 0 || !namesContact(text, contact) || !/(微信|wechat|weixin)/i.test(text) ||
-      !/(桌面|desktop)/i.test(text) || /(?:不要|禁止|别|勿|不)(?:发送|发给|传给|发)|do not send/i.test(text)) return false
+      /不要|禁止|别发|勿发|不发|不要传|别将|勿将|别把|勿把|do not send|don't send/i.test(text) ||
+      /下载目录|下载文件夹|文档目录|downloads[\\/]|documents[\\/]/i.test(text)) return false
   const before = text.slice(0, at)
   const after = text.slice(at + name.length)
-  if (/[\p{L}\p{N}_.\/\\-]$/u.test(before) && !/(?:桌面上?的?|名为|叫做)$/u.test(before)) return false
+  if (/[\p{L}\p{N}_.\/\\-]$/u.test(before) && !/(?:桌面上?的?|名为|叫做|将|把)$/u.test(before)) return false
+  if (!/(桌面|desktop)/i.test(text) && !/^(?:请|帮我|请帮我|麻烦)?(?:将|把)?\s*[「“‘"']?$/u.test(before)) return false
   if (/^[\p{L}\p{N}_.-]/u.test(after) && !/^(?:的|通过|文件|发给|发送)/u.test(after)) return false
   const destinations = [...text.matchAll(/(?:发给|发送给|传给|发至|发送至|\bto\s+)\s*[「“‘"']?/giu)]
   if (destinations.length !== 1 || !/(?:发给|发送给|传给|发至|发送至|\bsend\b|\bshare\b)/iu.test(text)) return false
   const verb = destinations[0]
-  const rest = text.slice(verb.index! + verb[0].length)
+  const rest = text.slice(verb.index! + verb[0].length).replace(/^(?:微信|wechat|weixin)(?:(?:里|中)的?|的)?\s*(?:联系人)?\s*[「“‘"']?/iu, '')
   return rest.startsWith(contact) && !/^[\p{L}\p{N}_]/u.test(rest.slice(contact.length))
 }

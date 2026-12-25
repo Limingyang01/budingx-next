@@ -1173,6 +1173,50 @@ test('macOS observe identifies the AX main window among hidden untitled siblings
   assert.deepEqual(state.calls.map(c=>c.name),['BudingxActivate',prefix+'snapshot'])
   assert.ok(state.calls.every(c=>c.args._budingx_target.hwnd==='7'))
 })
+test('macOS one fresh inventory permits one exact off-Space activation recovery', async t => {
+  const { state, call } = await fixture(t)
+  state.platform = 'darwin'
+  Object.assign(state.window, { foreground: false, onScreen: false, preferredWindow: true })
+  state.checkContent = () => {
+    if (!state.window.foreground)
+      throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, undefined, 'window_check_unavailable')
+    return false
+  }
+  let attempts = 0
+  state.hook = name => {
+    if (name === 'BudingxActivate' && ++attempts === 2)
+      Object.assign(state.window, { foreground: true, onScreen: true })
+  }
+  await assert.rejects(call('Computer', { action: 'observe' }), /list_windows/)
+  await assert.rejects(call('activate_window'), /list_windows/)
+  assert.equal(attempts, 1)
+  assert.match(await call('Computer', { action: 'status' }), /onScreen=false.*list_windows/)
+  await call('Computer', { action: 'list_windows' })
+  await call('Computer', { action: 'observe', window: '7' })
+  assert.equal(attempts, 2)
+  assert.equal(state.calls.at(-1).name, prefix + 'snapshot')
+})
+
+test('macOS activation recovery is bounded across aliases and reports a private-safe stage', async t => {
+  const { state, call } = await fixture(t)
+  state.platform = 'darwin'
+  Object.assign(state.window, { foreground: false, onScreen: false, preferredWindow: true })
+  const evidence = {}
+  const ctx = { desktopEvidence: value => Object.assign(evidence, engineMetadata(value)) }
+  state.hook = () => {
+    const error = new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+    error.engineReceipt = { activationPhase: 'space', spaceState: 'unavailable', title: 'PRIVATE' }
+    throw error
+  }
+  await assert.rejects(call('Computer', { action: 'activate' }, ctx), /space.*list_windows/)
+  await call('Computer', { action: 'windows' })
+  await assert.rejects(call('activate_window', {}, ctx), /恢复已用完/)
+  await call('Computer', { action: 'list_windows' })
+  await assert.rejects(call('Computer', { action: 'observe', window: '7' }, ctx), /恢复已用完/)
+  assert.equal(state.calls.length, 2)
+  assert.deepEqual(evidence, { activationPhase: 'space', spaceState: 'unavailable' })
+})
+
 test('macOS failed activation does not repeat across tool aliases, manual focus restores observation',async t=>{
   const {state,call} = await fixture(t)
   state.platform='darwin'
@@ -1603,6 +1647,31 @@ test('optional conversation lookup does not change generic desktop permissions',
     {code:COMPUTER_ERROR.NOT_DISPATCHED})
 })
 
+test('macOS prepare_attachment resolves only a unique desktop stem and a named destination', async t => {
+  const { createAttachmentGuard } = await import('../../tui/dist/browser/desktop-download.js')
+  const { home, state, call } = await fixture(t, {}, publicPrefix)
+  const directory = join(home, 'Desktop')
+  await mkdir(directory)
+  await writeFile(join(directory, 'test001.txt'), 'hello')
+  state.platform = 'darwin'
+  Object.assign(state.window, { app: 'WeChat', title: '菜菜', windowRole: 'window' })
+  const guard = createAttachmentGuard(false, home)
+  const ctx = { userRequest: '将test001的文件发给微信里的菜菜', prepareAttachment: guard.prepareLocal }
+  const prepare = (args, userRequest = ctx.userRequest) =>
+    call('Computer', { action: 'prepare_attachment', ...args }, { ...ctx, userRequest })
+  await call('snapshot')
+  const args = { contact: '菜菜', fileName: 'test001.txt' }
+  await assert.rejects(prepare({ fileName: args.fileName }), { code: COMPUTER_ERROR.INVALID_INPUT, message: /缺少.*contact/ })
+  await assert.rejects(prepare({ contact: args.contact }), { code: COMPUTER_ERROR.INVALID_INPUT, message: /缺少.*fileName/ })
+  for (const request of ['不要将test001的文件发给微信里的菜菜','将test001.pdf发给微信里的菜菜',
+    '将test001的文件发给微信里的菜菜酱','将下载目录里的test001发给微信里的菜菜'])
+    await assert.rejects(prepare(args, request))
+  await writeFile(join(directory, 'test001.pdf'), 'other')
+  await assert.rejects(prepare(args), /多个|不唯一/)
+  await rm(join(directory, 'test001.pdf'))
+  assert.equal(JSON.parse(await prepare(args)).fileName, 'test001.txt')
+})
+
 test('desktop document to a named chat: verify local file, picker, recipient, single dispatch and readback',async t=>{
   const {createAttachmentGuard}=await import('../../tui/dist/browser/desktop-download.js')
   const {home,state,call}=await fixture(t,{},publicPrefix)
@@ -1695,7 +1764,7 @@ test('round 8: prepared file can open Go to Folder on the observed attached shee
   assert.equal(state.calls.at(-1).args._budingx_target.attachmentNavigation,true)
   assert.equal(guard.diagnostics().attachmentStage,'awaiting_picker')
   const waiting=JSON.parse((await run('screenshot')).text)
-  assert.match(waiting.attachmentHint,/求助/)
+  assert.match(waiting.attachmentHint,/list_windows/)
   await assert.rejects(run('keypress',go),{code:COMPUTER_ERROR.NOT_DISPATCHED})
   await assert.rejects(run('type_text',{text:path}),{code:COMPUTER_ERROR.NOT_DISPATCHED})
   state.window={...state.window,filePicker:true}

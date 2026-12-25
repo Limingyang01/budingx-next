@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, extname, isAbsolute, join, relative } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AttachmentTarget, ToolContext } from '../core/tools.js'
 import { availability } from './delivery.js'
@@ -140,15 +140,25 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
     return true
   }
   return {
-    async prepareLocal(fileName: string, recipient: string, target: AttachmentTarget) {
+    async prepareLocal(fileName: string, recipient: string, target: AttachmentTarget, stem?: string) {
       if (strict || current || selected || attempted || !wechat(target) || target.windowRole !== 'window' ||
           !target.foreground || target.filePicker || target.focusedSearch || target.ownerHwnd ||
           !recipient || !fileName || basename(fileName) !== fileName || /^[.]/.test(fileName) ||
           /[\\/:\p{Cc}\p{Cf}]/u.test(fileName)) return reject('invalid_local_file','请先核对桌面文件与收件人。')
       const directory = join(home, 'Desktop')
-      const path = join(directory, fileName)
       if (!(await lstat(directory)).isDirectory() || relative(directory,await realpath(directory)))
         return reject('invalid_local_file','无法确认桌面目录。')
+      if (stem) {
+        const matches = (await readdir(directory)).filter(entry =>
+          entry === stem || basename(entry, extname(entry)) === stem)
+        if (matches.length > 1)
+          return reject('invalid_local_file', '桌面有多个同名文件，无法唯一确定扩展名。停止选择，核对任务指定的完整文件名。')
+        if (!matches.length || (fileName !== stem && fileName !== matches[0]))
+          return reject('invalid_local_file', '桌面未找到匹配的文件。核对 fileName，勿猜测扩展名。')
+        fileName = matches[0]
+        if (/[\\/:\p{Cc}\p{Cf}]/u.test(fileName)) return reject('invalid_local_file', '文件名包含无效字符。')
+      }
+      const path = join(directory, fileName)
       const stat = await lstat(path)
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > 64 * 1024 * 1024)
         return reject('invalid_local_file','仅支持桌面目录下不超过 64 MiB 的普通文件。')
@@ -186,10 +196,10 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
       observed = visual && wechat(target) ? target : undefined
       if (attempted && localRecipient && observed && sameWindow(chat, target) && chat?.title === target.title) stage = 'send_recheck'
       if (!strict || attempted || !wechat(target)) return
-      if (selecting) return '文件选择结果未知，请用户核对。不要重新选文件或发送。'
+      if (selecting) return '文件选择结果未知。用 computer_screenshot 核对界面，禁止重新选择或发送。'
       if (localRecipient && !isPicker(target) && !sameWindow(chat,target)) {
         if (selected || !attachedSheet(target)) return
-        if (navigationSheet) return '仍未识别到文件面板。立即向用户求助，请用户打开路径框后再观察。不要重复按键、输入路径或发送。'
+        if (navigationSheet) return '仍未识别到文件面板。用 Computer list_windows 核对弹窗归属，再用 observe 指定窗口。不要重复按键、输入路径或发送。'
         return visual ? '同一会话出现附属弹窗。若确为文件选择面板，单独按 Cmd+Shift+G，再截图确认路径框。' :
           '请先截图核对弹窗，尚不能输入路径。'
       }
@@ -243,7 +253,7 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
         return { attachmentNavigation: true, selectionPath: current.path }
       }
       if (localRecipient && !sending && text !== current?.path) return
-      if (selecting) return reject('selection_unknown','上次文件选择尚未确认，请用户核对。禁止重试或发送。')
+      if (selecting) return reject('selection_unknown','上次文件选择尚未确认，用 computer_screenshot 核对。禁止重试或发送。')
       // A new AXSheet can precede recognition of NSOpenPanel. Authorize one
       // navigation chord, never a path, confirmation, click or arbitrary key.
       if (localRecipient && current && sending && !attempted && !selected &&
@@ -257,7 +267,7 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
           return { attachmentNavigation: true }
         }
         return reject('picker_unconfirmed', navigationSheet
-          ? '已尝试前往文件夹。请重新观察；仍未识别文件面板时请用户手动打开路径框，不要重复按键或输入路径。'
+          ? '已尝试前往文件夹。用 Computer list_windows 核对新弹窗，再用 observe 指定窗口，不要重复按键或输入路径。'
           : '当前弹窗未确认为文件面板。请先截图核对，若确为打开面板，仅单独按 Cmd+Shift+G，再观察路径框。')
       }
       if (localRecipient && (!chat || !target || !sending || !sameProcess(chat,target) ||

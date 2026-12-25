@@ -24,6 +24,12 @@ private struct PickerFailure: Error {
     let phase: String?
 }
 
+private struct ActivationFailure: Error {
+    let phase: String
+    let space: String
+    let failure: DesktopActionFailure?
+}
+
 func fail(_ code: String, _ message: String) -> HelperError {
     HelperError(code: code, message: message)
 }
@@ -1363,8 +1369,8 @@ final class Helper {
               bundle.resolvingSymlinksInPath().path == URL(fileURLWithPath: target.path).resolvingSymlinksInPath().path
         else { throw fail("not_found", "目标应用已变化") }
 
-        // Off-Space AX handles may appear only after application activation.
-        // Both stages use Peekaboo's verified dispatch and readback.
+        var phase = "app"
+        var space = "not_requested"
         do {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid {
                 try overlay.checkInput()
@@ -1372,26 +1378,52 @@ final class Helper {
                 try await self.apps.activateApplication(request: ApplicationActivationRequest(
                     identifier: "PID:\(target.pid)", expectedIdentity: identity.processIdentity))
             }
+            // The window focus service preflights AX before switching Spaces.
+            // Off-screen windows may have no AX handle until their Space is active.
+            if anyBool(params["offScreen"]) == true {
+                phase = "space"
+                let spaces = SpaceManagementService()
+                let id = CGWindowID(target.windowId)
+                let memberships = spaces.getSpacesForWindow(windowID: id)
+                if memberships.isEmpty {
+                    space = "unavailable"
+                } else if memberships.contains(where: { $0.isActive }) {
+                    space = "already_active"
+                } else {
+                    try overlay.checkInput()
+                    let identity = try checkedIdentity(target)
+                    space = "switch_requested"
+                    _ = try await spaces.switchToWindowSpaceResult(windowID: id, expectedIdentity: identity)
+                    _ = try checkedIdentity(target)
+                    guard spaces.getSpacesForWindow(windowID: id).contains(where: { $0.isActive }) else {
+                        throw ActivationFailure(phase: phase, space: "unconfirmed", failure: nil)
+                    }
+                    space = "verified"
+                }
+            }
+            phase = "window"
             if focusedWindow(target.pid)?.focus.id != target.windowId {
                 try overlay.checkInput()
                 let identity = try checkedIdentity(target)
                 _ = try await self.windows.focusWindowActionResult(target: windowTarget, expectedIdentity: identity)
             }
+        } catch let error as ActivationFailure {
+            throw error
         } catch let error as HelperError {
             throw error
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw fail("activation", "未能确认精确窗口焦点")
+            throw ActivationFailure(phase: phase, space: space, failure: error as? DesktopActionFailure)
         }
         try overlay.checkInput()
         _ = try checkedIdentity(target)
         // Node polls the exact pid, process generation and window after this
         // request. A native acknowledgement alone never grants input.
         guard focusedWindow(target.pid)?.focus.id == target.windowId else {
-            throw fail("activation", "等待系统完成窗口切换")
+            throw ActivationFailure(phase: "readback", space: space, failure: nil)
         }
-        return actionContent(["activated": true])
+        return actionContent(["activated": true, "receipt": ["activationPhase": "readback", "spaceState": space]])
     }
 
     func closeWindow(_ params: [String: Any]) async throws -> [String: Any] {
@@ -1615,8 +1647,11 @@ struct BudingxComputerHelper {
         } catch {
             let code: String
             let picker = error as? PickerFailure
-            let actionFailure = picker?.failure ?? (error as? DesktopActionFailure)
-            if let refusal = error as? HelperError {
+            let activation = error as? ActivationFailure
+            let actionFailure = activation?.failure ?? picker?.failure ?? (error as? DesktopActionFailure)
+            if activation != nil {
+                code = "activation"
+            } else if let refusal = error as? HelperError {
                 code = refusal.code
             } else if let failure = actionFailure {
                 code = failure.outcome.dispatchState.mutationDispatched ? "input_unknown" : "not_dispatched"
@@ -1626,9 +1661,11 @@ struct BudingxComputerHelper {
                 code = "failed"
             }
             var detail: [String: Any] = ["code": code]
-            if let failure = actionFailure {
-                var receipt = engineReceipt(failure.outcome)
+            if actionFailure != nil || activation != nil {
+                var receipt = actionFailure.map { engineReceipt($0.outcome) } ?? [:]
                 receipt["pickerPhase"] = picker?.phase
+                receipt["activationPhase"] = activation?.phase
+                receipt["spaceState"] = activation?.space
                 detail["receipt"] = receipt
             }
             writeFrame(["id": id, "ok": false, "error": detail])

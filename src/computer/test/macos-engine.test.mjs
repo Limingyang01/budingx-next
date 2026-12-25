@@ -139,12 +139,14 @@ test('macOS distinguishes screen recording from event posting and does not dispa
 })
 
 test('macOS helper protocol rechecks protection after a single off-Space activation before snapshot', async t => {
-  const { call, ops } = await macHost(t, '--off-space')
+  const { call, ops, log } = await macHost(t, '--off-space')
   await call('Computer', { action: 'observe', app: 'Notes' })
   const steps = await ops()
   const activation = steps.indexOf('activate_window')
   const snapshot = steps.indexOf('snapshot')
   assert.equal(steps.filter(op => op === 'activate_window').length, 1)
+  const events = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(events.find(row => row.op === 'activate_window').params.offScreen, true)
   assert.ok(steps.slice(0, activation).includes('hasProtectedContent'))
   assert.ok(snapshot > activation && steps.slice(activation + 1, snapshot).includes('hasProtectedContent'))
 })
@@ -160,9 +162,9 @@ test('macOS background wait checks only the selected window without activating o
   assert.ok(!(await ops()).some(op => ['activate_window', 'keypress', 'snapshot'].includes(op)))
 })
 
-test('macOS once approval matches mixed-case bundle and cold launch reports manual opening', async t => {
+test('macOS once approval matches mixed-case bundle and cold launch reports a window inventory recovery', async t => {
   const { call, ops } = await macHost(t, '--empty', false)
-  await assert.rejects(call('Computer', { action: 'observe', app: 'Notes' }), { code: 'BUDINGX_COMPUTER_023', message: /手动打开/ })
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Notes' }), { code: 'BUDINGX_COMPUTER_023', message: /list_windows/ })
   await assert.rejects(call('computer_snapshot'), { code: 'BUDINGX_COMPUTER_022' })
   assert.equal((await ops()).filter(op => op === 'launch').length, 1)
 })
@@ -194,6 +196,11 @@ test('Computer offers only actions supported by the desktop backend before conne
     }
     assert.equal('fileName' in fields, platformLabel === 'macOS')
     assert.equal('contact' in fields, platformLabel === 'macOS')
+    if (platformLabel === 'macOS') {
+      assert.doesNotMatch(coordinator.summary, /请用户|手动置前|手动切换/)
+      assert.match(fields.action.description, /prepare_attachment 必传 fileName 和 contact/)
+      assert.match(coordinator.summary, /"action":"observe","window"/)
+    }
   }
 })
 
@@ -412,6 +419,48 @@ test('incomplete OCR cannot establish disappearance', async t => {
     condition: 'text', query: 'partial', appear: false, timeoutMs: 100, intervalMs: 50, _budingx_target: target
   })
   assert.equal(JSON.parse(result.content[0].text).conclusive, false)
+})
+
+test('macOS all native descriptors accept a valid request through the helper adapter', async t => {
+  const peer = await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(() => peer.close())
+  const point = { x: 30, y: 40 }
+  const element = { elementId: 'e1' }
+  const inputs = {
+    snapshot: { includeScreenshot: false }, screenshot: {}, accessibility_tree: { maxDepth: 4 },
+    find: { query: 'Save' }, element_info: element, ocr: { query: 'Hello' },
+    click: point, double_click: element, move: point, drag: { path: [point, { x: 40, y: 60 }] },
+    scroll: { ...point, deltaY: 120 }, type_text: { text: 'example' }, keypress: { keys: ['cmd', 'f'] },
+    focus: element, invoke: { ...element, action: 'default' }, set_value: { ...element, value: '' },
+    wait: { milliseconds: 1 }, wait_for: { condition: 'element', query: 'Save' },
+    activate_window: {}, move_window: point, close_window: {}
+  }
+  for (const { name } of peer.tools) {
+    const input = inputs[name.slice(9)]
+    assert.ok(input, name)
+    const result = await peer.callTool(name, { ...input, _budingx_target: target })
+    assert.equal(JSON.parse(result.content[0].text).ok, true, name)
+  }
+})
+
+test('macOS all native descriptors reject malformed arguments before dispatch with field guidance', async t => {
+  const peer = await createMacComputerEngine(fixtureOptions(await temp(t))).connect()
+  t.after(() => peer.close())
+  const cases = {
+    snapshot: { maxDepth: 13 }, accessibility_tree: { maxNodes: 0 }, screenshot: { region: [] },
+    click: { x: 20 }, double_click: { elementId: 'a', x: 2, y: 4 }, move: { x: 3.5, y: 2 },
+    scroll: { x: 10, y: 20, deltaY: 'down' }, drag: { path: [{ x: 10 }, { x: 20, y: 30 }] },
+    type_text: { text: '' }, keypress: { keys: ['cmd+f'] }, focus: { elementId: ' ' },
+    invoke: { elementId: 'a', action: 'press' }, set_value: { elementId: 'x', value: 3 },
+    wait: { milliseconds: -1 }, wait_for: { condition: 'text' }, ocr: { query: 2 },
+    find: { query: ' ' }, element_info: {}, activate_window: { window: '77' },
+    close_window: { force: true }, move_window: { x: 12 }
+  }
+  assert.deepEqual(Object.keys(cases).sort(), peer.tools.map(tool => tool.name.slice(9)).sort())
+  for (const [op, input] of Object.entries(cases)) {
+    await assert.rejects(peer.callTool('computer_' + op, { ...input, _budingx_target: target }),
+      error => error.diagnosticReason === 'invalid_parameters' && error.message.includes('computer_' + op), op)
+  }
 })
 
 test('unsupported actions are rejected before dispatch even without schema validation', async t => {

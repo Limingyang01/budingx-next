@@ -1434,7 +1434,9 @@ export class Session {
   private pendingDesktopRequest?: { text: string; after: 'interrupt' | 'window' }
 
   private isWeChatTransfer(request: string) {
-    return /桌面|desktop/i.test(request) && /微信|wechat|weixin/i.test(request) &&
+    const localFile = /桌面|desktop/i.test(request) ||
+      (this.options.resolveComputerCapability?.().platform === 'macOS' && /文件|文档/.test(request))
+    return localFile && /微信|wechat|weixin/i.test(request) &&
       /发给|发送给|传给|发至|发送至|send|share/i.test(request)
   }
 
@@ -2625,6 +2627,7 @@ export class Session {
     if (toolTrace && handler?.desktopTool) this.desktopTraces.add(toolTrace)
     const diagnostic = (values: TraceAttributes) => this.traceAttributes(toolTrace, traceMetadata(values))
     const monitored = toolTrace && (handler?.desktopTool || call.name === 'Browser')
+    const macTrace = !!monitored && !!handler?.desktopTool && this.options.resolveComputerCapability?.().platform === 'macOS'
     let input: unknown
     try {
       input = JSON.parse(call.arguments || '{}')
@@ -2635,7 +2638,7 @@ export class Session {
         true, ERROR_CODES.providerToolArgumentsInvalid, toolTrace)
       return {}
     }
-    if (monitored) diagnostic({ ...argumentMetadata(call, input), provider: turn.provider.protocol ?? 'custom',
+    if (monitored) diagnostic({ ...argumentMetadata(call, input, false, macTrace), provider: turn.provider.protocol ?? 'custom',
       stage: 'preflight', ...(handler?.desktopTool ? { engineCalled: false, dispatchState: 'not_attempted' } : {}) })
     if (turn.humanRequest && handler?.availableForRequest?.(turn.humanRequest) === false) {
       this.traceEnd(toolTrace, 'blocked')
@@ -2705,7 +2708,7 @@ export class Session {
     if (preTool?.updatedInput !== undefined) {
       input = preTool.updatedInput as Record<string, unknown>
       if (monitored) {
-        const shape = fieldShape(input)
+        const shape = fieldShape(input, macTrace)
         diagnostic({ hookRewritten: true, effectiveFields: shape.fields, effectiveTypes: shape.types, effectiveUnknownCount: shape.unknown,
           effectiveState: shape.state })
       }
@@ -3000,7 +3003,7 @@ export class Session {
         desktopRecovery: handler.desktopTool ? kind => diagnostic({ desktopRecovery: kind }) : undefined,
         traceToolInput: monitored ? (name, args) => {
           if (name !== call.name) return // Computer.observe may call a snapshot internally
-          const shape = fieldShape(args)
+          const shape = fieldShape(args, macTrace)
           diagnostic({ toolFields: shape.fields, toolTypes: shape.types, toolUnknownCount: shape.unknown })
         } : undefined,
         desktopStage: handler.desktopTool && toolTrace ? stage => diagnostic({
