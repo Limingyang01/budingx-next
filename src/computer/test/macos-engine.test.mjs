@@ -190,11 +190,12 @@ test('Computer offers only actions supported by the desktop backend before conne
     const coordinator = host.tools[0]
     const fields = coordinator.parameters.properties
     assert.ok(fields.action.enum.includes('observe'))
-    for (const action of ['open_conversation', 'prepare_attachment', 'select_attachment']) {
+    for (const action of ['open_conversation', 'prepare_attachment', 'select_attachment', 'resolve_file', 'file_dialog_select']) {
       assert.equal(fields.action.enum.includes(action), platformLabel === 'macOS')
       assert.equal(coordinator.summary.includes(action), platformLabel === 'macOS')
     }
     assert.equal('fileName' in fields, platformLabel === 'macOS')
+    assert.equal('directory' in fields, platformLabel === 'macOS')
     assert.equal('contact' in fields, platformLabel === 'macOS')
     if (platformLabel === 'macOS') {
       assert.doesNotMatch(coordinator.summary, /请用户|手动置前|手动切换/)

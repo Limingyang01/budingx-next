@@ -25,6 +25,17 @@ export type AttachmentTarget = {
   foreground?: boolean
 }
 
+export type FileDirectory = 'desktop' | 'documents' | 'downloads' | 'workspace'
+export type TransferDiagnostics = {
+  attachmentStage: string
+  attachmentFileReady?: boolean
+  attachmentBlockedReason?: string
+  filePickerState?: 'none' | 'open' | 'sheet'
+  fileResolveState?: 'resolved' | 'ambiguous' | 'missing' | 'changed'
+  fileSelectionState?: 'selected' | 'mismatch' | 'unconfirmed'
+  transferStage?: 'resolve' | 'open_entry' | 'picker' | 'selected' | 'verify' | 'send' | 'unknown'
+}
+
 export type ToolContext = {
   downloadReceipt?(receipt: {
     source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
@@ -39,10 +50,12 @@ export type ToolContext = {
   conversationResult?(state: string, dispatched: boolean, verified: boolean, reason?: string): void
   desktopWindow?(target: AttachmentTarget): void
   attachmentNotDispatched?(): void
-  attachmentSelected?(): void
-  prepareAttachment?(fileName: string, recipient: string, target: AttachmentTarget, stem?: string): Promise<{ path: string; bytes: number }>
+  attachmentSelected?(state?: 'selected' | 'mismatch'): void
+  attachmentDiagnostics?(): TransferDiagnostics
+  prepareAttachment?(fileName: string, recipient: string | undefined, target: AttachmentTarget, stem?: string,
+    directory?: FileDirectory): Promise<{ path: string; bytes: number; sha256: string }>
   observeAttachment?(target: AttachmentTarget, visual: boolean): void | string
-  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>): Promise<void | { attachmentNavigation: boolean; selectionPath?: string }>
+  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>): Promise<void | { attachmentNavigation: boolean; selectionPath?: string; bytes?: number; openEntry?: boolean }>
   commandReceipt?(result: CommandResult): void
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean

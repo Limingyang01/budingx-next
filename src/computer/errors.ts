@@ -87,6 +87,7 @@ const conversationHints = {
 } as const
 
 function safeHint(reason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
+  if (reason === 'attachment_unverified') return '文件操作未派发。用 Computer status 核对传输状态，避免重复提交。'
   if (reason === 'mac_launch_unconfirmed') return '未取得可操作窗口。用 Computer list_windows 刷新，已有窗口用 observe 指定 window，未出现时用 status 核对状态。'
   if (reason === 'window_check_unavailable') return '窗口存在，暂时无法核验控件。用 Computer list_windows 刷新，优先 observe 观察同应用可见主窗口。'
   if (reason === 'desktop_steps') return '本轮已达 120 步，请报告当前进度和待办，下一轮继续前先重新观察'
@@ -119,6 +120,7 @@ export class ComputerError extends Error {
     if (code === COMPUTER_ERROR.NOT_DISPATCHED) {
       if (diagnosticReason === 'sheet_unconfirmed') summary = '弹窗保护已拦截本次输入'
       if (diagnosticReason === 'invalid_parameters') summary = '参数校验失败，动作未派发'
+      if (diagnosticReason === 'attachment_unverified') summary = '文件操作未派发'
     }
     super(detail ? `${summary}（${detail}）` : summary)
     this.name = 'ComputerError'

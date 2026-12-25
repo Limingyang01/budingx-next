@@ -117,7 +117,7 @@ async function main() {
     const rows = observationDiagnostics(observations)
     if (args.json) console.log(JSON.stringify(rows, null, 2))
     else console.table(rows, ['modelRequest', 'tool', 'action', 'argumentState', 'parsedFields',
-      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'activationPhase', 'spaceState', 'engineState', 'engineEvidence', 'engineMechanism', 'engineMode', 'engineRetrySafety', 'engineUnits', 'axTruncation', 'windowRole', 'filePicker', 'attachmentStage', 'attachmentFileReady', 'pickerAction', 'attachmentBlockedReason', 'downloadState', 'commandExitCode', 'retryCount', 'retryDelayMs', 'openConversationOffered', 'conversationState', 'conversationReason', 'conversationVerified', 'code', 'originalErrorCode', 'reason', 'level'])
+      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'activationPhase', 'spaceState', 'engineState', 'engineEvidence', 'engineMechanism', 'engineMode', 'engineRetrySafety', 'engineUnits', 'axTruncation', 'windowRole', 'filePicker', 'attachmentStage', 'filePickerState', 'fileResolveState', 'fileSelectionState', 'transferStage', 'attachmentFileReady', 'pickerAction', 'attachmentBlockedReason', 'downloadState', 'commandExitCode', 'retryCount', 'retryDelayMs', 'openConversationOffered', 'conversationState', 'conversationReason', 'conversationVerified', 'code', 'originalErrorCode', 'reason', 'level'])
     return
   }
   const summaries = summarizeTraces(observations)

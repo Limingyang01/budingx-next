@@ -166,9 +166,9 @@ export type SessionOptions = {
     observe: NonNullable<ToolContext['observeAttachment']>
     record: NonNullable<ToolContext['downloadReceipt']>
     verify: NonNullable<ToolContext['verifyAttachment']>
-    diagnostics?(): { attachmentStage: string; attachmentFileReady?: boolean; attachmentBlockedReason?: string }
+    diagnostics?: ToolContext['attachmentDiagnostics']
     notDispatched?(): void
-    selectionCompleted?(): void
+    selectionCompleted?: ToolContext['attachmentSelected']
   }
   resolveComputerCapability?: () => {
     platform?: 'macOS' | 'Windows'
@@ -1950,7 +1950,7 @@ export class Session {
             : '') +
           '勿在聊天输入框按回车切换会话。文件传输助手必须在文件选择框填写完整回执路径。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
       this.options.resolveComputerCapability?.().platform === 'macOS' && this.isWeChatTransfer(turn.resumedTransfer ?? turn.humanRequest ?? '')
-        ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。打开附件面板后先截图，识别为文件面板时直接调用 Computer {"action":"select_attachment"}，不要先点击列表或文件。返回聊天后重新截图核对文件名和收件人，再按工具指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
+        ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。准备仅核验文件。下一步按当前截图用 computer_click 单击工具栏的文件夹或附件入口，或用 computer_invoke 操作已核实的入口按钮。用 computer_screenshot 确认 picker.open=true 后调用 Computer {"action":"file_dialog_select"}（兼容 select_attachment）。勿直接点文件列表。返回聊天后重新截图核对文件名和收件人，再按工具指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
         : undefined,
       turn.allowedSkillTools ? undefined : toolSearch?.notice(),
       turn.browserTask
@@ -2969,6 +2969,7 @@ export class Session {
           })
         } : undefined,
         prepareAttachment: handler.desktopTool ? turn.attachments?.prepareLocal : undefined,
+        attachmentDiagnostics: handler.desktopTool ? turn.attachments?.diagnostics : undefined,
         observeAttachment: handler.desktopTool ? turn.attachments?.observe : undefined,
         verifyAttachment: handler.desktopTool ? turn.attachments?.verify : undefined,
         attachmentSelected: handler.desktopTool ? turn.attachments?.selectionCompleted : undefined,
@@ -3157,8 +3158,12 @@ export class Session {
     if (desktopClosed()) return {}
     if (monitored && handler.desktopTool) {
       const state = turn.attachments?.diagnostics?.()
-      if (state && state.attachmentStage !== 'inactive') diagnostic({
+      if (state && (state.attachmentStage !== 'inactive' || state.transferStage)) diagnostic({
         attachmentStage: state.attachmentStage,
+        ...(macTrace && state.filePickerState ? { filePickerState: state.filePickerState } : {}),
+        ...(macTrace && state.fileResolveState ? { fileResolveState: state.fileResolveState } : {}),
+        ...(macTrace && state.fileSelectionState ? { fileSelectionState: state.fileSelectionState } : {}),
+        ...(macTrace && state.transferStage ? { transferStage: state.transferStage } : {}),
         ...(typeof state.attachmentFileReady === 'boolean' ? { attachmentFileReady: state.attachmentFileReady } : {}),
         ...(state.attachmentBlockedReason && errorCode === 'BUDINGX_COMPUTER_015' ? { attachmentBlockedReason: state.attachmentBlockedReason } : {})
       })

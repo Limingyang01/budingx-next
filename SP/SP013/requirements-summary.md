@@ -1,5 +1,7 @@
 # SP013 · Computer Use
 
+0.13.5 · [macOS 通用文件传输设计](macos-computer-use/design/desktop-file-transfer.zh.md) · [实施计划](macos-computer-use/design/desktop-file-transfer-plan.zh.md) · [状态](macos-computer-use/STATUS.md) · 修复 21:11 回合面板未开与准备重试冲突，待真机验收。
+
 0.13.6（目标） · 2026-12-22 · [P1 06–11 需求](computer-execution-modes/requirements.md) · [设计草案 v0.1](computer-execution-modes/design/design.zh.md) · [状态](computer-execution-modes/STATUS.md) · TUI / Computer / 评测，基线 ca122e4。[x] 范围与草案 [ ] 用户评估 [ ] 计划、实施、验证、集成。仅设计，等待用户评估。
 
 0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 已审核，功能分支实现，补充纯浏览器下载结果、点击优化和 macOS 微信前台输入、OCR 与附件恢复，待实机验收。

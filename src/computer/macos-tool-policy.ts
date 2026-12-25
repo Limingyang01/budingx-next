@@ -8,7 +8,7 @@ export function validateMacCoordinator(input: Record<string, unknown>, actions: 
   const { action, app, window } = input
   if (typeof action !== 'string' || !actions.includes(action))
     return invalidMacInput('Computer 必须传 action。先用 {"action":"list_windows"}，再用 observe 指定 window。')
-  if (['activate', 'windows', 'status', 'select_attachment'].includes(action) && Object.keys(input).length > 1)
+  if (['activate', 'windows', 'status', 'select_attachment', 'file_dialog_select'].includes(action) && Object.keys(input).length > 1)
     invalidMacInput(action + ' 只接受 action。需要指定窗口时用 observe 传 window。')
   if (action === 'select' && Object.keys(input).some(key => key !== 'action' && key !== 'window'))
     invalidMacInput('select 只接受 action 和 window。已知应用名时用 observe 传 app。')
@@ -26,11 +26,12 @@ export function validateMacCoordinator(input: Record<string, unknown>, actions: 
 export function macCoordinator(actions: string[]) {
   return {
     summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。首次用 {"action":"observe","app":"应用名"}。返回多个窗口时用 {"action":"observe","window":"窗口标识字符串"}，不要同时传 app。激活未确认时先 list_windows 刷新、核对前台状态。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。' +
-      'macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先 observe 核对目标聊天窗口，再传 {"action":"prepare_attachment","fileName":"文件名","contact":"收件人全名"}，三项必填。省略扩展名时仅接受桌面唯一同名文件。打开文件面板后截图，用 select_attachment 选择已准备文件，不传路径。发送前须核对收件人，结果未知禁止重发。',
+      '文件操作先 observe 原窗口，再用 resolve_file 解析用户指定的文件。微信可用 open_conversation 核对目标聊天，再用 prepare_attachment 绑定收件人。两种准备操作都只核验文件。你必须用 computer_click 单击应用文件入口，或用 computer_invoke 操作当前快照明确标识的附件按钮，截图确认 picker.open=true 后再用 file_dialog_select（兼容 select_attachment），不传路径。发送后只回读。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions, description: '优先 observe(app 或 window)。list_windows、activate、status、stop 只传 action。select 传 window。' +
-        ' open_conversation 必传 contact；prepare_attachment 必传 fileName 和 contact；select_attachment 只传 action。' },
-      fileName: { type: 'string', minLength: 1, description: 'prepare_attachment 必填。仅当前任务中用户指定的桌面文件名，不传路径。' },
+        ' open_conversation 必传 contact；prepare_attachment 必传 fileName 和 contact；resolve_file 必传 fileName；file_dialog_select（兼容 select_attachment）只传 action。' },
+      fileName: { type: 'string', minLength: 1, description: 'resolve_file 或 prepare_attachment 必填。原请求指定的文件名，不传路径。' },
+      directory: { type: 'string', enum: ['desktop', 'documents', 'downloads', 'workspace'], description: '仅 resolve_file，按原文指定来源，默认桌面。' },
       contact: { type: 'string', minLength: 1, maxLength: 40, description: 'prepare_attachment 和 open_conversation 必填。open_conversation 只传 action 和 contact，照录当前任务中用户明确点名的微信会话全名。勿从界面猜测。' },
       window: { type: 'string', minLength: 1, description: 'select 必填，使用 list_windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' },
       app: { type: 'string', minLength: 1, description: '仅 observe 使用，传应用名，与 window 互斥。' }

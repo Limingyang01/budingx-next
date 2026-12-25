@@ -1672,6 +1672,208 @@ test('macOS prepare_attachment resolves only a unique desktop stem and a named d
   assert.equal(JSON.parse(await prepare(args)).fileName, 'test001.txt')
 })
 
+async function desktopTransfer(t, recipient) {
+  const { createAttachmentGuard } = await import('../../tui/dist/browser/desktop-download.js')
+  const { home, state, call } = await fixture(t, {}, publicPrefix)
+  const directory = join(home, 'Desktop')
+  await mkdir(directory)
+  const path = join(directory, 'sample.txt')
+  await writeFile(path, 'hello')
+  state.platform = 'darwin'
+  state.image = { x: 20, y: 10, width: 200, height: 100 }
+  const main = { ...state.window, windowRole: 'window', filePicker: false, onScreen: true,
+    app: recipient ? 'WeChat' : 'Editor', title: recipient ?? 'Project' }
+  state.window = main
+  const picker = { ...main, windowRole: 'sheet', filePicker: true, title: 'Open' }
+  const guard = createAttachmentGuard(false, home)
+  const ctx = {
+    userRequest: recipient ? '将sample的文件发给微信里的' + recipient : '在 Editor 中打开桌面的 sample.txt',
+    prepareAttachment: guard.prepareLocal, verifyAttachment: guard.verify, observeAttachment: guard.observe,
+    attachmentNotDispatched: guard.notDispatched, attachmentSelected: guard.selectionCompleted,
+    attachmentDiagnostics: guard.diagnostics, vision: true
+  }
+  const run = (name, args = {}) => call(name, args, ctx)
+  const computer = (action, args = {}) => run('Computer', { action, ...args })
+  const prepare = () => recipient
+    ? computer('prepare_attachment', { contact: recipient, fileName: 'sample.txt' })
+    : computer('resolve_file', { fileName: 'sample.txt' })
+  await run('screenshot')
+  return { main, picker, state, ctx, guard, run, computer, prepare, path, home }
+}
+
+test('desktop transfer: CLI preserves the entry instruction and passes the 21:11 retry sequence without tripping the breaker', async t => {
+  const { createAttachmentGuard } = await import('../../tui/dist/browser/desktop-download.js')
+  const { host, state, home } = await fixture(t, { nativeCatalog: { platformLabel: 'macOS', tools: [] } }, publicPrefix)
+  await mkdir(join(home, 'Desktop'))
+  await writeFile(join(home, 'Desktop', 'sample.txt'), 'hello')
+  state.platform = 'darwin'
+  state.image = { x: 20, y: 10, width: 200, height: 100 }
+  const chat = { ...state.window, app: 'WeChat', title: '菜菜', windowRole: 'window', filePicker: false, onScreen: true }
+  state.window = chat
+  let opened = false
+  state.hook = name => {
+    state.result = undefined
+    if (name === 'computer_click' && !opened) {
+      state.window = { ...chat, title: 'Open', windowRole: 'sheet', filePicker: true }
+      opened = true
+    }
+    if (name === 'BudingxSelectAttachment') {
+      state.window = chat
+      state.result = { ok: true, fileSelected: true, action: 'select_attachment', verification: 'sent' }
+    }
+  }
+  const prepare = ['Computer', { action: 'prepare_attachment', fileName: 'sample.txt', contact: '菜菜' }]
+  const screenshot = ['computer_screenshot', {}]
+  const steps = [screenshot, prepare, ['Computer', { action: 'select_attachment' }], screenshot,
+    prepare, prepare, prepare, ['computer_click', { x: 60, y: 30 }], screenshot,
+    ['Computer', { action: 'file_dialog_select' }], screenshot,
+    ['computer_click', { x: 70, y: 40, attachmentConfirmation: { recipient: '菜菜', fileName: 'sample.txt', bytes: 5 } }],
+    screenshot]
+  const requests = []
+  const provider = createOpenAiProvider({ baseUrl: 'http://localhost', fetchImpl: async (_, init) => {
+    const step = steps[requests.length]
+    requests.push(JSON.parse(init.body))
+    const delta = step ? { tool_calls: [{ id: 'transfer-' + requests.length, index: 0,
+      function: { name: step[0], arguments: JSON.stringify(step[1]) } }] } : { content: 'done' }
+    const frames = [{ delta }, { finish_reason: step ? 'tool_calls' : 'stop' }]
+    return new Response(frames.map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n').join('') +
+      'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+  } })
+  const guard = createAttachmentGuard(false, home)
+  const session = new Session({
+    tools: host.tools, provider, createAttachmentGuard: () => guard,
+    resolveComputerCapability: () => ({ platform: 'macOS', enabled: true, supported: true }),
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true, vision: true } })
+  })
+  t.after(() => session.dispose())
+  const outcome = await new Promise(resolve => {
+    session.on(event => { if (event.type === 'turn_finalized') resolve(event) })
+    session.submit('将sample的文件发给微信里的菜菜')
+  })
+  assert.equal(outcome.outcome, 'completed', JSON.stringify({ error: outcome.error, state: guard.diagnostics(),
+    calls: state.calls.map(call => call.name) }))
+  assert.match(JSON.stringify(requests[3].messages.filter(m => m.role === 'tool')), /computer_click/)
+  assert.equal(guard.diagnostics().attachmentStage, 'send_recheck')
+  assert.equal(state.calls.filter(c => c.name === 'computer_click').length, 2)
+  assert.equal(state.calls.filter(c => c.name === 'BudingxSelectAttachment').length, 1)
+})
+
+test('desktop transfer: 21:11 repeated preparation leads to an explicit entry click and one selection', async t => {
+  const { main, picker, state, guard, run, computer, prepare } = await desktopTransfer(t, '菜菜')
+  const first = JSON.parse(await prepare())
+  assert.equal(first.picker.open, false)
+  assert.match(first.status, /computer_click/)
+  assert.match(first.sha256, /^[a-f0-9]{64}$/)
+  const early = JSON.parse(await computer('select_attachment'))
+  assert.equal(early.nextAction, 'computer_click')
+  assert.doesNotMatch(early.status, /准备附件|prepare_attachment|旧观察/)
+  assert.equal(state.calls.filter(c => c.name === 'BudingxSelectAttachment').length, 0)
+  const observed = JSON.parse(await computer('observe'))
+  assert.equal(observed.picker.open, false)
+  assert.match(observed.attachmentHint, /computer_click/)
+  for (let i = 0; i < 3; i++) assert.equal(JSON.parse(await prepare()).sha256, first.sha256)
+  assert.match(await computer('status'), /open_entry/)
+  state.hook = name => {
+    if (name === 'computer_click') state.window = picker
+    if (name === 'BudingxSelectAttachment') {
+      state.result = { ok: true, action: 'select_attachment', fileSelected: true, verification: 'sent' }
+      state.window = main
+    }
+  }
+  await run('click', { x: 60, y: 30 })
+  const view = JSON.parse((await run('screenshot')).text)
+  assert.equal(view.picker.open, true)
+  const selected = JSON.parse(await computer('file_dialog_select'))
+  assert.equal(selected.selectedName, 'sample.txt')
+  assert.equal(selected.bytes, 5)
+  assert.equal(guard.diagnostics().fileSelectionState, 'selected')
+  state.result = undefined
+  await run('screenshot')
+  await assert.rejects(computer('select_attachment'))
+  assert.equal(state.calls.filter(c => c.name === 'BudingxSelectAttachment').length, 1)
+})
+
+test('desktop transfer: generic file selection binds source and refuses changed files and unknown replay', async t => {
+  const { state, run, guard, picker, prepare, computer, path } = await desktopTransfer(t)
+  await assert.rejects(computer('resolve_file', { fileName: '../sample.txt' }))
+  await assert.rejects(computer('resolve_file', { fileName: 'other.txt' }))
+  const first = JSON.parse(await prepare())
+  assert.equal(first.sha256, JSON.parse(await prepare()).sha256)
+  await assert.rejects(computer('file_dialog_select', { path }))
+  state.window = picker
+  await run('screenshot')
+  await writeFile(path, 'other')
+  await assert.rejects(computer('file_dialog_select'), /变化/)
+  assert.equal(guard.diagnostics().fileResolveState, 'changed')
+  await writeFile(path, 'hello')
+  await run('screenshot')
+  state.hook = name => {
+    if (name === 'BudingxSelectAttachment') throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+  }
+  await assert.rejects(computer('file_dialog_select'), { code: COMPUTER_ERROR.EFFECT_UNCONFIRMED })
+  await run('screenshot')
+  await assert.rejects(computer('file_dialog_select'))
+  assert.equal(guard.diagnostics().fileSelectionState, 'unconfirmed')
+  assert.equal(state.calls.filter(c => c.name === 'BudingxSelectAttachment').length, 1)
+})
+
+test('desktop transfer: unique AX entry, picker ownership and mismatched receipt', async t => {
+  const { state, run, guard, computer, prepare, picker } = await desktopTransfer(t)
+  await prepare()
+  state.result = { ok: true, elements: [
+    { role: 'AXButton', elementId: 'entry7', enabled: true, isActionable: true, label: '选择文件' }
+  ] }
+  const view = JSON.parse(await run('snapshot'))
+  assert.match(view.attachmentHint, /computer_invoke.*entry7/)
+  state.result = undefined
+  state.window = { ...picker, hwnd: '55', ownerHwnd: '42' }
+  state.windows = [state.window]
+  await computer('list_windows')
+  await computer('select', { window: '55' })
+  await run('screenshot')
+  await assert.rejects(computer('file_dialog_select'), /不属于/)
+  assert.ok(!state.calls.some(c => c.name === 'BudingxSelectAttachment'))
+  state.window = picker
+  state.windows = [picker]
+  await computer('list_windows')
+  await computer('select', { window: picker.hwnd })
+  await run('screenshot')
+  state.result = { ok: true, fileSelected: true, selectedName: 'other.txt', verification: 'sent' }
+  await assert.rejects(computer('file_dialog_select'), { code: COMPUTER_ERROR.EFFECT_UNCONFIRMED })
+  assert.equal(guard.diagnostics().fileSelectionState, 'mismatch')
+  assert.equal(guard.diagnostics().transferStage, 'unknown')
+})
+
+test('desktop transfer: generic entry cannot replace a named recipient or a changed file', async t => {
+  const { prepare, computer, path, guard } = await desktopTransfer(t, '菜菜')
+  const first = JSON.parse(await prepare())
+  await assert.rejects(computer('resolve_file', { fileName: 'sample.txt' }), /收件人/)
+  await writeFile(path, 'other')
+  await assert.rejects(prepare(), /变化/)
+  assert.equal(guard.diagnostics().fileResolveState, 'changed')
+  await writeFile(path, 'hello')
+  assert.equal(JSON.parse(await prepare()).sha256, first.sha256)
+})
+
+test('desktop transfer: directory intent and workspace policy control resolution', async t => {
+  const { createAttachmentGuard } = await import('../../tui/dist/browser/desktop-download.js')
+  const { home, main, ctx, computer } = await desktopTransfer(t)
+  const guard = createAttachmentGuard(false, home, {
+    root: home, sensitive: name => name === 'secret.txt', allowed: path => path === join(home, 'note.txt')
+  })
+  await writeFile(join(home, 'note.txt'), 'data')
+  ctx.prepareAttachment = guard.prepareLocal
+  ctx.userRequest = '在 Editor 中打开工作区的 note.txt'
+  await assert.rejects(computer('resolve_file', { fileName: 'note.txt', directory: 'desktop' }))
+  await assert.rejects(guard.prepareLocal('secret.txt', undefined, main, undefined, 'workspace'))
+  await assert.rejects(guard.prepareLocal('other.txt', undefined, main, undefined, 'workspace'), /策略/)
+  const info = JSON.parse(await computer('resolve_file', { fileName: 'note.txt', directory: 'workspace' }))
+  assert.equal(info.path, join(home, 'note.txt'))
+  assert.equal(info.bytes, 4)
+})
+
 test('desktop document to a named chat: verify local file, picker, recipient, single dispatch and readback',async t=>{
   const {createAttachmentGuard}=await import('../../tui/dist/browser/desktop-download.js')
   const {home,state,call}=await fixture(t,{},publicPrefix)

@@ -17,7 +17,7 @@ const fields = ('action stage outcome reason originalErrorCode breakerCode dispa
   'desktopPlatform windowRole focusSource focusedSearch filePicker windowTransition foreground mainWindow preferredWindow onScreen ' +
   'activationGuardMs activationEngineMs activationCheckMs ' +
   'conversationState conversationReason conversationDispatched conversationVerified recipientCheckMs attachmentDispatchMs ' +
-  'attachmentStage pickerAction attachmentFileReady attachmentBlockedReason inputCheck ' +
+  'attachmentStage filePickerState fileResolveState fileSelectionState transferStage pickerAction attachmentFileReady attachmentBlockedReason inputCheck ' +
   'engineCalled modelRequest visionMode argumentState desktopExecutionOutcome computerOffered openConversationOffered ' +
   'retryCount retryDelayMs retryClass providerDurationMs downloadState downloadCode downloadPublished ' +
   'commandExitCode commandOutcome commandPending').split(' ')

@@ -736,7 +736,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   const session = new Session({
     hostSystem: hostSystemName(),
     id: sessionId,
-    createAttachmentGuard,
+    createAttachmentGuard: macComputer ? strict => createAttachmentGuard(strict, options.home, {
+      root: workspace.root,
+      sensitive: isCredentialLike,
+      allowed: path => workspace.isInside(path) && !path.split(/[\\/]/).some(isCredentialLike) &&
+        policy.decide({ tool: 'Read', capability: 'read', path }).action === 'allow'
+    }) : createAttachmentGuard,
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
     resolveComputerCapability: () => ({

@@ -243,11 +243,18 @@ test('round 11: keep recipient verification and actual dispatch timing on failed
 test('file readiness, picker identification and blocked reason remain independent in exports',()=>{
   const result=diagnosticReport([row('agent.run','t'),row('tool.computer_keypress','t',{
     [prefix+'attachmentStage']:'awaiting_picker',[prefix+'pickerAction']:'go_to_folder',[prefix+'attachmentFileReady']:'true',
+    [prefix+'filePickerState']:'open',[prefix+'fileResolveState']:'resolved',
+    [prefix+'fileSelectionState']:'unconfirmed',[prefix+'transferStage']:'unknown',[prefix+'sha256']:'PRIVATE_DIGEST',
     [prefix+'filePicker']:'false',[prefix+'attachmentBlockedReason']:'picker_unconfirmed'
   })],'live')
   const event=result.runs[0].events.at(-1)
   assert.equal(event.attachmentFileReady,true)
   assert.equal(event.pickerAction,'go_to_folder')
+  assert.equal(event.filePickerState,'open')
+  assert.equal(event.fileResolveState,'resolved')
+  assert.equal(event.fileSelectionState,'unconfirmed')
+  assert.equal(event.transferStage,'unknown')
+  assert.doesNotMatch(JSON.stringify(event),/PRIVATE_DIGEST/)
   assert.equal(event.filePicker,false)
   assert.equal(event.attachmentBlockedReason,'picker_unconfirmed')
 })
