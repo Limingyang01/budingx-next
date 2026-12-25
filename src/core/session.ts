@@ -2944,6 +2944,7 @@ export class Session {
             ...(typeof target.filePicker === 'boolean' ? { filePicker: target.filePicker } : {}),
             ...(typeof target.focusedSearch === 'boolean' ? { focusedSearch: target.focusedSearch } : {}),
             ...(typeof target.mainWindow === 'boolean' ? { mainWindow: target.mainWindow } : {}),
+            ...(typeof target.preferredWindow === 'boolean' ? { preferredWindow: target.preferredWindow } : {}),
             ...(typeof target.onScreen === 'boolean' ? { onScreen: target.onScreen } : {}),
             ...(typeof target.foreground === 'boolean' ? { foreground: target.foreground } : {})
           })

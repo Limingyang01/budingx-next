@@ -208,6 +208,24 @@ test('desktop diagnostic export preserves native delivery and truncation evidenc
   assert.doesNotMatch(JSON.stringify(result),/PRIVATE/)
 })
 
+test('round 12: selection and activation preserve preference, visibility and timings without handles', () => {
+  const report = diagnosticReport([row('tool.Computer','t',{
+    [prefix+'action']:'select', [prefix+'preferredWindow']:'true', [prefix+'mainWindow']:'false',
+    [prefix+'onScreen']:'true', [prefix+'hwnd']:'6976'
+  }), row('tool.Computer','t',{
+    [prefix+'action']:'observe', [prefix+'activationGuardMs']:'10',
+    [prefix+'activationEngineMs']:'55', [prefix+'activationCheckMs']:'12'
+  })], 'live')
+  const [selection, activation] = report.runs[0].events
+  assert.equal(selection.preferredWindow, true)
+  assert.equal(selection.mainWindow, false)
+  assert.equal(selection.onScreen, true)
+  assert.equal(selection.hwnd, undefined)
+  assert.equal(activation.activationGuardMs, 10)
+  assert.equal(activation.activationEngineMs, 55)
+  assert.equal(activation.activationCheckMs, 12)
+})
+
 test('round 11: keep recipient verification and actual dispatch timing on failed clicks', () => {
   const result = diagnosticReport([row('tool.computer_click','t',{
     [prefix+'recipientCheckMs']:'17240', [prefix+'attachmentDispatchMs']:'36',

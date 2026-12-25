@@ -439,16 +439,27 @@ export function createWindowsMcpToolHost(options: Options) {
       (a.windowRole !== b.windowRole || a.ownerHwnd !== b.ownerHwnd || a.filePicker !== b.filePicker)
   }
 
-  async function target(task: Task, foreground = true) {
+  async function target(task: Task, foreground = true, activationReadback = false) {
     if (!task.selected) await discover(task)
     const expected = task.selected
     if (!expected) throw new ComputerError(task.native.platform === 'darwin' ? COMPUTER_ERROR.NO_WINDOW : COMPUTER_ERROR.STALE_ELEMENT,
       '请用 Computer windows/select 选择已授权窗口', 'missing_window')
     if (!authorized(task, expected.path) || !options.checkPolicy(expected.path))
       throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
-    const actual = task.native.inspectWindow ? await task.native.inspectWindow(expected)
+    let actual = task.native.inspectWindow ? await task.native.inspectWindow(expected)
       : (await task.native.windows()).find(window => identity(window) === identity(expected))
     live(task)
+    // AX may briefly omit the exact window while switching Spaces. Only
+    // retry missing reads, never an identity change or the activation itself.
+    if (activationReadback && !actual && task.native.inspectWindow) {
+      for (const wait of [100, 200]) {
+        await delay(wait, undefined, { signal: task.signal })
+        live(task)
+        actual = await task.native.inspectWindow(expected)
+        live(task)
+        if (actual) break
+      }
+    }
     if (!actual || identity(actual) !== identity(expected)) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, undefined, 'window_changed')
     if (protectedTitle.test(actual.title)) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '凭据窗口禁止自动操作', 'protected_title')
     if (foreground && (actual.minimized || !actual.foreground)) {
@@ -529,7 +540,9 @@ export function createWindowsMcpToolHost(options: Options) {
       throw error
     }
     if (current.foreground && !current.minimized) return current
-    const windows = await settledWindows(task)
+    const visibleChat = allowBackground && task.native.platform === 'darwin' && isWeChat(current) &&
+      current.onScreen && current.preferredWindow && regularMacWindow(current) && !previous?.ownerHwnd
+    const windows = visibleChat ? await discover(task, false) : await settledWindows(task)
     const prior = task.native.platform === 'darwin' && previous?.ownerHwnd && !current.ownerHwnd ? previous : current
     const recovered = await recoverForeground(task, prior, windows)
     if (recovered) return recovered
@@ -1348,9 +1361,9 @@ export function createWindowsMcpToolHost(options: Options) {
   }
 
   function windowList(windows: DesktopWindow[]) {
-    return windows.map(({ hwnd, app, title, minimized, foreground, windowRole, focusSource, focusedSearch, filePicker, mainWindow, onScreen }) =>
+    return windows.map(({ hwnd, app, title, minimized, foreground, windowRole, focusSource, focusedSearch, filePicker, mainWindow, preferredWindow, onScreen }) =>
       ({ hwnd, app, title: cleanDisplayText(title), untrusted: true, minimized, foreground,
-        windowRole, focusSource, focusedSearch, filePicker,
+        windowRole, focusSource, focusedSearch, filePicker, preferredWindow,
         ...(mainWindow !== undefined ? { mainWindow } : {}), ...(onScreen !== undefined ? { onScreen } : {}) }))
   }
 
@@ -1367,6 +1380,22 @@ export function createWindowsMcpToolHost(options: Options) {
   function preferredMacWindows(windows: DesktopWindow[]) {
     const main = windows.filter(w => w.mainWindow)
     return main.length ? main : windows.filter(w => isWeChat(w) && w.preferredWindow)
+  }
+
+  // Peekaboo selects one preferred window per process. Only narrow the
+  // initial offer when all other WeChat surfaces are hidden auxiliaries.
+  function windowChoices(task: Task, windows: DesktopWindow[]) {
+    if (task.native.platform !== 'darwin' || task.boundTarget || task.uncertain ||
+        task.pendingConversation || task.uncertainSheets.size) return windows
+    const chats = windows.filter(isWeChat)
+    if (chats.length < 2) return windows
+    const visible = chats.filter(w => w.onScreen && !w.minimized && regularMacWindow(w) &&
+      (w.preferredWindow || w.mainWindow) && w.processStartedAt && w.processStartedAt !== '0')
+    if (visible.length !== 1) return windows
+    const candidate = visible[0]
+    if (chats.some(w => w !== candidate && (!hiddenChatWindow(w) ||
+        (processKey(w) !== processKey(candidate) && w.title.trim())))) return windows
+    return windows.filter(w => !isWeChat(w) || w === candidate)
   }
 
   // A hidden auxiliary surface can have the same app title as the chat window.
@@ -1451,7 +1480,7 @@ export function createWindowsMcpToolHost(options: Options) {
       // Poll only identity/state; never dispatch a second activation attempt.
       const deadline = performance.now() + (mac ? 2300 : 750)
       while (true) {
-        const actual = await target(task, false)
+        const actual = await target(task, false, mac)
         ctx.desktopWindow?.(actual)
         if (actual.foreground && !actual.minimized) {
           await unprotected(task, actual)
@@ -1689,14 +1718,14 @@ export function createWindowsMcpToolHost(options: Options) {
       if (input.action === 'status') return '内置 Computer Use 引擎' + (peer ? '已连接；' : '尚未连接；') +
         (task.uncertain ? '最近一次动作结果未确认，请先观察目标界面' : '任务运行中')
       if (input.action === 'windows') {
-        return JSON.stringify(windowList(await discover(task)))
+        return JSON.stringify(windowList(windowChoices(task, await discover(task))))
       }
       if (input.action === 'select') {
         ctx.desktopStage?.('validation')
         if (input.window === undefined) {
           invalidateObservation(task)
           return JSON.stringify({
-            selectionRequired: true, windows: windowList(await discover(task, false)),
+            selectionRequired: true, windows: windowList(windowChoices(task, await discover(task, false))),
             status: '尚未选择。请用 observe 并将目标 hwnd 字符串传入 window。'
           })
         }
@@ -1711,6 +1740,7 @@ export function createWindowsMcpToolHost(options: Options) {
         }
         ctx.desktopStage?.('window_check')
         const selected = await target(task, false)
+        ctx.desktopWindow?.(selected)
         const background = !selected.foreground || selected.minimized
         if (background) invalidateObservation(task)
         return '已选择 ' + cleanDisplayText(selected.app) + (background
@@ -1748,6 +1778,7 @@ export function createWindowsMcpToolHost(options: Options) {
             }
           }
           if (task.native.platform === 'darwin' && input.app && matches.length > 1) {
+            matches = windowChoices(task, matches)
             const main = preferredMacWindows(matches)
             if (main.length === 1 && regularMacWindow(main[0]) && matches.every(w => w === main[0] ||
                 (processKey(w) === processKey(main[0]) && !w.foreground && regularMacWindow(w) &&

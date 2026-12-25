@@ -1970,6 +1970,81 @@ test('round 9: failed picker click can recover by native selection only after a 
   assert.equal(state.calls.filter(c=>c.name==='BudingxSelectAttachment').length,1)
 })
 
+async function roundTwelveWindows(t) {
+  const { state, call } = await fixture(t)
+  state.platform = 'darwin'
+  const window = (hwnd, pid, title, onScreen, preferredWindow, width, height) => ({
+    ...state.window, hwnd, pid, title, app: 'WeChat', foreground: false, mainWindow: false,
+    onScreen, preferredWindow, bounds: { left: 20, top: 10, width, height }
+  })
+  const chat = window('6976', 60397, '微信', true, true, 880, 640)
+  state.windows = [
+    window('7076', 61771, '', false, true, 64, 64),
+    window('6967', 60397, '微信', false, false, 280, 380),
+    window('6972', 60397, '', false, false, 500, 500),
+    window('6975', 60411, '', false, true, 312, 237),
+    chat
+  ]
+  state.hook = name => {
+    if (name === 'BudingxActivate') chat.foreground = true
+  }
+  let scans = 0
+  const listed = state.windows
+  Object.defineProperty(state, 'windows', { configurable: true, get: () => { scans++; return listed } })
+  state.inspect = expected => listed.find(w => w.hwnd === expected.hwnd)
+  return { state, call, chat, scans: () => scans }
+}
+
+test('round 12: three process preferences and no AX main flag resolve to one visible chat', async t => {
+  const { state, call, chat, scans } = await roundTwelveWindows(t)
+  const windows = JSON.parse(await call('Computer', { action: 'list_windows' }))
+  assert.deepEqual(windows.map(w => w.hwnd), [chat.hwnd])
+  assert.equal(windows[0].preferredWindow, true)
+  const selected = []
+  await call('Computer', { action: 'select', window: chat.hwnd }, { desktopWindow: w => selected.push(w.hwnd) })
+  assert.deepEqual(selected, [chat.hwnd])
+  await call('Computer', { action: 'observe' })
+  assert.deepEqual(state.calls.map(c => c.name), ['BudingxActivate', prefix + 'snapshot'])
+  assert.ok(state.calls.every(c => c.args._budingx_target.hwnd === chat.hwnd))
+  assert.ok(scans() <= 2)
+})
+
+test('round 12: observe by app tolerates a temporary gap after activation without replay', async t => {
+  const { state, call, chat } = await roundTwelveWindows(t)
+  let missing = true
+  state.inspect = expected => {
+    if (chat.foreground && missing) { missing = false; return undefined }
+    return state.windows.find(w => w.hwnd === expected.hwnd)
+  }
+  await call('Computer', { action: 'observe', app: 'WeChat' })
+  assert.equal(missing, false)
+  assert.deepEqual(state.calls.map(c => c.name), ['BudingxActivate', prefix + 'snapshot'])
+})
+
+test('round 12: competing visible windows or a named hidden chat require a choice', async t => {
+  for (const change of [{ onScreen: true }, { title: 'Other chat' }, { filePicker: true }]) {
+    const { state, call } = await roundTwelveWindows(t)
+    Object.assign(state.windows[0], change)
+    const result = JSON.parse(await call('Computer', { action: 'observe', app: 'WeChat' }))
+    assert.equal(result.selectionRequired, true)
+    assert.equal(state.calls.length, 0)
+  }
+})
+
+test('round 12: activation readback rejects a reused window ID from another process generation', async t => {
+  const { state, call, chat } = await roundTwelveWindows(t)
+  let checks = 0
+  state.hook = () => {
+    state.inspect = () => {
+      checks++
+      return { ...chat, processStartedAt: 'replacement', foreground: true }
+    }
+  }
+  await assert.rejects(call('Computer', { action: 'observe', app: 'WeChat' }), { diagnosticReason: 'window_changed' })
+  assert.deepEqual(state.calls.map(c => c.name), ['BudingxActivate'])
+  assert.equal(checks, 1)
+})
+
 test('round 10: Peekaboo preferred window resolves a hidden WeChat sibling when AX reports no main window', async t => {
   const { state, call } = await fixture(t)
   state.platform = 'darwin'
