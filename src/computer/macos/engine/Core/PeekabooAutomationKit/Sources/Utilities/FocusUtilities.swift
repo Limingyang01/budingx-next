@@ -808,9 +808,22 @@ public final class FocusManagementService {
               DialogService.rawElementPresence(dialog, in: window) == .present
         else { throw FocusError.focusVerificationFailed(windowID) }
         if let field {
-            guard let focusedField = self.focusedElement(for: app, timeout: 0.1),
-                  focusedField.pid() == app.processIdentifier,
-                  DialogService.sameElement(focusedField, field),
+            let local = self.focusedElement(for: app, timeout: 0.1)
+            // Some attached sheets only expose the editor through system AX.
+            // A different focused editor is a conflict, never a fallback.
+            if let local, !DialogService.sameElement(local, field),
+               ["AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField", "AXSearchField"]
+                .contains(local.role() ?? "") {
+                throw FocusError.focusVerificationFailed(windowID)
+            }
+            if local.map({ DialogService.sameElement($0, field) }) != true {
+                let system = Element(AXUIElementCreateSystemWide())
+                let global = try? system.withMessagingTimeout(0.1) { $0.focusedUIElement() }
+                guard let global, DialogService.sameElement(global, field) else {
+                    throw FocusError.focusVerificationFailed(windowID)
+                }
+            }
+            guard field.pid() == app.processIdentifier,
                   DialogService.rawElementPresence(field, in: dialog) == .present
             else { throw FocusError.focusVerificationFailed(windowID) }
         }

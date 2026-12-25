@@ -243,8 +243,15 @@ extension DialogService {
         budget: DialogOperationDeadline) async throws -> FileNavigationSheetObservation
     {
         let panel = execution.resolution.element
+        // Prefer the panel's explicit AXSheets relationship. Walking every
+        // file row can fail when the underlying directory refreshes.
+        let attached = try await self.discoveryReaders.panelElements(
+            panel, "AXSheets", execution.target.identity.processIdentity, budget)
+        guard attached.count <= 1 else {
+            return .refused("The file panel has multiple attached sheets.")
+        }
         var visited: Set<Element> = []
-        var stack = [panel]
+        var stack = attached.isEmpty ? [panel] : attached
         var sheets: [Element] = []
         while let element = stack.popLast() {
             try budget.check()
@@ -265,7 +272,9 @@ extension DialogService {
             return sheets.isEmpty ? .pending(message) : .refused(message)
         }
         let fields = try await DialogOperationDeadline.$current.withValue(budget) {
-            try await self.fileDialogControls(in: sheet, execution: execution, role: "AXTextField")
+            let editors = try await self.fileDialogControls(in: sheet, execution: execution, role: "AXTextField")
+            if !editors.isEmpty { return editors.filter { $0.isEnabled() == true } }
+            return try await self.fileDialogControls(in: sheet, execution: execution, role: "AXComboBox")
                 .filter { $0.isEnabled() == true }
         }
         guard fields.count == 1, let field = fields.first else {
@@ -276,6 +285,11 @@ extension DialogService {
     }
 
     func requireFileNavigationSheet(_ sheet: FileNavigationSheet, execution: FileExecution) throws {
+        guard sheet.field.isEnabled() == true, sheet.field.subrole() != "AXSecureTextField",
+              sheet.field.attribute(Attribute<Bool>("AXProtectedContent")) != true,
+              !sheet.field.isSearchField() else {
+            throw self.targetUnavailable("The navigation field is unavailable or protected.")
+        }
         // The temporary sheet cannot replace the planned file panel or borrow another modal descendant of P.
         guard Self.rawElementPresence(sheet.dialog, in: execution.resolution.element) == .present else {
             throw self.targetUnavailable("Go to Folder is no longer attached to the retained file panel.")

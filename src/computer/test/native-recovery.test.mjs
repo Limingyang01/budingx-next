@@ -1946,14 +1946,22 @@ test('round 14: native picker failure reports a bounded phase and stops blind in
   }
   await assert.rejects(run('Computer', { action: 'select_attachment' }), error => {
     assert.equal(error.diagnosticReason, 'sheet_unconfirmed')
+    assert.match(error.message, /前往.*输入框焦点/)
     assert.match(error.message, /不要.*回车/)
     return true
   })
   assert.equal(evidence.pickerAction, 'sheet_focus')
   assert.equal(evidence.engineUnits, 1)
   assert.deepEqual(engineMetadata({ receipt: { pickerPhase: '/private/path' } }), {})
+  const view = JSON.parse(await run('snapshot'))
+  assert.match(view.hint, /前往.*输入框焦点/)
   await run('screenshot')
-  await assert.rejects(run('keypress', { keys: ['enter'] }), { diagnosticReason: 'sheet_unconfirmed' })
+  await assert.rejects(run('keypress', { keys: ['enter'] }), error => {
+    assert.equal(error.diagnosticReason, 'sheet_unconfirmed')
+    assert.doesNotMatch(error.message, /旧观察|先获取新快照/)
+    assert.match(error.message, /前往.*输入框焦点/)
+    return true
+  })
   assert.equal(state.writes, 0)
 })
 

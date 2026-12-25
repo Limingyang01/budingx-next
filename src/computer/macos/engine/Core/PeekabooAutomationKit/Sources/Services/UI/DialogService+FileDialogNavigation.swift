@@ -349,6 +349,7 @@ extension DialogService {
                         try self.requireFileNavigationSheet(navigationSheet, execution: execution)
                     }
                 },
+                currentPath: { navigationSheet?.field.value() as? String },
                 beforeCommit: {
                     guard let execution, let navigationSheet else { return }
                     try await Self.waitForNavigationPath(path) {
@@ -424,6 +425,7 @@ extension DialogService {
         path: String,
         beforeOpen: () throws -> Void = {},
         beforeInput: () throws -> Void = {},
+        currentPath: () -> String? = { nil },
         beforeCommit: () async throws -> Void = {},
         reassertFocus: () async throws -> DesktopActionOutcome?) async throws -> DesktopActionOutcome
     {
@@ -439,18 +441,22 @@ extension DialogService {
                 sequence.record(.outcome(outcome))
             }
             try beforeInput()
-            self.pickerPhase = "path_input"
-            try sequence.record(.outcome(self.fileDialogGlobalInput(operation: "select Go to Folder text") {
-                try self.syntheticInputDriver.hotkey(keys: ["cmd", "a"], holdDuration: 0.05)
-            }))
-            try await Task.sleep(for: .milliseconds(75))
-            try beforeInput()
-            try sequence.record(.outcome(self.fileDialogGlobalInput(
-                operation: "type the Go to Folder path",
-                unitCount: path.count)
-            {
-                try self.syntheticInputDriver.type(path, delayPerCharacter: 0.005)
-            }))
+            // A restored or autocompleted path can already be selected.
+            // Still require the same stable path and focus before the sole Return.
+            if currentPath() != path {
+                self.pickerPhase = "path_input"
+                try sequence.record(.outcome(self.fileDialogGlobalInput(operation: "select Go to Folder text") {
+                    try self.syntheticInputDriver.hotkey(keys: ["cmd", "a"], holdDuration: 0.05)
+                }))
+                try await Task.sleep(for: .milliseconds(75))
+                try beforeInput()
+                try sequence.record(.outcome(self.fileDialogGlobalInput(
+                    operation: "type the Go to Folder path",
+                    unitCount: path.count)
+                {
+                    try self.syntheticInputDriver.type(path, delayPerCharacter: 0.005)
+                }))
+            }
             self.pickerPhase = "path_check"
             try await beforeCommit()
             try beforeInput()

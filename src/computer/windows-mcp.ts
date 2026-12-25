@@ -12,7 +12,7 @@ import { SessionWriterLock } from '../storage/session-store.js'
 import { computerConfigPath, DESKTOP_TURN_MS, DESKTOP_TURN_STEPS, loadComputerConfig } from './config.js'
 import { isNativeTool, nativeToolShortName, publicNativeToolName, WINCU_PREFIX } from './wincu.js'
 import type { ComputerDriver, DesktopWindow, Rectangle } from './driver.js'
-import { COMPUTER_ERROR, ComputerError, sheetRecovery } from './errors.js'
+import { COMPUTER_ERROR, ComputerError, pickerRecovery, sheetRecovery } from './errors.js'
 import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController } from './permissions.js'
 import type { ProvisioningController } from './provisioning.js'
@@ -76,7 +76,7 @@ type Task = {
   steps: number
   uncertain: boolean
   activationPending?: string
-  uncertainSheets: Map<string, { picker?: string; refreshed: boolean }>
+  uncertainSheets: Map<string, { picker?: string; refreshed: boolean; hint?: string }>
   pendingConversation?: { target: string; contact: string }
   boundTarget?: DesktopWindow
   needsObservation?: boolean
@@ -902,7 +902,7 @@ export function createWindowsMcpToolHost(options: Options) {
         // different operation. A recovery image alone never clears quarantine.
         if (quarantine && !(quarantine.refreshed && quarantine.picker === pickerKey(window) &&
             window.filePicker && (folder || selectFile) && ctx.verifyAttachment))
-          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'sheet_unconfirmed')
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, quarantine.hint, 'sheet_unconfirmed')
         const frame = !task.needsObservation && task.observedBounds && sameBounds(task.observedBounds, window.bounds)
           ? task.nativeFrame : undefined
         ctx.desktopStage?.('validation')
@@ -1163,7 +1163,8 @@ export function createWindowsMcpToolHost(options: Options) {
               const meta = JSON.parse(typeof result === 'string' ? result : result.text)
               if (after.windowRole === 'sheet') {
                 delete meta._visibleLabels
-                const hint = task.uncertainSheets.has(processKey(after)) ? sheetRecovery :
+                const pending = task.uncertainSheets.get(processKey(after))
+                const hint = pending ? pending.hint ?? sheetRecovery :
                   '当前为附属弹窗，父窗口的元素已失效。请核对本次快照，弹窗内可操作的按钮优先用 computer_invoke 和当前 elementId。不要猜测坐标或重放未确认的操作。'
                 const text = JSON.stringify({ hint, ...meta, windowRole: 'sheet' })
                 result = typeof result === 'string' ? text : { ...result, text }
@@ -1251,7 +1252,8 @@ export function createWindowsMcpToolHost(options: Options) {
             finishWrite(task)
           } else {
             if (!read && macSheet) task.uncertainSheets.set(processKey(window), {
-              picker: short === 'click' && window.filePicker ? pickerKey(window) : undefined, refreshed: false
+              picker: short === 'click' && window.filePicker ? pickerKey(window) : undefined, refreshed: false,
+              hint: selectFile && error instanceof ComputerError ? pickerRecovery(error.engineReceipt) : undefined
             })
             if (!read) task.uncertain = true
             try { task.journal.write(task.steps, name, 'unknown') } catch { /* the original failure remains authoritative */ }
@@ -1292,7 +1294,7 @@ export function createWindowsMcpToolHost(options: Options) {
             throw new ComputerError(mapped.code, '不要重复点击或按回车。单独截图核对文件面板，已准备附件时使用 select_attachment。', 'sheet_unconfirmed')
           if (macSheet && !read && !refused && !mapped.diagnosticReason &&
               (mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED || mapped.code === COMPUTER_ERROR.ENGINE_ERROR))
-            throw new ComputerError(mapped.code, undefined, 'sheet_unconfirmed')
+            throw new ComputerError(mapped.code, task.uncertainSheets.get(processKey(window))?.hint, 'sheet_unconfirmed')
           // Only a previously usable frame can be recovered. A changed frame
           // stays invalid even when the new window has identical geometry.
           if (frame && !task.uncertain && ctx.vision !== false && name.startsWith(WINCU_PREFIX) &&

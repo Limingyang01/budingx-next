@@ -59,6 +59,25 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
 
 export const sheetRecovery = '弹窗操作结果未知。停止输入，不要按回车、点击或重放操作。用 observe 核对一次，若仍停在弹窗，直接报告未确认的步骤。'
 
+const pickerChecks = new Map([
+  ['sheet_discovery', '“前往”弹窗归属'],
+  ['sheet_focus', '“前往”输入框焦点'],
+  ['path_input', '文件路径输入结果'],
+  ['path_check', '“前往”输入框中的完整路径'],
+  ['path_return', '路径确认键的派发结果'],
+  ['sheet_close', '“前往”弹窗是否关闭'],
+  ['panel_check', '原文件面板的焦点'],
+  ['selection_check', '文件列表中的选中项'],
+  ['panel_open', '文件面板的打开操作']
+])
+
+export function pickerRecovery(receipt: unknown): string {
+  const phase = (receipt as { pickerPhase?: unknown } | undefined)?.pickerPhase
+  const check = typeof phase === 'string' && pickerChecks.get(phase)
+  if (!check) return sheetRecovery
+  return `无法核实${check}。停止输入，不要按回车、点击或重放选择。重新观察或切换窗口无法解除保护，请报告文件选择未确认。`
+}
+
 const conversationHints = {
   missing_contact: '缺少 contact。',
   invalid_contact: 'contact 必须是非空的纯文本名称。',
@@ -90,7 +109,9 @@ export class ComputerError extends Error {
   constructor(code: ComputerErrorCode, detail?: string,
     readonly diagnosticReason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
     detail ??= safeHint(diagnosticReason)
-    super(detail ? `${MESSAGES[code]}（${detail}）` : MESSAGES[code])
+    const summary = diagnosticReason === 'sheet_unconfirmed' && code === COMPUTER_ERROR.NOT_DISPATCHED
+      ? '弹窗保护已拦截本次输入' : MESSAGES[code]
+    super(detail ? `${summary}（${detail}）` : summary)
     this.name = 'ComputerError'
     this.code = code
   }
