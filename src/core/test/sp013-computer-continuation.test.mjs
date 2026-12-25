@@ -46,6 +46,33 @@ function fixture(computerExecute = async () => 'fixture', firstReply = 'fixture 
 const transfer = '将桌面上名为 test001.txt 的文档通过微信发给菜菜'
 const switched = '我已切换到微信窗口'
 
+test('explicit continuation after Esc keeps the interrupted desktop instruction only for the same task', async t => {
+  for (const reply of ['继续', '改发给小李', 'clear', 'revoke']) {
+    const inputs = []
+    const f = fixture(async (_, ctx) => {
+      inputs.push(ctx.userRequest)
+      return 'window observed'
+    }, 'done', ['observe', 'open_conversation', 'prepare_attachment'])
+    t.after(() => f.session.dispose())
+    const off = f.session.on(event => {
+      if (event.type === 'tool_result') {
+        off()
+        f.session.interrupt('user', reply === 'revoke' ? 'revoked' : undefined)
+      }
+    })
+    assert.equal((await f.submit(transfer)).outcome, 'cancelled')
+    if (reply === 'clear') f.session.clearHistory()
+    const next = reply === '改发给小李' ? reply : '继续'
+    await f.submit(next)
+    const expected = reply === '继续' ? transfer : next
+    assert.deepEqual(inputs, [transfer, expected, expected])
+    if (reply === '继续') {
+      assert.match(JSON.stringify(f.requests[1].messages), /window observed/)
+      assert.match(JSON.stringify(f.requests[1].messages), /重新观察/)
+    }
+  }
+})
+
 function transferFixture(blocked = true) {
   const inputs = []
   const f = fixture(async ({ action }, ctx) => {

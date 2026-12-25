@@ -256,6 +256,44 @@ test('a new target appearing while approval is open remains untouched', async (t
 })
 
 
+test('Enter during a desktop action joins the same turn after its result without cancelling input', async t => {
+  const calls = []
+  const events = []
+  const hold = Promise.withResolvers()
+  t.after(() => hold.resolve())
+  const provider = {
+    async *stream(request) {
+      calls.push(request)
+      if (calls.length === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'observe', nameDelta: 'Computer', argsDelta: '{"action":"observe"}' }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+        return
+      } else yield { type: 'text_delta', text: '按新要求' }
+      yield* stop
+    }
+  }
+  const started = Promise.withResolvers()
+  const tools = [{ name: 'Computer', desktopTool: true, describe: () => 'observe', async execute() {
+    started.resolve()
+    await hold.promise
+    return '当前窗口已观察'
+  } }]
+  const ui = await mountTty(t, { provider, tools, config: { model: 'test-model' } })
+  ui.session.on(event => events.push(event))
+  await send(ui, '只用桌面查看窗口')
+  await started.promise
+  await send(ui, '仅查看，不发送')
+  assert.equal(calls[0].signal.aborted, false)
+  assert.equal(calls.length, 1)
+  hold.resolve()
+  await ui.waitFor(() => calls.length === 2 && !ui.session.isBusy)
+  assert.deepEqual(events.filter(e => e.type === 'turn_finalized').map(e => e.outcome), ['completed'])
+  const history = JSON.stringify(calls[1].messages)
+  assert.match(history, /只用桌面查看窗口.*当前窗口已观察.*仅查看，不发送/)
+  assert.ok(events.some(e => e.type === 'input_injected' && e.boundary === 'intra_turn'))
+  assert.equal(ui.session.queuedInputs.length, 0)
+})
+
 test('queued file context is read from disk when the next request starts', async (t) => {
   const f = fixture(t)
   f.writeSeedFile('queued.txt', 'before queue release\n')

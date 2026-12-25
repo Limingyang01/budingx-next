@@ -1034,7 +1034,10 @@ export function App({
     const base = permission && !literal
       ? workspacePromptOptions(outgoing, permission.workspace, permission.policy)
       : undefined
-    session.submit(outgoing, { ...(base ?? {}), ...(images.length ? { images } : {}), preserveWhitespace: literal })
+    session.submit(outgoing, {
+      ...(base ?? {}), ...(images.length ? { images } : {}), preserveWhitespace: literal,
+      steer: session.isBusy
+    })
     if (consumed.size > 0) {
       setPastedImages((previous) => {
         const next = new Map(previous)

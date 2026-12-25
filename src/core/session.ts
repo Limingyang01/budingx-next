@@ -192,6 +192,8 @@ export type SessionOptions = {
 }
 
 export type SubmitOptions = {
+  /** Interactive follow-up consumed after the active tool batch. */
+  steer?: boolean
   /** A user-issued /browser command runs as a separate browser-only turn. */
   browserTask?: boolean
   /** Legacy /computer marker kept for CLI prompt routing; tools are always ordinary tools. */
@@ -476,7 +478,7 @@ export class Session {
    * 渲染进可见转录。此前历史只进模型上下文，用户看到的是一片空白。
    */
   restoreHistory(messages: readonly Message[]): void {
-    this.pendingWeChatTransfer = undefined
+    this.pendingDesktopRequest = undefined
     this.previousAutomation = undefined
     this.transferToAssistant = false
     this.messages.splice(0, this.messages.length, ...messages.map(message => message.role === 'tool'
@@ -498,7 +500,7 @@ export class Session {
    * 只换身份，绝不重放任何工具步骤。
    */
   adoptIdentity(next: { id: string; transcript?: SessionTranscript }): void {
-    this.pendingWeChatTransfer = undefined
+    this.pendingDesktopRequest = undefined
     if (this.currentId !== next.id) this.waitingForHuman = false
     this.currentId = next.id
     if (next.transcript) this.options.transcript = next.transcript
@@ -529,7 +531,7 @@ export class Session {
     const index = this.messages.findIndex((message) => message.id === messageId)
     if (index < 0) return { ok: false, removedTurns: 0, removedMessages: 0 }
     const kept = this.messages.slice(0, index)
-    this.pendingWeChatTransfer = undefined
+    this.pendingDesktopRequest = undefined
     const removedMessages = this.messages.length - kept.length
     this.messages.splice(0, this.messages.length, ...kept)
     this.lastUsage = undefined
@@ -1213,7 +1215,7 @@ export class Session {
     this.toolDescriptionCache = new WeakMap()
     if (this.state !== 'idle') return
     this.messages.length = 0
-    this.pendingWeChatTransfer = undefined
+    this.pendingDesktopRequest = undefined
     this.waitingForHuman = false
     this.emit({ type: 'conversation_cleared' })
   }
@@ -1428,7 +1430,7 @@ export class Session {
 
   private previousAutomation?: AutomationScope
   private transferToAssistant = false
-  private pendingWeChatTransfer?: string
+  private pendingDesktopRequest?: { text: string; after: 'interrupt' | 'window' }
 
   private isWeChatTransfer(request: string) {
     return /桌面|desktop/i.test(request) && /微信|wechat|weixin/i.test(request) &&
@@ -1456,12 +1458,14 @@ export class Session {
   ): Promise<void> {
     const snapshot = this.options.resolveSnapshot()
     const turnId = randomUUID()
-    const pending = this.pendingWeChatTransfer
-    this.pendingWeChatTransfer = undefined
-    const resumedTransfer = pending && !queued && !options?.browserTask && !options?.allowedSkillTools &&
-      this.options.resolveComputerCapability?.().platform === 'macOS' &&
-      /^(?:我)?(?:已经|已)(?:切换到|切到|打开了?|切换至)\s*(?:微信|wechat|weixin)(?:主?窗口)?(?:了)?[。!！]?(?:[，, ]+请?继续[。!！]?)?$/i.test(userText.trim())
-      ? pending : undefined
+    const pending = this.pendingDesktopRequest
+    this.pendingDesktopRequest = undefined
+    const resume = pending?.after === 'interrupt'
+      ? /^(?:请)?(?:继续|接着做|continue|resume)[。!！.]?$/i.test(userText.trim())
+      : pending?.after === 'window' && this.options.resolveComputerCapability?.().platform === 'macOS' &&
+        /^(?:我)?(?:已经|已)(?:切换到|切到|打开了?|切换至)\s*(?:微信|wechat|weixin)(?:主?窗口)?(?:了)?[。!！]?(?:[，, ]+请?继续[。!！]?)?$/i.test(userText.trim())
+    const resumedTransfer = resume && !queued && !options?.browserTask && !options?.allowedSkillTools
+      ? pending?.text : undefined
     const automation = queued?.notification ? undefined : automationScope(resumedTransfer ?? userText, this.previousAutomation)
     if (!queued?.notification) {
       this.transferToAssistant = automation === 'combined' && (/文件传输助手|file transfer/i.test(userText) ||
@@ -1932,6 +1936,9 @@ export class Session {
     const toolSearch = this.options.toolSearch
     const hookContext = this.hookContext.splice(0, this.hookContext.length).join('\n\n')
     const baseDynamic = turn.dynamicBaseAttached ? [] : [
+      turn.resumedTransfer
+        ? '继续此前的桌面任务。先重新观察当前窗口，结合已有工具回执核对进度。已派发或结果未知的输入和发送不得重放。'
+        : undefined,
       turn.automation === 'browser' ? '本任务只允许 Browser。搜索、展开、打开菜单时用 verify 或 expectDownload=false。直接使用 menu.items 中匹配的 ref，实际导出用 download 的 mode=trigger。pending 才用 waitDownload。completed 且 persistent=true 时直接报告文件名和完整保存路径，不要重复查询、点击、调用 Shell 或桌面。'
         : turn.automation === 'desktop' ? '本任务仅允许已授权桌面操作。'
         : turn.automation === 'combined' ? '仅使用 Browser 和已授权桌面工具。优先用受管网页下载。macOS 微信先 observe，再调用 Computer open_conversation 并传 contact 全名，核验 verified 后再操作。勿在聊天输入框按回车切换会话。文件传输助手必须在文件选择框填写完整回执路径。macOS 如需前往文件夹，先确认文件面板，再单独按 Command+Shift+G，逐步观察路径框、输入和打开结果。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
@@ -3365,10 +3372,16 @@ export class Session {
   }
 
   private injectQueued(turn: ActiveTurn): void {
-    if (turn.browserTask || turn.automation || this.queue.length === 0) return
-    const nextTask = this.queue.findIndex(item => item.options?.browserTask || item.options?.computerTask || (!item.notification && automationScope(item.text)))
+    if (this.queue.length === 0) return
+    const nextTask = this.queue.findIndex(item => item.options?.browserTask || item.options?.computerTask ||
+      (!item.notification && automationScope(item.text)))
     const items = this.queue.splice(0, nextTask < 0 ? this.queue.length : nextTask)
+    if (turn.browserTask || turn.automation) {
+      // Keep unrelated notifications outside the restricted tool scope.
+      this.queue.unshift(...items.filter(item => !item.options?.steer))
+    }
     for (const item of items) {
+      if ((turn.browserTask || turn.automation) && !item.options?.steer) continue
       if (!this.deliverQueuedInput(item)) continue
       this.limitSkillTools(turn, item.options?.allowedSkillTools)
       if (!item.notification) {
@@ -3401,6 +3414,11 @@ export class Session {
 
   private canRestore(turn: ActiveTurn): boolean {
     if (this.queue.length > 0) return false
+    // Each model request starts with a new, empty assistant. Earlier tool
+    // batches in this turn must survive an interrupt between requests.
+    const ids = new Set(turn.messageIds)
+    if (this.messages.some(message => ids.has(message.id) &&
+        (message.role === 'assistant' || message.role === 'tool'))) return false
     const assistant = turn.assistant
     if (!assistant) return true
     return !assistant.blocks.some(
@@ -3427,7 +3445,12 @@ export class Session {
     turn.finalized = true
     if (outcome === 'completed' && turn.transferRecovery === 'waiting' && turn.humanRequest &&
         this.options.resolveComputerCapability?.().platform === 'macOS')
-      this.pendingWeChatTransfer = turn.humanRequest
+      this.pendingDesktopRequest = { text: turn.humanRequest, after: 'window' }
+    if (outcome === 'cancelled' && turn.desktopStopSource === 'user' && turn.desktopToolCalls &&
+        !turn.restrictDesktopExpansion && !turn.browserTask && turn.humanRequest && !this.queue.length &&
+        !['send_attempted', 'send_recheck'].includes(turn.attachments?.diagnostics?.().attachmentStage ?? '')) {
+      this.pendingDesktopRequest = { text: turn.resumedTransfer ?? turn.humanRequest, after: 'interrupt' }
+    }
     turn.desktopInputs = undefined
     turn.desktopCorrection = undefined
     turn.browserHandoff = undefined
