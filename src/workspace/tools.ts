@@ -214,7 +214,7 @@ export function createWorkspaceTools(
 
   const read: ToolHandler = {
     name: 'Read',
-    summary: 'Read one workspace file by file_path. Text lines are numbered from 1. For notebooks read cells, for images get metadata only. Use Glob to list files.',
+    summary: 'Read one workspace file by file_path. Text lines are numbered from 1. Read notebook cells or view a PNG/JPEG directly. Large PNGs may be resized. Use Glob to list files.',
     parameters: {
       type: 'object',
       properties: {
@@ -227,10 +227,11 @@ export function createWorkspaceTools(
     describe: (input) => describeFile('Read', input),
     capability: (): ToolCapability => 'read',
     target: (input) => ({ path: workspaceFilePath(input), kind: 'file' }),
-    async execute(input) {
+    async execute(input, context) {
       const path = workspaceFilePath(input)
       const result = readWorkspaceFile(workspace, {
         path,
+        attachImage: context?.vision !== false,
         offset: optionalNumber(input, 'offset'),
         limit: optionalNumber(input, 'limit'),
         allowEmptyRange: true
@@ -242,7 +243,13 @@ export function createWorkspaceTools(
         const image = result.image
         const size =
           image?.width && image?.height ? `${image.width}x${image.height}, ` : ''
-        return `[image ${image?.mime ?? 'unknown'}, ${size}${result.bytes} bytes] image content is not sent to the model yet`
+        const summary = `[image ${image?.mime ?? 'unknown'}, ${size}${result.bytes} bytes]`
+        if (context?.vision === false) return summary + '\n[图片未附加：当前模型不支持视觉输入]'
+        const attachment = result.attachment
+        if (!attachment) return summary + ' 图片未附加：格式、尺寸或文件内容不支持。请缩小图片或转成非隔行的 8-bit RGB/RGBA PNG 后重试。'
+        const resized = image?.width !== attachment.width || image.height !== attachment.height
+        const text = resized ? summary + ' → ' + attachment.width + 'x' + attachment.height : summary
+        return { text: text + ' 已附图片', images: [attachment] }
       }
       return result.bytes === 0 ? '[The file exists but its contents are empty.]' : result.text
     }

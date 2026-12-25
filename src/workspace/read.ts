@@ -6,6 +6,9 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { ERROR_CODES } from '../core/constants.js'
+import type { ToolImage } from '../core/tools.js'
+import { TOOL_IMAGE_MAX_BASE64, TOOL_IMAGE_MAX_EDGE } from '../core/tool-images.js'
+import { deriveModelPng, imageDimensions } from '../imaging/png.js'
 import { MAX_FILE_BYTES, MAX_READ_RANGE_BYTES, MAX_READ_LINES } from './constants.js'
 import { WorkspaceError, type Workspace } from './paths.js'
 import { contentFingerprint } from './write.js'
@@ -29,6 +32,7 @@ export type ReadResult = {
   bytes: number
   fingerprint?: string
   image?: ImageInfo
+  attachment?: ToolImage
 }
 
 export type ReadOptions = {
@@ -38,15 +42,42 @@ export type ReadOptions = {
   maxBytes?: number
   /** Return a short notice when the requested offset is past EOF. */
   allowEmptyRange?: boolean
+  attachImage?: boolean
 }
 
-/** Only the leading bytes are needed to identify image format and size. */
-function readHeader(file: string): Buffer {
+function readImage(file: string, extension: string, bytes: number, attach: boolean): ReadResult {
   const fd = openSync(file, 'r')
   try {
-    const buffer = Buffer.alloc(64 * 1024)
-    const read = readSync(fd, buffer, 0, buffer.length, 0)
-    return buffer.subarray(0, read)
+    const mime = IMAGE_TYPES[extension]
+    const canResize = mime === 'image/png' && bytes <= MAX_READ_RANGE_BYTES
+    const fitsJpeg = mime === 'image/jpeg' && 4 * Math.ceil(bytes / 3) <= TOOL_IMAGE_MAX_BASE64
+    const full = attach && bytes > 0 && (canResize || fitsJpeg)
+    const buffer = Buffer.alloc(full ? bytes : Math.min(bytes, 64 * 1024))
+    let offset = 0
+    while (offset < buffer.length) {
+      const count = readSync(fd, buffer, offset, buffer.length - offset, offset)
+      if (!count) break
+      offset += count
+    }
+    const image = imageInfo(extension, buffer.subarray(0, offset))
+    const result: ReadResult = {
+      kind: 'image', text: '', totalLines: 0, returnedLines: 0, truncated: false, bytes, image
+    }
+    if (!full || offset !== bytes || !image?.width || !image.height) return result
+    if (mime === 'image/jpeg' && Math.max(image.width, image.height) <= TOOL_IMAGE_MAX_EDGE &&
+        buffer.readUInt16BE(bytes - 2) === 0xffd9) {
+      result.attachment = { mediaType: mime, width: image.width, height: image.height, data: buffer.toString('base64') }
+    } else if (mime === 'image/png' && buffer.toString('ascii', 12, 16) === 'IHDR' &&
+        buffer.toString('ascii', bytes - 8, bytes - 4) === 'IEND') {
+      try {
+        const png = deriveModelPng(buffer, TOOL_IMAGE_MAX_EDGE, TOOL_IMAGE_MAX_BASE64)
+        const size = imageDimensions(png)
+        if (size) result.attachment = { mediaType: mime, ...size, data: png.toString('base64') }
+      } catch {
+        // Unsupported PNG encodings still have useful metadata.
+      }
+    }
+    return result
   } finally {
     closeSync(fd)
   }
@@ -236,15 +267,7 @@ export function readWorkspaceFile(
   }
 
   if (IMAGE_TYPES[extension]) {
-    return {
-      kind: 'image',
-      text: '',
-      totalLines: 0,
-      returnedLines: 0,
-      truncated: false,
-      bytes: stats.size,
-      image: imageInfo(extension, readHeader(resolved.real))
-    }
+    return readImage(resolved.real, extension, stats.size, options.attachImage === true)
   }
 
   if (wholeFile && stats.size > limitBytes) {

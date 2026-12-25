@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { createWorkspace } from '../../tui/dist/workspace/paths.js'
 import { createPermissionPolicy } from '../../tui/dist/workspace/policy.js'
 import { createWorkspaceTools } from '../../tui/dist/workspace/tools.js'
+import { decodePng, encodePng } from '../../tui/dist/imaging/png.js'
+import { randomBytes } from 'node:crypto'
 
 function makeEnv(files = {}) {
   const base = mkdtempSync(join(tmpdir(), 'budingx-tools-'))
@@ -220,7 +222,7 @@ test('Grep 工具面透传 output_mode 与分页参数（T18d）', async () => {
   }
 })
 
-test('Read 返回行号文本，图片只返回摘要', async () => {
+test('Read 返回行号文本，损坏的 PNG 保留摘要并提示转换', async () => {
   const env = makeEnv({ 'a.txt': 'one\ntwo\n' })
   try {
     const { ctx } = env.context()
@@ -235,9 +237,56 @@ test('Read 返回行号文本，图片只返回摘要', async () => {
     writeFileSync(join(env.root, 'b.png'), png)
     const image = await env.byName.Read.execute({ path: 'b.png' }, ctx)
     assert.match(image, /\[image image\/png, 320x200, \d+ bytes\]/)
-    assert.match(image, /not sent to the model yet/)
+    assert.match(image, /未附加.*PNG/)
   } finally {
     rmSync(env.base, { recursive: true, force: true })
+  }
+})
+
+test('Read preserves PNG and JPEG bytes without granting overwrite access', async t => {
+  const files = {
+    'contact.PNG': encodePng(2, 1, Buffer.alloc(8, 255)),
+    'photo.jpg': Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==', 'base64')
+  }
+  const env = makeEnv(files)
+  t.after(() => rmSync(env.base, { recursive: true, force: true }))
+  const { ctx } = env.context()
+  for (const [file_path, bytes] of Object.entries(files)) {
+    const result = await env.byName.Read.execute({ file_path }, ctx)
+    const mime = file_path.endsWith('.jpg') ? 'image/jpeg' : 'image/png'
+    assert.deepEqual(result.images, [{ mediaType: mime, width: 2, height: 1, data: bytes.toString('base64') }])
+    assert.ok(result.text.includes(mime + ', 2x1, ' + bytes.length + ' bytes'))
+    assert.match(result.text, /已附图片/)
+    assert.ok(!result.text.includes(bytes.toString('base64')))
+    await assert.rejects(env.byName.Write.execute({ file_path, content: 'overwrite' }, ctx), /read/i)
+  }
+})
+
+test('Read scales PNG by edge or encoded size and reports actual dimensions', async t => {
+  const env = makeEnv({
+    'wide.png': encodePng(2000, 100, Buffer.alloc(800000)),
+    'large.png': encodePng(640, 640, randomBytes(640 * 640 * 4))
+  })
+  t.after(() => rmSync(env.base, { recursive: true, force: true }))
+  for (const [path, size] of [['wide.png','2000x100'], ['large.png','640x640']]) {
+    const result = await env.byName.Read.execute({ path }, env.context().ctx)
+    const [image] = result.images
+    assert.ok(Math.max(image.width, image.height) <= 1568 && image.data.length <= 1_572_864)
+    const decoded = decodePng(Buffer.from(image.data, 'base64'))
+    assert.ok(result.text.includes(size) && result.text.includes(decoded.width + 'x' + decoded.height))
+    assert.notEqual(size, decoded.width + 'x' + decoded.height)
+  }
+})
+
+test('Read reports unsupported formats, oversized JPEG and unsupported PNG conversion', async t => {
+  const interlaced = encodePng(2000, 1, Buffer.alloc(8000))
+  interlaced[28] = 1
+  const env = makeEnv({ 'a.gif':'GIF89a', 'a.bmp':'BM', 'a.webp':'RIFF',
+    'huge.jpeg':Buffer.alloc(1_200_000), 'interlaced.png':interlaced })
+  t.after(() => rmSync(env.base, { recursive: true, force: true }))
+  for (const path of ['a.gif','a.bmp','a.webp','huge.jpeg','interlaced.png']) {
+    const result = await env.byName.Read.execute({ path }, env.context().ctx)
+    assert.match(result, /bytes\].*未附加.*PNG/)
   }
 })
 

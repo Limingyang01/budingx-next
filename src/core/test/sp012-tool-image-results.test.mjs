@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtempSync, appendFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Session } from '../../tui/dist/core/session.js'
@@ -67,6 +67,42 @@ async function run(session) {
       }
     })
     session.submit('test')
+  })
+}
+
+for (const vision of [undefined, true, false]) {
+  test('workspace Read image reaches both request formats only when vision permits: ' + vision, async t => {
+    const { createWorkspace } = await import('../../tui/dist/workspace/paths.js')
+    const { createWorkspaceTools } = await import('../../tui/dist/workspace/tools.js')
+    const root = mkdtempSync(join(tmpdir(), 'read-picture-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    writeFileSync(join(root, 'contact.png'), Buffer.from(png.data, 'base64'))
+    const provider = providerFor([[call(0, 'read-picture', 'Read', { file_path: 'contact.png' })]])
+    const session = makeSession(provider, {
+      tools: createWorkspaceTools(createWorkspace(root)).tools,
+      resolveSnapshot: () => ({ modelId:'m', model:'m', baseUrlHost:'local', capabilities:{ tools:true, vision } })
+    })
+    t.after(() => session.dispose())
+    const events = []
+    session.on(e => events.push(e))
+    await run(session)
+    const request = provider.requests[1]
+    const result = request.messages.find(m => m.tool_call_id === 'read-picture')
+    const anthropic = toAnthropicBody(request).messages.at(-1).content
+    assert.ok(!JSON.stringify([events, session.publicHistory]).includes(png.data))
+    if (vision === false) {
+      assert.match(result.content, /图片未附加：当前模型不支持视觉输入/)
+      assert.doesNotMatch(JSON.stringify(request.messages), /image_url/)
+      assert.deepEqual(anthropic.map(block => block.type), ['tool_result'])
+      return
+    }
+    assert.equal(request.messages.at(-2), result)
+    assert.equal(result.content.match(/1 image\(s\) attached/g)?.length, 1)
+    const [label, picture] = request.messages.at(-1).content
+    assert.equal(label.text, '<tool_image call_id="read-picture"/>')
+    assert.equal(picture.image_url.url, 'data:image/png;base64,' + png.data)
+    assert.deepEqual(anthropic.map(block => block.type), ['tool_result', 'text', 'image'])
+    assert.equal(anthropic[2].source.data, png.data)
   })
 }
 

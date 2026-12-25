@@ -26,7 +26,7 @@
 
 0.13.5 · [浏览器定位和操作纠错](browser-targeting/STATUS.md) · 2026-12-16 · 功能分支已验证，未发布。
 
-0.13.5 · [工作区图片直读](workspace-image-read/STATUS.md) · 2026-12-25 · 需求初稿，待用户评估（Read 读图片输出占位文字，未走已有工具图片通道）。
+0.13.5 · [工作区图片直读](workspace-image-read/STATUS.md) · 2026-12-25 · 已实施，201 项本地测试通过，待真实模型验收。
 
 0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · [npm latest 已发布](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)，真实模型由维护者验收。
 
@@ -55,7 +55,7 @@
 | runtime-provisioning-ux | 用户 2026-12-11 故障报告＋修复指示（0.13.3） | 开启即后台预装、进度条/loading/警示、能力门控到供给成功、回合准备态不静默（AC-PV-01～10） | `src/computer/provisioning` ＋ permissions/windows-mcp ＋ core 准备态 ＋ TUI 面板/状态 | ✅需求 → ✅设计 v1 → ✅计划 v1 → ✅实施 → ✅测试 → 0.13.4 已发布（默认使用内置 Windows 引擎） | [需求](runtime-provisioning-ux/requirements.md) · [设计](runtime-provisioning-ux/design/design.zh.md) · [计划](runtime-provisioning-ux/design/plan.zh.md) · [状态](runtime-provisioning-ux/STATUS.md) | 全量回归含热修；live 供给+handshake PASS；干净副本 dry-run 0.13.3 PASS；[报告](runtime-provisioning-ux/test-report.md) | 已合入 master | 维护者验收微信操作 |
 | desktop-context-continuity | 用户 2026-12-15 要求参考主流 Agent 工具，明确 Computer Use 是普通工具，模型自行决策，工具描述写清楚（0.13.4） | Computer 工具普通暴露、模型决策、同一会话历史连续、执行权限/安全边界保持（AC-CT-01～07） | `src/core/session.ts`、`src/computer/`、`src/tui/runtime.ts`、相关测试 | ✅需求 → ✅设计自审 → ✅计划 → ✅实施 → ✅自动化测试完成，0.13.4 已发布 | [需求](desktop-context-continuity/requirements.md) · [设计](desktop-context-continuity/design/design.zh.md) · [计划](desktop-context-continuity/design/plan.zh.md) · [状态](desktop-context-continuity/STATUS.md) | [报告](desktop-context-continuity/test-report.md) | 已合入 master | 维护者验收真实模型与应用 |
 | macos-computer-use | 用户 2026-12-15 要求把 Peekaboo 调研方案设计进 0.13.5 作为 Computer Use 补充；不依赖上游、可照搬源码、复用现有命令与权限页、平台无感知 | macOS 15+ 执行层源码进仓与私有 helper、平台无关工具/文案、复用权限/授权/急停、Windows 回归（AC-MC-01～09） | `src/computer/macos/`、`src/computer/macos-engine.ts`、`src/computer/` 平台抽象、TUI/Core 文案、构建与发布流程 | ✅需求 → ✅设计自审 → ✅计划 → ✅实施 → ✅测试，0.13.5 prepared | [需求](macos-computer-use/requirements.md) · [设计](macos-computer-use/design/design.zh.md) · [计划](macos-computer-use/design/plan.zh.md) · [状态](macos-computer-use/STATUS.md) | [报告](macos-computer-use/test-report.md) | 已合入 master `1e8d9e1` | macOS 真机 TCC/动作验收；维护者触发 0.13.5 发布工作流 |
-| workspace-image-read | 用户 2026-12-25 要求整理成需求：Read 读图片只返回占位文字，看不到像素，要求走已有工具图片通道（AC-WI-01～08） | `Read` 读图片返回工具图片（含 PNG 超限缩放、vision=false 文字回落、格式不支持文字说明），不改通道既有边界 | `src/workspace/tools.ts`、`src/workspace/read.ts`、`src/workspace/test/`、`src/core/` 既有图片通道 | ✏️需求初稿，待用户评估 | [需求](workspace-image-read/requirements.md) · [状态](workspace-image-read/STATUS.md) | 未验证 | 未集成 | 用户评估需求，再决定是否进设计 |
+| workspace-image-read | 用户 2026-12-25 要求整理成需求：Read 读图片只返回占位文字，看不到像素，要求走已有工具图片通道（AC-WI-01～08） | `Read` 读图片返回工具图片（含 PNG 超限缩放、vision=false 文字回落、格式不支持文字说明），不改通道既有边界 | `src/workspace/tools.ts`、`src/workspace/read.ts`、`src/workspace/test/`、`src/core/` 既有图片通道 | 已实施，待真实模型验收 | [需求](workspace-image-read/requirements.md) · [状态](workspace-image-read/STATUS.md) | 201/201 通过 | 未集成 | WI-08 真实视觉模型读图 |
 
 设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3）。[验收报告](test-report.md)。
 
