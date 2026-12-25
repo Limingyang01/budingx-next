@@ -30,12 +30,12 @@ export function namesContact(request: string | undefined, name: string) {
 // All positions come from the current window capture in logical screen points.
 // Identify the two columns by their actual headers. Never click arbitrary body
 // text, message previews or a fixed row number.
-export function locateConversation(data: unknown, contact: string, bounds: Rectangle): ConversationMatch {
+export function locateConversation(data: unknown, contact: string, bounds: Rectangle, allowRowWithoutHeader = false): ConversationMatch {
   const frame = data as { source?: string; complete?: boolean; lines?: unknown[] }
   if (frame?.source !== 'ocr' || !Array.isArray(frame.lines)) return { state: 'unavailable', reason: 'ocr_invalid' }
   if (frame.complete !== true) return { state: 'unavailable', reason: 'ocr_incomplete' }
   const rows = visibleLabels(frame.lines, bounds)
-  return matchLabels(rows, normalized(contact), bounds)
+  return matchLabels(rows, normalized(contact), bounds, allowRowWithoutHeader)
 }
 
 function visibleLabels(lines: unknown[], bounds: Rectangle) {
@@ -79,7 +79,7 @@ export function accessibleConversation(data: unknown, contact: string, bounds: R
   if (rows.length) return { state: 'row', x: rows[0].x, y: rows[0].y }
 }
 
-function matchLabels(rows: Label[], target: string, bounds: Rectangle): ConversationMatch {
+function matchLabels(rows: Label[], target: string, bounds: Rectangle, allowRowWithoutHeader: boolean): ConversationMatch {
   if (!rows.length) return { state: 'unavailable', reason: 'ocr_empty' }
   // Align with Peekaboo's OCR element floor (0.3): an OCR label such as
   // "Q 搜索" can legitimately score below 0.6 while still being a strong
@@ -98,8 +98,11 @@ function matchLabels(rows: Label[], target: string, bounds: Rectangle): Conversa
   if (anchor && headings.length > 1) return { state: 'ambiguous' }
   if (!anchor && headings.length !== 1) return { state: 'unavailable', reason: 'search_missing' }
   const heading = headings[0]
-  if (!heading) return { state: 'unavailable', reason: 'heading_missing' }
-  const column = rows.filter(r => r.x < heading.left && (anchor
+  if (!heading && !allowRowWithoutHeader) return { state: 'unavailable', reason: 'heading_missing' }
+  // A missing title cannot verify a recipient. It can still be safe to
+  // navigate a stable left-column row with both preview and timestamp.
+  const columnEnd = heading?.left ?? bounds.left + bounds.width * 0.35
+  const column = rows.filter(r => r.x < columnEnd && (anchor
     ? r.left >= anchor.left - anchor.height && r.y > anchor.y + anchor.height
     : r.x < bounds.left + bounds.width * 0.35 && r.y > heading.y + heading.height))
   const timestamp = /^(?:\d{1,2}[:：]\d{2}|昨天|星期[一二三四五六日天]|Yesterday)$/i
@@ -112,9 +115,15 @@ function matchLabels(rows: Label[], target: string, bounds: Rectangle): Conversa
     if (r.text !== target) return false
     const timed = column.some(time => time.left > r.x &&
       Math.abs(time.y - r.y) <= r.height * 0.55 && timestamp.test(time.text))
-    return preview || timed
+    return heading ? preview || timed : preview && timed
   })
   if (candidates.length > 1) return { state:'ambiguous' }
+  if (!heading) {
+    const candidate = candidates[0]
+    if (anchor && candidate?.confidence >= 0.85 && candidate.left < bounds.left + bounds.width * 0.25)
+      return { state: 'row', x: candidate.x, y: candidate.y }
+    return { state: 'unavailable', reason: 'heading_missing' }
+  }
   if ((!anchor || anchor.confidence < 0.6) && heading.text === target && heading.confidence >= 0.8) return { state: 'header', x: heading.x, y: heading.y }
   if (!anchor && !candidates.length) return { state: 'unavailable', reason: 'target_row_missing' }
   if (heading.text === target && heading.confidence >= 0.8) return { state:'selected' }

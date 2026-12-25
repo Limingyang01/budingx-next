@@ -540,9 +540,9 @@ export function createWindowsMcpToolHost(options: Options) {
       throw error
     }
     if (current.foreground && !current.minimized) return current
-    const visibleChat = allowBackground && task.native.platform === 'darwin' && isWeChat(current) &&
+    const visiblePreferred = allowBackground && task.native.platform === 'darwin' &&
       current.onScreen && current.preferredWindow && regularMacWindow(current) && !previous?.ownerHwnd
-    const windows = visibleChat ? await discover(task, false) : await settledWindows(task)
+    const windows = visiblePreferred ? await discover(task, false) : await settledWindows(task)
     const prior = task.native.platform === 'darwin' && previous?.ownerHwnd && !current.ownerHwnd ? previous : current
     const recovered = await recoverForeground(task, prior, windows)
     if (recovered) return recovered
@@ -1371,43 +1371,56 @@ export function createWindowsMcpToolHost(options: Options) {
     return !window.ownerHwnd && !window.filePicker && (!window.windowRole || window.windowRole === 'window')
   }
 
-  function hiddenChatWindow(window: DesktopWindow) {
-    return isWeChat(window) && window.mainWindow === false && window.onScreen === false &&
+  function hiddenAuxiliary(window: DesktopWindow) {
+    return window.mainWindow === false && window.onScreen === false &&
       !window.foreground && !window.minimized && regularMacWindow(window) &&
-      /^(微信|wechat|weixin)?$/i.test(window.title.trim())
+      (!window.title.trim() || matchesApplication({ name: window.app, id: window.path, path: window.path }, window.title.trim()) ||
+        (isWeChat(window) && /^(微信|wechat|weixin)$/i.test(window.title.trim())))
   }
 
   function preferredMacWindows(windows: DesktopWindow[]) {
     const main = windows.filter(w => w.mainWindow)
-    return main.length ? main : windows.filter(w => isWeChat(w) && w.preferredWindow)
+    return main.length ? main : windows.filter(w => w.preferredWindow)
   }
 
-  // Peekaboo selects one preferred window per process. Only narrow the
-  // initial offer when all other WeChat surfaces are hidden auxiliaries.
+  // Peekaboo ranks windows per process. Group by authorized bundle path
+  // before comparing helper surfaces from different processes.
   function windowChoices(task: Task, windows: DesktopWindow[]) {
     if (task.native.platform !== 'darwin' || task.boundTarget || task.uncertain ||
         task.pendingConversation || task.uncertainSheets.size) return windows
-    const chats = windows.filter(isWeChat)
-    if (chats.length < 2) return windows
-    const visible = chats.filter(w => w.onScreen && !w.minimized && regularMacWindow(w) &&
-      (w.preferredWindow || w.mainWindow) && w.processStartedAt && w.processStartedAt !== '0')
-    if (visible.length !== 1) return windows
-    const candidate = visible[0]
-    if (chats.some(w => w !== candidate && (!hiddenChatWindow(w) ||
-        (processKey(w) !== processKey(candidate) && w.title.trim())))) return windows
-    return windows.filter(w => !isWeChat(w) || w === candidate)
+    const hidden = new Set<DesktopWindow>()
+    const byPath = new Map<string, DesktopWindow[]>()
+    for (const window of windows) {
+      const group = byPath.get(window.path)
+      if (group) group.push(window)
+      else byPath.set(window.path, [window])
+    }
+    for (const group of byPath.values()) {
+      if (group.length < 2) continue
+      const preferred = group.filter(w => !w.minimized && regularMacWindow(w) &&
+        (w.preferredWindow || w.mainWindow) && w.processStartedAt && w.processStartedAt !== '0')
+      const visible = preferred.filter(w => w.onScreen)
+      const candidates = visible.length ? visible : preferred.filter(w => w.onScreen === false && w.title.trim())
+      if (candidates.length !== 1) continue
+      const candidate = candidates[0]
+      const others = group.filter(w => w !== candidate)
+      if (others.every(w => hiddenAuxiliary(w) && (processKey(w) === processKey(candidate) || !w.title.trim()))) {
+        for (const other of others) hidden.add(other)
+      }
+    }
+    return windows.filter(w => !hidden.has(w))
   }
 
   // A hidden auxiliary surface can have the same app title as the chat window.
   // Resolve only for observation, before any input or attachment has been bound.
-  async function resolveChatWindow(task: Task, current: DesktopWindow, ctx: ToolContext) {
-    if (task.native.platform !== 'darwin' || !hiddenChatWindow(current) ||
+  async function resolveMacWindow(task: Task, current: DesktopWindow, ctx: ToolContext) {
+    if (task.native.platform !== 'darwin' || !hiddenAuxiliary(current) ||
         task.boundTarget || task.uncertain || task.pendingConversation || task.uncertainSheets.size ||
         !current.processStartedAt || current.processStartedAt === '0') return current
     const siblings = (await discover(task, false)).filter(w => processKey(w) === processKey(current))
     const main = preferredMacWindows(siblings)
     if (main[0]?.hwnd === current.hwnd) return current
-    if (main.length !== 1 || !regularMacWindow(main[0]) || !isWeChat(main[0]) ||
+    if (main.length !== 1 || !regularMacWindow(main[0]) ||
         siblings.some(w => w !== main[0] && (w.foreground || w.filePicker || w.ownerHwnd))) return current
     invalidateObservation(task)
     task.selected = main[0]
@@ -1564,11 +1577,12 @@ export function createWindowsMcpToolHost(options: Options) {
       return data
     }
     let useOCR = available('ocr')
+    let allowRowWithoutHeader = false
     const readMatch = async () => {
       let match
       if (useOCR) {
         try {
-          match = locateConversation(await readFrame('ocr'), contact, window.bounds)
+          match = locateConversation(await readFrame('ocr'), contact, window.bounds, allowRowWithoutHeader)
         } catch (error) {
           if (!(error instanceof ComputerError) || error.diagnosticReason !== 'ocr_unavailable' ||
               !available('accessibility_tree')) throw error
@@ -1619,6 +1633,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (!task.pendingConversation && first.state === 'unavailable' &&
         ['ocr_empty', 'ocr_incomplete', 'search_missing', 'target_row_missing', 'heading_missing'].includes(first.reason)) {
       await delay(250, undefined, { signal: task.signal })
+      allowRowWithoutHeader = first.reason === 'heading_missing'
       first = await observe()
     }
     if (first.state === 'selected') return report(first.state)
@@ -1782,7 +1797,7 @@ export function createWindowsMcpToolHost(options: Options) {
             const main = preferredMacWindows(matches)
             if (main.length === 1 && regularMacWindow(main[0]) && matches.every(w => w === main[0] ||
                 (processKey(w) === processKey(main[0]) && !w.foreground && regularMacWindow(w) &&
-                  (!w.title.trim() || (isWeChat(main[0]) && hiddenChatWindow(w)))))) matches = main
+                  (!w.title.trim() || hiddenAuxiliary(w))))) matches = main
           }
           if (matches.length !== 1) {
             task.selected = undefined
@@ -1794,7 +1809,7 @@ export function createWindowsMcpToolHost(options: Options) {
         }
         ctx.desktopStage?.('window_check')
         const observed = input.window === undefined ? await observationTarget(task, true) : await target(task, false)
-        const selected = await resolveChatWindow(task, observed, ctx)
+        const selected = await resolveMacWindow(task, observed, ctx)
         await prepare(task.signal)
         live(task)
         ctx.desktopToolsReady?.(tools)

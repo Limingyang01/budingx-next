@@ -64,6 +64,7 @@ const conversationHints = {
 } as const
 
 function safeHint(reason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
+  if (reason === 'no_text_receiver') return '未找到可核验的输入框，文字未输入。请重新观察并定位可编辑控件。'
   if (reason === 'hit_sheet') return '无法确认点击位置属于当前弹窗，未派发。请重新观察并核对弹窗控件，不要重复点击。'
   if (reason === 'sheet_unconfirmed') return sheetRecovery
   if (reason && Object.hasOwn(conversationHints, reason))

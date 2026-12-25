@@ -1970,6 +1970,46 @@ test('round 9: failed picker click can recover by native selection only after a 
   assert.equal(state.calls.filter(c=>c.name==='BudingxSelectAttachment').length,1)
 })
 
+test('round 13: macOS chooses the unique titled preferred surface across hidden helpers for any app', async t => {
+  for (const app of ['Notes', 'WeChat']) {
+    const { state, call, chat } = await roundTwelveWindows(t)
+    for (const w of state.windows) {
+      w.app = app
+      w.onScreen = false
+      if (w.title) w.title = app
+    }
+    const result = JSON.parse(await call('Computer', { action: 'windows' }))
+    assert.deepEqual(result.map(w => w.hwnd), [chat.hwnd])
+    await call('Computer', { action: 'observe', app })
+    assert.deepEqual(state.calls.map(c => c.name), ['BudingxActivate', prefix + 'snapshot'])
+    assert.ok(state.calls.every(c => c.args._budingx_target.hwnd === chat.hwnd))
+  }
+})
+
+test('round 13: Windows retains its window list, choice and click dispatch', async t => {
+  const { state, call, chat } = await roundTwelveWindows(t)
+  state.platform = 'win32'
+  const result = JSON.parse(await call('Computer', { action: 'windows' }))
+  assert.equal(result.length, 5)
+  assert.equal(JSON.parse(await call('Computer', { action: 'observe', app: 'WeChat' })).selectionRequired, true)
+  chat.foreground = true
+  await call('Computer', { action: 'observe', window: chat.hwnd })
+  await call('click', { x: 60, y: 45 })
+  assert.equal(state.calls.at(-1).args.dispatch, undefined)
+})
+
+test('round 13: stable list row opens despite absent header, then requires a verified title', async t => {
+  const { state, open, clicks } = await chatFixture(t)
+  const hook = state.hook
+  state.hook = name => {
+    hook(name)
+    if (name.endsWith('_ocr') && !clicks()) state.result.lines.splice(1, 1)
+  }
+  assert.equal((await open()).verified, true)
+  assert.equal(clicks(), 1)
+  assert.equal(state.writes, 0)
+})
+
 async function roundTwelveWindows(t) {
   const { state, call } = await fixture(t)
   state.platform = 'darwin'

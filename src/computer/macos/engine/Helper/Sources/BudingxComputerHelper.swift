@@ -192,6 +192,7 @@ struct TargetInfo {
     let windowRole: String
     let owner: Int
     let requireSearchFocus: Bool
+    let foregroundDispatch: Bool
     let filePicker: Bool
     let windowId: Int
     let pid: Int32
@@ -213,6 +214,7 @@ struct TargetInfo {
         self.windowRole = anyString(params["windowRole"]) ?? "window"
         self.owner = anyInt(params["ownerWindowId"]) ?? 0
         self.requireSearchFocus = anyBool(params["requireSearchFocus"]) == true
+        self.foregroundDispatch = anyString(params["dispatch"]) == "foreground"
         self.filePicker = anyBool(params["filePicker"]) == true
         self.pid = Int32(pidValue)
         self.startedAt = anyString(params["processStartedAt"]) ?? ""
@@ -223,7 +225,7 @@ struct TargetInfo {
     }
 
     var usesForegroundClick: Bool {
-        windowRole == "sheet"
+        windowRole == "sheet" || (foregroundDispatch && windowRole == "window" && owner == 0 && !filePicker)
     }
 
     func matchesBounds(_ live: CGRect) -> Bool {
@@ -504,7 +506,16 @@ final class Helper {
             return Int(id)
         }
         let primary = related(app, "AXFocusedWindow")
-        let field = related(app, "AXFocusedUIElement")
+        // Some apps expose their focused child only through the system-wide AX root.
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.2)
+        let local = related(app, "AXFocusedUIElement")
+        var field = local
+        if local.map({ textReceiver($0) }) != true,
+           let global = related(system, "AXFocusedUIElement"), belongs(global, to: pid),
+           textReceiver(global) {
+            field = global
+        }
         if let field, !belongs(field, to: pid) { return nil }
         let fieldWindow = field.flatMap { related($0, "AXWindow") }
         let primaryID = primary.flatMap { verifiedID($0) }
@@ -943,7 +954,8 @@ final class Helper {
             let point = CGPoint(x: Double(x), y: Double(y))
             if target.usesForegroundClick {
                 try foregroundClick(point, target: target, type: type)
-                return actionContent()
+                return actionContent(try actionReceipt(.dispatchedUnverified(
+                    delivery: .init(mechanism: .globalEvents, mode: .foreground), evidence: .deliveryAccepted)))
             }
             try checkHit(point, target: target, sheet: nil)
             clickTarget = .coordinates(point)

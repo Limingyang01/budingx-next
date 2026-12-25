@@ -62,6 +62,11 @@ final class ObservationTests: XCTestCase {
     }
 
     func testForegroundPointRequiresExactVisibleWindowAndOwner() throws {
+        var params: [String: Any] = ["pid": 42, "windowId": 7, "windowRole": "window",
+            "dispatch": "foreground", "bounds": ["x": 0, "y": 0, "width": 200, "height": 100]]
+        XCTAssertTrue(try XCTUnwrap(TargetInfo(params: params)).usesForegroundClick)
+        params["ownerWindowId"] = 8
+        XCTAssertFalse(try XCTUnwrap(TargetInfo(params: params)).usesForegroundClick)
         let target = try XCTUnwrap(TargetInfo(params: ["pid": 42, "windowId": 7,
             "bounds": ["x": -100, "y": 0, "width": 100, "height": 80]]))
         let point = CGPoint(x: -10, y: 20)

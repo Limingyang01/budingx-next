@@ -531,6 +531,16 @@ test('macOS hit refusals retain only typed reasons and the 016 code', async () =
   }
 })
 
+test('round 13: macOS routes a foreground coordinate click once and preserves AX element actions', async t => {
+  const { call, log } = await macHost(t, '--normal')
+  await call('Computer', { action: 'observe', app: 'Notes' })
+  await call('computer_click', { x: 40, y: 50 })
+  await call('computer_snapshot')
+  await call('computer_click', { elementId: 'e1' })
+  const clicks = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse).filter(row => row.op === 'click')
+  assert.deepEqual(clicks.map(c => c.params.dispatch), ['foreground', undefined])
+})
+
 test('macOS search text pins the search receiver through helper dispatch',async t=>{
   const {call,log}=await macHost(t,'--sheet')
   await call('Computer',{action:'observe',app:'Notes'})
