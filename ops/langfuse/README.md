@@ -1,20 +1,20 @@
 # 本机 Langfuse 部署与追踪接入
 
-适用：维护 budingx TUI 的开发者，需要在自己的机器查看 Agent 回合、模型调用、工具执行与错误记录。本部署是**开发者本机自建**观测平台，不是生产高可用部署。追踪**默认关闭**，正文采集需显式开启。
+Windows 与 macOS 的源码测试统一使用 `npm run dev`。本机真实 Langfuse 服务需要项目凭据。正文采集须显式开启。
 
 设计依据：[SP004 agent-observability 设计 §4.7](../../SP/SP004/agent-observability/design/design.zh.md)。
 
-## Mac 微信测试快速入口
+## Windows 与 macOS 统一测试入口
 
 在仓库根目录执行 `npm ci` 后，运行以下命令即可复现。使用当前 TUI 的模型配置，不会安装 Docker、读取其他机器的密钥或自动发送消息。
 
 ~~~bash
-npm run langfuse:wechat
+npm run dev
 ~~~
 
-1. 该命令自动构建，启动只接受本次授权 POST 的临时本地接收端，使用随机端口、临时凭据并关闭正文采集。无需启动另一个 TUI，无需 `.env.e2e.local` 或现有 3000 端口。真实测试仍需配置可用模型、桌面权限和已授权应用，模型请求会使用相应额度。
+1. 构建完成后，启动器检查已配置的 Langfuse 服务。若本仓已有 `agent.env` 和 `local.env` 且本机服务离线，Windows 使用 `control.ps1` 启动，macOS 检查 Docker，必要时启动 Colima，再运行 Docker Compose。自定义端点由使用者管理。缺少配置时只在临时回环端口采集脱敏诊断。服务启动失败后仍可使用 TUI，已配置的上报会继续尝试。
 2. 保持目标联系人在微信左侧可见，输入“打开微信，选择左侧列表中的〈联系人完整名称〉，核对右侧标题，不要发送消息或文件”。替换名称后执行。等回合成功、失败或取消收尾，再输入 `/exit` 正常退出。强制关闭进程可能来不及导出。
-3. 只需提供终端提示的 `wechat-diagnostics-*.json`，通常在 `~/Downloads`，目录不存在或无权限时改存用户主目录。浏览器与命令只保留动作、结果和退出码等结构化字段，不记录命令行。本次运行最多保留最后三个回合。没有追踪回合时不会生成空报告。若有模型请求但未调用桌面工具，报告仍保留工具可见性并显示 desktopCalls=0。不要提供 agent.env、login.json 或原始 observations.json。
+3. 退出后查看终端的上报批次统计。若最近三个回合中调用了桌面工具，启动器自动导出 `wechat-diagnostics-*.json` 到 `~/Downloads`，目录不存在或无写入权限时改存用户主目录。报告只含本次进程的白名单诊断信息。真实服务上报失败时本地报告仍可用。
 
 | 验证点 | 诊断字段 |
 |---|---|
@@ -103,7 +103,7 @@ docker compose -p budingx-langfuse --env-file .runtime/langfuse/local.env -f ops
 
 打开 `http://localhost:3000`，用本机 `login.json` 中的邮箱/密码登录。项目为 **budingX Agent**。初始化用户、组织、项目和 API Key 由 Langfuse 的 headless initialization 创建，不需要手工注册。
 
-常规开发如需复用已经启动的本机接收端或真实栈，可在初始化后运行 `npm run langfuse:dev`。它只导入本仓 agent.env 的追踪白名单字段，当前进程环境优先。追踪设置在加载可选的 .env.e2e.local 之前确定，避免项目凭据不一致。普通 npm run dev 仍默认关闭追踪。TUI 追踪通过显式 env 文件接入。把 `BUDINGX_LANGFUSE_ENV_FILE` 指向 `agent.env` 的**绝对路径**，再启动 TUI：
+`npm run dev` 优先使用进程环境中的追踪字段，再从 `BUDINGX_LANGFUSE_ENV_FILE` 指定的文件或本仓 `.runtime/langfuse/agent.env` 补充。两者均未配置时，尝试 `.env.e2e.local`。只加载追踪白名单字段。`BUDINGX_LANGFUSE_ENABLED=0` 关闭本次采集和上报。临时接收端使用随机凭据，转发到配置的 Langfuse 服务时使用项目凭据。若直接运行 `npm start`，可以显式指定追踪文件的绝对路径。
 
 ```powershell
 $env:BUDINGX_LANGFUSE_ENV_FILE = (Resolve-Path .runtime/langfuse/agent.env).Path

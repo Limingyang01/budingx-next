@@ -1,6 +1,12 @@
 # macOS Computer Use 验收报告
 
-2026-12-15 · SP013 · 分支 `feature/SP013/macos-computer-use` · 目标版本 0.13.5（prepared） · [需求](requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md)
+SP013 · 分支 `feature/SP013/0.13.5` · 目标版本 0.13.5（prepared） · [需求](requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md)
+
+## 2026-12-25 · Windows 和 macOS 统一开发测试入口
+
+在 feature/SP013/0.13.5 拉取最新代码后运行 `npm run dev`。等待任务结束并用 `/exit` 退出，检查 Langfuse 上报成功和失败批次。最近三个回合含桌面调用时，终端会给出脱敏报告路径。本地报告与服务端入库分别核验。
+
+Windows 开发构建、模块边界检查、合成采集自检通过。Langfuse 和观测模块回归 139/139 通过。隔离目录使用模拟构建和测试 CLI，核验 npm 参数透传、模型环境文件、健康检查、OTLP 接收和桌面报告导出。另用实际 TUI 的 `--version` 验证入口。macOS 和 Windows 服务启停采用命令模拟，真实 Docker、Colima、WSL、Langfuse 入库及 Mac 微信投递均为 UNVERIFIED。PRODUCT.md 已更新至 v1.95。
 
 ## 2026-12-24 · 第八轮场景 3 文件面板复测
 
@@ -8,7 +14,7 @@
 
 - Windows 开发构建通过。桌面、附件、会话与 Langfuse 聚焦测试 253/253。npm test 共 2259 项，2257 通过、2 跳过、0 失败。
 - [Intel](https://github.com/Limingyang01/budingx-next/actions/runs/51542487557/job/159294525525) Swift 编译、强制 XCTest 与启动检查通过。[Apple Silicon](https://github.com/Limingyang01/budingx-next/actions/runs/51542487557/job/159294526314) 本次未分配到托管机器，未执行测试。
-- 实机使用 npm run langfuse:dev。观察到 attachmentStage=file_ready 后，若 filePicker=false 且为同一聊天的附属弹窗，可核对截图后单独执行 Cmd+Shift+G。awaiting_picker 代表已请求导航。必须重新观察到 filePicker=true 并确认路径输入控件，才继续输入已核验路径。若仍未识别，请用户协助，不能靠重复尝试推进。
+- 实机使用 npm run dev。观察到 attachmentStage=file_ready 后，若 filePicker=false 且为同一聊天的附属弹窗，可核对截图后单独执行 Cmd+Shift+G。awaiting_picker 代表已请求导航。必须重新观察到 filePicker=true 并确认路径输入控件，才继续输入已核验路径。若仍未识别，请用户协助，不能靠重复尝试推进。
 - 回到原会话重新截图核对附件，确认 send_attempted 后只观察 send_recheck 及新消息状态。测试回执不能证明真实文件送达，Mac 微信端到端 UNVERIFIED。
 
 ## 2026-12-24 · 第七轮场景 3 修复复测
@@ -17,7 +23,7 @@
 
 - Windows 本地开发构建通过，聚焦 246/246。全仓 npm test 共 2252 项，2250 通过、2 跳过、0 失败。测试使用隔离目录、模拟窗口与协议回执，未发送实际文件。
 - [Intel 任务](https://github.com/Limingyang01/budingx-next/actions/runs/51530200189/job/159254464453)的 Swift 构建、强制 XCTest 和 helper 启动检查均通过。[Apple Silicon 任务](https://github.com/Limingyang01/budingx-next/actions/runs/51530200189/job/159254464131)多次未取得托管机器，未执行编译，首次工作流整体未通过。
-- 真机复测使用 npm run langfuse:dev。先检查场景 1、2，再用测试文件和获授权的收件人验证场景 3。单击关注 engineMechanism 与 engineState；出现 partial、indeterminate 或未知结果时先观察，不重试。检查 prepare_attachment、file_ready、picker、path_entered、verify_attachment、send_attempted、send_recheck 及聊天界面中的新文件气泡。缺少证据时不能认定已送达。真机端到端 UNVERIFIED。
+- 真机复测使用 npm run dev。先检查场景 1、2，再用测试文件和获授权的收件人验证场景 3。单击关注 engineMechanism 与 engineState；出现 partial、indeterminate 或未知结果时先观察，不重试。检查 prepare_attachment、file_ready、picker、path_entered、verify_attachment、send_attempted、send_recheck 及聊天界面中的新文件气泡。缺少证据时不能认定已送达。真机端到端 UNVERIFIED。
 
 ## 2026-12-24 · 功能分支重构复测
 

@@ -1,12 +1,86 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runDiagnostic, diagnosticReport } from './wechat-diagnose.mjs'
+import { ensureLocalStack } from './dev-stack.mjs'
 
 const row = (name, traceId, attributes = {}) => ({
   traceId, name, startTime:'1770000001000000000', endTime:'1770000001200000000',
   attributes, level:'DEFAULT', input:'PRIVATE_TEXT', output:'PRIVATE_FILE'
 })
 const prefix = 'langfuse.observation.metadata.'
+
+test('dev is the shared development launch command', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { scripts } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url)))
+  assert.equal(scripts.dev, 'npm run build && node scripts/langfuse/wechat-diagnose.mjs --dev')
+  assert.equal(scripts['langfuse:dev'], undefined)
+  assert.equal(scripts['langfuse:wechat'], undefined)
+})
+
+test('dev reuses healthy Langfuse and starts only the managed local stack on Windows and macOS', async () => {
+  const url = 'http://localhost:3000'
+  for (const platform of ['win32', 'darwin']) {
+    const calls = []
+    const run = async (command, args) => {
+      calls.push([command, ...args])
+      if (args[0] === 'info') throw Error('stopped')
+    }
+    const options = { managed: true, platform, run, check: async () => calls.length > 0 }
+    assert.equal(await ensureLocalStack(url, { ...options, check: async () => true }), true)
+    assert.equal(await ensureLocalStack(url, { ...options, managed: false }), false)
+    assert.equal(await ensureLocalStack('https://example.invalid', options), false)
+    assert.equal(calls.length, 0)
+    assert.equal(await ensureLocalStack(url, options), true)
+    if (platform === 'win32') {
+      assert.deepEqual(calls, [['powershell.exe', '-NoProfile', '-File', 'scripts/langfuse/control.ps1', '-Action', 'start']])
+    } else {
+      assert.deepEqual(calls.map(c => c.slice(0,2)), [['docker','info'], ['colima','start'], ['docker','compose']])
+    }
+  }
+})
+
+test('dev respects opt-out, rejects unsafe destinations and tolerates missing configuration', async () => {
+  const { configuredTracing } = await import('./wechat-diagnose.mjs')
+  const keys = { LANGFUSE_PUBLIC_KEY:'fixture', LANGFUSE_SECRET_KEY:'secret' }
+  assert.deepEqual(await configuredTracing('', { ...keys, BUDINGX_LANGFUSE_ENABLED:'0' }), { BUDINGX_LANGFUSE_ENABLED:'0' })
+  assert.equal(await configuredTracing('', {}), undefined)
+  assert.equal(await configuredTracing('', { ...keys, BUDINGX_LANGFUSE_ENABLED:'1', LANGFUSE_BASE_URL:'http://example.invalid' }), undefined)
+})
+
+test('dev keeps a private desktop report and forwards each batch to the configured Langfuse', async t => {
+  const { createServer } = await import('node:http')
+  const { once } = await import('node:events')
+  const batches = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    batches.push({ path: req.url, headers: req.headers, body })
+    res.writeHead(batches.length === 1 ? 200 : 503).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const destination = {
+    LANGFUSE_BASE_URL: 'http://127.0.0.1:' + server.address().port,
+    LANGFUSE_PUBLIC_KEY: 'fixture', LANGFUSE_SECRET_KEY: 'secret'
+  }
+  const report = await runDiagnostic(async env => {
+    const authorization = 'Basic ' + Buffer.from(env.LANGFUSE_PUBLIC_KEY + ':' + env.LANGFUSE_SECRET_KEY).toString('base64')
+    for (const id of ['a', 'b']) {
+      const spans = [{ name: 'tool.Computer', traceId: id, spanId: id, attributes: [] }]
+      await fetch(env.LANGFUSE_BASE_URL + '/api/public/otel/v1/traces', {
+        method: 'POST', headers: { authorization }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] })
+      })
+    }
+  }, destination)
+  assert.equal(batches.length, 2)
+  assert.equal(batches[0].path, '/api/public/otel/v1/traces')
+  assert.equal(batches[0].headers.authorization, 'Basic ' + Buffer.from('fixture:secret').toString('base64'))
+  assert.equal(batches[0].headers['x-langfuse-ingestion-version'], '4')
+  assert.equal(report.runs.length, 2)
+  assert.deepEqual(report.langfuse, { accepted: 1, failed: 1 })
+  assert.doesNotMatch(JSON.stringify(report), /secret|fixture/)
+})
 
 test('older receiver exports keep the latest desktop turn, not a later scripted Read', () => {
   const data = diagnosticReport([
