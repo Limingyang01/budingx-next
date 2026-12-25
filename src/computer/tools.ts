@@ -6,7 +6,7 @@ import type { PermissionMode } from '../core/permissions.js'
 import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
-import { computerAppPath, loadComputerConfig, updateComputerConfig } from './config.js'
+import { computerAppPath, DESKTOP_TURN_MS, DESKTOP_TURN_STEPS, loadComputerConfig, updateComputerConfig } from './config.js'
 import { applicationBaseName, applicationPath, localFileIdentity, listComputerApplications, type ComputerApplication } from './application-inventory.js'
 import type { ComputerDriver, DesktopAction, DesktopElement, DesktopSnapshot, DesktopWindow, Screenshot } from './driver.js'
 import { COMPUTER_ERROR, ComputerError } from './errors.js'
@@ -50,7 +50,7 @@ type Options = {
   home?: string
   getMode(): PermissionMode
   checkPolicy(path?: string): boolean
-  onStop?(owner: string, reason?: 'takeover'): void
+  onStop?(owner: string, reason?: 'takeover' | 'watchdog'): void
   owner?(): string
   platform?: NodeJS.Platform
   connection?: () => { platformLabel?: string; capabilitySummary?: string }
@@ -372,7 +372,7 @@ export function createComputerToolHost(options: Options) {
       )
       if (lastTakeoverOwner === owner) lastTakeoverOwner = undefined
       const journal = new ComputerJournal(join(dataRoot(options.home), 'computer', 'sessions'), randomUUID(), config.screenshot.retentionDays)
-      const deadline = setTimeout(() => { abort(); options.onStop?.(owner) }, 8 * 60_000).unref()
+      const deadline = setTimeout(() => { abort(); options.onStop?.(owner, 'watchdog') }, DESKTOP_TURN_MS).unref()
       task = {
         owner, turn, lock, overlay, signal: ctx.signal, abort, started: Date.now(),
         driver,
@@ -402,8 +402,10 @@ export function createComputerToolHost(options: Options) {
     if (!supported() || options.getMode() !== 'full_access' || !options.checkPolicy())
       throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     if (current.stopped) throw new ComputerError(COMPUTER_ERROR.STOPPED)
-    if (current.steps > 60 || Date.now() - current.started > 8 * 60_000)
-      throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
+    if (current.steps > DESKTOP_TURN_STEPS)
+      throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED, undefined, 'desktop_steps')
+    if (Date.now() - current.started >= DESKTOP_TURN_MS)
+      throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED, undefined, 'desktop_time')
   }
 
   function lookup(current: Task, input: Input): DesktopWindow {

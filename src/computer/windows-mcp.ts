@@ -9,7 +9,7 @@ import type { PermissionMode } from '../core/permissions.js'
 import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
 import { dataRoot } from '../storage/paths.js'
 import { SessionWriterLock } from '../storage/session-store.js'
-import { computerConfigPath, loadComputerConfig } from './config.js'
+import { computerConfigPath, DESKTOP_TURN_MS, DESKTOP_TURN_STEPS, loadComputerConfig } from './config.js'
 import { isNativeTool, nativeToolShortName, publicNativeToolName, WINCU_PREFIX } from './wincu.js'
 import type { ComputerDriver, DesktopWindow, Rectangle } from './driver.js'
 import { COMPUTER_ERROR, ComputerError, sheetRecovery } from './errors.js'
@@ -305,7 +305,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (active) {
       live(active)
       if (!active.timer) throw new ComputerError(COMPUTER_ERROR.BUSY)
-      if (active.steps >= 60) throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED)
+      if (active.steps >= DESKTOP_TURN_STEPS) throw new ComputerError(COMPUTER_ERROR.LIMIT_EXCEEDED, undefined, 'desktop_steps')
       return active
     }
     const request = requests.get(ctx.sessionId)
@@ -337,7 +337,7 @@ export function createWindowsMcpToolHost(options: Options) {
         signal: AbortSignal.any([ctx.signal, cancel.signal]), revision: options.permissions.revision,
         selected: carried?.target, boundTarget: carried?.target,
         native, overlay, journal,
-        remainingMs: 8 * 60_000, runningSince: 0,
+        remainingMs: DESKTOP_TURN_MS, runningSince: 0,
         once: new Set(), denied: new Set(), launched: new Set(), uncertainSheets: new Map(),
         steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
       }

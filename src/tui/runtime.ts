@@ -471,7 +471,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     ...(macComputer
       ? { driver: () => macComputer.driver(), inventory: () => macComputer.inventory() }
       : {}),
-    onStop: owner => { if (owner === session.id && session.isBusy) session.interrupt('user') },
+    onStop: (owner, reason) => { if (owner === session.id && session.isBusy) session.interrupt('user', reason) },
     provisioning: computerProvisioning
   })
   const windowsMcpHost = createWindowsMcpToolHost({

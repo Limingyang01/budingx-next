@@ -10,7 +10,7 @@ internal sealed class PasswordWindow : Form
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hwnd);
 
-    private PasswordWindow(bool startMinimized)
+    private PasswordWindow(bool startMinimized, bool deep)
     {
         this.startMinimized = startMinimized;
         Text = "SP013 synthetic private fields";
@@ -29,7 +29,17 @@ internal sealed class PasswordWindow : Form
             Name = "TestNote", Text = "synthetic public value", AccessibleName = "Test note",
             Location = new Point(16, 24), Width = 240
         });
-        Controls.Add(new TextBox {
+        Control parent = this;
+        if (deep)
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                var panel = new Panel { Dock = DockStyle.Fill };
+                parent.Controls.Add(panel);
+                parent = panel;
+            }
+        }
+        parent.Controls.Add(new TextBox {
             Name = "TestSecret", Text = "synthetic password marker", AccessibleName = "synthetic password marker",
             Location = new Point(16, 64), Width = 240, UseSystemPasswordChar = true
         });
@@ -55,6 +65,6 @@ internal sealed class PasswordWindow : Form
     [STAThread]
     private static void Main(string[] args)
     {
-        Application.Run(new PasswordWindow(args.Length == 1 && args[0] == "--minimized"));
+        Application.Run(new PasswordWindow(Array.IndexOf(args, "--minimized") >= 0, Array.IndexOf(args, "--deep") >= 0));
     }
 }

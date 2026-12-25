@@ -1492,6 +1492,13 @@ test('attachment verification still gates submission after a failed optional loo
   await assert.rejects(call('type_text',{text:'x'},denied),{code:COMPUTER_ERROR.NOT_DISPATCHED})
 })
 
+test('desktop allows 120 steps and rejects step 121 before dispatch', async t => {
+  const { call, state } = await fixture(t)
+  for (let i = 0; i < 120; i++) await call('snapshot')
+  await assert.rejects(call('snapshot'), { code: 'BUDINGX_COMPUTER_012', message: /120/ })
+  assert.equal(state.calls.length, 120)
+})
+
 test('question waiting pauses only this turn and resumes the remaining desktop budget',async t=>{
   const stops=[]
   const {host,call}=await fixture(t,{onStop:(_,reason)=>stops.push(reason)})
@@ -1501,7 +1508,7 @@ test('question waiting pauses only this turn and resumes the remaining desktop b
   t.mock.method(performance,'now',()=>now)
   const tick=ms=>{now+=ms;t.mock.timers.tick(ms)}
   await call('snapshot')
-  tick(380000)
+  tick(800000)
   host.questionWaiting('s','t',true)
   tick(200000)
   host.questionWaiting('s','other',false)

@@ -166,6 +166,17 @@ test('a blocked worker times out without replay and a new explicit call starts a
   assert.notEqual(driver.diagnostics.workerPid, oldWorker)
 })
 
+test('Windows protection reaches a password inside 40 nested panels', {
+  skip: !live, timeout: 35000
+}, async t => {
+  const driver = new WindowsComputerDriver()
+  t.after(() => driver.close())
+  const fixture = await passwordFixture(t, ['--deep'])
+  const target = (await driver.windows()).find(window => window.hwnd === fixture.hwnd)
+  assert.ok(target)
+  assert.equal(await driver.hasProtectedContent(target), true)
+})
+
 test('native discovery, isolated capture and UIA redact a synthetic password and reject stale or background targets', {
   skip: !live, timeout: 35_000
 }, async t => {

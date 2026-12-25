@@ -7,6 +7,9 @@ import { ensurePrivateDirectory } from '../storage/private-file.js'
 import { dataRoot } from '../storage/paths.js'
 import { withConfigFileLock } from '../storage/config-store.js'
 
+export const DESKTOP_TURN_STEPS = 120
+export const DESKTOP_TURN_MS = 15 * 60_000
+
 export type ComputerAppGrant = {
   id: string
   kind: 'exe' | 'aumid'
