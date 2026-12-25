@@ -53,7 +53,8 @@ export type ToolContext = {
   desktopObserved?(): void
   /** One validated read-only frame after an uncertain action. Never replay the action. */
   desktopRecoveryFrame?(image: ToolImage): boolean
-  desktopRecovery?(kind: 'fresh_frame' | 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot'): void
+  desktopRecovery?(kind: 'fresh_frame' | 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot' |
+    'main_window_selected' | 'foreground_protection_check'): void
   /** Project only allowlisted field names and types at the receiving handler. */
   traceToolInput?(name: string, input: unknown): void
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void

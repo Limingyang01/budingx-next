@@ -1616,7 +1616,10 @@ test('desktop document to a named chat: verify local file, picker, recipient, si
   await run('screenshot')
   for(const invalid of [{fileName:'../sample.txt'},{fileName:'ample.txt'},{contact:'联系人'}])
     await assert.rejects(run('Computer',{...request,...invalid}))
-  await assert.rejects(call('Computer',request,{...ctx,userRequest:'将桌面上的 sample.txt 通过微信发给联系人乙，联系人甲只抄送文字'}))
+  await assert.rejects(call('Computer',request,{...ctx,userRequest:'将桌面上的 sample.txt 通过微信发给联系人乙，联系人甲只抄送文字'}),
+    { diagnosticReason: 'transfer_not_named' })
+  await assert.rejects(run('Computer',{...request,path}), { diagnosticReason: 'invalid_parameters' })
+  await assert.rejects(call('Computer',request,{...ctx,prepareAttachment:undefined}), { diagnosticReason: 'attachment_unavailable' })
   const prepared=JSON.parse(await run('Computer',request))
   assert.equal(prepared.bytes,5)
   assert.equal(prepared.path,path)
@@ -1866,6 +1869,85 @@ test('round 9: failed picker click can recover by native selection only after a 
   await run('screenshot')
   assert.equal(JSON.parse(await run('Computer',select)).fileSelected,true)
   assert.equal(state.calls.filter(c=>c.name==='BudingxSelectAttachment').length,1)
+})
+
+test('round 10: Peekaboo preferred window resolves a hidden WeChat sibling when AX reports no main window', async t => {
+  const { state, call } = await fixture(t)
+  state.platform = 'darwin'
+  const preferred = { ...state.window, app: 'WeChat', title: '微信', mainWindow: false, preferredWindow: true, onScreen: true }
+  state.windows = [{ ...preferred, hwnd: '8', preferredWindow: false, foreground: false, onScreen: false }, preferred]
+  state.inspect = expected => state.windows.find(w => w.hwnd === expected.hwnd)
+  await call('Computer', { action: 'observe', app: 'WeChat' })
+  assert.deepEqual(state.calls.map(c => c.args._budingx_target.hwnd), ['7'])
+})
+
+test('round 10: observe by app selects the unique main chat over a hidden same-title window', async t => {
+  const { state, call } = await fixture(t)
+  state.platform = 'darwin'
+  const main = { ...state.window, app: 'WeChat', title: '微信', mainWindow: true, onScreen: true }
+  state.windows = [{ ...main, hwnd: '8', mainWindow: false, foreground: false, onScreen: false }, main]
+  state.inspect = expected => state.windows.find(w => w.hwnd === expected.hwnd)
+  await call('Computer', { action: 'observe', app: 'WeChat' })
+  assert.deepEqual(state.calls.map(c => c.args._budingx_target.hwnd), ['7'])
+})
+
+test('round 10: select then observe recovers the same WeChat process main window before capture', async t => {
+  for (const foreground of [true, false]) {
+    const { state, call } = await fixture(t)
+    state.platform = 'darwin'
+    const main = { ...state.window, app: 'WeChat', title: '微信', mainWindow: true, foreground, onScreen: foreground }
+    const hidden = { ...main, hwnd: '8', mainWindow: false, foreground: false, onScreen: false }
+    state.windows = [hidden, main]
+    state.inspect = expected => state.windows.find(w => w.hwnd === expected.hwnd)
+    state.hook = name => {
+      if (name === 'BudingxActivate') Object.assign(main, { foreground: true, onScreen: true })
+    }
+    await call('Computer', { action: 'list_windows' })
+    await call('Computer', { action: 'select', window: '8' })
+    await call('Computer', { action: 'observe', ...(foreground ? { window: '8' } : {}) })
+    assert.deepEqual(state.calls.map(c => c.name), foreground ? [prefix + 'snapshot'] : ['BudingxActivate', prefix + 'snapshot'])
+    assert.ok(state.calls.every(c => c.args._budingx_target.hwnd === '7'))
+  }
+})
+
+test('round 10: off-Space main window is raised once and checked in foreground before any read', async t => {
+  for (const result of ['clear', 'protected', 'unavailable']) {
+    const { state, call } = await fixture(t)
+    state.platform = 'darwin'
+    Object.assign(state.window, { app: 'WeChat', mainWindow: true, onScreen: false, foreground: false })
+    state.checkContent = () => {
+      if (!state.window.foreground || result === 'unavailable')
+        throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, undefined, 'window_check_unavailable')
+      return result === 'protected'
+    }
+    state.hook = name => {
+      if (name === 'BudingxActivate') Object.assign(state.window, { foreground: true, onScreen: true })
+    }
+    const observation = call('Computer', { action: 'observe' })
+    if (result === 'clear') await observation
+    else await assert.rejects(observation, {
+      code: result === 'protected' ? COMPUTER_ERROR.TARGET_DENIED : COMPUTER_ERROR.OPEN_MANUALLY
+    })
+    assert.deepEqual(state.calls.map(c => c.name), result === 'clear'
+      ? ['BudingxActivate', prefix + 'snapshot'] : ['BudingxActivate'])
+  }
+})
+
+test('round 10: never redirect to another process, an ambiguous main window or a picker', async t => {
+  for (const change of [{ pid: 99 }, { processStartedAt: 'later' }, { filePicker: true }, { duplicate: true }]) {
+    const { state, call } = await fixture(t)
+    state.platform = 'darwin'
+    const hidden = { ...state.window, app: 'WeChat', title: '', mainWindow: false, foreground: false, onScreen: false }
+    const main = { ...hidden, hwnd: '8', mainWindow: true, foreground: true, onScreen: true, ...change }
+    state.windows = [hidden, main]
+    if (change.duplicate) state.windows.push({ ...main, hwnd: '9' })
+    state.inspect = expected => state.windows.find(w => w.hwnd === expected.hwnd)
+    state.checkContent = () => { throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY) }
+    await call('Computer', { action: 'windows' })
+    await call('Computer', { action: 'select', window: hidden.hwnd })
+    await assert.rejects(call('Computer', { action: 'observe' }))
+    assert.equal(state.calls.length, 0)
+  }
 })
 
 test('round 9: background protection 023 waits for manual foreground rather than retrying activation',async t=>{

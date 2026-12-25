@@ -1,5 +1,20 @@
 # macOS Computer Use STATUS
 
+## 2026-12-25 · 第十轮自动选窗、激活与普通聊天隔离
+
+- 两次 023 都发生在 protection 阶段，foreground、mainWindow、onScreen 均为 false，dispatchState 为 not_attempted。旧日志无法区分 AX 查询异常、树被截断等细因。两次观察成功时三项窗口标志均为 true。
+- helper 直接复用仓内 Peekaboo v4.9.12 的 ObservationTargetResolver、WindowCandidateSelector、ApplicationService 和 WindowManagementService。原生来源清单已更新。选到微信隐藏辅助窗口时重新核对同进程主窗口或首选窗口。屏幕外目标的控件树不可读时可先置前，前台复查通过才观察和输入。诊断关注 main_window_selected、foreground_protection_check 和 window_check_unavailable。
+- macOS 普通聊天从本地工具定义准备能力，首次执行桌面工具时才握手。运行时只连接随包 helper。覆盖组件缺失、进程异常退出、握手超时及后续普通聊天。Swift 包依赖检查限定在仓内来源清单。PRODUCT.md v1.94 已同步。
+- Windows 开发构建、模块边界、合成诊断采集和 git diff --check 通过。Node 回归覆盖 Core、Computer、Langfuse、macOS helper 构建脚本及 TUI runtime、SP013 和 computer-wincu，共 718 项，717 通过、0 失败、1 跳过。扩展后的来源清单检查单独复跑 1/1 通过。模拟子进程验证激活前后检查顺序。
+- Swift 编译、XCTest、真实微信投递均 UNVERIFIED。真机首先验证无需人工切窗的一轮流程，分别在微信后台、多窗口和其他桌面空间测试，核对窗口、聊天对象、附件与单次收件结果。手动切窗续接仅作异常恢复测试。
+
+## 2026-12-25 · 第十轮手动切窗后的微信附件续接
+
+- 基线 5f86300。首轮 observe 返回 023，模型正常结束，桌面执行为 tool_failed。续轮观察成功后，打开会话两次 contact_not_named，准备附件三次 018，最后触发 CORE_010。旧诊断无法细分三次附件失败。会话回归复现了续轮仅用切窗回复做校验、缺少附件指引的问题。
+- 仅在 macOS 微信桌面文件任务选窗受阻后，下一轮明确回复已切换到微信时，打开会话、准备附件的原文校验和模型指引可复用首轮指令。回执、窗口和附件均重新核验。附件诊断新增 transfer_not_named、attachment_unavailable，并区分 invalid_parameters。PRODUCT.md v1.93 已同步。
+- Windows 下 npm run build、npm run test:checks、微信诊断合成自检通过。node --test --test-concurrency=4 src/core/test/*.test.mjs src/computer/test/*.test.mjs scripts/langfuse/*.test.mjs 共 683 项，682 通过，0 失败，1 跳过。覆盖首轮准备失败、列窗、选窗、观察受阻和续轮两处校验，以及取消、改目标、清空和重复确认。
+- macOS 微信端到端 UNVERIFIED。用测试账号和无敏感内容的桌面样本复测。观察返回 023 并结束后，手动置前微信，回复“我已切换到微信窗口”。确认重新观察并核对聊天标题，准备附件后识别文件面板、选择附件，回到聊天再核对收件人、文件名和大小。以单次发送后的界面回读及测试端收件为准。
+
 ## 2026-12-24 · 第九轮场景 3 原生文件选择
 
 - 基线 4e9e514 的回合 C 在文件就绪、面板已识别后单击结果未知，随后三次按键在 window_check 被拒。原始 JSON 没有按键值，无法断言这三次都请求前往文件夹。此前清除保护仅支持回主窗口，导致同一面板内无恢复路径。

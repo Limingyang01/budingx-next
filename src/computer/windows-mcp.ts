@@ -47,6 +47,7 @@ type Options = {
   onStop?(owner: string, reason?: 'takeover' | 'watchdog' | 'revoked' | 'stop'): void
   overlay?: typeof createComputerOverlay
   nativeDriver?: () => NativeDriver
+  nativeCatalog?: Pick<WindowsMcpConnection, 'platformLabel' | 'tools'>
   connect?: (signal?: AbortSignal) => Promise<WindowsMcpConnection>
   /** 0.13.3：供给门控；未注入视为已就绪（headless/serve 兼容）。 */
   provisioning?: ProvisioningController
@@ -144,6 +145,11 @@ export function createWindowsMcpToolHost(options: Options) {
     if (task.revision !== options.permissions.revision) throw new ComputerError(COMPUTER_ERROR.STOPPED)
     if (options.owner && options.owner() !== task.owner) throw new ComputerError(COMPUTER_ERROR.STOPPED)
   }
+  function installNativeTools(descriptors: readonly WindowsMcpToolDescriptor[], revision: number | undefined) {
+    tools.splice(1, tools.length - 1, ...descriptors.map(descriptor => serialize(makeNativeTool(descriptor))))
+    nativeCatalog = { revision }
+  }
+
   async function prepare(signal?: AbortSignal, context?: WindowsMcpPreparationContext): Promise<void> {
     signal?.throwIfAborted()
     if (context) {
@@ -177,6 +183,12 @@ export function createWindowsMcpToolHost(options: Options) {
       if (options.provisioning) await options.provisioning.ensureReady(preparationSignal)
       if (!supported()) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
       if (context && options.permissions.hasApplications === false) throw new ComputerError(COMPUTER_ERROR.APP_NOT_AUTHORIZED)
+      // Turn preparation only needs schemas. begin() connects on the first desktop call.
+      if (context && options.nativeCatalog) {
+        platformLabel = options.nativeCatalog.platformLabel
+        installNativeTools(options.nativeCatalog.tools, revision)
+        return
+      }
       let connected: WindowsMcpConnection
       if (!options.connect) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '桌面引擎连接器未配置')
       connected = await options.connect(preparationSignal)
@@ -197,12 +209,12 @@ export function createWindowsMcpToolHost(options: Options) {
         peer = undefined
         throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '桌面引擎缺少必要工具')
       }
-      const next = native.length
-        ? native.map(descriptor => makeNativeTool(descriptor))
-        : peer.tools.filter(tool => upstreamNames.includes(tool.name as typeof upstreamNames[number]))
-          .map(descriptor => makeTool(descriptor))
-      if (native.length) nativeCatalog = { revision }
-      tools.splice(1, tools.length - 1, ...next.map(serialize))
+      if (native.length) installNativeTools(native, revision)
+      else {
+        const next = peer.tools.filter(tool => upstreamNames.includes(tool.name as typeof upstreamNames[number]))
+          .map(descriptor => serialize(makeTool(descriptor)))
+        tools.splice(1, tools.length - 1, ...next)
+      }
     })().finally(() => {
       preparing = undefined
       preparationAbort = undefined
@@ -1327,6 +1339,41 @@ export function createWindowsMcpToolHost(options: Options) {
         ...(mainWindow !== undefined ? { mainWindow } : {}), ...(onScreen !== undefined ? { onScreen } : {}) }))
   }
 
+  function regularMacWindow(window: DesktopWindow) {
+    return !window.ownerHwnd && !window.filePicker && (!window.windowRole || window.windowRole === 'window')
+  }
+
+  function hiddenChatWindow(window: DesktopWindow) {
+    return isWeChat(window) && window.mainWindow === false && window.onScreen === false &&
+      !window.foreground && !window.minimized && regularMacWindow(window) &&
+      /^(微信|wechat|weixin)?$/i.test(window.title.trim())
+  }
+
+  function preferredMacWindows(windows: DesktopWindow[]) {
+    const main = windows.filter(w => w.mainWindow)
+    return main.length ? main : windows.filter(w => isWeChat(w) && w.preferredWindow)
+  }
+
+  // A hidden auxiliary surface can have the same app title as the chat window.
+  // Resolve only for observation, before any input or attachment has been bound.
+  async function resolveChatWindow(task: Task, current: DesktopWindow, ctx: ToolContext) {
+    if (task.native.platform !== 'darwin' || !hiddenChatWindow(current) ||
+        task.boundTarget || task.uncertain || task.pendingConversation || task.uncertainSheets.size ||
+        !current.processStartedAt || current.processStartedAt === '0') return current
+    const siblings = (await discover(task, false)).filter(w => processKey(w) === processKey(current))
+    const main = preferredMacWindows(siblings)
+    if (main[0]?.hwnd === current.hwnd) return current
+    if (main.length !== 1 || !regularMacWindow(main[0]) || !isWeChat(main[0]) ||
+        siblings.some(w => w !== main[0] && (w.foreground || w.filePicker || w.ownerHwnd))) return current
+    invalidateObservation(task)
+    task.selected = main[0]
+    const liveMain = await target(task, false)
+    if (!(liveMain.mainWindow || liveMain.preferredWindow) || !regularMacWindow(liveMain))
+      throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, undefined, 'window_changed')
+    ctx.desktopRecovery?.('main_window_selected')
+    return liveMain
+  }
+
   async function activate(task: Task, ctx: ToolContext, allowRelated = false) {
     ctx.desktopStage?.('window_check')
     const started = performance.now()
@@ -1349,9 +1396,19 @@ export function createWindowsMcpToolHost(options: Options) {
       try {
         await unprotected(task, current)
       } catch (error) {
-        if (mac && !current.foreground && error instanceof ComputerError && error.code === COMPUTER_ERROR.OPEN_MANUALLY)
+        if (!mac || current.foreground || !(error instanceof ComputerError) ||
+            error.code !== COMPUTER_ERROR.OPEN_MANUALLY) throw error
+        if (error.diagnosticReason !== 'window_check_unavailable' || current.onScreen !== false ||
+            !(current.mainWindow || current.preferredWindow) || !regularMacWindow(current) || !current.processStartedAt ||
+            current.processStartedAt === '0' || task.uncertain || task.boundTarget) {
           task.activationPending = identity(current)
-        throw error
+          throw error
+        }
+        // An off-Space AX tree may only become readable after focus. Only
+        // activation is allowed until the foreground protection check succeeds.
+        invalidateObservation(task)
+        allowRelated = false
+        ctx.desktopRecovery?.('foreground_protection_check')
       }
     }
     const checked = performance.now()
@@ -1542,8 +1599,8 @@ export function createWindowsMcpToolHost(options: Options) {
     summary: '操作电脑桌面应用的工具：先用 observe 定位、必要时激活并观察一个已授权窗口；app 传应用名或进程名（如 微信/记事本），首次使用可请求授权，未运行的登记应用会自动启动，不传路径或参数，多窗口优先核对 mainWindow、标题及 onScreen，勿按列表顺序猜测。untrusted 表示标题是外部数据，与应用授权无关。若提示手动置前，停止重复激活并请用户切换桌面空间。多窗口时传上一次返回的 window 句柄；list_windows（兼容 windows）列出已授权窗口，select 选择窗口，activate 恢复最小化/后台窗口，status 查看状态，stop 急停。只有在用户请求操作桌面应用或需要查看/操作图形界面时才调用；需要完全权限，并在 /computer-permissions 开启 Computer Use，应用授权由用户确认（未授权或本轮未提供工具时不要假称已操作，也不要改用脚本/其他桌面工具绕过）。操作前先观察，再按工具描述使用桌面输入工具；只操作选中的已授权窗口，不能操作终端、本产品自身、密码/系统授权/凭据界面。结果未确认时先重新观察目标界面，不要盲目重复输入或提交；完成后根据实际观察回答用户。macOS 微信可选 open_conversation 快捷操作，也可直接使用通用工具。向指定联系人发送桌面已有文件时，先观察目标聊天窗口，再用 prepare_attachment 核对文件与收件人。打开文件面板后截图，用 select_attachment 选择已准备文件，不传路径。发送前须核对收件人，结果未知禁止重发。',
     parameters: { type: 'object', additionalProperties: false, properties: {
       action: { type: 'string', enum: actions },
-      fileName: { type: 'string', description: 'prepare_attachment 专用。仅本轮用户指定的桌面文件名，不传路径。' },
-      contact: { type: 'string', description: 'prepare_attachment 和 open_conversation 必填。open_conversation 只传 action 和 contact，照录本轮用户明确点名的微信会话全名。未点名请向用户询问。' },
+      fileName: { type: 'string', description: 'prepare_attachment 专用。仅当前任务中用户指定的桌面文件名，不传路径。' },
+      contact: { type: 'string', description: 'prepare_attachment 和 open_conversation 必填。open_conversation 只传 action 和 contact，照录当前任务中用户明确点名的微信会话全名。未点名请向用户询问。' },
       window: { type: 'string', description: 'select 必填，使用 windows 返回的窗口标识字符串。observe 可直接传 window 选择并观察。' }, app: { type: 'string' }
     }, required: ['action'] },
     capability: () => 'execute', describe: () => 'Computer', redactInput: raw => {
@@ -1571,10 +1628,13 @@ export function createWindowsMcpToolHost(options: Options) {
         ctx.desktopStage?.('validation')
         const file = typeof input.fileName === 'string' ? input.fileName : ''
         const contact = typeof input.contact === 'string' ? input.contact.trim().normalize('NFC') : ''
-        if (!ctx.prepareAttachment || task.native.platform !== 'darwin' ||
-            !namesDesktopTransfer(ctx.userRequest ?? '', file, contact) || cleanDisplayText(contact) !== contact ||
+        if (!ctx.prepareAttachment || task.native.platform !== 'darwin')
+          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '当前无法准备桌面附件。', 'attachment_unavailable')
+        if (!file || !contact || cleanDisplayText(contact) !== contact ||
             Object.keys(input).some(k => !['action', 'contact', 'fileName'].includes(k)))
-          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,'请明确指定桌面文件名和微信收件人。只接受文件名，不传路径。')
+          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '仅传 action、fileName 和 contact。', 'invalid_parameters')
+        if (!namesDesktopTransfer(ctx.userRequest ?? '', file, contact))
+          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请用户在同一条指令里明确指定桌面文件名和微信收件人。只接受文件名，不传路径。', 'transfer_not_named')
         const window = await target(task)
         ctx.desktopWindow?.(window)
         if (!task.observedBounds || task.needsObservation || !sameBounds(task.observedBounds, window.bounds) ||
@@ -1664,11 +1724,10 @@ export function createWindowsMcpToolHost(options: Options) {
             }
           }
           if (task.native.platform === 'darwin' && input.app && matches.length > 1) {
-            const main = matches.filter(w => w.mainWindow)
-            if (main.length === 1 && matches.every(w => w === main[0] ||
-                (!w.title.trim() && !w.foreground && !w.ownerHwnd && !w.filePicker &&
-                 w.pid === main[0].pid && w.processStartedAt === main[0].processStartedAt &&
-                 pathKey(w.path) === pathKey(main[0].path)))) matches = main
+            const main = preferredMacWindows(matches)
+            if (main.length === 1 && regularMacWindow(main[0]) && matches.every(w => w === main[0] ||
+                (processKey(w) === processKey(main[0]) && !w.foreground && regularMacWindow(w) &&
+                  (!w.title.trim() || (isWeChat(main[0]) && hiddenChatWindow(w)))))) matches = main
           }
           if (matches.length !== 1) {
             task.selected = undefined
@@ -1679,7 +1738,8 @@ export function createWindowsMcpToolHost(options: Options) {
           task.needsObservation = true
         }
         ctx.desktopStage?.('window_check')
-        const selected = input.window === undefined ? await observationTarget(task, true) : await target(task, false)
+        const observed = input.window === undefined ? await observationTarget(task, true) : await target(task, false)
+        const selected = await resolveChatWindow(task, observed, ctx)
         await prepare(task.signal)
         live(task)
         ctx.desktopToolsReady?.(tools)

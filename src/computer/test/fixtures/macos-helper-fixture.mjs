@@ -22,6 +22,8 @@ lineReader.on('line', line => {
   let request
   try { request = JSON.parse(line) } catch { return }
   const { id, op, params = {} } = request
+  const offSpace = process.argv.includes('--off-space') && !existsSync(logFile + '.activated')
+  if (offSpace && op === 'activate_window') appendFileSync(logFile + '.activated', 'yes')
   if (logFile) appendFileSync(logFile, JSON.stringify({ op, params }) + '\n')
   if (op === 'ping') { send({ id, ok: true, result: text({ ok: true, version: 2, overlay: !process.argv.includes('--legacy') }) }); return }
   if (op === 'overlayShow' && process.argv.includes('--stop')) {
@@ -61,9 +63,9 @@ lineReader.on('line', line => {
       ...(process.argv.includes('--sheet') ? {
         windowRole: sheet ? 'sheet' : 'window', focusedSearch: !sheet, filePicker: sheet, focusSource: 'axElement'
       } : {}),
-      windowId: 77, mainWindow:true, onScreen:!process.argv.includes('--background'), pid: 4242, processStartedAt: '123456', app: 'Notes',
+      windowId: 77, mainWindow:true, onScreen:!offSpace && !process.argv.includes('--background'), pid: 4242, processStartedAt: '123456', app: 'Notes',
       path: '/Applications/Notes.app', bundleId: 'com.apple.Notes', title: 'Fixture',
-      bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: !lostFocus && !process.argv.includes('--background'), minimized: false
+      bounds: { x: 10, y: 20, width: 300, height: 200 }, foreground: !lostFocus && !offSpace && !process.argv.includes('--background'), minimized: false
     }] }) })
     return
   }
@@ -81,6 +83,7 @@ lineReader.on('line', line => {
     return
   }
   if (op === 'hasProtectedContent') {
+    if (offSpace) return send({ id, ok: false, error: { code: 'window_check', message: 'AX unavailable' } })
     send({ id, ok: true, result: text({ ok: true, protected: false, windowObservation: { hwnd: '77', processId: 4242 } }) })
     return
   }

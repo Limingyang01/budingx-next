@@ -577,13 +577,13 @@ final class Helper {
             guard app.processIdentifier > 0, app.processIdentifier != getpid(), app.windowCount > 0 else { continue }
             guard let listed = try? await self.apps.listWindows(for: "PID:\(app.processIdentifier)", timeout: nil)
             else { continue }
-            let appElement = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetMessagingTimeout(appElement, 0.2)
-            let mainID = related(appElement, "AXMainWindow").flatMap { window -> Int? in
-                guard belongs(window, to: app.processIdentifier),
-                      let id = AXWindowResolver().windowID(from: window) else { return nil }
-                return Int(id)
-            }
+            let candidates = ObservationTargetResolver.filteredWindows(from: listed.data.windows, mode: .list)
+            let preferred = try? DesktopTargetPlanning.WindowCandidateSelector.select(
+                candidates: candidates,
+                selector: nil,
+                policy: .preferredMutationWindow(.general),
+                expectedOwner: app.processIdentity)
+            let listedIDs = Set(candidates.map(\.windowID))
             var focused = focusedWindow(app.processIdentifier)?.focus
             if focused == nil, app.isActive {
                 try await Task.sleep(for: .milliseconds(40))
@@ -592,7 +592,9 @@ final class Helper {
             for window in listed.data.windows {
                 guard window.windowID > 0, window.bounds.width >= 1, window.bounds.height >= 1 else { continue }
                 let foreground = focused?.id == window.windowID
-                guard window.layer <= 0 || (foreground && focused?.owner != nil) else { continue }
+                // Keep live dialogs and minimized windows available for recovery.
+                guard foreground || window.isMinimized || listedIDs.contains(window.windowID)
+                else { continue }
                 guard let path = app.bundlePath ?? app.executablePath, !path.isEmpty else { continue }
                 var row: [String: Any] = [
                     "windowId": window.windowID,
@@ -604,7 +606,8 @@ final class Helper {
                     "title": window.title,
                     "bounds": boundsDictionary(window.bounds),
                     "foreground": foreground,
-                    "mainWindow": mainID == window.windowID,
+                    "mainWindow": window.isMainWindow,
+                    "preferredWindow": preferred?.windowID == window.windowID,
                     "ownerWindowId": foreground ? (focused?.owner ?? 0) : 0,
                     "minimized": window.isMinimized,
                     "onScreen": window.isOnScreen,
@@ -1334,37 +1337,29 @@ final class Helper {
               bundle.resolvingSymlinksInPath().path == URL(fileURLWithPath: target.path).resolvingSymlinksInPath().path
         else { throw fail("not_found", "目标应用已变化") }
 
-        // The generic focus service resolves its AX handle before switching
-        // Spaces. An off-Space window may not have one until the app is active.
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid {
-            try overlay.checkInput()
-            _ = running.activate()
-            for _ in 0..<24 {
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid { break }
-                try await Task.sleep(for: .milliseconds(50))
+        // Off-Space AX handles may appear only after application activation.
+        // Both stages use Peekaboo's verified dispatch and readback.
+        do {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid {
+                try overlay.checkInput()
+                let identity = try checkedIdentity(target)
+                try await self.apps.activateApplication(request: ApplicationActivationRequest(
+                    identifier: "PID:\(target.pid)", expectedIdentity: identity.processIdentity))
             }
+            if focusedWindow(target.pid)?.focus.id != target.windowId {
+                try overlay.checkInput()
+                let identity = try checkedIdentity(target)
+                _ = try await self.windows.focusWindowActionResult(target: windowTarget, expectedIdentity: identity)
+            }
+        } catch let error as HelperError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw fail("activation", "未能确认精确窗口焦点")
         }
         try overlay.checkInput()
         _ = try checkedIdentity(target)
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
-        else { throw fail("activation", "请将目标应用切换至前台") }
-        if focusedWindow(target.pid)?.focus.id != target.windowId {
-            let app = AXUIElementCreateApplication(target.pid)
-            AXUIElementSetMessagingTimeout(app, 0.2)
-            let windows = attribute(app, "AXWindows") as? [AXUIElement] ?? []
-            let resolver = AXWindowResolver()
-            let candidates = windows.filter { belongs($0, to: target.pid) &&
-                resolver.windowID(from: $0) == CGWindowID(target.windowId) }
-            guard candidates.count == 1, let selected = candidates.first else {
-                throw fail("activation", "无法确认目标辅助功能窗口")
-            }
-            try overlay.checkInput()
-            _ = try checkedIdentity(target)
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else {
-                throw fail("activation", "目标应用已失去前台")
-            }
-            _ = AXUIElementPerformAction(selected, "AXRaise" as CFString)
-        }
         // Node polls the exact pid, process generation and window after this
         // request. A native acknowledgement alone never grants input.
         guard focusedWindow(target.pid)?.focus.id == target.windowId else {

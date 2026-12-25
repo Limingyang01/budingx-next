@@ -59,7 +59,8 @@ function helperError(error: { code?: unknown; message?: unknown } | null | undef
     case 'stopped': return new ComputerError(COMPUTER_ERROR.STOPPED)
     case 'ocr': return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR, '文字识别不可用，请查看辅助功能树或截图', 'ocr_unavailable')
     case 'activation': return new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, 'macOS 未确认目标窗口置前，请先检查当前桌面空间。')
-    case 'window_check': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, '无法核验后台窗口的受保护控件，请手动切换至对应桌面并置前该窗口，再观察。')
+    case 'window_check': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY,
+      '无法完成窗口控件检查，请重新核对主窗口。', 'window_check_unavailable')
     case 'manual': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
     case 'overlay': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '停止按钮不可用，请切回终端并重新开始')
     default: return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR)
@@ -527,6 +528,7 @@ function mapWindow(raw: unknown): DesktopWindow | undefined {
     ...(item.focusSource === 'axWindow' || item.focusSource === 'axElement' ? { focusSource: item.focusSource } : {}),
     ...(typeof item.focusedSearch === 'boolean' ? { focusedSearch: item.focusedSearch } : {}),
     ...(typeof item.mainWindow === 'boolean' ? { mainWindow: item.mainWindow } : {}),
+    ...(typeof item.preferredWindow === 'boolean' ? { preferredWindow: item.preferredWindow } : {}),
     ...(typeof item.onScreen === 'boolean' ? { onScreen: item.onScreen } : {}),
     ...(typeof item.filePicker === 'boolean' ? { filePicker: item.filePicker } : {}),
     pid,
@@ -877,6 +879,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
   }
 
   return {
+    catalog: { platformLabel: 'macOS' as const, tools: macDescriptors },
     connect,
     driver: () => new MacComputerDriver(options),
     inventory,

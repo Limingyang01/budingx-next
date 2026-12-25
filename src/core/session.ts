@@ -239,6 +239,8 @@ type ActiveTurn = {
   allowedSkillTools?: Set<string>
   skillContexts?: NonNullable<SubmitOptions['context']>
   humanRequest?: string
+  resumedTransfer?: string
+  transferRecovery?: 'waiting' | 'ineligible'
   /** SP012 0.12.2：回合开始冻结的推理强度与工具集合，回合内请求前缀恒定。 */
   effort?: ReasoningEffort
   frozenToolNames?: Set<string>
@@ -474,6 +476,7 @@ export class Session {
    * 渲染进可见转录。此前历史只进模型上下文，用户看到的是一片空白。
    */
   restoreHistory(messages: readonly Message[]): void {
+    this.pendingWeChatTransfer = undefined
     this.previousAutomation = undefined
     this.transferToAssistant = false
     this.messages.splice(0, this.messages.length, ...messages.map(message => message.role === 'tool'
@@ -495,6 +498,7 @@ export class Session {
    * 只换身份，绝不重放任何工具步骤。
    */
   adoptIdentity(next: { id: string; transcript?: SessionTranscript }): void {
+    this.pendingWeChatTransfer = undefined
     if (this.currentId !== next.id) this.waitingForHuman = false
     this.currentId = next.id
     if (next.transcript) this.options.transcript = next.transcript
@@ -525,6 +529,7 @@ export class Session {
     const index = this.messages.findIndex((message) => message.id === messageId)
     if (index < 0) return { ok: false, removedTurns: 0, removedMessages: 0 }
     const kept = this.messages.slice(0, index)
+    this.pendingWeChatTransfer = undefined
     const removedMessages = this.messages.length - kept.length
     this.messages.splice(0, this.messages.length, ...kept)
     this.lastUsage = undefined
@@ -1053,6 +1058,8 @@ export class Session {
       const answer = outcome.answers[question.question]
       if (outcome.annotations?.[question.question]?.freeText || !question.options.some(option => option.label === answer)) {
         turn.humanRequest = answer
+        turn.resumedTransfer = undefined
+        turn.transferRecovery = 'ineligible'
         turn.customQuestionPrompt = answer
       }
     }
@@ -1206,6 +1213,7 @@ export class Session {
     this.toolDescriptionCache = new WeakMap()
     if (this.state !== 'idle') return
     this.messages.length = 0
+    this.pendingWeChatTransfer = undefined
     this.waitingForHuman = false
     this.emit({ type: 'conversation_cleared' })
   }
@@ -1420,6 +1428,12 @@ export class Session {
 
   private previousAutomation?: AutomationScope
   private transferToAssistant = false
+  private pendingWeChatTransfer?: string
+
+  private isWeChatTransfer(request: string) {
+    return /桌面|desktop/i.test(request) && /微信|wechat|weixin/i.test(request) &&
+      /发给|发送给|传给|发至|发送至|send|share/i.test(request)
+  }
 
   private setDesktopTools(turn: ActiveTurn, prepared: readonly ToolHandler[]) {
     if (this.activeTurn !== turn || turn.finalized || turn.controller.signal.aborted) return
@@ -1442,7 +1456,13 @@ export class Session {
   ): Promise<void> {
     const snapshot = this.options.resolveSnapshot()
     const turnId = randomUUID()
-    const automation = queued?.notification ? undefined : automationScope(userText, this.previousAutomation)
+    const pending = this.pendingWeChatTransfer
+    this.pendingWeChatTransfer = undefined
+    const resumedTransfer = pending && !queued && !options?.browserTask && !options?.allowedSkillTools &&
+      this.options.resolveComputerCapability?.().platform === 'macOS' &&
+      /^(?:我)?(?:已经|已)(?:切换到|切到|打开了?|切换至)\s*(?:微信|wechat|weixin)(?:主?窗口)?(?:了)?[。!！]?(?:[，, ]+请?继续[。!！]?)?$/i.test(userText.trim())
+      ? pending : undefined
+    const automation = queued?.notification ? undefined : automationScope(resumedTransfer ?? userText, this.previousAutomation)
     if (!queued?.notification) {
       this.transferToAssistant = automation === 'combined' && (/文件传输助手|file transfer/i.test(userText) ||
         (!automationScope(userText) && this.transferToAssistant))
@@ -1459,6 +1479,10 @@ export class Session {
       finalized: false,
       userText,
       humanRequest: queued?.notification ? undefined : userText,
+      resumedTransfer,
+      transferRecovery: resumedTransfer || queued?.notification || options?.allowedSkillTools || options?.browserTask ||
+        !this.isWeChatTransfer(userText)
+        ? 'ineligible' : undefined,
       messageIds: []
     }
     this.activeTurn = turn
@@ -1911,8 +1935,7 @@ export class Session {
       turn.automation === 'browser' ? '本任务只允许 Browser。搜索、展开、打开菜单时用 verify 或 expectDownload=false。直接使用 menu.items 中匹配的 ref，实际导出用 download 的 mode=trigger。pending 才用 waitDownload。completed 且 persistent=true 时直接报告文件名和完整保存路径，不要重复查询、点击、调用 Shell 或桌面。'
         : turn.automation === 'desktop' ? '本任务仅允许已授权桌面操作。'
         : turn.automation === 'combined' ? '仅使用 Browser 和已授权桌面工具。优先用受管网页下载。macOS 微信先 observe，再调用 Computer open_conversation 并传 contact 全名，核验 verified 后再操作。勿在聊天输入框按回车切换会话。文件传输助手必须在文件选择框填写完整回执路径。macOS 如需前往文件夹，先确认文件面板，再单独按 Command+Shift+G，逐步观察路径框、输入和打开结果。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
-      this.options.resolveComputerCapability?.().platform === 'macOS' && /桌面|desktop/i.test(turn.humanRequest ?? '') &&
-        /微信|wechat|weixin/i.test(turn.humanRequest ?? '') && /发给|发送给|传给|发至|发送至|send|share/i.test(turn.humanRequest ?? '')
+      this.options.resolveComputerCapability?.().platform === 'macOS' && this.isWeChatTransfer(turn.resumedTransfer ?? turn.humanRequest ?? '')
         ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。打开附件面板后先截图，识别为文件面板时直接调用 Computer {"action":"select_attachment"}，不要先点击列表或文件。返回聊天后重新截图核对文件名和收件人，再按工具指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
         : undefined,
       turn.allowedSkillTools ? undefined : toolSearch?.notice(),
@@ -2988,7 +3011,9 @@ export class Session {
           if (handler.desktopTool)
             this.traceAttributes(toolTrace, { ['langfuse.observation.metadata.' + phase + 'Ms']: Math.round(ms) })
         },
-        userRequest: turn.humanRequest,
+        userRequest: handler.desktopTool && call.name === 'Computer' &&
+          (action === 'open_conversation' || action === 'prepare_attachment')
+          ? turn.resumedTransfer ?? turn.humanRequest : turn.humanRequest,
         signal: turn.controller.signal,
         changes: (records) => {
           this.writeTranscript({ type: 'change_set', ts: new Date().toISOString(), changes: records })
@@ -3021,6 +3046,12 @@ export class Session {
         return {}
       }
       if (handler.desktopTool) turn.desktopToolCalls = (turn.desktopToolCalls ?? 0) + 1
+      // Only a pre-dispatch window setup failure can carry an instruction forward.
+      if (turn.transferRecovery !== 'ineligible') {
+        turn.transferRecovery = handler.desktopTool && call.name === 'Computer' &&
+          ['windows', 'list_windows', 'select', 'observe', 'prepare_attachment'].includes(action ?? '')
+          ? undefined : 'ineligible'
+      }
       startedAt = performance.now()
       if (monitored) diagnostic({ stage: 'handler' })
       const result = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
@@ -3078,6 +3109,8 @@ export class Session {
           '）。先判断上一步是否生效，禁止重放结果不明的动作。后续独立操作请依据新图使用 coordinateSpace="image"。'
       }
       if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
+      if (turn.transferRecovery !== 'ineligible' && action === 'observe' && errorCode === 'BUDINGX_COMPUTER_023')
+        turn.transferRecovery = 'waiting'
       if (handler.desktopTool && turn.desktopCorrection !== 'used') {
         const scope = this.failureScope(call.name, call.arguments)
         if (error instanceof Error && 'diagnosticReason' in error && error.diagnosticReason === 'history_metadata_only') {
@@ -3337,7 +3370,11 @@ export class Session {
     for (const item of items) {
       if (!this.deliverQueuedInput(item)) continue
       this.limitSkillTools(turn, item.options?.allowedSkillTools)
-      if (!item.notification) turn.humanRequest = item.text
+      if (!item.notification) {
+        turn.humanRequest = item.text
+        turn.resumedTransfer = undefined
+        turn.transferRecovery = 'ineligible'
+      }
       const message = this.userMessage(item.text, item.options)
       if (item.notification) message.notificationDisplay = item.notice ?? 'Background task finished'
       turn.messageIds.push(message.id)
@@ -3387,6 +3424,9 @@ export class Session {
       return
     }
     turn.finalized = true
+    if (outcome === 'completed' && turn.transferRecovery === 'waiting' && turn.humanRequest &&
+        this.options.resolveComputerCapability?.().platform === 'macOS')
+      this.pendingWeChatTransfer = turn.humanRequest
     turn.desktopInputs = undefined
     turn.desktopCorrection = undefined
     turn.browserHandoff = undefined

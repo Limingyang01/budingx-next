@@ -7,6 +7,7 @@ export type DesktopWindow = FixtureWindow & {
   /** Native owner of a top-level popup, when known to belong to the same process. */
   ownerHwnd?: string | null
   mainWindow?: boolean
+  preferredWindow?: boolean
   onScreen?: boolean
   windowRole?: 'window' | 'sheet' | 'dialog'
   focusSource?: 'axWindow' | 'axElement'

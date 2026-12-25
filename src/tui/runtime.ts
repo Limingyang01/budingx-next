@@ -510,6 +510,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     ...(macComputer
       ? {
           connect: createMacConnector(macComputer),
+          nativeCatalog: macComputer.catalog,
           nativeDriver: () => macComputer.driver(),
           launchApp: macComputer.launch,
         }

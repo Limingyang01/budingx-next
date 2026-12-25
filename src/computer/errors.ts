@@ -59,7 +59,7 @@ const conversationHints = {
   missing_contact: '缺少 contact。',
   invalid_contact: 'contact 必须是非空的纯文本名称。',
   contact_too_long: 'contact 超过 40 个字符，不能截短姓名。',
-  contact_not_named: '无法从本轮用户原文核对完整名称，请用户明确点名，不可猜测。',
+  contact_not_named: '无法从当前任务的用户原文核对完整名称，请用户明确点名，不可猜测。',
   conversation_fields: '请移除 app、window 等额外字段。'
 } as const
 

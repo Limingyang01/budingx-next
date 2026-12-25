@@ -2,19 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
 import { ERROR_CODES } from '../../tui/dist/core/constants.js'
+import { namesContact, namesDesktopTransfer } from '../../tui/dist/computer/wechat-conversation.js'
 
-function fixture(computerExecute = async () => 'fixture', firstReply = 'fixture receipt') {
+function fixture(computerExecute = async () => 'fixture', firstReply = 'fixture receipt', actions = ['observe']) {
   const requests = []
   const records = []
   const seen = []
+  const steps = [...actions]
   const snapshot = { model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }
   const session = new Session({
-    resolveComputerCapability: () => ({ supported: true, enabled: true, hasApplications: true }),
+    resolveComputerCapability: () => ({ supported: true, enabled: true, hasApplications: true, platform: 'macOS' }),
     provider: { async *stream(request) {
       requests.push(request)
-      if (requests.length === 1) {
-        yield { type: 'tool_call_delta', index: 0, callId: 'computer-call', nameDelta: 'Computer',
-          argsDelta: '{"action":"observe"}' }
+      const action = steps.shift()
+      if (action) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'computer-call-' + requests.length, nameDelta: 'Computer',
+          argsDelta: JSON.stringify({ action }) }
         yield { type: 'message_completed', finishReason: 'tool_calls' }
       } else {
         yield { type: 'text_delta', text: firstReply }
@@ -39,6 +42,66 @@ function fixture(computerExecute = async () => 'fixture', firstReply = 'fixture 
   })
   return { session, requests, records, seen, submit }
 }
+
+const transfer = '将桌面上名为 test001.txt 的文档通过微信发给菜菜'
+const switched = '我已切换到微信窗口'
+
+function transferFixture(blocked = true) {
+  const inputs = []
+  const f = fixture(async ({ action }, ctx) => {
+    inputs.push(ctx.userRequest)
+    if (blocked && action === 'observe')
+      throw Object.assign(new Error('请手动打开窗口'), { code: 'BUDINGX_COMPUTER_023' })
+    return 'ok'
+  }, '请切换到微信窗口', ['observe', null, 'prepare_attachment', null, 'open_conversation'])
+  return { ...f, inputs }
+}
+
+test('macOS manual window recovery uses the original transfer once for validation and guidance', async t => {
+  const f = transferFixture()
+  t.after(() => f.session.dispose())
+  await f.submit(transfer)
+  await f.submit(switched)
+  assert.equal(f.inputs[1], transfer)
+  assert.ok(namesContact(f.inputs[1], '菜菜'))
+  assert.ok(namesDesktopTransfer(f.inputs[1], 'test001.txt', '菜菜'))
+  assert.equal(namesDesktopTransfer(f.inputs[1], 'other.txt', '菜菜'), false)
+  assert.equal(namesDesktopTransfer(f.inputs[1], 'test001.txt', '小李'), false)
+  assert.match(JSON.stringify(f.requests[2]), /select_attachment/)
+  assert.match(JSON.stringify(f.session.publicHistory), /我已切换到微信窗口/)
+  await f.submit(switched)
+  assert.equal(f.inputs[2], switched)
+})
+
+test('round 10 window setup can resume through observation and both WeChat checks', async t => {
+  const inputs = []
+  const f = fixture(async ({ action }, ctx) => {
+    inputs.push(ctx.userRequest)
+    if (inputs.length === 1) throw Object.assign(new Error('missing window'), { code: 'BUDINGX_COMPUTER_022' })
+    if (inputs.length === 4) throw Object.assign(new Error('manual switch'), { code: 'BUDINGX_COMPUTER_023' })
+    return action
+  }, '请切换到微信窗口', [
+    'prepare_attachment', 'list_windows', 'select', 'observe', null,
+    'windows', 'select', 'observe', 'open_conversation', 'prepare_attachment'
+  ])
+  t.after(() => f.session.dispose())
+  await f.submit(transfer)
+  await f.submit(switched)
+  assert.deepEqual(inputs.slice(4), [switched, switched, switched, transfer, transfer])
+})
+
+test('a different instruction, completed observation or cleared session discards the transfer', async t => {
+  for (const reply of ['我已切换到微信窗口，别发了', '打开微信', '改发给小李', '继续', '换个话题', 'clear', 'completed']) {
+    const f = transferFixture(reply !== 'completed')
+    t.after(() => f.session.dispose())
+    await f.submit(transfer)
+    if (reply === 'clear') f.session.clearHistory()
+    const next = ['clear', 'completed'].includes(reply) ? switched : reply
+    await f.submit(next)
+    await f.submit(switched)
+    assert.deepEqual(f.inputs, [transfer, next, switched])
+  }
+})
 
 test('ordinary chat exposes Computer Use tools alongside ordinary tools', async () => {
   const f = fixture(async () => 'desktop-observation')

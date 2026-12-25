@@ -14,6 +14,7 @@ import {
   createMacComputerEngine, macComputerToolDescriptors, MacHelperClient
 } from '../../tui/dist/computer/macos-engine.js'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
+import { Session } from '../../tui/dist/core/session.js'
 import { encodePng } from '../../tui/dist/imaging/png.js'
 
 const fixture = fileURLToPath(new URL('./fixtures/macos-helper-fixture.mjs', import.meta.url))
@@ -59,6 +60,58 @@ async function macHost(t, flag, authorized = true, decision = 'once') {
   return { call, ctx, log, ops: async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line).op) }
 }
 
+test('ordinary chat never starts the macOS helper and still works after desktop startup fails', async t => {
+  for (const failure of ['missing', 'exit', 'timeout']) {
+    const home = await temp(t)
+    const engine = createMacComputerEngine(fixtureOptions(home, {
+      helperCommand: failure === 'missing' ? join(home, 'missing-helper') : process.execPath,
+      helperArgs: ['-e', failure === 'exit' ? 'process.exit(1)' : 'setInterval(() => {}, 1000)'],
+      requestTimeoutMs: 500
+    }))
+    let connections = 0
+    const host = createWindowsMcpToolHost({
+      home, getMode: () => 'full_access', checkPolicy: () => true,
+      permissions: { enabled: true, hasApplications: true, isAppEnabled: () => true },
+      nativeCatalog: engine.catalog, nativeDriver: engine.driver,
+      connect: async signal => { connections++; return engine.connect(signal) }
+    })
+    const requests = []
+    const session = new Session({
+      tools: [...host.tools],
+      approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+      resolveComputerCapability: () => ({ supported: true, enabled: true, hasApplications: true, platform: host.platformLabel }),
+      prepareComputerTools: async (signal, context) => {
+        await host.prepare(signal, context)
+        return host.tools
+      },
+      permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+      resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+      provider: { async *stream(request) {
+        requests.push(request)
+        yield { type: 'text_delta', text: 'ok' }
+        yield { type: 'message_completed', finishReason: 'stop' }
+      } }
+    })
+    t.after(async () => { session.dispose(); await host.close() })
+    const chat = () => new Promise(resolve => {
+      const off = session.on(event => {
+        if (event.type === 'turn_finalized') { off(); resolve(event.outcome) }
+      })
+      session.submit('普通聊天')
+    })
+    assert.equal(await chat(), 'completed')
+    assert.equal(connections, 0)
+    assert.equal(host.platformLabel, 'macOS')
+    assert.ok(requests[0].tools.some(tool => tool.name === 'computer_snapshot'))
+    await assert.rejects(host.tools.find(tool => tool.name === 'Computer').execute({ action: 'observe' }, {
+      sessionId: session.id, turnId: 'desktop', permissionMode: 'full_access', signal: new AbortController().signal
+    }), { code: failure === 'timeout' ? COMPUTER_ERROR.ACTION_TIMEOUT : COMPUTER_ERROR.HELPER_CRASHED })
+    assert.equal(await chat(), 'completed')
+    assert.equal(connections, 1)
+    assert.ok(requests[1].tools.some(tool => tool.name === 'computer_snapshot'))
+  }
+})
+
 test('macOS missing AX is diagnosed before observing the window', async t => {
   const { call, ops } = await macHost(t, '--no-ax')
   await assert.rejects(call('Computer', { action: 'observe', app: 'Notes' }), { code: 'BUDINGX_COMPUTER_019', message: /辅助功能/ })
@@ -83,6 +136,17 @@ test('macOS distinguishes screen recording from event posting and does not dispa
     t.after(() => peer.close())
     await assert.rejects(peer.callTool(name, { ...args, _budingx_target: target }), { code })
   }
+})
+
+test('macOS helper protocol rechecks protection after a single off-Space activation before snapshot', async t => {
+  const { call, ops } = await macHost(t, '--off-space')
+  await call('Computer', { action: 'observe', app: 'Notes' })
+  const steps = await ops()
+  const activation = steps.indexOf('activate_window')
+  const snapshot = steps.indexOf('snapshot')
+  assert.equal(steps.filter(op => op === 'activate_window').length, 1)
+  assert.ok(steps.slice(0, activation).includes('hasProtectedContent'))
+  assert.ok(snapshot > activation && steps.slice(activation + 1, snapshot).includes('hasProtectedContent'))
 })
 
 test('macOS background wait checks only the selected window without activating or enabling input', async t => {
@@ -287,6 +351,17 @@ test('macOS engine provenance, licenses and packaged file list are complete', as
     assert.equal(manifest.files[file], hash, file)
   }
   assert.equal(manifest.upstream.commit, '67080734f7e5b18527092e284fcdb2f8b013c0dd')
+  for (const path of Object.keys(manifest.files).filter(path => path.endsWith('Package.swift'))) {
+    const file = new URL(path, engineRoot)
+    const source = await readFile(file, 'utf8')
+    for (const declaration of source.matchAll(/\.package\s*\(([^)]*)\)/g)) {
+      const local = declaration[1].match(/^\s*path:\s*"([^"]+)"\s*$/)
+      assert.ok(local, path + ' must use local Swift packages')
+      const dependency = new URL(local[1] + '/Package.swift', file)
+      assert.ok(dependency.href.startsWith(engineRoot.href), path)
+      assert.ok(Object.hasOwn(manifest.files, dependency.href.slice(engineRoot.href.length)), dependency.href)
+    }
+  }
   const notices = readFileSync(new URL('../../../THIRD-PARTY-NOTICES.md', import.meta.url), 'utf8')
   assert.match(notices, /Peekaboo/)
   const files = readFileSync(new URL('../../../scripts/computer-engine-files.mjs', import.meta.url), 'utf8')
@@ -385,7 +460,8 @@ test('legacy helper refuses overlay with upgrade guidance and typed failures red
     ['failed', COMPUTER_ERROR.ENGINE_ERROR]]) {
     const client = new MacHelperClient(process.execPath, [fixture], { ...process.env, FIXTURE_FAIL: code })
     try {
-      await assert.rejects(client.request('snapshot', {}), error => error.code === expected && !error.message.includes('fixture'))
+      await assert.rejects(client.request('snapshot', {}), error => error.code === expected && !error.message.includes('fixture') &&
+        (code !== 'window_check' || error.diagnosticReason === 'window_check_unavailable'))
     } finally { await client.close() }
   }
 })
