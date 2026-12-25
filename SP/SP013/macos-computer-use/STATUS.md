@@ -1,5 +1,12 @@
 # macOS Computer Use STATUS
 
+## 2026-12-25 · 第十一轮附件发送与耗时
+
+- 基线 3ac2c63。87 条观测共 482.113 秒，43 次模型请求 198.394 秒，27 次正常返回的工具调用 134.418 秒，16 次失败工具调用 148.642 秒。第 20 步原生选文件完成后仍耗时 317.6 秒。5 次收件人核验通过后的点击均明确未派发，合计 121.805 秒（包含核验）。另有 proof_mismatch 两次、observe_chat 三次、旧观察失效一次。旧日志无法确定每次原生拒绝的细因。
+- 模拟复现窗口标题为微信时嵌套 OCR 核验将浮层切到 observing，Swift 输入要求 acting，导致 015。核验成功后恢复外层操作状态，保留 Peekaboo 原生点击和发送后回读。已选窗口检查通过 Peekaboo 按 PID 查询并校验进程代次、路径和窗口，完整发现仍列举授权窗口。新增 recipientCheckMs、attachmentDispatchMs 以及 overlay_not_ready、native_refused 诊断。PRODUCT.md 更新至 v1.96。
+- Windows 构建、模块边界、诊断合成自检通过。Computer、浏览器附件、Core SP013 和 Langfuse Node 回归 409 项，408 通过，0 失败，1 跳过。覆盖 OCR、AX 复核、未派发后重新观察、结果未知阻止重发，以及目标进程限定与诊断导出。
+- 在 Mac 使用 npm run dev 复测，确认一次发送后的新文件气泡和测试端收件，比较 select_attachment 结束至回读的耗时及两个新字段。Swift 编译、真实微信送达和加速幅度 UNVERIFIED。
+
 ## 2026-12-25 · 第十轮自动选窗、激活与普通聊天隔离
 
 - 两次 023 都发生在 protection 阶段，foreground、mainWindow、onScreen 均为 false，dispatchState 为 not_attempted。旧日志无法区分 AX 查询异常、树被截断等细因。两次观察成功时三项窗口标志均为 true。

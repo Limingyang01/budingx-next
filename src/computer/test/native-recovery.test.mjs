@@ -28,7 +28,7 @@ async function fixture(t, extra = {}, enginePrefix = prefix) {
       nativeDriver: () => ({ get platform() { return state.platform }, displays: async () => [{ bounds: { left: -800, top: 0, width: 1600, height: 600 } }], windows: async () => state.windows ?? [state.window], inspectWindow: async expected => state.inspect ? state.inspect(expected) : state.window,
         hasProtectedContent: async () => state.checkContent ? state.checkContent() : state.protected, stop: async () => {}, close: async () => {} }),
       ...extra,
-      overlay: () => ({ show: async () => {}, close: async () => {} }),
+      overlay: () => ({ show: async view => { state.overlayState = view.state }, close: async () => {} }),
       connect: async () => {
         state.connections++
         return { tools: names.map(n => ({ name: enginePrefix + n, description: 'engine-only browserTab nativeWindowHandle',
@@ -1800,6 +1800,105 @@ test('round 9: fresh explicit picker observation permits only guarded navigation
   assert.equal(guard.diagnostics().attachmentStage,'send_recheck')
   await assert.rejects(run('keypress',send))
   assert.equal(state.calls.filter(c=>c.name.endsWith('_click')).length,1)
+})
+
+async function attachedChat(t) {
+  const { state, run, chat, guard, ctx } = await roundNinePicker(t)
+  state.hook = name => {
+    if (name !== 'BudingxSelectAttachment') return
+    state.result = { ok: true, action: 'select_attachment', fileSelected: true, verification: 'sent' }
+    state.window = chat
+  }
+  await run('Computer', { action: 'select_attachment' })
+  state.result = undefined
+  state.hook = undefined
+  const proof = { recipient: '联系人甲', fileName: 'sample.txt', bytes: 5 }
+  const click = { x: 60, y: 30, attachmentConfirmation: proof }
+  return { state, run, guard, chat, click, proof, ctx }
+}
+
+test('round 11: nested recipient OCR restores the acting overlay before a single send', async t => {
+  const { state, run, chat, click, guard } = await attachedChat(t)
+  state.window = { ...chat, title: '微信' }
+  await run('screenshot')
+  const states = []
+  state.hook = name => {
+    states.push([name, state.overlayState])
+    if (name === 'computer_ocr') {
+      const line = (text, x) => ({ text, confidence: 1, bounds: { x, y: 11, width: 25, height: 6 } })
+      state.result = { ok: true, complete: true, source: 'ocr', lines: [line('搜索', 38), line('联系人甲', 102)],
+        windowObservation: { hwnd: chat.hwnd, processId: chat.pid } }
+    } else {
+      if (state.overlayState !== 'acting') throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, 'overlay')
+      state.result = { ok: true }
+    }
+  }
+  await run('click', click)
+  assert.deepEqual(states, [['computer_ocr', 'observing'], ['computer_click', 'acting']])
+  assert.equal(guard.diagnostics().attachmentStage, 'send_attempted')
+})
+
+test('round 11: AX fallback verifies the header twice before restoring input for Return', async t => {
+  const { state, run, chat, proof } = await attachedChat(t)
+  state.window = { ...chat, title: '微信' }
+  await run('screenshot')
+  const windowObservation = { hwnd: chat.hwnd, processId: chat.pid }
+  const states = []
+  state.hook = name => {
+    states.push([name, state.overlayState])
+    if (name === 'computer_ocr') state.result = { source: 'ocr', complete: true, lines: [], windowObservation }
+    else if (name === 'computer_accessibility_tree') state.result = {
+      truncated: false, windowObservation,
+      elements: [{ role: 'AXHeading', label: proof.recipient, bounds: { x: 102, y: 11, width: 25, height: 6 } }]
+    }
+    else state.result = { ok: true, chordsSent: 1 }
+  }
+  await run('keypress', { keys: ['enter'], attachmentConfirmation: proof })
+  const reads = [['computer_ocr', 'observing'], ['computer_accessibility_tree', 'observing']]
+  assert.deepEqual(states, [...reads, ...reads, ['computer_keypress', 'acting']])
+})
+
+test('round 11: uncertain send blocks replay even after fresh observation', async t => {
+  const { state, run, click, guard } = await attachedChat(t)
+  await run('screenshot')
+  state.hook = name => {
+    if (name === 'computer_click') throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+  }
+  await assert.rejects(run('click', click), { code: COMPUTER_ERROR.EFFECT_UNCONFIRMED })
+  await run('screenshot')
+  await assert.rejects(run('keypress', { keys: ['enter'], attachmentConfirmation: click.attachmentConfirmation }))
+  assert.equal(guard.diagnostics().attachmentBlockedReason, 'already_attempted')
+  assert.equal(state.calls.filter(c => c.name === 'computer_click').length, 1)
+  assert.equal(state.writes, 0)
+})
+
+test('round 11: a verified desktop attachment authorizes one send click and readback', async t => {
+  const { state, run, click, proof, guard, ctx } = await attachedChat(t)
+  const timings = {}
+  ctx.desktopTiming = (phase, ms) => { timings[phase] = ms }
+  const view = JSON.parse((await run('screenshot')).text)
+  assert.match(view.attachmentHint, /attachmentConfirmation/)
+  assert.match(view.attachmentHint, /computer_invoke/)
+  await assert.rejects(run('click', { ...click, attachmentConfirmation: { ...proof, bytes: 8 } }))
+  assert.equal(guard.diagnostics().attachmentBlockedReason, 'proof_mismatch')
+  await assert.rejects(run('click', { ...click, button: 'right' }))
+  assert.equal(state.calls.filter(c => c.name.endsWith('_click')).length, 0)
+  state.hook = name => {
+    if (name.endsWith('_click')) throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+  }
+  await assert.rejects(run('click', click), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.ok(timings.recipientCheck >= 0 && timings.attachmentDispatch >= 0)
+  assert.equal(state.calls.at(-1).args.attachmentConfirmation, undefined)
+  assert.equal(guard.diagnostics().attachmentStage, 'verify_attachment')
+  await assert.rejects(run('click', click))
+  await run('screenshot')
+  state.hook = undefined
+  await run('click', click)
+  assert.equal(guard.diagnostics().attachmentStage, 'send_attempted')
+  await run('screenshot')
+  assert.equal(guard.diagnostics().attachmentStage, 'send_recheck')
+  await assert.rejects(run('click', click))
+  assert.equal(state.calls.filter(c => c.name.endsWith('_click')).length, 2)
 })
 
 test('round 9: native file selection uses only the prepared file and sends nothing itself',async t=>{

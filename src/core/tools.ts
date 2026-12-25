@@ -61,7 +61,8 @@ export type ToolContext = {
   /** Metadata-only desktop action receipt; never includes input text or screen content. */
   desktopEvidence?(result: unknown): void
   desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown' }): void
-  desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' | 'snapshotEngine', ms: number): void
+  desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' |
+    'snapshotEngine' | 'recipientCheck' | 'attachmentDispatch', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string
   sessionId?: string

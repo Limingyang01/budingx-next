@@ -259,12 +259,18 @@ test('helper timeout or abort stops the child and rejects pending work', async t
 
 test('macOS native driver maps windows, displays and protected content', async t => {
   const home = await temp(t)
+  const log = join(home, 'events')
+  process.env.FIXTURE_LOG = log
+  t.after(() => { delete process.env.FIXTURE_LOG })
   const engine = createMacComputerEngine(fixtureOptions(home))
   const driver = engine.driver()
   t.after(() => driver.close())
   const windows = await driver.windows()
   assert.deepEqual(windows, [{ ...target, mainWindow: true, onScreen: true }])
   assert.equal((await driver.inspectWindow(target)).title, 'Fixture')
+  assert.equal(await driver.inspectWindow({ ...target, processStartedAt: 'old' }), undefined)
+  const checks = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse).filter(row => row.op === 'windows')
+  assert.deepEqual(checks.map(row => row.params.pid), [undefined, target.pid, target.pid])
   assert.equal(await driver.hasProtectedContent(target), false)
   const displays = await driver.displays()
   assert.deepEqual(displays[0].bounds, { left: 0, top: 0, width: 1440, height: 900 })
@@ -456,12 +462,15 @@ test('legacy helper refuses overlay with upgrade guidance and typed failures red
   await assert.rejects(peer.overlay(() => {}).prepare(), /更新/)
   for (const [code, expected] of [['focus', COMPUTER_ERROR.FOCUS_CHANGED], ['protected', COMPUTER_ERROR.TARGET_DENIED],
     ['no_text_receiver', COMPUTER_ERROR.NOT_DISPATCHED], ['activation', COMPUTER_ERROR.FOCUS_CHANGED], ['window_check', COMPUTER_ERROR.OPEN_MANUALLY],
-    ['not_dispatched', COMPUTER_ERROR.NOT_DISPATCHED], ['input_unknown', COMPUTER_ERROR.EFFECT_UNCONFIRMED],
+    ['not_dispatched', COMPUTER_ERROR.NOT_DISPATCHED], ['overlay', COMPUTER_ERROR.NOT_DISPATCHED],
+    ['input_unknown', COMPUTER_ERROR.EFFECT_UNCONFIRMED],
     ['failed', COMPUTER_ERROR.ENGINE_ERROR]]) {
     const client = new MacHelperClient(process.execPath, [fixture], { ...process.env, FIXTURE_FAIL: code })
     try {
       await assert.rejects(client.request('snapshot', {}), error => error.code === expected && !error.message.includes('fixture') &&
-        (code !== 'window_check' || error.diagnosticReason === 'window_check_unavailable'))
+        (code !== 'window_check' || error.diagnosticReason === 'window_check_unavailable') &&
+        (code !== 'overlay' || error.diagnosticReason === 'overlay_not_ready') &&
+        (code !== 'not_dispatched' || error.diagnosticReason === 'native_refused'))
     } finally { await client.close() }
   }
 })

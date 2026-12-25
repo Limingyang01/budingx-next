@@ -918,8 +918,9 @@ export function createWindowsMcpToolHost(options: Options) {
         const macSheet = task.native.platform === 'darwin' && window.windowRole === 'sheet' &&
           short !== 'scroll' && short !== 'move'
         const state = read ? 'observing' : 'acting'
-        await task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds, app: cleanDisplayText(window.app),
-          state: task.uncertain && !quarantine ? 'paused' : state })
+        const showOverlay = () => task.overlay.show({ hwnd: window.hwnd, bounds: window.bounds,
+          app: cleanDisplayText(window.app), state: task.uncertain && !quarantine ? 'paused' : state })
+        await showOverlay()
         const before = await target(task, !windowWait)
         if (short === 'type_text' && window.focusedSearch && !before.focusedSearch)
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '搜索框焦点已变化，请重新观察')
@@ -937,7 +938,18 @@ export function createWindowsMcpToolHost(options: Options) {
         let selectionPath: string | undefined
         if (selectFile || ['type_text', 'set_value', 'keypress', 'click', 'double_click', 'invoke'].includes(short)) {
           const decision = await ctx.verifyAttachment?.(short, input, before, attachmentConfirmation,
-            contact => verifyRecipient(task, ctx, before, contact)).catch(error => {
+            async contact => {
+              const verified = await verifyRecipient(task, ctx, before, contact)
+              if (!verified) return false
+              // Nested OCR/AX reads leave the native overlay in observing mode.
+              // Restore the outer operation before reserving the single send.
+              live(task)
+              await showOverlay()
+              live(task)
+              return true
+            }).catch(error => {
+            if (error instanceof ComputerError && (error.code === COMPUTER_ERROR.STOPPED ||
+                error.diagnosticReason === 'overlay_not_ready')) throw error
             if (error instanceof Error && 'code' in error && error.code === 'BROWSER_ATTACHMENT_UNVERIFIED')
               throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, error.message)
             throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '请用本次下载的完整路径选文件，返回文件传输助手后重新截图核对并传 attachmentConfirmation。结果未知禁止重发。')
@@ -956,6 +968,7 @@ export function createWindowsMcpToolHost(options: Options) {
           ctx.desktopStage?.('engine')
           const invoke = async () => {
             live(task)
+            const started = performance.now()
             return peer!.callTool(name, { ...input, ...(selectionPath ? {path: selectionPath} : {}), _budingx_target: {
               ...before, ...(attachmentNavigation ? { attachmentNavigation: true } : {}), configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal).catch(error => {
               if (!read && !task.signal.aborted && error instanceof ComputerError &&
@@ -965,6 +978,8 @@ export function createWindowsMcpToolHost(options: Options) {
                 ctx.attachmentNotDispatched?.()
               }
               throw error
+            }).finally(() => {
+              if (attachmentConfirmation) ctx.desktopTiming?.('attachmentDispatch', performance.now() - started)
             })
           }
           let languageFallback = false
@@ -1475,6 +1490,15 @@ export function createWindowsMcpToolHost(options: Options) {
   // The coordinator owns the serial lock. Reuse normal policy, overlay, native
   // hit testing, action journal and attachment checks for every internal step.
   async function verifyRecipient(task: Task, ctx: ToolContext, expected: DesktopWindow, contact: string) {
+    const started = performance.now()
+    try {
+      return await checkRecipient(task, ctx, expected, contact)
+    } finally {
+      ctx.desktopTiming?.('recipientCheck', performance.now() - started)
+    }
+  }
+
+  async function checkRecipient(task: Task, ctx: ToolContext, expected: DesktopWindow, contact: string) {
     await verifyReadTarget(task, expected)
     if (!isWeChat(expected) || expected.windowRole !== 'window' || expected.ownerHwnd ||
         expected.filePicker || expected.focusedSearch || task.native.platform !== 'darwin') return false

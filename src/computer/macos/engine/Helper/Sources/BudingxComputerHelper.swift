@@ -570,11 +570,20 @@ final class Helper {
         return current
     }
 
-    func listWindows() async throws -> [[String: Any]] {
-        let output = try await self.apps.listApplications()
+    func listWindows(pid: Int? = nil) async throws -> [[String: Any]] {
+        let applications: [ServiceApplicationInfo]
+        if let pid {
+            // A known target needs fresh AX state only for its owning process.
+            guard pid > 0, let app = try? await self.apps.findApplication(identifier: "PID:\(pid)"),
+                  Int(app.processIdentifier) == pid else { return [] }
+            applications = [app]
+        } else {
+            let output = try await self.apps.listApplications()
+            applications = output.data.applications.filter { $0.windowCount > 0 }
+        }
         var rows: [[String: Any]] = []
-        for app in output.data.applications {
-            guard app.processIdentifier > 0, app.processIdentifier != getpid(), app.windowCount > 0 else { continue }
+        for app in applications {
+            guard app.processIdentifier > 0, app.processIdentifier != getpid() else { continue }
             guard let listed = try? await self.apps.listWindows(for: "PID:\(app.processIdentifier)", timeout: nil)
             else { continue }
             let candidates = ObservationTargetResolver.filteredWindows(from: listed.data.windows, mode: .list)
@@ -1495,7 +1504,7 @@ final class Helper {
                 "ok": status.screenRecording && status.accessibility,
             ])
         case "windows":
-            return contentBlocks(["windows": try await self.listWindows()])
+            return contentBlocks(["windows": try await self.listWindows(pid: anyInt(params["pid"]))])
         case "displays":
             let list = self.screens.listScreens().map { screen -> [String: Any] in
                 [

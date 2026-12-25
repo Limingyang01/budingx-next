@@ -36,7 +36,7 @@ function cleanText(value: unknown, max = 300): string {
 function helperError(error: { code?: unknown; message?: unknown } | null | undefined): ComputerError {
   const code = typeof error?.code === 'string' ? error.code : ''
   switch (code) {
-    case 'not_dispatched': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+    case 'not_dispatched': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, undefined, 'native_refused')
     case 'input_unknown': return new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
     case 'permission': return new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
     case 'timeout': return new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
@@ -62,7 +62,8 @@ function helperError(error: { code?: unknown; message?: unknown } | null | undef
     case 'window_check': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY,
       '无法完成窗口控件检查，请重新核对主窗口。', 'window_check_unavailable')
     case 'manual': return new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY)
-    case 'overlay': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '停止按钮不可用，请切回终端并重新开始')
+    case 'overlay': return new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
+      '控制浮层未就绪或操作已暂停，请重新观察当前窗口。', 'overlay_not_ready')
     default: return new ComputerError(COMPUTER_ERROR.ENGINE_ERROR)
   }
 }
@@ -606,14 +607,15 @@ class MacComputerDriver implements ComputerDriver {
     return Array.isArray(data.displays) ? data.displays.map(mapDisplay).filter((item): item is Display => !!item) : []
   }
 
-  async windows(): Promise<DesktopWindow[]> {
-    const data = await this.request('windows', {})
+  async windows(pid?: number): Promise<DesktopWindow[]> {
+    const data = await this.request('windows', pid === undefined ? {} : { pid })
     return Array.isArray(data.windows)
       ? data.windows.map(mapWindow).filter((item): item is DesktopWindow => !!item) : []
   }
 
   async inspectWindow(target: DesktopWindow): Promise<DesktopWindow | undefined> {
-    return (await this.windows()).find(window => String(window.hwnd) === String(target.hwnd) && window.pid === target.pid)
+    return (await this.windows(target.pid)).find(window => window.hwnd === target.hwnd && window.pid === target.pid &&
+      window.processStartedAt === target.processStartedAt && window.path === target.path)
   }
 
   async hasProtectedContent(target: DesktopWindow): Promise<boolean> {
@@ -721,7 +723,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       })
       if (invalid || schema.required?.some(key => raw[key] == null) ||
           (short === 'drag' && (!Array.isArray(raw.path) || raw.path.length !== 2))) {
-        throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '不支持的工具参数，请按工具说明重新选择')
+        throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '不支持的工具参数，请按工具说明重新选择', 'invalid_parameters')
       }
       const capture = short === 'screenshot' || short === 'ocr' || (short === 'snapshot' && raw.includeScreenshot !== false) ||
         (short === 'wait_for' && raw.condition === 'text')
@@ -729,7 +731,7 @@ export function createMacComputerEngine(options: EngineOptions = {}) {
       if (short !== 'wait' && !(short === 'wait_for' && (raw.condition ?? 'window') === 'window'))
         await checkMacPermissions(client, capture, inputEvent, callSignal)
       const selectedWindow = async () => {
-        const data = parseText(await client.request('windows', {}, callSignal))
+        const data = parseText(await client.request('windows', { pid: target.pid }, callSignal))
         if (!Array.isArray(data?.windows)) throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)
         return data.windows.map(mapWindow).find(item => item && item.hwnd === target.hwnd &&
           item.pid === target.pid && item.processStartedAt === target.processStartedAt &&

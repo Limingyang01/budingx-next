@@ -569,7 +569,7 @@
     "Dependencies/swift-log/Sources/Logging/LoggingSystem.swift": "98e7cd8b68bd26b209c79835b3f9fe5f635dfca374a88d3c264403908352c1b6",
     "Dependencies/swift-log/Sources/Logging/LogHandler.swift": "cdaa8d45b24e4af06e5cb6271f3aa9d4fd705a1fb43c802ab5afea3c9e98b31e",
     "Dependencies/swift-log/Sources/Logging/MetadataProvider.swift": "5347986685be900033e0cdd9e81eec586fe732070af91fdd0527269a2191f514",
-    "Helper/Sources/BudingxComputerHelper.swift": "7d9d0efaef143e17f180ad652367605bb9de8927f577ef962a98f6c0588ab622",
+    "Helper/Sources/BudingxComputerHelper.swift": "8bf8bcb79cb4929267c99566cd5b56a90a00d1911d3911560709ee9897b06e76",
     "Helper/Sources/TaskOverlay.swift": "78af0a10ab14a65f85b6bba333bc1bfebf13d259ded5fdba8b4ab5756cfeb004",
     "Helper/Tests/ObservationTests.swift": "1391b24f2cadd7870916a299e6bf30600cf5c2eb83ecefac6b27e92314c456b7",
     "Helper/Tests/OCRFindTests.swift": "3b41a44b164de0ac7fa26a6c01705230726f82d512ed728e3f53aea0cf0eddc1",

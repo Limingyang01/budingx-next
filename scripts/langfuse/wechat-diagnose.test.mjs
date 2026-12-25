@@ -208,6 +208,17 @@ test('desktop diagnostic export preserves native delivery and truncation evidenc
   assert.doesNotMatch(JSON.stringify(result),/PRIVATE/)
 })
 
+test('round 11: keep recipient verification and actual dispatch timing on failed clicks', () => {
+  const result = diagnosticReport([row('tool.computer_click','t',{
+    [prefix+'recipientCheckMs']:'17240', [prefix+'attachmentDispatchMs']:'36',
+    [prefix+'reason']:'overlay_not_ready'
+  })], 'live')
+  const event = result.runs[0].events[0]
+  assert.equal(event.recipientCheckMs, 17240)
+  assert.equal(event.attachmentDispatchMs, 36)
+  assert.equal(event.reason, 'overlay_not_ready')
+})
+
 test('file readiness, picker identification and blocked reason remain independent in exports',()=>{
   const result=diagnosticReport([row('agent.run','t'),row('tool.computer_keypress','t',{
     [prefix+'attachmentStage']:'awaiting_picker',[prefix+'pickerAction']:'go_to_folder',[prefix+'attachmentFileReady']:'true',

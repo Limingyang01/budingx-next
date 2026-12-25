@@ -199,8 +199,14 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
         if (localRecipient && !selected) return navigationSheet
           ? '请确认路径框，然后输入已核验的完整路径。不要重复按 Cmd+Shift+G。'
           : '已识别文件面板。直接调用 Computer {"action":"select_attachment"} 选择已核验文件，不要点击文件列表。若工具明确未派发，可单独按 Cmd+Shift+G，重新观察后输入完整路径。'
-      } else if (selected) stage = 'verify_attachment'
-      else if (!target.windowRole || target.windowRole === 'window') {
+      } else if (selected) {
+        stage = 'verify_attachment'
+        if (localRecipient && sameWindow(chat, target) && !target.focusedSearch) {
+          if (!visual) return '请用 computer_screenshot 重新核对原聊天中的收件人和待发附件，再决定是否发送。'
+          return '核对当前聊天标题、待发附件名和大小。确认一致后，在同一次发送调用传 attachmentConfirmation（recipient、fileName 和准备回执的整数 bytes）。' +
+            '当前快照有明确的发送按钮 elementId 时用 computer_invoke 默认动作，否则按本图用 computer_click 单击发送按钮。发送后截图核对新气泡，结果未知不得重发。'
+        }
+      } else if (!target.windowRole || target.windowRole === 'window') {
         if (!localRecipient) chat = target
         if (localRecipient && current) stage = 'file_ready'
         navigationSheet = undefined
@@ -219,7 +225,7 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
     async verify(action: string, input: unknown, target?: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>) {
       rollback = undefined
       blocked = ''
-      const args = input as { value?: unknown; text?: unknown; keys?: string[]; thenKeys?: unknown }
+      const args = input as { value?: unknown; text?: unknown; keys?: string[]; thenKeys?: unknown; button?: unknown; action?: unknown }
       const text = action === 'set_value' ? args.value : action === 'type_text' ? args.text : undefined
       const sending = strict && target && wechat(target)
       const keys = (args.keys ?? []).map(k => k.trim().toLowerCase())
@@ -310,6 +316,9 @@ export function createAttachmentGuard(strict = false, home = homedir()) {
           !sameWindow(observed,target) || observed?.title !== target.title || target.focusedSearch)
         return reject('observe_chat', '请返回原聊天窗口，重新截图确认收件人和待发送附件。')
       const proof = confirmation as {recipient?: string; fileName?: string; bytes?: number} | undefined
+      if (localRecipient && ((action === 'click' && (args.button ?? 'left') !== 'left') ||
+          (action === 'invoke' && (args.action ?? 'default') !== 'default')))
+        return reject('invalid_send_action', '请使用发送按钮的默认动作或左键单击。')
       if (proof?.fileName !== basename(selected.path) || proof.bytes !== selected.bytes ||
           !(localRecipient ? proof.recipient === localRecipient : ['文件传输助手', 'File Transfer'].includes(proof.recipient ?? '')) ||
           !(action === 'click' || action === 'invoke' || enter))
