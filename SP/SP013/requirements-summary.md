@@ -32,7 +32,7 @@
 
 0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · [npm latest 已发布](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)，真实模型由维护者验收。
 
-0.13.5（prepared）· [macOS Computer Use 补充](macos-computer-use/STATUS.md) · 早期合入 `1e8d9e1` 后由 `ebdd48e` 回退。12 月 28 日维护者确认文件传输复测通过，按 `feature/SP013/0.13.5` 重新集成。
+0.13.5（prepared）· [macOS Computer Use 补充与门禁记录](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认文件发送真机复测通过。上次回退 `ebdd48e` 后重新合入 `852e28c`，合并提交 `ad91410`。功能分支与 master 门禁均为 GREEN，干净快照发布预演通过，等待维护者手动发布。
 
 状态 ACTIVE · 2026-12-15 · SP013 已发布至 0.13.4，正式评测继续。见[发布核验](test-report.md)和[历史验收](desktop-reliability/STATUS.md)。
 

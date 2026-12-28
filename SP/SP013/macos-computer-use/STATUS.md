@@ -1,5 +1,12 @@
 # macOS Computer Use STATUS
 
+## 2026-12-28 · 0.13.5 合入与预演
+
+- 从 `ebdd48e` 合入 `feature/SP013/0.13.5` 的 `852e28c`，合并提交 `ad91410`，预演与合入后的文件树均为 `57c71df`。功能分支和 master 交叉验证均为 GREEN，报告分别为 `artifacts/merge-gate/feature-SP013-0.13.5-2026-12-28T04-09-09-520Z.md`、`artifacts/merge-gate/master-2026-12-28T04-23-24-334Z.md`。隔离升级与回退覆盖 0.13.4 → 0.13.5 → 0.13.4。
+- Windows 干净源码快照运行锁定安装和 `CI=true` 发布预演。并行测试期间 SO-03 曾失败，单项和串行完整复测通过。总计 2335 通过、2 跳过、0 失败。包内 305 个文件，校验文件白名单与 SHA-512 后隔离安装，CLI 返回 0.13.5，本地流式请求 1 次。Windows 本地预演包只带 macOS 许可和来源文件，正式工作流另装配双架构可执行文件。
+- [35914dd 原生构建](https://github.com/Limingyang01/budingx-next/actions/runs/52220613693)的通用 helper 构建、架构核验、Intel 构建、XCTest 和协议冒烟通过。[852e28c 复跑](https://github.com/Limingyang01/budingx-next/actions/runs/52221958449)的 Intel 任务通过，ARM 任务因托管容量不足在分配机器前取消。两次的 Swift 目录、构建脚本和检查工作流 Git 对象相同。
+- 0.13.5 保持 prepared，官方 npm latest 为 0.13.4。托管组合包、上传、来源证明和正式安装回执待维护者从 master 触发发布后核验。
+
 ## 2026-12-28 · 文件发送验收与发布准备
 
 - 维护者确认第十六轮修复后的 macOS 微信文件发送复测通过，并要求重新合入 master、准备 0.13.5。该结论覆盖本次任务。此前各轮的问题与证据按发生时间保留。
