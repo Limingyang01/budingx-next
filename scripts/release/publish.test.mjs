@@ -284,6 +284,7 @@ test('a complete publication updates the ledger and the report state', async () 
   const root = fixture()
   try {
     const npm = fakeNpm()
+    const smokeHomes = new Set()
     let viewCalls = 0
     npm.handlers.view = () => {
       viewCalls++
@@ -303,10 +304,17 @@ test('a complete publication updates the ledger and the report state', async () 
         expectedVersion: VERSION
       },
       npm,
-      smoke
+      smoke: async (installed, cwd, env) => {
+        assert.equal(env.HOME, env.USERPROFILE)
+        assert.equal(env.HOME, path.join(path.dirname(path.dirname(installed)), 'smoke-home'))
+        assert.equal(env.BUDINGX_LANGFUSE_ENABLED, '0')
+        smokeHomes.add(env.HOME)
+        return smoke()
+      }
     })
     assert.equal(result.exitCode, 0)
     assert.equal(result.report.state, 'published-and-installed')
+    assert.equal(smokeHomes.size, 2)
     const entry = ledgerOf(root).releases.find((item) => item.version === VERSION)
     assert.equal(entry.status, 'published')
     assert.equal(entry.integrity, tarballIntegrity(npm))

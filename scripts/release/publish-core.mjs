@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { smokeInstalled } from './smoke.mjs'
+import { isolatedEnv } from './lifecycle.mjs'
 import { validateRelease } from './version.mjs'
 import { waitForRegistryVersion } from './registry.mjs'
 import {
@@ -80,6 +81,14 @@ export async function runPublish({
   }
   const save = () =>
     writeFileSync(reportFile, JSON.stringify(report, null, 2) + '\n')
+  const smokePackage = prefix => {
+    const profile = path.join(prefix, 'smoke-home')
+    mkdirSync(profile, { recursive: true })
+    return smoke(path.join(prefix, 'node_modules', 'budingx'), destination, {
+      ...isolatedEnv(profile),
+      BUDINGX_LANGFUSE_ENABLED: '0'
+    })
+  }
   // Every registry facing npm call uses an explicit cache directory so the
   // release never depends on a writable user profile cache (and so a run can
   // be reproduced on a clean machine).
@@ -164,10 +173,7 @@ export async function runPublish({
     )
     if (shim.out.trim() !== pkg.version)
       throw localError('Installed npm command shim version mismatch')
-    const smokeResult = await smoke(
-      path.join(prefix, 'node_modules', 'budingx'),
-      destination
-    )
+    const smokeResult = await smokePackage(prefix)
     Object.assign(report, {
       state: 'verified-local',
       integrity,
@@ -305,10 +311,7 @@ export async function runPublish({
     )
     if (registryShim.out.trim() !== pkg.version)
       throw localError('Registry installation command shim mismatch')
-    report.registrySmoke = await smoke(
-      path.join(publicPrefix, 'node_modules', 'budingx'),
-      destination
-    )
+    report.registrySmoke = await smokePackage(publicPrefix)
     const current = JSON.parse(readFileSync(ledgerFile, 'utf8'))
     const currentEntry = current.releases.find(
       (item) => item.version === pkg.version
