@@ -14,7 +14,7 @@ jobs:
       matrix:
         runner: [macos-latest, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -23,16 +23,15 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Select Swift 6.2 SDK on Intel
-        if: matrix.runner == 'macos-15-intel'
+      - name: Select Xcode 26 on Intel
+        if: runner.arch == 'X64'
         shell: bash
-        run: |
-          node -e "const xcode = require('fs').readdirSync('/Applications').filter(n => /^Xcode_26[.][0-9.]+[.]app$/.test(n)).sort((a,b) => a.localeCompare(b,'en',{numeric:true})).at(-1); if (!xcode) throw Error('Xcode 26 unavailable'); console.log('DEVELOPER_DIR=/Applications/' + xcode + '/Contents/Developer')" >> "$GITHUB_ENV"
+        run: node scripts/select-macos-xcode.mjs >> "$GITHUB_ENV"
       - run: swift --version
       - run: node scripts/build-macos-helper.mjs
         env:
           BUDINGX_MACOS_HELPER_TESTS: require
-          BUDINGX_REQUIRE_MAC_HELPER: ${{ matrix.runner == 'macos-latest' && '1' || '0' }}
+          BUDINGX_REQUIRE_MAC_HELPER: '1'
       - name: Smoke test helper protocol
         shell: bash
         run: printf '%s\n' '{"id":1,"op":"ping"}' | artifacts/computer-engine-macos/budingx-computer-helper | grep -q '"ok":true'

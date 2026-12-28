@@ -177,6 +177,7 @@ npx --yes npm@11.21.2 trust github budingx --repo Limingyang01/budingx-next --fi
 
 1. 先准备并审阅产品版本和发行说明，提交推送到 master。每个新 SP 交付至少 minor，同轮修复 patch，见 [版本规范](versioning.md)。
 2. 在 Actions 选择 **Publish TUI to npm → Run workflow**，branch 选 master，输入该版本，tag 选 latest 或 next。
+   macos_runner 默认使用 `macos-15-intel`。若 GitHub 报告托管机器容量不足且任务未分配到机器，可在同一版本新建运行时选择 `macos-latest`。两种构建机都运行本机 XCTest 和协议检查，并校验同一个通用可执行文件包含 `arm64` 与 `x86_64`。若之前的发布步骤已启动，先核对官方源和上传回执。
 3. 涉及 Windows 路径、Git/worktree、进程清理或 TUI 事件时，先对计划发布的同一 master SHA 运行托管 dry-run，核对 Windows 和 Ubuntu 两个 Verify 作业均通过。然后对同一 SHA 发起正式运行。
 4. 正式发布取消 dry_run，点击 Run workflow 新建运行；不要用 Re-run jobs 改参数，它会沿用原输入。若发布 job skipped，不能以整体绿色认定已发布。授信允许 direct publish 后，不需要每次 npm 扫码/动态码；GitHub 登录和可选环境审批仍遵守你的账号策略。
 5. 确认 publish job 成功，查看 artifact tui-publication-receipt 的 report.json：state 必须是 published-and-installed。仅 verify job 成功、artifact 上传成功、stage 成功都不等于公开发布。

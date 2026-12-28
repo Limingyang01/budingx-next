@@ -1,5 +1,11 @@
 # SP013 · Computer Use 验收报告
 
+## 2026-12-28 · 0.13.5 macOS 发布构建机
+
+[运行 #64](https://github.com/Limingyang01/budingx-next/actions/runs/52241438685) 使用 `91d244c`。Windows 原生构建通过，macOS ARM 作业因托管容量不足没有分配到机器，15 分 1 秒后取消，步骤数为 0。验证与上传跳过。0.13.5 仍为 prepared。
+
+自审范围为 AC-MC-07 发布构建。工作流测试先复现仅有 ARM 构建入口和 Intel 检查缺少通用包校验。发布默认选 Intel，允许手动选择 ARM。功能分支与发布任务共用 Intel Xcode 选择脚本，并校验从检出到协议冒烟的步骤一致。继续要求 XCTest、双架构、同源清单和两平台验证。回退构建机可选 `macos-latest`。产品接口、使用方式和安装要求一致，PRODUCT.md 无需更新。完整发布和官方安装 UNVERIFIED，恢复条件为维护者从最新 master 新建发布运行并核对验证与发布回执。
+
 ## 2026-12-28 · 0.13.5 发布验证修复
 
 - [运行 52233301671](https://github.com/Limingyang01/budingx-next/actions/runs/52233301671) 使用 `43b83f0`。Windows 和 macOS 原生构建、Ubuntu 预演通过，Windows 验证有 36 项失败，发布跳过。官方源 latest 为 0.13.4，0.13.5 仍为 prepared。
