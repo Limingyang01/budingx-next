@@ -6,6 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { runPublish } from './publish-core.mjs'
 import { waitForRegistryVersion } from './registry.mjs'
+import { macComputerHelperFiles } from '../computer-engine-files.mjs'
 
 const VERSION = '1.2.3'
 
@@ -31,6 +32,8 @@ function fixture() {
   writeFileSync(path.join(product, 'README.md'), '# budingx\n')
   writeFileSync(path.join(product, 'LICENSE'), 'MIT + NO CLAUDE License (MITNC-1.0)\n')
   writeFileSync(path.join(product, 'dist', 'tui', 'cli.js'), 'console.log("cli")\n')
+  mkdirSync(path.join(product, 'dist', 'computer', 'macos'), { recursive: true })
+  for (const file of macComputerHelperFiles) writeFileSync(path.join(product, file), 'fixture')
   writeFileSync(
     path.join(root, 'release-ledger.json'),
     JSON.stringify(
@@ -106,7 +109,8 @@ function fakeNpm() {
               { path: 'package.json' },
               { path: 'README.md' },
               { path: 'LICENSE' },
-              { path: 'dist/tui/cli.js' }
+              { path: 'dist/tui/cli.js' },
+              ...macComputerHelperFiles.map(path => ({ path }))
             ]
           }
         ]),

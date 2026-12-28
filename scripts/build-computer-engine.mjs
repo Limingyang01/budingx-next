@@ -59,7 +59,9 @@ if (policy.skip) {
   rmSync(join(macTarget, macHelperName), { force: true })
   console.warn('Skipping macOS helper: Computer Use unavailable on macOS in this development build.')
 } else if (existsSync(macBinary)) {
-  verifyMacArtifact(root, policy.strict)
+  const manifest = verifyMacArtifact(root, policy.strict)
+  if (process.env.BUDINGX_REQUIRE_MAC_HELPER === '1' && manifest.architectures?.join(' ') !== 'arm64 x86_64')
+    throw Error('Release requires a universal macOS helper')
   copy(macStaging, macTarget, macHelperName)
   chmodSync(join(macTarget, macHelperName), 0o755)
 } else {

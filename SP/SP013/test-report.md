@@ -1,5 +1,29 @@
 # SP013 · Computer Use 验收报告
 
+## 2026-12-28 · 0.13.5 重新集成自审
+
+维护者确认 `2f5a502` 修复后的 macOS 微信文件发送复测通过，授权将 `feature/SP013/0.13.5` 合入 `master`。基线 `ebdd48e` 是上次回退，功能分支已包含该基线。保留此前各轮原始结果。
+
+| 验收项 | 结论 | 依据 |
+| --- | --- | --- |
+| AC-MC-01 | PASS | 两平台共用 Computer 入口、命令与授权面板，见 TUI 平台和权限测试 |
+| AC-MC-02 | PASS | 仓内 Swift 源码和来源清单，553 项哈希、第三方许可及独立构建检查 |
+| AC-MC-03 | PASS | 21 个原生工具与 Computer 协调工具。按维护者后续要求区分平台能力和参数 |
+| AC-MC-04 | PASS | 应用清单、授权与窗口归属回归，兼容原配置 |
+| AC-MC-05 | PASS | 未确认动作禁止重放，成功后重置连续失败计数，停滞检测独立回归 |
+| AC-MC-06 | PASS | macOS 引擎协议用例、两种 CPU 的 XCTest 和 ping |
+| AC-MC-07 | PASS（脚本层） | 发布专项严格模式 77/77，通用二进制、资源清单和打包缺件检查。托管发布另验 |
+| AC-MC-08 | PASS | 用户命令一致，按维护者要求向模型提供宿主系统信息。Windows 原生 22 项与兼容 9 项工具对比及两项窗口实测通过 |
+| AC-MC-09 | PASS（文件发送） | 维护者真机确认。其余平台矩阵按下节补测 |
+
+- 范围复核覆盖原生引擎及宿主、会话锁和工具续接、受控下载与图片读取、桌面诊断、TUI 及打包。授权文件路径与原配置兼容。新增 XLSX 依赖与锁文件及第三方声明一致。0.13.6 仅含设计材料。自有新增内容和历史、第三方许可分列。未引入旧 Agent 运行依赖。
+- 证据分层：L0 逻辑与工具回执、L1 终端模拟和 L2 进程测试见 `2f5a502` 全量 2333 通过、2 跳过及[原生检查](https://github.com/Limingyang01/budingx-next/actions/runs/52215405782)。L3 为维护者本次真机结论。[功能验收报告](macos-computer-use/test-report.md)
+- 回归闭环：第十六轮的文件选择不明后空转、关联弹窗回查与前台停滞用例复现后修复。发布预演前另复现单架构构建及打包缺件未拦截，修复后严格模式发布测试通过。说明书更新至 v1.111。
+
+### 0.13.5 未验证项与恢复条件（12 月 28 日）
+
+完整 TCC 组合、Retina 多屏、崩溃恢复与性能矩阵 UNVERIFIED，在对应设备按功能验收报告第 5 节执行。托管发布与官方安装回执 UNVERIFIED，维护者从 master 手动触发后核验版本、来源与隔离安装。发布前可继续使用 npm 上的 0.13.4，若需回退集成则保留功能分支并反向提交本次合并。
+
 ## 0.13.5 macOS Computer Use 补充（prepared，2026-12-15）
 
 分支 `feature/SP013/macos-computer-use` 按用户要求把 Peekaboo 自动化核心源码快照（MIT）与本仓私有 Swift helper 接入 macOS 15+，复用 `/computer*`、`/computer-permissions`、应用授权、供给与急停，并把模型桌面工具统一为平台无关的 `computer_*`。详情、AC 逐条结果和恢复条件见 [macOS Computer Use 验收报告](macos-computer-use/test-report.md)、[STATUS](macos-computer-use/STATUS.md)。

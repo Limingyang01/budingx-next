@@ -1,5 +1,9 @@
 # macOS Computer Use 验收报告
 
+## 2026-12-28 · 验收更新
+
+维护者确认 macOS 微信文件发送场景复测通过。第十六轮的文件行选择、嵌套弹窗归属与停滞处理修复见 `2f5a502`。[双架构原生检查](https://github.com/Limingyang01/budingx-next/actions/runs/52215405782)在 Apple 芯片与 Intel 机器上完成 Swift 编译、XCTest 与协议冒烟。早期各轮的待验项以当时版本为准。完整权限、显示器和异常恢复矩阵仍按第 5 节补测。[0.13.5 集成自审](../test-report.md)
+
 SP013 · 分支 `feature/SP013/0.13.5` · 目标版本 0.13.5（prepared） · [需求](requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md)
 
 ## 2026-12-25 · Windows 和 macOS 统一开发测试入口

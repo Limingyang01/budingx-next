@@ -25,10 +25,17 @@ function fixture(t) {
     }
     if (args[0] === 'build') {
       if (state.buildError) return { status: 1 }
+      const output = join(args[args.indexOf('--scratch-path') + 1], 'release')
+      if (args.includes('--show-bin-path')) return ok(output)
       state.builds++
-      const output = join(root, 'artifacts/macos-swift-build/release')
       mkdirSync(output, { recursive: true })
-      writeFileSync(join(output, 'budingx-computer-helper'), 'binary')
+      const arch = args.includes('--arch') ? args[args.indexOf('--arch') + 1] : process.arch === 'arm64' ? 'arm64' : 'x86_64'
+      writeFileSync(join(output, 'budingx-computer-helper'), arch)
+    }
+    if (command === 'xcrun' && args[0] === 'lipo') {
+      if (args[1] === '-archs') return ok(state.archs ?? readFileSync(args[2], 'utf8'))
+      const inputs = args.slice(2, args.indexOf('-output'))
+      writeFileSync(args.at(-1), inputs.map(file => readFileSync(file, 'utf8')).join(' '))
     }
     return ok('fixture')
   }
@@ -52,6 +59,17 @@ test('development CLT builds a labelled helper and invalidates cache on source o
   build()
   assert.equal(state.tests, 1)
   verifyMacArtifact(root, true)
+})
+
+test('release helper combines both CPU architectures before hashing and rejects an incomplete binary', t => {
+  const { state, build, root } = fixture(t)
+  state.xcode = true
+  const env = { BUDINGX_REQUIRE_MAC_HELPER: '1' }
+  const { destination } = build(env)
+  assert.deepEqual(readFileSync(destination, 'utf8').split(' ').sort(), ['arm64', 'x86_64'])
+  assert.deepEqual(verifyMacArtifact(root, true).architectures, ['arm64', 'x86_64'])
+  state.archs = 'arm64'
+  assert.throws(() => build(env), /universal/)
 })
 
 test('CI, explicit tests and release reject missing XCTest or skipped helper, zero tests and failures', t => {

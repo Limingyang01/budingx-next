@@ -138,7 +138,7 @@ export async function runPublish({
     const packed = Array.isArray(packOutput)
       ? packOutput[0]
       : Object.values(packOutput)[0]
-    const packedFiles = assertPackedFiles(packed)
+    const packedFiles = assertPackedFiles(packed, { requireMac: env.BUDINGX_REQUIRE_MAC_HELPER === '1' })
     scanForCredentials(product, packedFiles)
     const tarball = path.join(destination, packed.filename)
     const integrity = tarballIntegrity(tarball)

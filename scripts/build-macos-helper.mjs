@@ -100,7 +100,8 @@ export function buildMacHelper(targetRoot = root, { platform = process.platform,
       return { destination, manifest }
     }
   }
-  const flags = ['-c', 'release', '--package-path', engine, '--scratch-path', scratch]
+  const releaseFlags = ['-c', 'release', '--package-path', engine]
+  const flags = [...releaseFlags, '--scratch-path', scratch]
   if (status === 'passed') {
     const tests = probe('swift', ['test', ...flags])
     const output = (tests.stdout ?? '') + '\n' + (tests.stderr ?? '')
@@ -110,15 +111,28 @@ export function buildMacHelper(targetRoot = root, { platform = process.platform,
     if (tests.status !== 0 || !/Test Case .*testElementTokensRequireTheCurrentWindowAndSnapshot.* passed/.test(output))
       throw Error('Swift snapshot isolation test did not pass or was not executed')
   }
-  const build = run('swift', ['build', ...flags, '--product', binaryName], { stdio: 'inherit' })
-  if (build.error || build.status !== 0) throw build.error ?? Error('Swift build failed')
-  const built = join(scratch, 'release', binaryName)
-  if (!existsSync(built) || !statSync(built).size) throw Error('Swift build did not produce ' + built)
+  function buildProduct(buildFlags) {
+    const build = run('swift', ['build', ...buildFlags, '--product', binaryName], { stdio: 'inherit' })
+    if (build.error || build.status !== 0) throw build.error ?? Error('Swift build failed')
+    const built = join(checked('swift', ['build', ...buildFlags, '--show-bin-path']), binaryName)
+    if (!existsSync(built) || !statSync(built).size) throw Error('Swift build did not produce ' + built)
+    return built
+  }
+  const built = buildProduct(flags)
   mkdirSync(staging, { recursive: true })
-  copyFileSync(built, destination)
+  let architectures
+  if (env.BUDINGX_REQUIRE_MAC_HELPER === '1') {
+    const otherArch = process.arch === 'arm64' ? 'x86_64' : 'arm64'
+    const other = buildProduct([...releaseFlags, '--scratch-path', scratch + '-' + otherArch, '--arch', otherArch])
+    checked('xcrun', ['lipo', '-create', built, other, '-output', destination])
+    architectures = checked('xcrun', ['lipo', '-archs', destination]).split(/\s+/).sort()
+    if (architectures.join(' ') !== 'arm64 x86_64') throw Error('Expected a universal macOS helper')
+  } else {
+    copyFileSync(built, destination)
+  }
   chmodSync(destination, 0o755)
   writeFileSync(manifest, JSON.stringify({ helper: binaryName, sha256: hash(destination), size: statSync(destination).size,
-    sourceHash: fingerprint, toolchain, tests: { status } }, null, 2) + '\n')
+    sourceHash: fingerprint, toolchain, architectures, tests: { status } }, null, 2) + '\n')
   return { destination, manifest }
 }
 

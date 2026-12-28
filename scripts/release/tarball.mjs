@@ -20,7 +20,7 @@ const credentialPattern =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|npm_[A-Za-z0-9]{30,}|sk-proj-[A-Za-z0-9_-]{25,}/
 
 /** Files that may ship in the public package. */
-export function assertPackedFiles(packed) {
+export function assertPackedFiles(packed, { requireMac = false } = {}) {
   if (!packed || !Array.isArray(packed.files))
     throw new Error('Unexpected npm pack output')
   const unexpected = packed.files.filter((file) => {
@@ -34,6 +34,11 @@ export function assertPackedFiles(packed) {
     )
   if (!packed.files.some((file) => file.path === 'dist/tui/cli.js'))
     throw new Error('Product tarball is missing dist/tui/cli.js')
+  if (requireMac || packed.files.some(file => file.path === 'dist/computer/macos/budingx-computer-helper')) {
+    for (const file of macComputerHelperFiles) {
+      if (!packed.files.some(entry => entry.path === file)) throw new Error('Missing macOS resource: ' + file)
+    }
+  }
   if (packed.files.some(file => file.path === 'dist/computer/overlay.js')) {
     for (const file of computerHelperFiles) {
       if (!packed.files.some(entry => entry.path === file)) throw new Error('Missing Computer Use resource: ' + file)

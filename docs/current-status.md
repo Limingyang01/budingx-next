@@ -20,7 +20,7 @@
 
 # 当前状态
 
-**0.13.5（SP013）已准备为源码候选（prepared，尚未发布）。** macOS 15+ Computer Use 补充：本仓私有 helper 由进仓的 Peekaboo 自动化核心源码构建，沿用现有 `/computer*` 命令、权限页、应用授权和急停，模型原生桌面工具名统一为 `computer_*`，Windows 内置引擎与既有安全边界保持。本地 Node/协议回归、macOS 源码编译与门禁证据见 [macOS Computer Use](../SP/SP013/macos-computer-use/STATUS.md)；macOS 真机 TCC/动作/性能 UNVERIFIED，正式 npm 发布由维护者在 GitHub Actions 手动触发。
+**0.13.5（SP013，prepared）待发布。** 2026-12-28 维护者确认 macOS 微信文件发送复测通过。Apple 芯片与 Intel Mac 的 Swift 编译、XCTest 和协议检查已通过。完整 TCC 权限组合、Retina 多屏与性能矩阵仍待核验。发布由维护者在 GitHub Actions 手动触发。[验收记录](../SP/SP013/macos-computer-use/STATUS.md)
 
 **0.10.1（SP010 补丁）此前已公开发布。** 子代理完成摘要随工具结果滚动，token 用量统一使用 K/M 显示，手动压缩提供进度并在成功后清除旧的上下文占用率，终端表格随窗口宽度重排。Windows、Ubuntu、OIDC 及独立安装均通过。 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303) · [0.10.1 发行说明](../release-notes/v0.10.1.md)
 

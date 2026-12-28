@@ -1,5 +1,7 @@
 # budingx-next
 
+**源码候选 0.13.5（SP013，prepared）。** macOS 15+ Computer Use 文件发送已通过维护者真机复测。此版本还支持运行中补充指令、浏览器下载与工作区图片读取。正式发布由维护者在 GitHub Actions 手动触发。[发行说明](release-notes/v0.13.5.md)
+
 **0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 **0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)

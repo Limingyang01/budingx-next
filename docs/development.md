@@ -9,6 +9,7 @@
 - 本机默认 `BUDINGX_MACOS_HELPER_TESTS=auto`。先检查 `xcrun --find xctest`。若找不到，再单独用 `swiftc -typecheck` 验证能否导入 XCTest。仅当探针明确报告缺少 XCTest 模块时，允许仅装 Command Line Tools 的开发机跳过 Swift 测试。仍编译真实 helper。其他编译故障、测试失败及未执行目标测试均会阻止构建。
 - `artifacts/computer-engine-macos/manifest.json` 包含源码指纹、Swift 和 SDK 信息、文件大小、SHA-256 及 `tests.status`。降级产物标为 `skipped-no-xctest`。开发模式仅在源码、工具链、验证状态及二进制完整性均匹配时复用。
 - 在完整 Xcode 环境用 `BUDINGX_MACOS_HELPER_TESTS=require npm run build` 严格验证。CI 和发布强制执行目标用例，不复用本地测试缓存，拒绝缺少通过证据的 helper。
+- 发布构建在 macOS 上使用 `BUDINGX_REQUIRE_MAC_HELPER=1 node scripts/build-macos-helper.mjs`。脚本运行原生 XCTest，编译另一架构，合并后核对 `arm64` 和 `x86_64` 并记录最终二进制哈希。日常 `npm run dev` 只构建本机版本。
 - 临时只开发聊天界面时可以运行 `BUDINGX_SKIP_MACOS_HELPER=1 npm run dev`。本次构建不带 macOS 执行组件，Computer Use 不可用。取消开关后重新构建即可。严格模式拒绝此开关。
 
 ## SP012 浏览器回归

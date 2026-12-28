@@ -1,17 +1,17 @@
 # budingx 产品说明书
 
 > **npm 已发布版本**：0.13.4（`latest`），已核验官方安装、签名与 provenance。[npm](https://www.npmjs.com/package/budingx/v/0.13.4)
-> **源码版本**：0.13.5（SP013 macOS Computer Use 补充，prepared，待维护者真机验收与发布）。[发行说明](release-notes/v0.13.5.md)
+> **源码版本**：0.13.5（SP013，prepared，macOS 文件发送真机复测通过，待发布）。[发行说明](release-notes/v0.13.5.md)
 > **上一版本**：0.11.2（SP011 团队与终端补丁），npm 已发布。此前的 0.11.1 修复团队管理、成员唤醒和停止传播。 [0.11.2 发行说明](release-notes/v0.11.2.md) · [0.11.1 发行说明](release-notes/v0.11.1.md)。
 > **更早版本**：0.10.1（SP010 补丁）更新了子代理完成信息、token 显示、手动压缩反馈与 Markdown 表格。0.10.0 交付 SP010 中期编码效果检查。 [0.10.1 发行说明](release-notes/v0.10.1.md) · [0.10.0 发行说明](release-notes/v0.10.0.md)。
 >
 > **此前版本**：0.9.0（SP009 TUI 独立交付和 npm 发布工程），由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 从源码 `aecd8b7` 发布（publishedAt=2026-11-23T02:43:37.613Z）。技能提示词不再进会话、`/export` 可选择会话、全自动档位不再被工作区边界拦截，并交付独立安装/升级/卸载/回退门禁与发布判定工具链。详见 [0.9.0 发行说明与发布回执](release-notes/v0.9.0.md)。
 >
 > **历史版本**：0.8.0（SP008）。详见 [0.8.0 发行说明](release-notes/v0.8.0.md)。
-> **说明书版本**：v1.110（0.13.5 macOS 原生文件行选择、弹窗归属和停滞处理）
+> **说明书版本**：v1.111（0.13.5 真机验收与双架构发布准备）
 > **许可**：自有新增内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 源码可用许可。历史 MIT 内容和第三方组件保留原许可。
-> **更新日期**：2026-12-15
-> **产品形态**：独立 MIT 许可的终端 Coding Agent（Node.js ≥ 22.18 + TypeScript，不依赖 Bun）
+> **更新日期**：2026-12-28
+> **产品形态**：终端 Coding Agent（Node.js ≥ 22.18 + TypeScript）
 
 本文件是面向使用者的产品说明书，回答「这是什么、能做什么、怎么用、还差什么」。仓库协作约定见 [AGENTS.md](AGENTS.md)，开发命令见 [开发指南](docs/development.md)，迭代明细见 [SP 目录](SP/README.md)。
 
@@ -47,7 +47,7 @@ budingx 是一个**从零独立实现的终端 Coding Agent**，目标是在终�
 | SP003       | 0.3.0         | workspace-tools、change-preview、permission-controls、file-context         | 工作区文件工具（读取/写入/精确编辑/文件匹配/内容检索，含越界防护与读后编辑门）、结构化 diff 预览与本会话改动撤销、三档权限模式与审批三档、权限规则与拒绝记录、`@` 引用与统一补全 | **已发布** |
 | SP006       | 0.6.0（已发布） | tui-parity-and-extensions | 四区骨架与布局计划、转录冻结缓存、键位系统（chord/保留键/用户覆盖）、状态栏内置与外部命令、项目指令加载、技能发现、MCP 客户端、hooks 八事件、WebFetch 工具、无头 CLI（text/json/stream-json）、命令注册表三型与 7 条新命令 | **已实现、通过回归并合入 master（`601ac7e`），并已发布 npm 0.6.0（运行 #26，源码 `4a63ead`）** |
 | SP005       | 0.5.0–0.5.3 | context-budget、session-recovery、failure-recovery、project-memory        | 会话转录原子落盘与损坏隔离、跨进程恢复（只装载历史、不重放副作用）、上下文预算与确定性压缩（保留约束/计划/工具状态）、项目与会话记忆隔离、工具空转熔断与稳定失败错误码、`/sessions` `/resume` `/context` `/memory` 四个命令 | 功能随 0.5.0 发布，0.5.1 为同轮复审修复、0.5.2 为同轮长会话优化、0.5.3 为工作区会话与工具修复，均已发布；42 条 AC 见 [SP005 验收报告](SP/SP005/test-report.md) |
-| SP013       | 0.13.5（prepared） | macos-computer-use | macOS 15+ Computer Use 执行层（Peekaboo 自动化核心源码快照 + 本仓私有 helper）、平台无关 `computer_*` 工具名与文案、复用现有命令/权限页/授权/急停、macOS 应用清单与 `.app` 路径授权；Windows 内置引擎保持 | 源码与本地 Node 回归完成，macOS CI 编译通过；真机 TCC/动作/性能与正式发布待维护者验收（UNVERIFIED） |
+| SP013       | 0.13.5（prepared） | macos-computer-use | macOS 15+ Computer Use 执行层（Peekaboo 自动化核心源码快照 + 本仓私有 helper）、平台无关 `computer_*` 工具名与文案、复用现有命令/权限页/授权/急停、macOS 应用清单与 `.app` 路径授权；Windows 内置引擎保持 | macOS 文件发送真机复测、双架构原生编译和协议检查通过，待发布 |
 
 ### 2.2 后续交付规划（[路线图 r8](docs/iteration-plan.md)）
 
@@ -609,7 +609,7 @@ macOS 使用限制（0.13.5）：
 - Windows 继续使用随包内置引擎（基于 dsh-computer-use-win 0.6.11 源码维护）。macOS 执行层使用本仓维护的 Peekaboo 自动化核心源码快照（MIT），由随包私有 helper 提供，不需要用户安装 Swift、Homebrew 或上游包。源码来源与许可见 [macOS 引擎来源](src/computer/macos/engine/PROVENANCE.md) 与 [第三方声明](THIRD-PARTY-NOTICES.md)。运行时数据在 `~/.budingx/computer/` 下（Windows 为 `wincu`，macOS 为 `macos`），不读写 `~/.peekaboo` 或上游应用支持目录。
 - macOS 需要在“系统设置 → 隐私与安全性”给运行 budingx 的终端或编辑器开启“屏幕录制”和“辅助功能”；部分前台键盘或指针操作还可能需要“事件合成/输入监控”权限。缺少权限时操作失败并给出明确错误；首次授权后可能需要重启终端。
 - macOS 将缺少辅助功能、屏幕录制及输入事件授权分别标为 `019`、`020`、`021`。未选定可用窗口时提示 `022`。只有唯一匹配、已登记且获授权的应用才可请求前台启动，无法取得目标窗口时提示 `023` ，工具会引导刷新窗口列表并核对状态。选定后可以只等待该窗口的标题变化，不切换前台；截图、控件操作和输入仍需确认目标和前台状态。
-- macOS 使用随包 helper 显示各屏呼吸光、目标屏状态胶囊与停止按钮。用户接管时停止后续输入。工具卡、既有状态区、应用权限页及 /status、/doctor 显示可确认的平台。Computer 支持 list_windows 和原 windows 动作。macOS 使用逻辑点和 AX，Windows 使用物理像素和 UIA。macOS 需要切回终端使用 Esc，全局 Esc 未启用。`/computer stop`、Esc、撤销应用授权或取消回合仍可急停。macOS 运行时与真机效果尚待维护者在真机验收（UNVERIFIED），详见 [SP013 macOS 验收](SP/SP013/macos-computer-use/test-report.md)。
+- macOS 使用随包 helper 显示各屏呼吸光、目标屏状态胶囊与停止按钮。用户接管时停止后续输入。工具卡、既有状态区、应用权限页及 /status、/doctor 显示可确认的平台。Computer 支持 list_windows 和原 windows 动作。macOS 使用逻辑点和 AX，Windows 使用物理像素和 UIA。macOS 需要切回终端使用 Esc，全局 Esc 未启用。`/computer stop`、Esc、撤销应用授权或取消回合仍可急停。维护者已确认 macOS 微信文件发送真机复测通过，详见 [SP013 macOS 验收](SP/SP013/macos-computer-use/test-report.md)。
 
 Windows 应用授权支持系统返回的短路径，并按实际路径核验应用身份。符号链接和目录联接仍不能作为手动授权入口。Computer Use 的单纯等待在服务端计时，仍可取消。聚焦、调用控件或设置控件值时，空白元素 ID 会在桌面接管前被拒绝。
 
@@ -765,7 +765,7 @@ Windows 操作期间**每块屏幕**边缘显示主题色呼吸光，目标窗�
 | 图片与多模态                   | SP007 已实现图片粘贴/路径附件/PNG 缩放/能力前置拒绝/错误驱动降级；Anthropic 协议真实端点待凭据验证 | SP007 功能分支已完成 |
 | Desktop / VS Code / 移动端 / 远程/H5 / IM | 当前 SP 范围外，保留通用宿主接口；SP008 已固定进程内/stdio/WS 契约与 `serve` 入口（已合入 master） | 后续如需纳入，另行决定范围和排期 |
 | 真实服务 live 证据             | 已验证一个用户提供的服务：流式、工具审批回合、取消、鉴权错误；见 SP002 报告 §16 | 其他型号/服务仍未测   |
-| Computer Use macOS（0.13.5） | 早期版本真机验收 24 项中 3 项通过、1 项失败、20 项未验证。辅助功能未授权阻塞主要流程。当前修订已更新权限诊断、选定窗口等待和应用启动，旧版 CI 不覆盖本次 Swift 修改。 | 重新编译 helper，在 macOS 15+ 真机复测后再决定发布。 |
+| Computer Use macOS（0.13.5） | 维护者已确认微信文件发送真机复测通过。完整权限组合、Retina 多屏、崩溃恢复和性能矩阵仍待核验。 | 发布包使用 Apple 芯片与 Intel 双架构 helper。按 [验收报告](SP/SP013/macos-computer-use/test-report.md) 补测其余场景。 |
 | SP006 扩展能力 | 项目指令、技能、MCP、hooks、WebFetch、无头 CLI 与七条新命令已实现并通过本地回归；状态栏配置需重启生效；无头模式不加载 MCP 与交互面板；MCP 与 hooks 的真实第三方服务器/脚本兼容性未逐一验证；hooks 的 http/agent 处理器未实现 | 已随 0.6.0 发布；真实第三方兼容性后续补证 |
 | 真终端 CJK/IME 与 resize 体验  | 未验证（需 Windows Terminal + ConHost 人工 smoke）                              | 验收时补              |
 | macOS / Linux                  | Windows 已由本地生命周期门禁验证（干净安装、覆盖升级、旧数据兼容、卸载、回退）；Linux 由 CI `verify` 作业覆盖打包与安装 smoke，**覆盖升级/卸载/回退场景尚未在 Linux 执行**；macOS 未实测 | SP009 后逐个平台补证 |
@@ -782,7 +782,7 @@ Windows 操作期间**每块屏幕**边缘显示主题色呼吸光，目标窗�
 
 | 版本  | 日期       | 变化                                                     | 状态             |
 | ----- | ---------- | -------------------------------------------------------- | ---------------- |
-| 0.13.5 | 2026-12-16 | SP013 补丁：macOS 15+ Computer Use 执行层、权限诊断、窗口恢复和本地构建工具链检测。Browser 增加文本定位、表单提交修复、同源 Blob、登录态和 XLSX 受控下载。支持桌面协作与下载回执、Langfuse 诊断、桌面历史脱敏隔离、全屏拖选复制和顶部导航。 | prepared（待维护者真机验收与发布） |
+| 0.13.5 | 2026-12-28 | SP013 补丁：macOS 15+ Computer Use 执行层、权限诊断、窗口恢复和本地构建工具链检测。Browser 增加文本定位、表单提交修复、同源 Blob、登录态和 XLSX 受控下载。支持桌面协作与下载回执、Langfuse 诊断、桌面历史脱敏隔离、全屏拖选复制和顶部导航。 | prepared（文件发送真机复测通过，待发布） |
 | 0.13.4 | 2026-12-15 | 内置 Windows 引擎、普通聊天调用、统一应用授权与启动、清理输入区提示。 | 已核验发布 |
 | 0.13.3 | 2026-12-11 | Computer Use 开启即后台预装运行时、面板进度条/loading/警示、能力门控到供给成功、回合准备态不再静默思考。 | 已核验发布 |
 | 0.13.2 | 2026-12-11 | 复用 Windows-MCP、桌面任务续接、持久应用单开关、工具错误熔断及隐藏缓存过程提示。 | 已核验发布 |

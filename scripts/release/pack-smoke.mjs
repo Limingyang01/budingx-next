@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertPackedFiles, computerHelperFiles } from './tarball.mjs'
-import { macComputerHelperFiles } from '../computer-engine-files.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const product = join(root, 'src', 'tui')
@@ -66,15 +65,11 @@ async function main() {
     if (!packed || !Array.isArray(packed.files))
       throw new Error('Unexpected npm pack output')
     const tarball = join(workspace, packed.filename)
-    const files = assertPackedFiles(packed)
+    const files = assertPackedFiles(packed, { requireMac: process.env.BUDINGX_REQUIRE_MAC_HELPER === '1' })
     console.log('tarball:', packed.filename)
     console.log('files:', files.length)
 
     for (const file of computerHelperFiles) assert.ok(files.includes(file), file + ' must be packed')
-    const macHelperPacked = files.includes('dist/computer/macos/budingx-computer-helper')
-    if (process.env.BUDINGX_REQUIRE_MAC_HELPER === '1' || macHelperPacked) {
-      for (const file of macComputerHelperFiles) assert.ok(files.includes(file), file + ' must be packed')
-    }
 
     const installDir = join(workspace, 'install')
     mkdirSync(installDir, { recursive: true })
