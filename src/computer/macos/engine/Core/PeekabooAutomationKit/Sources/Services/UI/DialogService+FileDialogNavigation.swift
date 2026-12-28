@@ -58,6 +58,7 @@ extension DialogService {
         ensureExpanded: Bool,
         appName: String?,
         execution: FileExecution? = nil,
+        preferExactRow: Bool = false,
         fileIsMissing: (String) -> Bool = DialogService.fileDialogFileIsMissing) async throws
         -> (navigation: FileDialogNavigationResult, selectedFile: String?)
     {
@@ -68,6 +69,11 @@ extension DialogService {
             // Go to Folder stays open on a path that does not exist, so refuse before any input.
             guard !fileIsMissing(selectedFile) else {
                 throw DialogError.fileSelectionTargetMissing(path: selectedFile)
+            }
+            if preferExactRow, let execution,
+               let outcome = try await self.selectVisibleFile(path: selectedFile, execution: execution) {
+                return (FileDialogNavigationResult(
+                    method: "selected_file_url", outcome: outcome, targetDisposition: .unchanged), selectedFile)
             }
             let outcome = try await self.navigateViaGoToFolder(
                 path: selectedFile, dialog: dialog, appName: appName, execution: execution)

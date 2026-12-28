@@ -2256,6 +2256,33 @@ test('round 9: native file selection uses only the prepared file and sends nothi
   assert.equal(state.writes,1)
 })
 
+test('round 16: one verified readback follows a changed navigation sheet without replaying selection', async t => {
+  assert.deepEqual(engineMetadata({ pickerAction: 'file_url' }), { pickerAction: 'file_url' })
+  for (const phase of ['sheet_read', 'field_discovery', 'sheet_ambiguous', 'row_select'])
+    assert.equal(engineMetadata({ receipt: { pickerPhase: phase } }).pickerAction, phase)
+  const { state, run, ctx, guard } = await roundNinePicker(t)
+  const panel = state.window
+  const child = { ...panel, hwnd: '8', ownerHwnd: panel.hwnd, filePicker: false }
+  const frames = []
+  ctx.attachmentDiagnostics = guard.diagnostics
+  ctx.desktopRecoveryFrame = image => { frames.push(image); return true }
+  state.hook = name => {
+    if (name !== 'BudingxSelectAttachment') return
+    state.windows = [{ ...panel, foreground: false }, child]
+    state.inspect = expected => state.windows.find(w => w.hwnd === expected.hwnd)
+    const error = new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+    error.engineReceipt = { pickerPhase: 'sheet_discovery', units: 1, evidence: 'completion_unknown' }
+    throw error
+  }
+  const start = state.calls.length
+  await assert.rejects(run('Computer', { action: 'file_dialog_select' }), { code: COMPUTER_ERROR.EFFECT_UNCONFIRMED })
+  assert.deepEqual(state.calls.slice(start).map(c => c.name), ['BudingxSelectAttachment', 'computer_screenshot'])
+  assert.equal(state.calls.at(-1).args._budingx_target.hwnd, child.hwnd)
+  assert.equal(frames.length, 1)
+  assert.equal(guard.diagnostics().transferStage, 'unknown')
+  await assert.rejects(run('keypress', { keys: ['enter'] }), { diagnosticReason: 'sheet_unconfirmed' })
+})
+
 test('round 14: native picker failure reports a bounded phase and stops blind input', async t => {
   const { state, run, ctx } = await roundNinePicker(t)
   const evidence = {}

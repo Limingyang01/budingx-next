@@ -60,7 +60,11 @@ const MESSAGES: Record<ComputerErrorCode, string> = {
 export const sheetRecovery = '弹窗操作结果未知。停止输入，不要按回车、点击或重放操作。用 observe 核对一次，若仍停在弹窗，直接报告未确认的步骤。'
 
 const pickerChecks = new Map([
+  ['row_select', '文件列表中的原生行选择'],
   ['sheet_discovery', '“前往”弹窗归属'],
+  ['sheet_read', '文件面板的辅助功能层级'],
+  ['sheet_ambiguous', '唯一的附属弹窗'],
+  ['field_discovery', '“前往”弹窗中的路径输入框'],
   ['sheet_focus', '“前往”输入框焦点'],
   ['path_input', '文件路径输入结果'],
   ['path_check', '“前往”输入框中的完整路径'],

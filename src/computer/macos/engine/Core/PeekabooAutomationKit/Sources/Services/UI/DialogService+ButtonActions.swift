@@ -42,6 +42,9 @@ extension DialogService {
 
         self.logger.debug("Clicking button: \(resolvedButtonTitle)")
         try self.requireFileExecutionFocus(execution)
+        if let direct = execution?.directFileRow, !direct.selected(in: dialog) {
+            throw self.targetUnavailable("The selected file row changed before confirmation.")
+        }
         if execution != nil, targetButton.isEnabled() != true {
             throw self.targetUnavailable("The selected file-dialog button is no longer enabled.")
         }

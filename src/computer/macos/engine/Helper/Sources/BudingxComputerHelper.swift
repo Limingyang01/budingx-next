@@ -1509,7 +1509,10 @@ final class Helper {
               identity.ownerProcessIdentifier == target.pid,
               String(identity.ownerProcessStartIdentity) == target.startedAt
         else { throw fail("input_unknown", "文件选择回执未核实") }
-        return actionContent(try actionReceipt(result.outcome, ["fileSelected": true, "action": "select_attachment"]))
+        let route = result.details["path_navigation_method"] == "selected_file_url" ? "file_url" : "go_to_folder"
+        return actionContent(try actionReceipt(result.outcome, [
+            "fileSelected": true, "action": "select_attachment", "pickerAction": route,
+        ]))
     }
 
     func handle(op: String, params: [String: Any]) async throws -> [String: Any] {

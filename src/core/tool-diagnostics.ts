@@ -99,14 +99,15 @@ export function browserMetrics(input: unknown): TraceAttributes {
 export function engineMetadata(value: unknown): TraceAttributes {
   const data = value as {pickerAction?: unknown;receipt?: Record<string, unknown>; truncation?: Record<string, unknown>}
   const output: TraceAttributes = {}
-  if (typeof data?.pickerAction === 'string' && ['go_to_folder','sequence','other_key','native_selection'].includes(data.pickerAction))
+  if (typeof data?.pickerAction === 'string' && ['file_url','go_to_folder','sequence','other_key','native_selection'].includes(data.pickerAction))
     output.pickerAction = data.pickerAction
   const receipt = data?.receipt
   const pick = (field: string, key: string, allowed: string[]) => {
     const v = receipt?.[field]
     if (typeof v === 'string' && allowed.includes(v)) output[key] = v
   }
-  pick('pickerPhase','pickerAction',['sheet_discovery','sheet_focus','path_input','path_check','path_return',
+  pick('pickerPhase','pickerAction',['row_select','sheet_discovery','sheet_read','sheet_ambiguous','field_discovery',
+    'sheet_focus','path_input','path_check','path_return',
     'sheet_close','panel_check','selection_check','panel_open'])
   pick('activationPhase','activationPhase',['app','space','window','readback'])
   pick('spaceState','spaceState',['not_requested','already_active','unavailable','switch_requested','verified','unconfirmed'])

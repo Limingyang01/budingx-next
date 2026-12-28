@@ -125,7 +125,8 @@ extension DialogService {
                         in: dialog,
                         ensureExpanded: options.ensureExpanded,
                         appName: appName,
-                        execution: execution)
+                        execution: execution,
+                        preferExactRow: validatePanel != nil)
                     let navigation = route.navigation
                     selectedFile = route.selectedFile
                     details["selected_file"] = selectedFile

@@ -226,6 +226,7 @@ type ActiveTurn = {
   browserHandoff?: 'awaiting_observation' | 'observed'
   desktopCorrection?: { scope: string; signature: string; needsObservation: boolean } | 'used'
   macDesktopFailure?: { name: string; signature: string; code?: string; count: number; streak: number }
+  macWindowBlockedAt?: number
   tools?: ToolHandler[]
   desktopReceipts?: { observed: number; sent: number; unconfirmed: number; not_dispatched: number; unknown: number }
   desktopToolCalls?: number
@@ -2936,6 +2937,8 @@ export class Session {
     let errorCode: string | undefined
     let publicReason: string | undefined
     let desktopObserved = false
+    let windowUnavailable = false
+    let pickerPhase: string | undefined
     let startedAt: number | undefined
     try {
       const toolContext: ToolContext = {
@@ -3030,11 +3033,17 @@ export class Session {
               turn.snapshot.capabilities.vision ? 'enabled' : 'disabled'
           })
         },
-        desktopEvidence: monitored && handler.desktopTool ? value => diagnostic(engineMetadata(value)) : undefined,
+        desktopEvidence: macDesktop || (monitored && handler.desktopTool) ? value => {
+          const evidence = engineMetadata(value)
+          if (typeof evidence.pickerAction === 'string') pickerPhase = evidence.pickerAction
+          if (monitored) diagnostic(evidence)
+        } : undefined,
         desktopReceipt: receipt => {
           if (!handler.desktopTool) return
           turn.desktopReceipts ??= { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
           turn.desktopReceipts[receipt.status]++
+          if (macDesktop && (receipt.status === 'sent' || receipt.status === 'observed'))
+            turn.macWindowBlockedAt = undefined
           diagnostic({ desktopReceipt: receipt.status, dispatchState: receipt.status })
         },
         desktopTiming: (phase, ms) => {
@@ -3118,6 +3127,8 @@ export class Session {
       if (typeof candidate === 'string') errorCode = candidate
       // SP005 FR-06：工具失败必须带稳定错误码，失败位置才能被定位到具体步骤。
       errorCode = errorCode ?? ERROR_CODES.coreToolFailed
+      if (macDesktop && error instanceof Error && 'diagnosticReason' in error)
+        windowUnavailable = error.diagnosticReason === 'not_foreground' || error.diagnosticReason === 'window_check_unavailable'
       if (monitored && /^BUDINGX_[A-Z_]+_[0-9]{3}$|^BROWSER_[A-Z_]+$/.test(errorCode))
         diagnostic(failureMetadata(error, errorCode))
       if (call.name === 'Browser' && turn.computerOffered && owner.permissionMode === 'full_access' &&
@@ -3165,8 +3176,8 @@ export class Session {
       }
     }
     if (desktopClosed()) return {}
+    const state = handler.desktopTool && (monitored || macDesktop) ? turn.attachments?.diagnostics?.() : undefined
     if (monitored && handler.desktopTool) {
-      const state = turn.attachments?.diagnostics?.()
       if (state && (state.attachmentStage !== 'inactive' || state.transferStage)) diagnostic({
         attachmentStage: state.attachmentStage,
         ...(macTrace && state.filePickerState ? { filePickerState: state.filePickerState } : {}),
@@ -3246,6 +3257,25 @@ export class Session {
       pushResult(content, isError, errorCode, toolTrace, images)
     } finally {
       this.lastToolElapsed = undefined
+    }
+    if (macDesktop) {
+      // An indeterminate native selection has no legal mutation left. The
+      // host already attempted a readback; never feed it into a retry loop.
+      if (isError && state?.transferStage === 'unknown' &&
+          (action === 'file_dialog_select' || action === 'select_attachment')) {
+        const code = errorCode ?? 'BUDINGX_COMPUTER_014'
+        const phase = pickerPhase ? '（' + pickerPhase + '）' : ''
+        return { error: { class: 'unknown', code, retryable: false, toolFailure: { callId: call.id, code },
+          message: '文件选择结果未确认' + phase + '。已停止本轮操作，未继续发送或重复提交。' } }
+      }
+      // A successful list/status/select ends the failure streak, but provides
+      // no evidence that the original foreground obstruction has cleared.
+      const step = turn.desktopToolCalls ?? 0
+      if (desktopObserved && !isError) turn.macWindowBlockedAt = undefined
+      else if (windowUnavailable) turn.macWindowBlockedAt ??= step
+      if (turn.macWindowBlockedAt !== undefined && step - turn.macWindowBlockedAt >= 12)
+        return { error: { class: 'unknown', code: 'BUDINGX_COMPUTER_006', retryable: false,
+          message: '目标窗口不可用，后续 12 次桌面调用仍未核实前台窗口或取得新画面。已停止本轮操作。' } }
     }
     return {}
   }

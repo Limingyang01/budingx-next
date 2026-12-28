@@ -1,3 +1,4 @@
+import ApplicationServices
 import AXorcist
 import Foundation
 import PeekabooFoundation
@@ -10,6 +11,7 @@ extension DialogService {
         let window: Element
         let selectorEvidence: ResolvedDialogTargetEvidence
         var resolution: FileDialogElementResolution
+        var directFileRow: DirectFileRow?
 
         init(request: DialogFileExecutionRequest, resolution: FileDialogElementResolution) throws {
             guard let window = resolution.window, let evidence = resolution.resolvedTarget,
@@ -196,7 +198,16 @@ extension DialogService {
         while true {
             try budget.check()
             observations += 1
-            switch try await self.observeFileNavigationSheet(execution, budget: budget) {
+            let observation: FileNavigationSheetObservation
+            do {
+                observation = try await self.observeFileNavigationSheet(execution, budget: budget)
+            } catch PeekabooError.accessibilityIncomplete(_) {
+                // The parent tree can be rebuilt while the sheet animates in.
+                // Only retry discovery, never the shortcut that opened it.
+                self.pickerPhase = "sheet_read"
+                observation = .pending("The file panel hierarchy was temporarily unreadable.")
+            }
+            switch observation {
             case let .ready(sheet):
                 self.pickerPhase = "sheet_focus"
                 // The sheet can appear before its field has keyboard focus.
@@ -238,16 +249,76 @@ extension DialogService {
             reason: .targetUnavailable, message: "Go to Folder field did not gain focus.")
     }
 
+    // An attached dialog may own its own window ID and be absent from
+    // AXChildren. Walk from the actual focused editor back to the pinned
+    // panel, or to its single explicit AXSheets member.
+    static func navigationDialog<Node: Hashable>(
+        field: Node, panel: Node, attached: [Node],
+        parent: (Node) -> Node?, owned: (Node) -> Bool, isSheet: (Node) -> Bool) -> Node?
+    {
+        guard attached.count <= 1, owned(field), owned(panel) else { return nil }
+        var visited: Set<Node> = [field]
+        var node = field
+        var dialog: Node?
+        for _ in 0..<24 {
+            guard let next = parent(node), visited.insert(next).inserted, owned(next) else { return nil }
+            if next == panel { return dialog }
+            if isSheet(next) {
+                guard dialog == nil else { return nil }
+                if let explicit = attached.first { return explicit == next ? next : nil }
+                dialog = next
+            }
+            node = next
+        }
+        return nil
+    }
+
+    static func fileDialogContains(_ child: Element, in root: Element) -> Bool {
+        guard let pid = root.pid(), child.pid() == pid else { return false }
+        var node = child
+        var visited: Set<Element> = []
+        for _ in 0..<24 {
+            if Self.sameElement(node, root) { return true }
+            guard visited.insert(node).inserted, let parent = node.parent(), parent.pid() == pid else { break }
+            node = parent
+        }
+        return Self.rawElementPresence(child, in: root) == .present
+    }
+
+    private func focusedNavigationSheet(_ execution: FileExecution) -> FileNavigationSheet? {
+        let pid = execution.target.identity.ownerProcessIdentifier
+        let panel = execution.resolution.element
+        let system = Element(AXUIElementCreateSystemWide())
+        let application = Element(AXUIElementCreateApplication(pid))
+        let global = try? system.withMessagingTimeout(0.1) { $0.focusedUIElement() }
+        let local = try? application.withMessagingTimeout(0.1) { $0.focusedUIElement() }
+        guard let field = global ?? local, field.pid() == pid,
+              ["AXTextField", "AXTextArea", "AXComboBox"].contains(field.role() ?? ""),
+              field.isEnabled() == true else { return nil }
+        let attached = panel.sheets() ?? []
+        let dialog = Self.navigationDialog(
+            field: field, panel: panel, attached: attached,
+            parent: { $0.parent() }, owned: { $0.pid() == pid },
+            isSheet: { $0.role() == "AXSheet" || $0.subrole() == "AXSheet" })
+        guard let dialog else { return nil }
+        return FileNavigationSheet(dialog: dialog, field: field)
+    }
+
     private func observeFileNavigationSheet(
         _ execution: FileExecution,
         budget: DialogOperationDeadline) async throws -> FileNavigationSheetObservation
     {
         let panel = execution.resolution.element
+        self.pickerPhase = "sheet_discovery"
+        if let focused = self.focusedNavigationSheet(execution) {
+            return .ready(focused)
+        }
         // Prefer the panel's explicit AXSheets relationship. Walking every
         // file row can fail when the underlying directory refreshes.
         let attached = try await self.discoveryReaders.panelElements(
             panel, "AXSheets", execution.target.identity.processIdentity, budget)
         guard attached.count <= 1 else {
+            self.pickerPhase = "sheet_ambiguous"
             return .refused("The file panel has multiple attached sheets.")
         }
         var visited: Set<Element> = []
@@ -268,9 +339,11 @@ extension DialogService {
             stack.append(contentsOf: node.children.reversed())
         }
         guard sheets.count == 1, let sheet = sheets.first else {
+            if sheets.count > 1 { self.pickerPhase = "sheet_ambiguous" }
             let message = "Go to Folder did not expose one sheet within the retained file panel."
             return sheets.isEmpty ? .pending(message) : .refused(message)
         }
+        self.pickerPhase = "field_discovery"
         let fields = try await DialogOperationDeadline.$current.withValue(budget) {
             let editors = try await self.fileDialogControls(in: sheet, execution: execution, role: "AXTextField")
             if !editors.isEmpty { return editors.filter { $0.isEnabled() == true } }
@@ -291,7 +364,10 @@ extension DialogService {
             throw self.targetUnavailable("The navigation field is unavailable or protected.")
         }
         // The temporary sheet cannot replace the planned file panel or borrow another modal descendant of P.
-        guard Self.rawElementPresence(sheet.dialog, in: execution.resolution.element) == .present else {
+        let panel = execution.resolution.element
+        let attached = panel.sheets() ?? []
+        guard attached.count <= 1, attached.first.map({ Self.sameElement($0, sheet.dialog) }) ?? true,
+              Self.fileDialogContains(sheet.dialog, in: panel) else {
             throw self.targetUnavailable("Go to Folder is no longer attached to the retained file panel.")
         }
         do {
@@ -299,7 +375,7 @@ extension DialogService {
         } catch FocusError.focusVerificationFailed(_) {
             // AXFocusedWindow may still be the open panel. Require the exact
             // focused field inside its retained child sheet in both layouts.
-            guard Self.rawElementPresence(sheet.field, in: sheet.dialog) == .present else {
+            guard Self.fileDialogContains(sheet.field, in: sheet.dialog) else {
                 throw self.targetUnavailable("Go to Folder field left the retained sheet.")
             }
             try self.requireFileExecutionFocus(execution, field: sheet.field)

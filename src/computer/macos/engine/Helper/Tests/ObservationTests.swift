@@ -5,6 +5,33 @@ import XCTest
 
 final class ObservationTests: XCTestCase {
     @MainActor
+    func testDirectSelectionRequiresAnExactLocalURL() {
+        let path = "/tmp/folder a/report.txt"
+        XCTAssertTrue(DialogService.matchesFileURL(URL(fileURLWithPath: path), path: path))
+        XCTAssertFalse(DialogService.matchesFileURL(URL(fileURLWithPath: "/tmp/b/report.txt"), path: path))
+        XCTAssertFalse(DialogService.matchesFileURL(URL(string: "https://example.test/tmp/folder%20a/report.txt"), path: path))
+        XCTAssertFalse(DialogService.matchesFileURL(nil, path: path))
+    }
+
+    @MainActor
+    func testNavigationRequiresTheOriginalPanelOrItsUniqueAttachedSheet() {
+        func resolve(_ parents: [Int: Int], attached: [Int] = [], foreign: Int? = nil) -> Int? {
+            DialogService.navigationDialog(
+                field: 4, panel: 1, attached: attached,
+                parent: { parents[$0] }, owned: { $0 != foreign }, isSheet: { $0 == 2 || $0 == 8 })
+        }
+        XCTAssertEqual(resolve([4: 3, 3: 2, 2: 1]), 2)
+        XCTAssertEqual(resolve([4: 2], attached: [2]), 2)
+        XCTAssertNil(resolve([4: 2, 2: 7]))
+        XCTAssertNil(resolve([4: 2, 2: 1], attached: [8]))
+        XCTAssertNil(resolve([4: 2, 2: 1], attached: [2, 8]))
+        XCTAssertNil(resolve([4: 2, 2: 1], foreign: 2))
+        XCTAssertNil(resolve([4: 1]))
+        XCTAssertNil(resolve([4: 2, 2: 8, 8: 1]))
+        XCTAssertNil(resolve([4: 3, 3: 4]))
+    }
+
+    @MainActor
     func testNavigationWaitsOnlyForTransientFocusFailure() async throws {
         var checks = 0
         try await DialogService.waitForNavigationFocus(

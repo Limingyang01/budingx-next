@@ -1304,8 +1304,9 @@ export function createWindowsMcpToolHost(options: Options) {
           const mapped = mapNativeError(error)
           // macOS custom-drawn controls can lack AX nodes. Return a new frame
           // with the original error; never issue a second click or keystroke.
-          if (task.native.platform === 'darwin' && !pinnedObservation && frame &&
-              ['keypress', 'click', 'type_text'].includes(short) &&
+          const pickerReadback = selectFile && !refused && ctx.attachmentDiagnostics?.().transferStage === 'unknown'
+          if (task.native.platform === 'darwin' && frame &&
+              (pickerReadback || (!pinnedObservation && ['keypress', 'click', 'type_text'].includes(short))) &&
               ((refused && !hitRefusal) || mapped.code === COMPUTER_ERROR.ENGINE_ERROR || mapped.code === COMPUTER_ERROR.EFFECT_UNCONFIRMED ||
                 mapped.code === COMPUTER_ERROR.STALE_ELEMENT) &&
               ctx.vision !== false && ctx.desktopRecoveryFrame &&
@@ -1314,12 +1315,15 @@ export function createWindowsMcpToolHost(options: Options) {
             if (shot) {
               let accepted = false
               try {
-                await verifyReadTarget(task, before)
+                // Opening Go to Folder can replace the selected sheet. Follow
+                // only verified owner transitions, without activating anything.
+                const readTarget = pickerReadback ? await observationTarget(task, false) : before
+                await verifyReadTarget(task, readTarget)
                 const result = await makeNativeTool(shot, true).execute({}, {
                   ...ctx, desktopStage: undefined, desktopObserved: undefined,
                   desktopRecoveryFrame: undefined, observeAttachment: undefined
                 })
-                await verifyReadTarget(task, before)
+                await verifyReadTarget(task, readTarget)
                 if (typeof result !== 'string' && result.images?.length === 1 && task.nativeFrame)
                   accepted = ctx.desktopRecoveryFrame(result.images[0])
               } catch { live(task) }

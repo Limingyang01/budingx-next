@@ -41,6 +41,7 @@ const manifest = {
     },
   },
   modifications: [
+    'DialogService: select a single exact AXURL row when available, revalidate it before opening, and resolve nested navigation via the focused AXParent chain.',
     'SpaceUtilities.swift: log Space discovery failures to OSLog so stdout remains a framed helper channel.',
     'DialogService and FocusUtilities: prefer attached AXSheets, verify the retained editor against application or system focus, reuse exact paths before Return and report bounded picker phases.',
     'DialogService+FileDialogs.swift: require an existing selected file and retained owner checks before accepting a prepared attachment.',

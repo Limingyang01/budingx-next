@@ -805,7 +805,7 @@ public final class FocusManagementService {
               let focused = self.focusedWindow(for: app, timeout: 0.1),
               focused.pid() == app.processIdentifier,
               DialogService.sameElement(focused, dialog),
-              DialogService.rawElementPresence(dialog, in: window) == .present
+              DialogService.fileDialogContains(dialog, in: window)
         else { throw FocusError.focusVerificationFailed(windowID) }
         if let field {
             let local = self.focusedElement(for: app, timeout: 0.1)
@@ -824,7 +824,7 @@ public final class FocusManagementService {
                 }
             }
             guard field.pid() == app.processIdentifier,
-                  DialogService.rawElementPresence(field, in: dialog) == .present
+                  DialogService.fileDialogContains(field, in: dialog)
             else { throw FocusError.focusVerificationFailed(windowID) }
         }
     }

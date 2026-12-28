@@ -117,6 +117,55 @@ for (const [label, steps, stopAt] of [
   }
 })
 
+for (const kind of ['selection', 'foreground', 'recovered']) {
+  test('round 16: macOS stops a stalled desktop flow without counting successful reads as failures: ' + kind, async t => {
+    const calls = []
+    const steps = kind === 'selection'
+      ? ['file_dialog_select', 'status', 'windows', 'select', 'observe', 'status']
+      : Array.from({ length: 24 }, (_, i) => ['activate', 'windows', 'select', 'status'][i % 4])
+    let index = 0
+    const session = new Session({
+      provider: { async *stream() {
+        const action = steps[index++]
+        if (action) yield { type: 'tool_call_delta', index: 0, callId: 'call-' + index,
+          nameDelta: 'Computer', argsDelta: JSON.stringify({ action }) }
+        else yield { type: 'text_delta', text: 'done' }
+        yield { type: 'message_completed', finishReason: action ? 'tool_calls' : 'stop' }
+      } },
+      resolveSnapshot: () => SNAPSHOT,
+      resolveComputerCapability: () => ({ platform: 'macOS', enabled: true, supported: true }),
+      createAttachmentGuard: () => ({
+        diagnostics: () => kind === 'selection'
+          ? { attachmentStage: 'selecting_file', transferStage: 'unknown', fileSelectionState: 'unconfirmed' }
+          : { attachmentStage: 'inactive' }
+      }),
+      tools: [{ name: 'Computer', desktopTool: true, describe: () => 'desktop', async execute(input, ctx) {
+        calls.push(input.action)
+        if (input.action === 'file_dialog_select')
+          throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED, '无法确认前往弹窗', 'sheet_unconfirmed')
+        if (input.action === 'activate')
+          throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED, undefined, 'not_foreground')
+        if (kind === 'recovered' && input.action === 'select') ctx.desktopObserved()
+        return 'ok'
+      } }],
+      approval: { async request() { return { outcome: 'allow', via: 'user' } } }
+    })
+    t.after(() => session.dispose())
+    const done = waitFor(session, e => e.type === 'turn_finalized')
+    session.submit('fixture')
+    const result = await done
+    if (kind === 'recovered') {
+      assert.equal(result.outcome, 'completed')
+      assert.equal(calls.length, steps.length)
+    } else {
+      assert.equal(result.outcome, 'error')
+      assert.equal(result.error.code, kind === 'selection' ? COMPUTER_ERROR.EFFECT_UNCONFIRMED : COMPUTER_ERROR.FOCUS_CHANGED)
+      assert.ok(calls.length <= (kind === 'selection' ? 2 : 13))
+      assert.doesNotMatch(result.error.message, /same arguments|same error/)
+    }
+  })
+}
+
 for (const corrected of [false, true]) test('Windows covered click gets one recovery after a verified observation: ' + corrected, async t => {
   const requests = []
   let attempts = 0
