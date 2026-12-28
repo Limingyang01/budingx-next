@@ -369,7 +369,7 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
             tool_calls?: {
               index?: number
               id?: string
-              function?: { name?: string; arguments?: string }
+              function?: { name?: string; arguments?: string | Record<string, unknown> }
             }[]
           }
           finish_reason?: unknown
@@ -440,8 +440,10 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
       }
       if (Array.isArray(delta?.tool_calls)) {
         for (const call of delta.tool_calls) {
+          const raw = call.function?.arguments
+          const argsDelta = raw == null || typeof raw === 'string' ? raw : JSON.stringify(raw)
           total +=
-            (call.function?.arguments?.length ?? 0) +
+            (argsDelta?.length ?? 0) +
             (call.function?.name?.length ?? 0) +
             (call.id?.length ?? 0)
           if (total > limits.maxResponseChars)
@@ -456,7 +458,9 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
             ...(typeof call.index === 'number' ? { index: call.index } : {}),
             callId: call.id,
             nameDelta: call.function?.name,
-            argsDelta: call.function?.arguments
+            argsDelta,
+            ...(raw === null ? { argumentFormat: 'null' as const } :
+              typeof raw === 'object' ? { argumentFormat: 'object' as const } : {})
           })
         }
       }
@@ -576,6 +580,7 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
   }
 
   return {
+    protocol: 'openai-compatible',
     preserveToolReasoning: (model) => miniMaxModel(options.baseUrl, model),
     async *stream(request: ChatRequest): AsyncGenerator<ProviderEvent> {
       let attemptNumber = 0

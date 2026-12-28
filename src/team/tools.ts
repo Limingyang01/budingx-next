@@ -206,7 +206,8 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: [...TEAM_ACTIONS] },
+        action: { type: 'string', enum: [...TEAM_ACTIONS],
+          description: 'create requires name. Lead-only spawn requires member_name and prompt. stop needs member_name. Use list before choosing an existing team with use.' },
         name: { type: 'string', description: 'Display name or slug for use, proposed team name for create.' },
         team_id: { type: 'string', description: 'Exact candidate ID for use.' },
         query: { type: 'string', description: 'Search names, members and recent task topics in list/use.' },
@@ -417,7 +418,8 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: [...TASK_ACTIONS] },
+        action: { type: 'string', enum: [...TASK_ACTIONS],
+          description: 'create requires subject. For actions other than create/list supply task_id. claim returns a lease. update, note and submit require lease_id. submit also needs summary. verify needs submission_id, verdict and evidence.' },
         task_id: { type: 'string' },
         expected_team_id: { type: 'string', description: 'For get: team ID from a submission notice. Checks the current binding before reading.' },
         subject: { type: 'string', description: 'A short title identifying one distinct scope. If an active task has this title, use its existing ID.' },
@@ -425,7 +427,7 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
         depends_on: { type: 'array', items: { type: 'string' } },
         assignee: { type: 'string', description: 'Optional member ID. Only that member may claim this task.' },
         verifier: { type: 'string', description: 'Optional independent reviewer member ID.' },
-        lease_id: { type: 'string' },
+        lease_id: { type: 'string', description: 'Copy leaseId from the current claim result. Do not use the task ID.' },
         note: { type: 'string' },
         submission_id: { type: 'string', description: 'Use a new ID for each new submission. Reuse it only to retry the original submit.' },
         summary: { type: 'string', description: 'For submit: the result, supporting evidence, and source references the lead needs to use or verify the work.' },
@@ -573,7 +575,8 @@ export function createTeamTools(options: TeamToolOptions): ToolHandler[] {
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: [...MESSAGE_ACTIONS] },
+        action: { type: 'string', enum: [...MESSAGE_ACTIONS],
+          description: 'send requires to and text. Read inbox before ack and set up_to_seq to the last processed sequence number.' },
         to: { type: 'string', description: 'Member id or * for broadcast.' },
         kind: { type: 'string', enum: ['note', 'question', 'answer', 'handoff', 'system'] },
         text: { type: 'string' },

@@ -60,6 +60,8 @@ test('Computer Use capability metadata follows the runtime toggle in ordinary ch
   await turn(runtime.session, '能操作电脑吗')
   const system = () => requests.at(-1).messages.filter(message => message.role === 'system')
     .map(message => message.content).join('\n')
+  const os = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] ?? process.platform
+  assert.ok(system().includes('当前运行系统：' + os))
   if (process.platform === 'win32') {
     assert.match(system(), /当前已关闭/)
     await runtime.computerPermissions.setEnabled(true)
@@ -79,6 +81,8 @@ test('Computer Use capability metadata follows the runtime toggle in ordinary ch
   }
   for (const request of requests) {
     assert.equal(request.tools.some(tool => tool.name === 'Computer'), process.platform === 'win32')
+    if (process.platform === 'win32')
+      assert.doesNotMatch(JSON.stringify(request), /prepare_attachment|open_conversation|select_attachment/)
     assert.doesNotMatch(JSON.stringify(request), /DesktopWindow|hwnd|windowTitle/)
   }
 })

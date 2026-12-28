@@ -31,6 +31,7 @@ export type ToolFragment = {
   callId?: string
   nameDelta?: string
   argsDelta?: string
+  argumentFormat?: 'object' | 'empty_object' | 'null'
 }
 
 export type ToolCall = {
@@ -38,6 +39,13 @@ export type ToolCall = {
   id: string
   name: string
   arguments: string
+  diagnostics?: {
+    modelRequest: number
+    argumentFragments: number
+    argumentBytes: number
+    argumentFormat: 'string' | 'object' | 'empty_object' | 'null' | 'omitted'
+    placeholderDropped: boolean
+  }
 }
 
 export type ToolCallError = {
@@ -84,14 +92,7 @@ export type ChatRequest = {
 export type ProviderEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'thinking_delta'; text: string }
-  | {
-      type: 'tool_call_delta'
-      /** Some gateways omit the index on continuation fragments. */
-      index?: number
-      callId?: string
-      nameDelta?: string
-      argsDelta?: string
-    }
+  | ({ type: 'tool_call_delta' } & ToolFragment)
   | { type: 'message_completed'; finishReason: FinishReason; usage?: Usage }
   | { type: 'usage'; usage: Usage }
   | {
@@ -104,6 +105,7 @@ export type ProviderEvent =
   | { type: 'failed'; error: ProviderError }
 
 export interface ModelProvider {
+  readonly protocol?: 'openai-compatible' | 'anthropic'
   preserveToolReasoning?(model: string): boolean
   stream(request: ChatRequest): AsyncGenerator<ProviderEvent>
 }

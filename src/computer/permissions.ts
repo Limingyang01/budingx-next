@@ -17,6 +17,8 @@ export type ComputerPermissionWindow = {
 }
 
 export type ComputerPermissionsPanelController = {
+  readonly platformLabel?: string
+  readonly capabilitySummary?: string
   readonly platformSupported: boolean
   readonly enabled: boolean
   readonly revision?: number

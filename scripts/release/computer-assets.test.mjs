@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { assertPackedFiles, computerHelperFiles } from './tarball.mjs'
+import { macComputerHelperFiles } from '../computer-engine-files.mjs'
+
+test('release packaging requires the Mac executable and its license and provenance files', () => {
+  const paths = ['dist/tui/cli.js', ...macComputerHelperFiles]
+  const files = paths.map(path => ({ path }))
+  assert.doesNotThrow(() => assertPackedFiles({ files }, { requireMac: true }))
+  for (const required of macComputerHelperFiles) {
+    const incomplete = files.filter(file => file.path !== required)
+    assert.throws(() => assertPackedFiles({ files: incomplete }, { requireMac: true }), /Missing macOS/)
+  }
+})
 
 test('Windows-MCP scoped bridge and upstream license ship together without opening the resource whitelist', () => {
   const paths = new Set(['dist/tui/cli.js', 'dist/computer/overlay.js', ...computerHelperFiles,

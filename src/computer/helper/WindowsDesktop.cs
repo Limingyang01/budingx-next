@@ -78,6 +78,8 @@ namespace Budingx
         [DllImport("user32.dll")]
         private static extern IntPtr GetAncestor(IntPtr window, uint flags);
         [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr window, uint command);
+        [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr window);
@@ -119,6 +121,8 @@ namespace Budingx
         private const string FocusChanged = "BUDINGX_COMPUTER_006";
         private const string CaptureFailed = "BUDINGX_COMPUTER_008";
         private const string Limit = "BUDINGX_COMPUTER_012";
+        private const string ProtectionDepth = "BUDINGX_COMPUTER_024";
+        private const string ProtectionNodes = "BUDINGX_COMPUTER_025";
         private static readonly HashSet<string> ExcludedApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "cmd.exe", "powershell.exe", "powershell_ise.exe", "pwsh.exe", "conhost.exe", "openconsole.exe",
             "windowsterminal.exe", "windowsterminalpreview.exe", "wt.exe", "wezterm-gui.exe", "alacritty.exe",
@@ -241,7 +245,12 @@ namespace Budingx
             public bool Minimized;
             public object Serialize(string layout)
             {
+                const uint GW_OWNER = 4;
+                var owner = GetWindow(Handle, GW_OWNER);
+                uint ownerPid;
+                var sameProcess = owner != IntPtr.Zero && GetWindowThreadProcessId(owner, out ownerPid) != 0 && ownerPid == Pid;
                 return new { hwnd = Handle.ToInt64().ToString(CultureInfo.InvariantCulture), pid = Pid,
+                    ownerHwnd = sameProcess ? owner.ToInt64().ToString(CultureInfo.InvariantCulture) : null,
                     app = App, path = Path, processStartedAt = Started, title = Title,
                     bounds = WindowsDesktop.Bounds(Bounds), foreground = !Minimized && Handle == GetForegroundWindow(),
                     minimized = Minimized, desktopLayout = layout };
@@ -406,14 +415,14 @@ namespace Budingx
         private static bool Walk(TreeWalker walker, AutomationElement element, int depth, bool requireComplete, ref int remaining,
             Func<AutomationElement, bool, bool> visit)
         {
-            if (--remaining < 0) throw Error(Limit);
+            if (--remaining < 0) throw Error(requireComplete ? ProtectionNodes : Limit);
             bool password = Password(element);
             if (!visit(element, password)) return false;
             if (password) return true;
             var child = walker.GetFirstChild(element);
             if (depth == 0)
             {
-                if (requireComplete && child != null) throw Error(Limit);
+                if (requireComplete && child != null) throw Error(ProtectionDepth);
                 return true;
             }
             while (child != null)
@@ -544,10 +553,10 @@ namespace Budingx
         private static List<Rectangle> PasswordAreas(Window window)
         {
             var areas = new List<Rectangle>();
-            int remaining = 12000;
+            int remaining = 50000;
             try
             {
-                Walk(TreeWalker.RawViewWalker, AutomationElement.FromHandle(window.Handle), 32, true, ref remaining,
+                Walk(TreeWalker.RawViewWalker, AutomationElement.FromHandle(window.Handle), 128, true, ref remaining,
                     delegate (AutomationElement element, bool password) {
                         if (!password) return true;
                         var bounds = Rectangle.Intersect(ElementBounds(element), window.Bounds);

@@ -8,6 +8,9 @@ export function guardNativeInput() {
   win.__budingxInputGuard?.clear()
   let target: Element | undefined
   let expectedEvent = ''
+  let submitter: HTMLInputElement | HTMLButtonElement | undefined
+  let form: HTMLFormElement | null = null
+  let enterDown = false
   const events = [
     'pointerdown',
     'pointerup',
@@ -30,7 +33,18 @@ export function guardNativeInput() {
     if (!event.isTrusted) return
     if (target?.isConnected && event.composedPath().includes(target)) {
       if (event.type === expectedEvent) guard.received = true
+      if (expectedEvent === 'keydown' && event instanceof KeyboardEvent)
+        enterDown = event.type !== 'keyup' && event.key === 'Enter' && guard.received
       return
+    }
+    // Chromium activates the form's default button with a trusted, zero-detail
+    // click when Enter is pressed in a text field. Never follow a replacement.
+    if (enterDown && event.type === 'click' && event instanceof MouseEvent && event.detail === 0) {
+      enterDown = false
+      if (target instanceof HTMLInputElement && target.matches(':focus') && target.form === form &&
+          submitter && event.target === submitter && submitter.form === form &&
+          submitter.type === 'submit' && submitter.matches(':default:enabled')) return
+      guard.received = false
     }
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -43,6 +57,13 @@ export function guardNativeInput() {
     arm: (element, event) => {
       target = element
       expectedEvent = event
+      if (event === 'keydown' && element instanceof HTMLInputElement && element.form &&
+          ['text', 'search', 'email', 'url', 'tel', 'number'].includes(element.type)) {
+        form = element.form
+        submitter = Array.from(form.elements).find((control): control is HTMLInputElement | HTMLButtonElement =>
+          (control instanceof HTMLInputElement || control instanceof HTMLButtonElement) &&
+          control.type === 'submit' && control.matches(':default:enabled'))
+      }
     },
     received: false,
     clear
@@ -62,7 +83,11 @@ export function installPageProbe(prefix: string) {
   function elements(selector: string) {
     const matches: HTMLElement[] = []
     function visit(root: Document | ShadowRoot, frames: boolean) {
-      for (const match of root.querySelectorAll<HTMLElement>(selector)) matches.push(match)
+      try {
+        for (const match of root.querySelectorAll<HTMLElement>(selector)) matches.push(match)
+      } catch {
+        throw Error('BROWSER_INVALID_SELECTOR')
+      }
       for (const element of root.querySelectorAll('*')) {
         if (element.shadowRoot) visit(element.shadowRoot, frames)
         if (frames && element.localName === 'iframe') {
@@ -100,12 +125,7 @@ export function installPageProbe(prefix: string) {
       return found
     }
     if (typeof input.selector !== 'string' || !input.selector.length) throw Error('BROWSER_ELEMENT_NOT_FOUND')
-    let found
-    try {
-      found = elements(input.selector)
-    } catch {
-      throw Error('BROWSER_INVALID_SELECTOR')
-    }
+    const found = elements(input.selector)
     if (found.length !== 1)
       throw Error(found.length ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
     return found[0]
@@ -114,7 +134,44 @@ export function installPageProbe(prefix: string) {
   function visible(el: HTMLElement) {
     const style = el.ownerDocument.defaultView!.getComputedStyle(el)
     const box = el.getBoundingClientRect()
-    return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.visibility !== 'collapse'
+    return box.width > 0 && box.height > 0 && style.visibility === 'visible' &&
+      el.checkVisibility({ opacityProperty: true })
+  }
+
+  function pointerCard(el: HTMLElement) {
+    const win = el.ownerDocument.defaultView!
+    return win.getComputedStyle(el).cursor === 'pointer' &&
+      (!el.parentElement || win.getComputedStyle(el.parentElement).cursor !== 'pointer')
+  }
+
+  const normalize = (value: string) => value.trim().replace(/\s+/g, ' ')
+
+  function clickByText(text: string) {
+    const target = normalize(text)
+    if (!target) throw Error('BROWSER_INVALID_ARGUMENT')
+    const matches = new Set<HTMLElement>()
+    // Keep the innermost matching label, not every wrapper with identical innerText.
+    for (const el of elements('*')) {
+      if (el.localName === 'body' || el.localName === 'html' || !visible(el)) continue
+      const label = el.innerText
+      if (typeof label !== 'string' || normalize(label) !== target) continue
+      for (let parent = el.parentElement; parent; parent = parent.parentElement) matches.delete(parent)
+      matches.add(el)
+    }
+    if (matches.size !== 1)
+      throw Error(matches.size ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
+    const [match] = matches
+    if (match.closest(':disabled,[aria-disabled="true"],[inert]')) throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+    return match
+  }
+
+  function downloadLink(el: HTMLElement) {
+    const anchor = el.closest('a[href]')
+    const raw = anchor?.getAttribute('href')?.trim()
+    if (!anchor || !raw || raw.startsWith('#') || !URL.canParse(raw, anchor.baseURI)) return
+    const url = new URL(raw, anchor.baseURI)
+    if (['http:', 'https:', 'blob:'].includes(url.protocol) && url.origin === location.origin &&
+      !url.username && !url.password) return url.href
   }
 
   function describe(el: HTMLElement) {
@@ -130,7 +187,8 @@ export function installPageProbe(prefix: string) {
           textarea: 'textbox',
           input:
             (
-              { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button' } as Record<
+              { checkbox: 'checkbox', radio: 'radio', search: 'searchbox', submit: 'button', button: 'button',
+                reset: 'button', image: 'button' } as Record<
                 string,
                 string
               >
@@ -147,13 +205,18 @@ export function installPageProbe(prefix: string) {
       el.getAttribute('aria-label') ||
       labelled ||
       input.labels?.[0]?.textContent ||
+      (tag === 'input' && ['submit', 'button', 'reset'].includes(input.type) && input.value) ||
+      (tag === 'input' && input.type === 'image' && input.alt) ||
       el.innerText ||
+      (role === 'button' && el.querySelector('svg > title')?.textContent) ||
       input.placeholder ||
       el.title ||
       ''
     return {
       ref: reference(el),
+      ...(downloadLink(el) ? { downloadLink: true } : {}),
       role,
+      ...(el.hasAttribute('aria-expanded') ? { expanded: el.getAttribute('aria-expanded') === 'true' } : {}),
       name: label.trim().replace(/\s+/g, ' ').slice(0, 120),
       disabled: el.matches(':disabled,[aria-disabled="true"]'),
       ...(input.type === 'radio' || input.type === 'checkbox' ? { checked: input.checked } : {})
@@ -217,7 +280,8 @@ export function installPageProbe(prefix: string) {
   }
 
   function typingTarget(input: Record<string, unknown>, action: string): HTMLElement {
-    if (action !== 'type' || input.ref !== undefined || input.selector !== undefined) return resolve(input)
+    if ((action !== 'type' && action !== 'pressKey') || input.ref !== undefined || input.selector !== undefined)
+      return resolve(input)
     let target = document.activeElement
     if (target?.localName === 'iframe') {
       target = (target as HTMLIFrameElement).contentDocument?.activeElement ?? null
@@ -242,9 +306,63 @@ export function installPageProbe(prefix: string) {
     return geometry(el)
   }
 
+  // Keep the comparison inside the isolated world. No page text leaves this probe.
+  const menuSelector = '[role="menu"],[role="listbox"]'
+  let visibleMenus = new Set<Element>()
+  let menuScope: { document: Document; id: string } | undefined
+  let previousRegion: { ref: string; content: string } | undefined
+  function verify(input: Record<string, unknown>, before: boolean) {
+    const { type, value } = input
+    if (type === 'visibleText') {
+      const text = normalize(String(value))
+      // Pin the relationship before dispatch; the trigger may be replaced on click.
+      if (before) {
+        const trigger = resolve({ ref: input.trigger })
+        const id = trigger.getAttribute('aria-controls')
+        const doc = trigger.ownerDocument
+        menuScope = id && (trigger.getAttribute('aria-haspopup') === 'menu' ||
+          doc.getElementById(id)?.matches(menuSelector)) ? { document: doc, id } : undefined
+      }
+      const nodes = menuScope
+        ? Array.from(menuScope.document.getElementById(menuScope.id)?.querySelectorAll<HTMLElement>('*') ?? [])
+        : elements('*')
+      return nodes.some(el => !['SCRIPT','STYLE','NOSCRIPT'].includes(el.tagName) &&
+        normalize(el.textContent ?? '') === text && visible(el) && normalize(el.innerText ?? '') === text)
+    }
+    const element = resolve(input)
+    if (!visible(element)) return false
+    if (type === 'expanded') return element.getAttribute('aria-expanded') === String(value ?? true)
+    const content = normalize(element.innerText)
+    if (before) {
+      previousRegion = { ref: String(input.ref), content }
+      return false
+    }
+    return previousRegion?.ref === input.ref && previousRegion?.content !== content &&
+      element.getAttribute('aria-busy') !== 'true' && !!content
+  }
   return {
-    snapshot(input: Record<string, unknown>) {
-      const all = elements(interactive).filter(visible)
+    menu(input: Record<string, unknown>) {
+      const trigger = resolve(input)
+      const id = trigger.getAttribute('aria-controls')
+      const controlled = id && trigger.ownerDocument.getElementById(id)
+      const candidates = id
+        ? (controlled && controlled.matches(menuSelector) && visible(controlled) ? [controlled] : [])
+        : input.existing ? [] : Array.from(trigger.ownerDocument.querySelectorAll<HTMLElement>(menuSelector))
+            .filter(menu => !visibleMenus.has(menu) && visible(menu))
+      if (candidates.length !== 1) return null
+      const menu = candidates[0]
+      const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"],[role="option"],button,a[href]'))
+        .filter(el => visible(el) && !el.parentElement?.closest('[role="menuitem"],[role="option"]'))
+        .slice(0, 12).map(describe)
+      return items.length ? { items, untrusted: true } : null
+    },
+    verify(input: Record<string, unknown>, phase: string) {
+      if (phase === 'before') previousRegion = undefined
+      return verify(input, phase === 'before')
+    },
+    snapshot(input: Record<string, unknown>, action = '') {
+      const filter = action === 'find' ? normalize(String(input.text)).toLowerCase() : ''
+      const all = elements('*').filter(el => (el.matches(interactive) || pointerCard(el)) && visible(el))
       const text = input.include_text === false ? '' : (document.body?.innerText || '').slice(0, 8001)
       const info = {
         url: location.href.slice(0, 1024),
@@ -255,13 +373,14 @@ export function installPageProbe(prefix: string) {
         untrusted: true
       }
       let room = 28000 - JSON.stringify(info).length
-      for (const el of all.slice(0, 200)) {
+      for (const el of all) {
+        if (info.refs.length >= 200) { info.truncated = true; break }
         const row = describe(el)
+        if (filter && !normalize(row.name).toLowerCase().includes(filter)) continue
         room -= JSON.stringify(row).length + 1
-        if (room < 0) break
+        if (room < 0) { info.truncated = true; break }
         info.refs.push(row)
       }
-      info.truncated ||= info.refs.length < all.length
       return info
     },
     resolve,
@@ -275,20 +394,32 @@ export function installPageProbe(prefix: string) {
       return false
     },
     prepare(input: Record<string, unknown>, action: string) {
-      const el = typingTarget(input, action)
-      if (el.getClientRects().length)
+      const text = action === 'click' && typeof input.text === 'string' ? input.text : undefined
+      const el = text !== undefined && input.ref === undefined ? clickByText(text) : typingTarget(input, action)
+      if (text !== undefined && (normalize(el.innerText) !== normalize(text) ||
+        el.closest(':disabled,[aria-disabled="true"],[inert]'))) throw Error('BROWSER_STALE_REF')
+      const rect = el.getBoundingClientRect()
+      const win = el.ownerDocument.defaultView!
+      if (action === 'scroll' || rect.left < 0 || rect.top < 0 || rect.bottom > win.innerHeight ||
+          rect.right > win.innerWidth || win.frameElement)
         el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-      return { ref: reference(el), point: check(el, action) }
+      return { ref: reference(el), point: check(el, action),
+        viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, viewportScale: window.devicePixelRatio }
     },
     perform(input: Record<string, unknown>, action: string) {
       const el = resolve(input)
       const point = check(el, action)
       if (!point) throw Error('BROWSER_ELEMENT_NOT_VISIBLE')
-      if (action === 'type') {
-        if (typeof input.text !== 'string') throw Error('BROWSER_INVALID_ARGUMENT')
+      if (action === 'click' && !input.expectDownload)
+        visibleMenus = new Set(Array.from(el.ownerDocument.querySelectorAll<HTMLElement>(menuSelector)).filter(visible))
+      const selectAll = action === 'pressKey' && input.selectAll === true
+      if (action === 'type' || selectAll) {
+        if (selectAll) editable(el)
+        const text = selectAll ? '' : input.text
+        if (typeof text !== 'string') throw Error('BROWSER_INVALID_ARGUMENT')
         if (input.selector === undefined && input.focusedTarget === true) assertFocused(el)
         else focus(el)
-        if (input.clear) {
+        if (selectAll || input.clear) {
           if (el.isContentEditable) {
             const range = el.ownerDocument.createRange()
             range.selectNodeContents(el)
@@ -297,9 +428,10 @@ export function installPageProbe(prefix: string) {
             selection?.addRange(range)
           } else (el as HTMLInputElement).select()
         }
-        if (input.text.length || input.clear) {
-          const operation = input.text.length ? 'insertText' : 'delete'
-          if (!el.ownerDocument.execCommand(operation, false, input.text))
+        if (selectAll) return point
+        if (text.length || input.clear) {
+          const operation = text.length ? 'insertText' : 'delete'
+          if (!el.ownerDocument.execCommand(operation, false, text))
             throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
         }
       } else if (action === 'select') {
@@ -310,11 +442,16 @@ export function installPageProbe(prefix: string) {
         )
         if (choices.length !== 1)
           throw Error(choices.length ? 'BROWSER_ELEMENT_AMBIGUOUS' : 'BROWSER_ELEMENT_NOT_FOUND')
-        if (choices[0].disabled) throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
+        if (choices[0].matches(':disabled')) throw Error('BROWSER_ELEMENT_NOT_EDITABLE')
         select.selectedIndex = choices[0].index
         select.dispatchEvent(new Event('input', { bubbles: true }))
         select.dispatchEvent(new Event('change', { bubbles: true }))
-      } else if (action === 'pressKey') focus(el)
+      } else if (action === 'pressKey') {
+        if (input.focusedTarget === true) {
+          editable(el)
+          assertFocused(el)
+        } else focus(el)
+      }
       else if (action === 'scroll')
         el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
       if (['click', 'hover', 'pressKey'].includes(action) || (action === 'type' && input.submit)) {
@@ -332,20 +469,32 @@ export function installPageProbe(prefix: string) {
     },
     scrollWindow(input: Record<string, unknown>) {
       const amount = Number(input.amount ?? 1)
-      const distance = Math.min(Math.max(Number.isFinite(amount) ? amount : 1, 0), 10)
+      if (!Number.isFinite(amount) || amount <= 0) throw Error('BROWSER_INVALID_ARGUMENT')
+      const distance = Math.min(amount, 10)
       const directions: Record<string, [number, number]> = {
         down: [0, 1],
         up: [0, -1],
         left: [-1, 0],
         right: [1, 0]
       }
-      const vector = directions[String(input.direction ?? 'down')]
-      if (!vector) throw Error('BROWSER_INVALID_ARGUMENT')
+      const direction = String(input.direction ?? 'down')
+      if (!Object.hasOwn(directions, direction)) throw Error('BROWSER_INVALID_ARGUMENT')
+      const vector = directions[direction]
       window.scrollBy({
         left: vector[0] * distance * innerWidth,
         top: vector[1] * distance * innerHeight,
         behavior: 'instant'
       })
+    },
+    focused() { return document.visibilityState === 'visible' && document.hasFocus() },
+    download(input: Record<string, unknown>) {
+      const url = new URL(String(input.url))
+      if (url.origin !== location.origin || !['http:', 'https:', 'blob:'].includes(url.protocol))
+        throw Error('BROWSER_DOWNLOAD_DENIED')
+      const link = document.createElement('a')
+      link.href = url.href
+      link.download = typeof input.filename === 'string' ? input.filename : ''
+      link.click()
     },
     file(input: Record<string, unknown>) {
       const el = resolve(input)
@@ -353,9 +502,10 @@ export function installPageProbe(prefix: string) {
       return el
     },
     link(input: Record<string, unknown>) {
-      const el = resolve(input)
-      if (!el.matches('a[href]')) throw Error('BROWSER_DOWNLOAD_DENIED')
-      return (el as HTMLAnchorElement).href
+      const element = resolve(input)
+      const url = downloadLink(element)
+      if (!url) throw Error('BROWSER_DOWNLOAD_LINK_REQUIRED')
+      return { url, filename: element.closest('a[href]')?.getAttribute('download') ?? '' }
     }
   }
 }

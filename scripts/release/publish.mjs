@@ -12,6 +12,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 try {
   const options = parseReleaseOptions(process.argv.slice(2))
   validatePublishContext(options, process.env)
+  // The dev-only CLT fallback cannot be used by the publish subprocesses.
+  process.env.BUDINGX_MACOS_HELPER_TESTS = 'require'
   const { report, exitCode } = await runPublish({
     root,
     options,

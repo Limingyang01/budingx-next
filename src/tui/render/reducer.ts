@@ -12,6 +12,7 @@ export type RenderOptions = {
   width: number
   english?: boolean
   toolElapsedMs?: number
+  platformLabel?: string | undefined
 }
 
 /**
@@ -199,11 +200,13 @@ export function reduceFrame(
       return next
     }
     case 'tool_call_completed': {
+      const desktop = event.name === 'Computer' || event.name.startsWith('computer_')
+      const title = desktop && options.platformLabel ? event.name + ' · ' + options.platformLabel : event.name
       next.transcript = [
         ...next.transcript,
         {
           kind: 'tool',
-          text: `${event.name}(${toolArgument(event.input, event.name)})`,
+          text: `${title}(${toolArgument(event.input, event.name)})`,
           turnId: event.turnId,
           callId: event.callId,
           status: 'pending'

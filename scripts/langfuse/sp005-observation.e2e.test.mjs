@@ -103,14 +103,14 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 }
 
-async function runScenario(scenario, providerPort, receiverBaseUrl, workspace) {
+async function runScenario(scenario, providerPort, receiverBaseUrl, workspace, capture = false) {
   const sessionId = 'sp005-e2e-' + scenario + '-' + Date.now()
   const receipts = []
   const tracing = setupTracing({
     sessionId,
     env: {
       BUDINGX_LANGFUSE_ENABLED: '1',
-      BUDINGX_LANGFUSE_CAPTURE_CONTENT: '0',
+      BUDINGX_LANGFUSE_CAPTURE_CONTENT: capture ? '1' : '0',
       LANGFUSE_BASE_URL: receiverBaseUrl,
       LANGFUSE_PUBLIC_KEY: KEYS.publicKey,
       LANGFUSE_SECRET_KEY: KEYS.secretKey
@@ -241,3 +241,28 @@ test('FR-05 换参数反复试同一工具会被熔断，不会空转到最大�
     'the breaker must stop the loop early, got ' + toolResults.length + ' tool calls'
   )
 });
+
+test('model IO is opt-in, private request internals are absent, and the breaker keeps the underlying cause', async () => {
+  const workspace = createWorkspace(workspaceRoot)
+  for (const capture of [false,true]) {
+    const result = await runScenario('tool-success',successPort,receiverBaseUrl,workspace,capture)
+    const rows = await queryTrace(receiverBaseUrl,result.receipt.traceId)
+    const models = rows.filter(row => row.name === 'model.request')
+    assert.equal(models.length,2)
+    if (!capture) {
+      assert.ok(rows.every(row => row.input === null && row.output === null))
+    } else {
+      assert.ok(models.some(row => row.input?.includes('facts.txt')))
+      assert.ok(models.some(row => row.output?.includes('文件有三行内容')))
+      assert.doesNotMatch(JSON.stringify(models),/alpha|sk-should-not-leak|你是 budingx/)
+    }
+  }
+  const result = await runScenario('tool-error',errorPort,receiverBaseUrl,workspace)
+  const failures = (await queryTrace(receiverBaseUrl,result.receipt.traceId))
+    .filter(row => row.statusMessage === 'BUDINGX_CORE_010')
+  assert.equal(failures.length,2)
+  for (const failure of failures) {
+    assert.equal(failure.metadata.originalErrorCode,'BUDINGX_WORKSPACE_002')
+    assert.match(failure.metadata.errorSummary,/文件不存在/)
+  }
+})

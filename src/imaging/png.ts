@@ -108,7 +108,7 @@ export function decodePng(buffer: Buffer): PngImage {
   const chunks = readChunks(buffer)
   const idat = Buffer.concat(chunks.filter((c) => c.type === 'IDAT').map((c) => c.data))
   if (idat.length === 0) throw new Error('PNG 缺少 IDAT')
-  const raw = inflateSync(idat)
+  const raw = inflateSync(idat, { maxOutputLength: (stride + 1) * height })
   if (raw.length < (stride + 1) * height) throw new Error('PNG 像素数据不完整')
   // unfilter 逐行还原
   const pixels = Buffer.alloc(stride * height)

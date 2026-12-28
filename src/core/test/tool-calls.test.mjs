@@ -2,6 +2,22 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assembleToolCalls } from '../../tui/dist/core/tool-calls.js'
 
+test('empty object placeholder before argument fragments does not swallow desktop input', () => {
+  const { calls, errors } = assembleToolCalls([
+    { index: 0, callId: 'find', nameDelta: 'computer_find', argsDelta: '{}' },
+    { index: 1, callId: 'shot', nameDelta: 'computer_screenshot', argsDelta: '{}' },
+    { index: 0, argsDelta: '{"query":' }, { index: 0, argsDelta: '"Search"}' }
+  ])
+  assert.deepEqual(errors, [])
+  assert.deepEqual(calls.map(call => call.arguments), ['{"query":"Search"}', '{}'])
+  const conflict = assembleToolCalls([
+    { index: 0, callId: 'click', nameDelta: 'computer_click', argsDelta: '{"x":1,"y":2}' },
+    { index: 0, argsDelta: '{"x":3,"y":4}' }
+  ])
+  assert.equal(conflict.calls.length, 0)
+  assert.equal(conflict.errors.length, 1)
+})
+
 test('tool_calls 跨事件碎片按 index 组装完整调用列表', () => {
   const { calls, errors } = assembleToolCalls([
     { index: 0, callId: 'call_a', nameDelta: 'read_' },

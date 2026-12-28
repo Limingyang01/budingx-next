@@ -1,9 +1,14 @@
 import { createTeamDeletion } from '../team/delete.js'
+import { createAttachmentGuard, observeDownload } from '../browser/desktop-download.js'
+import { systemDownloads } from '../browser/delivery.js'
+import { loadBrowserConfig } from '../browser/config.js'
 import { createBrowserHost } from '../browser/tools.js'
+import { isComputerError } from '../computer/errors.js'
 import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
+import { createMacComputerEngine } from '../computer/macos-engine.js'
 import { createProvisioningController, formatProvisionEvent, type ProvisioningController } from '../computer/provisioning.js'
-import { computerEnginePath, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
+import { computerEnginePath, createMacConnector, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
 import { createComputerOverlay } from '../computer/overlay.js'
 import { ACCENT } from './render/header.js'
 import type { ComputerPermissionsPanelController } from '../computer/permissions.js'
@@ -45,6 +50,7 @@ import { dataRoot, permissionsPath } from '../storage/paths.js'
 import { PermissionsStore, readPermissionMode, savePermissionMode } from '../storage/permissions.js'
 import {
   createSessionStore,
+  inspectWriterLock,
   startSession,
   type SessionChangeResult,
   type SessionSearchEntry,
@@ -171,7 +177,8 @@ export type AgentRuntime = {
   /** SP005：会话列表与恢复能力；未开启持久化时为 undefined。 */
   sessions?: {
     list: () => { sessionId: string; title: string; updatedAt: string; turns: number; messageCount?: number }[]
-    resume: (sessionId: string) => {
+    inspectLock?: (id: string) => { state: string; identity?: string; pid?: number }
+    resume: (sessionId: string, expected?: string) => {
       ok: boolean
       message?: string
       messages?: unknown[]
@@ -324,6 +331,15 @@ export type AgentRuntimeOptions = {
   computerBackend?: 'wincu' | 'upstream'
 }
 
+function hostSystemName(): string {
+  switch (process.platform) {
+    case 'win32': return 'Windows'
+    case 'darwin': return 'macOS'
+    case 'linux': return 'Linux'
+    default: return process.platform
+  }
+}
+
 /**
  * Build the Session with the SP003 workspace tools and permission policy
  * wired in (SP003 design §3.1). The permission file is read once here;
@@ -430,23 +446,60 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   const computerBackend = options.computerBackend ??
     (process.env.BUDINGX_COMPUTER_BACKEND === 'upstream' ? 'upstream' : 'wincu')
+  const macComputer = process.platform === 'darwin' ? createMacComputerEngine({ home: options.home }) : undefined
   // 内置引擎随包安装，显式回退的 Windows-MCP 仍使用私有 uv 供给。
   const computerProvisioning = options.computerProvisioning ?? createProvisioningController({
     home: options.home,
-    ...(computerBackend === 'wincu'
-      ? { ensureRuntime: async () => ({ command: process.execPath, args: [computerEnginePath()], env: {} }) }
-      : {})
+    ...(macComputer
+      ? { ensureRuntime: async () => {
+          const { command, args } = macComputer.ensureAvailable()
+          return { command, args, env: {} }
+        } }
+      : computerBackend === 'wincu'
+        ? { ensureRuntime: async () => ({ command: process.execPath, args: [computerEnginePath()], env: {} }) }
+        : {})
   })
+  const overlay = macComputer ? undefined :
+    (stop: () => void, takeover?: () => void) => createComputerOverlay(stop, takeover, ACCENT)
   const computerPermissionsHost = createComputerToolHost({
-    overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
+    connection: () => windowsMcpHost,
+    overlay,
     home: options.home,
     owner: () => session.id,
     getMode: () => policy.getMode(),
     checkPolicy: path => policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
-    onStop: owner => { if (owner === session.id && session.isBusy) session.interrupt('user') },
+    ...(macComputer
+      ? { driver: () => macComputer.driver(), inventory: () => macComputer.inventory() }
+      : {}),
+    onStop: (owner, reason) => { if (owner === session.id && session.isBusy) session.interrupt('user', reason) },
     provisioning: computerProvisioning
   })
   const windowsMcpHost = createWindowsMcpToolHost({
+    async watchDesktopDownload(pid, ctx, perform, expect, app) {
+      if (!expect || browserHost.isManagedProcess(pid) || !/^(?:chrome(?:\.exe)?|google chrome(?:\.app)?|com\.google\.chrome)$/i.test(app ?? ''))
+        return browserHost.watchDesktopDownload(pid, ctx, perform, expect)
+      const limits = loadBrowserConfig(options.home).downloads
+      const allowed = () => limits.enabled && ctx.permissionMode === 'full_access' && policy.getMode() === 'full_access' &&
+        computerPermissionsHost.permissions.enabled &&
+        policy.decide({ tool: 'Browser', capability: 'network' }).action === 'allow'
+      if (!allowed()) throw new BrowserError('BROWSER_DOWNLOAD_DENIED', 'Downloads disabled')
+      const directory = await systemDownloads(options.home)
+      const watched = await observeDownload({
+        directory, allowed, limit: limits.maxBytes, signal: ctx.signal, timeout: 15000,
+        confirm: async (name, bytes) => {
+          if (!options.interactiveComputerPermissions || isCredentialLike(name) ||
+              policy.decide({ tool: 'Read', capability: 'read', path: join(directory, name) }).action !== 'allow') return false
+          const question = '普通 Chrome 无法提供来源回执。确认本次导出的文件是 ' + name +
+            '（' + bytes + ' 字节）并允许校验吗？'
+          const answer = await session.askQuestionOutcome([{ header: '确认下载文件', question, multiSelect: false,
+            options: [{ label: '取消', description: '不使用此文件' }, { label: '确认', description: '只校验本次候选文件' }]
+          }], { callId: ctx.callId, turnId: ctx.turnId, allowFreeText: false })
+          return answer.status === 'answered' && answer.answers[question] === '确认'
+        }
+      }, perform)
+      ctx.downloadReceipt?.(watched.download)
+      return watched
+    },
     permissions: computerPermissionsHost.permissions, home: options.home,
     requestApp: async (app, ctx) => {
       if (!options.interactiveComputerPermissions || !app.path || ctx.signal.aborted) return 'deny'
@@ -463,12 +516,21 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       if (result.answers[question] === '始终允许') return 'always'
       return result.answers[question] === '仅本次' && computerBackend === 'wincu' ? 'once' : 'deny'
     },
-    connect: computerBackend === 'wincu'
-      ? createWincuConnector(options.home)
-      : createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
+    ...(macComputer
+      ? {
+          connect: createMacConnector(macComputer),
+          nativeCatalog: macComputer.catalog,
+          nativeDriver: () => macComputer.driver(),
+          launchApp: macComputer.launch,
+        }
+      : {
+          connect: computerBackend === 'wincu'
+            ? createWincuConnector(options.home)
+            : createWindowsMcpConnector(options.home, signal => computerProvisioning.ensureReady(signal)),
+        }),
     owner: () => session.id, getMode: () => policy.getMode(),
     checkPolicy: path => !session.planMode.active && policy.decide({ tool: 'Computer', capability: 'execute', path }).action === 'allow',
-    overlay: (onStop, onTakeover) => createComputerOverlay(onStop, onTakeover, ACCENT),
+    overlay,
     onStop: (owner, reason) => { if (owner === session.id && session.isBusy) session.interrupt('user', reason ?? 'stop') },
     provisioning: computerProvisioning
   })
@@ -562,7 +624,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   tools.push({
     name: 'Skill',
-    summary: 'Activate an available local skill by name for the current turn.',
+    summary: 'Activate a listed local skill for this turn. Pass its registered name, not a file path or the full command with arguments.',
     parameters: {
       type: 'object', properties: { name: { type: 'string' } },
       required: ['name'], additionalProperties: false
@@ -672,10 +734,18 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
   }
   const session = new Session({
+    hostSystem: hostSystemName(),
     id: sessionId,
+    createAttachmentGuard: macComputer ? strict => createAttachmentGuard(strict, options.home, {
+      root: workspace.root,
+      sensitive: isCredentialLike,
+      allowed: path => workspace.isInside(path) && !path.split(/[\\/]/).some(isCredentialLike) &&
+        policy.decide({ tool: 'Read', capability: 'read', path }).action === 'allow'
+    }) : createAttachmentGuard,
     resolveReasoningEffort: () => reasoningEffort,
     resolveSystemContext: resolveProjectContext,
     resolveComputerCapability: () => ({
+      platform: windowsMcpHost.platformLabel ?? (macComputer ? 'macOS' : process.platform === 'win32' ? 'Windows' : undefined),
       supported: computerHost.permissions.platformSupported,
       enabled: computerHost.permissions.enabled && computerProvisioning.state === 'ready',
       intentEnabled: computerHost.permissions.enabled,
@@ -852,6 +922,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   session.on((event) => {
     if (event.type === 'denial_recorded') denials.push(event.denial)
+    if (event.type === 'question_requested' || event.type === 'question_answered' || event.type === 'question_cancelled')
+      windowsMcpHost.questionWaiting(session.id, event.turnId, event.type === 'question_requested')
     if (event.type === 'turn_finalized') void computerHost.close(session.id, event.turnId).catch(() => undefined)
   })
   function setPermissionMode(mode: PermissionMode): boolean {
@@ -913,7 +985,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     apply()
   }
 
-  function resumeSession(target: string): ReturnType<NonNullable<AgentRuntime['sessions']>['resume']> {
+  function resumeSession(target: string, expected?: string): ReturnType<NonNullable<AgentRuntime['sessions']>['resume']> {
     if (!sessionStore) return { ok: false, message: 'Session storage is unavailable' }
     if (!canSwitchSession()) return { ok: false, message: 'Wait for the active plan, turn, or task before switching sessions' }
     const switching = target !== session.id
@@ -923,7 +995,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     if (restored.status !== 'restored') return { ok: false, message: restored.message ?? restored.status }
     let acquired: SessionWriterLock | undefined
     if (switching) {
-      const claim = sessionStore.acquire(target)
+      const claim = sessionStore.acquire(target, expected ? { force: true, expected } : {})
       if (!claim.acquired) return { ok: false, message: claim.reason }
       try {
         restored = sessionStore.restore(target)
@@ -968,6 +1040,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             turns: entry.turns,
             messageCount: entry.messageCount
           })),
+        inspectLock: (id: string) => inspectWriterLock(id, options.home),
         resume: resumeSession,
         searchIndex: () => sessionStore!.searchIndex(),
         fork: (target = session.id, exchange?: { question: string; answer: string }) => {
@@ -1265,7 +1338,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       : browserHost.command(session.id, args),
     computer: async args => {
       try { return await computerHost.command(session.id, args) }
-      catch (error) { return error instanceof Error ? error.message : 'Computer Use 操作失败' }
+      catch (error) {
+        const label = windowsMcpHost.platformLabel
+        const reason = isComputerError(error) ? error.code + ' · ' + error.publicReason : 'Computer Use 操作失败'
+        return label ? label + ' · ' + reason : reason
+      }
     },
     get computerSupported() { return computerHost.supported },
     computerPermissions: computerHost.permissions,
@@ -1330,6 +1407,7 @@ export function createConfiguredSession(
     })
   }
   return new Session({
+    hostSystem: hostSystemName(),
     provider: provider(),
     resolveProvider: provider,
     approval,

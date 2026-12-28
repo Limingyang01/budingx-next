@@ -160,7 +160,7 @@ export function createToolSearch(options: ToolSearchOptions): ToolSearchControll
     ? {
         name: 'ToolSearch',
         concurrencySafe: true,
-        summary: 'Search deferred (lazy-loaded) tools by name or keyword and load them for use.',
+        summary: 'Find and load deferred tools. With an exact name use query="select:ToolName". Otherwise search by keyword. Call the returned tool separately using its schema.',
         parameters: {
           type: 'object',
           properties: {

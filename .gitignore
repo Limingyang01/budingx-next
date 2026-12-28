@@ -7,6 +7,11 @@ build-artifacts/
 *.tsbuildinfo
 
 # User-owned configuration and secrets
+.claude/
+.claude.json
+.claude.local.json
+[Cc][Ll][Aa][Uu][Dd][Ee].[Mm][Dd]
+[Cc][Ll][Aa][Uu][Dd][Ee].local.[Mm][Dd]
 .env
 .env.*
 !.env.example

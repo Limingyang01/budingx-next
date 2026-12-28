@@ -157,6 +157,10 @@ class OverlayProcess {
 }
 
 export function createComputerOverlay(onStop: () => void, _onTakeover?: () => void, accent?: string): ComputerOverlay {
+  if (process.platform === 'darwin') {
+    const unavailable = async () => { throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED, '请更新 macOS 桌面组件以启用停止按钮') }
+    return { prepare: unavailable, show: unavailable, async close() {} }
+  }
   let surface: OverlayProcess | undefined
   let closing: Promise<void> | undefined
   let generation = 0

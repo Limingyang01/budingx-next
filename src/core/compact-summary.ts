@@ -7,6 +7,7 @@
 // tail" — is replicated.
 import type { Message } from './events.js'
 import { estimateText } from './context-budget.js'
+import { modelToolInput } from './normalize.js'
 
 /** Upper bound on the generated summary, in tokens (reference reserves ~20k). */
 export const SUMMARY_TOKEN_CAP = 16_000
@@ -23,7 +24,7 @@ export function renderMessagesForSummary(messages: readonly Message[]): string {
     const tools: string[] = []
     for (const block of message.blocks) {
       if (block.type === 'text' && block.text.trim()) texts.push(block.text)
-      else if (block.type === 'tool_use') tools.push(`call ${block.name}(${JSON.stringify(block.input ?? {})})`)
+      else if (block.type === 'tool_use') tools.push(`call ${block.name}(${JSON.stringify(modelToolInput(block.name, block.input))})`)
       else if (block.type === 'tool_result') tools.push(`result${block.isError ? ' (error)' : ''}: ${block.content}`)
       // image / thinking blocks are intentionally omitted from the summary input
     }

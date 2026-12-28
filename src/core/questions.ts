@@ -10,7 +10,7 @@ const QUESTION_PARAMETERS = {
   properties: {
     questions: {
       type: 'array',
-      description: '1–4 道结构化问题；每题 2–4 个互斥选项，header 为短标签',
+      description: '1–4 道结构化问题，每题 2–4 个选项。默认单选，允许多选时设 multiSelect=true。',
       minItems: 1,
       maxItems: 4,
       items: {
@@ -48,7 +48,7 @@ export function createAskUserQuestionTool(session: Session): ToolHandler {
   return {
     name: 'AskUserQuestion',
     summary:
-      'Ask the user one to four structured questions and wait for their answers before continuing',
+      'Ask 1–4 distinct questions. Each needs a short header, question ending in ? or ？ and 2–4 options with unique labels and descriptions. Set multiSelect=true only for multiple answers.',
     parameters: QUESTION_PARAMETERS as unknown as Record<string, unknown>,
     describe(input) {
       const labels = Array.isArray((input as { questions?: unknown } | null)?.questions)

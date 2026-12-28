@@ -80,7 +80,7 @@ test('wincu backend spawns as an isolated MCP server and exposes the product too
   }
   await assert.rejects(connection.callTool(WINCU_PREFIX + 'click', {
     x: 'not-a-number', y: 0, _budingx_target: { hwnd: '1', pid: 1 }
-  }), { code: 'BUDINGX_COMPUTER_015' })
+  }), { code: 'BUDINGX_COMPUTER_015', message: /arguments\.x.*重新观察/ })
   // Protocol validation must reject an invalid focus request without requiring
   // a desktop takeover listener (hosted Windows runners have no usable desktop).
   // Window identity and process replacement are covered by native-recovery tests.

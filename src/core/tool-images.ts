@@ -4,8 +4,8 @@ import type { ToolImage, ToolResult } from './tools.js'
 
 export type ToolImageBlock = Extract<MessageBlock, { type: 'tool_image' }>
 
-const MAX_BASE64 = 1_572_864
-const MAX_EDGE = 1568
+export const TOOL_IMAGE_MAX_BASE64 = 1_572_864
+export const TOOL_IMAGE_MAX_EDGE = 1568
 
 /** Validate the bounded input before decoding. Buffer.from alone accepts malformed base64. */
 function imageHash(image: ToolImage): string | undefined {
@@ -13,13 +13,13 @@ function imageHash(image: ToolImage): string | undefined {
     !image ||
     typeof image.data !== 'string' ||
     !image.data.length ||
-    image.data.length > MAX_BASE64 ||
+    image.data.length > TOOL_IMAGE_MAX_BASE64 ||
     !Number.isInteger(image.width) ||
     !Number.isInteger(image.height) ||
     image.width < 1 ||
     image.height < 1 ||
-    image.width > MAX_EDGE ||
-    image.height > MAX_EDGE
+    image.width > TOOL_IMAGE_MAX_EDGE ||
+    image.height > TOOL_IMAGE_MAX_EDGE
   )
     return undefined
   const bytes = Buffer.from(image.data, 'base64')

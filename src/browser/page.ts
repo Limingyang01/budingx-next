@@ -25,6 +25,11 @@ const keys: Record<string, [number, string]> = {
   Space: [32, 'Space']
 }
 const worldName = 'budingx-browser-operations'
+const keyAliases = new Map(Object.keys(keys).map(key => [key.toLowerCase(), key]))
+for (const direction of ['Up', 'Down', 'Left', 'Right']) keyAliases.set(direction.toLowerCase(), 'Arrow' + direction)
+keyAliases.set('esc', 'Escape')
+keyAliases.set('return', 'Enter')
+keyAliases.set('selectall', 'SelectAll')
 function fail(code: string, message = code): never {
   throw new BrowserError(code, message)
 }
@@ -42,6 +47,12 @@ function safeUrl(value: unknown) {
 export class PageContext {
   url = ''
   private frame = ''
+  get frameId() { return this.frame }
+  async focused() { return this.probe('focused', {}) as Promise<boolean> }
+  async requestDownload(url: string, signal: AbortSignal, filename?: string) {
+    this.check(signal)
+    await this.probe('download', { url, filename })
+  }
   private loader = ''
   private generation = 0
   get documentVersion() {
@@ -56,7 +67,8 @@ export class PageContext {
   private dropped = 0
   private lifecycle = new Set<string>()
   private networkActivity = Date.now()
-  private requests = new Map<string, string>()
+  private requests = new Map<string, { url: string; frameId?: string; loaderId?: string }>()
+  private previousLoader = ''
   private dialogRule?: DialogRule
   private dialogResults?: Array<{ type: string; accepted: boolean }>
   constructor(
@@ -77,6 +89,15 @@ export class PageContext {
   }
   private setFrame(frame: { id: string; url: string; loaderId: string }) {
     if (this.frame !== frame.id || this.loader !== frame.loaderId) {
+      // A navigation can abandon a request without a terminal Network event.
+      // The new document's request arrives before frameNavigated; keep it.
+      this.previousLoader = this.loader
+      if (this.previousLoader) {
+        for (const [id, request] of this.requests)
+          if (request.loaderId === this.previousLoader || (request.frameId && request.frameId !== frame.id &&
+              request.loaderId !== frame.loaderId)) this.requests.delete(id)
+        this.networkActivity = Date.now()
+      }
       this.generation++
       this.world = undefined
       this.lifecycle.clear()
@@ -122,22 +143,22 @@ export class PageContext {
         ...(accept && type === 'prompt' ? { promptText: rule?.promptText ?? '' } : {})
       }).catch(() => {})
     })
-    this.listen('Network.requestWillBeSent', ({ requestId, request }) => {
+    this.listen('Network.requestWillBeSent', ({ requestId, request, frameId, loaderId }) => {
+      if (loaderId && loaderId === this.previousLoader && loaderId !== this.loader) return
       if (this.requests.size >= 2048) this.requests.delete(this.requests.keys().next().value!)
       this.networkActivity = Date.now()
-      this.requests.set(requestId, safeUrl(request.url))
+      this.requests.set(requestId, { url: safeUrl(request.url), frameId, loaderId })
     })
     this.listen('Network.responseReceived', ({ response }) => {
       if (response.status >= 400)
         this.record({ kind: 'http_error', status: response.status, url: safeUrl(response.url) })
     })
     this.listen('Network.loadingFinished', ({ requestId }) => {
-      this.requests.delete(requestId)
-      this.networkActivity = Date.now()
+      if (this.requests.delete(requestId)) this.networkActivity = Date.now()
     })
     this.listen('Network.loadingFailed', ({ requestId }) => {
-      this.networkActivity = Date.now()
-      this.record({ kind: 'request_failed', url: this.requests.get(requestId) })
+      if (this.requests.has(requestId)) this.networkActivity = Date.now()
+      this.record({ kind: 'request_failed', url: this.requests.get(requestId)?.url })
       this.requests.delete(requestId)
     })
     this.listen('Runtime.exceptionThrown', ({ exceptionDetails }) => {
@@ -210,6 +231,16 @@ export class PageContext {
     })
     if (reply.exceptionDetails) {
       const code = String(reply.exceptionDetails.exception?.description).match(/\bBROWSER_[A-Z_]+\b/)?.[0]
+      if (code === 'BROWSER_DOWNLOAD_LINK_REQUIRED')
+        fail(code, 'No same-origin HTTP(S) link. path is upload-only. Do not retry download with this target. Use click with expectDownload=true on the export control, then inspect download.state and artifact.path.')
+      if (code === 'BROWSER_INVALID_SELECTOR')
+        fail(code, method === 'wait'
+          ? 'Invalid CSS. Use a native CSS selector in value, or wait with for="text" and a literal value.'
+          : 'Invalid CSS. Use a snapshot ref or native CSS, not text=, :has-text() or XPath. For click, omit selector and pass exact visible text in text.')
+      if (code === 'BROWSER_ELEMENT_AMBIGUOUS')
+        fail(code, 'Multiple matches. Use a unique CSS selector or a fresh snapshot ref. For select, also check the option value.')
+      if (code === 'BROWSER_ELEMENT_NOT_FOUND')
+        fail(code, 'No matching target. Check the active tab and take a fresh snapshot. For click use a ref, native CSS selector or exact visible text.')
       fail(code ?? 'BROWSER_PAGE_ACTION_FAILED')
     }
     return byValue ? reply.result.value : reply.result
@@ -247,7 +278,12 @@ export class PageContext {
     return { objectId: result.objectId }
   }
   async downloadUrl(input: Input, signal: AbortSignal): Promise<string> {
+    return (await this.downloadTarget(input, signal)).url
+  }
+  async downloadTarget(input: Input, signal: AbortSignal): Promise<{ url: string; filename?: string }> {
     this.check(signal)
+    if (!input.ref && !input.selector)
+      fail('BROWSER_DOWNLOAD_LINK_REQUIRED', 'Provide a same-origin file url or a snapshot ref marked downloadLink. path is upload-only.')
     return this.probe('link', input)
   }
 
@@ -297,7 +333,8 @@ export class PageContext {
     action: string,
     input: Input,
     signal: AbortSignal,
-    beforeDispatch: () => void = () => {}
+    beforeDispatch: () => void = () => {},
+    onDispatch?: () => void
   ): Promise<Record<string, unknown>> {
     this.check(signal)
     const navigating = ['navigate', 'back', 'forward', 'reload'].includes(action)
@@ -319,6 +356,11 @@ export class PageContext {
       return { pageId: this.pageId, url: this.url, state: 'navigated' }
     }
     if (action === 'snapshot') return { pageId: this.pageId, ...(await this.probe('snapshot', input)) }
+    if (action === 'find') {
+      const text = input.text ?? input.query
+      if (typeof text !== 'string' || !text.trim()) fail('BROWSER_INVALID_ARGUMENT', 'find requires text')
+      return { pageId: this.pageId, ...(await this.probe('snapshot', { text, include_text: false }, 'find')) }
+    }
     if (action === 'wait') {
       if (
         !['url', 'network_idle', 'selector', 'text'].includes(String(input.for)) ||
@@ -355,8 +397,16 @@ export class PageContext {
     }
     if (!['click', 'type', 'select', 'scroll', 'hover', 'pressKey'].includes(action))
       fail('BROWSER_UNSUPPORTED')
-    if (action === 'pressKey' && !Object.hasOwn(keys, String(input.key)))
-      fail('BROWSER_UNSUPPORTED', 'Unsupported browser key')
+    if (action === 'click') {
+      if ('x' in input || 'y' in input || 'coordinateSpace' in input)
+        fail('BROWSER_INVALID_ARGUMENT', 'Browser click needs a ref from find or snapshot, CSS selector or exact text. Use desktop coordinates only with computer_click.')
+      const targets = [input.ref, input.selector, input.text].filter(value => value !== undefined)
+      if (targets.length > 1 || (targets.length === 1 && (typeof targets[0] !== 'string' || !targets[0].trim())))
+        fail('BROWSER_INVALID_ARGUMENT', 'Choose exactly one non-empty click target: ref, selector or text.')
+    }
+    const keyName = typeof input.key === 'string' ? keyAliases.get(input.key.trim().toLowerCase()) : undefined
+    if (action === 'pressKey' && !keyName)
+      fail('BROWSER_UNSUPPORTED', 'For replacement use fill (type with clear:true). Use one browser key: ' + Object.keys(keys).join(', '))
     const rule = input.onDialog as DialogRule | undefined
     if (
       rule &&
@@ -365,20 +415,48 @@ export class PageContext {
         (rule.promptText !== undefined && typeof rule.promptText !== 'string'))
     )
       fail('BROWSER_INVALID_ARGUMENT')
+    const expected = input.verify === 'download' ? { type: 'download' } : input.verify as Input | undefined
+    if (expected !== undefined && (!expected || action !== 'click' ||
+      !['expanded', 'visibleText', 'changed', 'download'].includes(String(expected.type)) ||
+      (expected.type === 'expanded' && expected.value !== undefined && typeof expected.value !== 'boolean') ||
+      (expected.type === 'changed' && (typeof expected.ref !== 'string' || !expected.ref)) ||
+      (expected.type === 'visibleText' && (typeof expected.value !== 'string' || !expected.value.trim())) ||
+      (expected.type === 'download' && !input.expectDownload && input.mode !== 'trigger')))
+      fail('BROWSER_INVALID_ARGUMENT', 'click verify: expanded uses a boolean, visibleText needs value, changed needs a result ref, download needs expectDownload:true.')
+    const metrics: Record<string, number> = {}
+    let mark = performance.now()
+    const elapsed = (key: string) => {
+      const now = performance.now()
+      metrics[key] = Math.round(now - mark)
+      mark = now
+    }
     const context = await this.context()
     const generation = this.generation
     const requested = this.requestedNav
     const startUrl = this.url
     let ref = input.ref
-    const focusedTarget = action === 'type' && ref === undefined && input.selector === undefined
+    const focusedTarget = (action === 'type' || action === 'pressKey') && ref === undefined && input.selector === undefined
     const windowScroll = action === 'scroll' && !ref && !input.selector
     if (!windowScroll) {
       let previous: string | undefined
+      const appearBy = Math.min(deadline - 60, Date.now() + 750)
       await this.until(
         async () => {
           if (generation !== this.generation) fail('BROWSER_STALE_REF')
-          const info = await this.probe('prepare', { ...input, ref }, action, true, context)
+          // Only wait for the initial lookup. Never re-resolve a pinned element or replay input.
+          const info = await this.probe('prepare', { ...input, ref }, action, true, context).catch(error => {
+            if (error instanceof BrowserError && error.code === 'BROWSER_ELEMENT_NOT_FOUND' &&
+                ref === undefined && (input.selector || (action === 'click' && input.text)) &&
+                Date.now() < appearBy) return undefined
+            throw error
+          })
+          if (!info) return undefined
           ref = info.ref
+          if (action === 'click') {
+            metrics.viewportWidth = info.viewportWidth
+            metrics.viewportHeight = info.viewportHeight
+            metrics.viewportScale = info.viewportScale
+          }
           const current = JSON.stringify(info.point)
           const stable = info.point && current === previous
           previous = current
@@ -391,12 +469,26 @@ export class PageContext {
     this.check(signal)
     beforeDispatch()
     if (generation !== this.generation) fail('BROWSER_STALE_REF')
-    const native = ['click', 'hover', 'pressKey'].includes(action) || (action === 'type' && input.submit)
+    elapsed('clickLocateMs')
+    const verification = expected && expected.type !== 'download'
+      ? { ...expected, ref: expected.type === 'expanded' ? ref : expected.ref, trigger: ref } : undefined
+    const menuResult = async (existing = false) => {
+      if (action !== 'click' || input.expectDownload || generation !== this.generation ||
+          requested !== this.requestedNav || startUrl !== this.url) return {}
+      const menu = await this.probe('menu', { ref, existing }, action, true, context).catch(() => undefined)
+      return menu ? { menu, untrusted: true } : {}
+    }
+    if (verification && await this.probe('verify', verification, 'before', true, context))
+      return { pageId: this.pageId, url: this.url, state: 'completed', dispatch: 'not_needed',
+        verification: 'already_satisfied', metrics, ...(await menuResult(true)) }
+    const selectAll = action === 'pressKey' && keyName === 'SelectAll'
+    const native = (!selectAll && ['click', 'hover', 'pressKey'].includes(action)) || (action === 'type' && input.submit)
     const button = String(input.button ?? 'left')
     if (action === 'click' && !['left', 'middle', 'right'].includes(button)) fail('BROWSER_INVALID_ARGUMENT')
     // Chromium throttles native input on a background tab. Activate the page
     // selected for this action; discovery and read operations keep focus intact.
     if (native) await this.send('Page.bringToFront')
+    elapsed('clickActivateMs')
     const interceptor = native
       ? (
           await this.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -406,42 +498,55 @@ export class PageContext {
           })
         ).identifier
       : undefined
+    elapsed('clickGuardMs')
     this.dialogRule = rule
     const dialogs: Array<{ type: string; accepted: boolean }> = []
     this.dialogResults = dialogs
+    let released = false
     try {
       this.check(signal)
       beforeDispatch()
       if (generation !== this.generation) fail('BROWSER_STALE_REF')
       const point = await this.probe(
         windowScroll ? 'scrollWindow' : 'perform',
-        { ...input, ref, focusedTarget },
+        { ...input, ref, focusedTarget, selectAll },
         action,
         true,
         context
       )
+      if (selectAll) return { pageId: this.pageId, url: this.url, state: 'completed', dialogs }
       if (action === 'click') {
         this.check(signal)
         beforeDispatch()
         if (generation !== this.generation) fail('BROWSER_STALE_REF')
+        const measure = async <T>(key: string, operation: () => Promise<T>) => {
+          const start = performance.now()
+          try { return await operation() }
+          finally { metrics[key] = (metrics[key] ?? 0) + Math.round(performance.now() - start) }
+        }
         const mouse = { x: point.x, y: point.y, button, clickCount: 1 }
-        await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
-        const refreshed = await this.probe('prepare', { ref }, action, true, context)
+        await measure('mouseMoveMs', () => this.send('Input.dispatchMouseEvent', {
+          type: 'mouseMoved', x: point.x, y: point.y
+        }))
+        const refreshed = await measure('clickRecheckMs', () =>
+          this.probe('prepare', { ref, text: input.text }, action, true, context))
         if (!refreshed.point || generation !== this.generation) fail('BROWSER_STALE_REF')
         this.check(signal)
         beforeDispatch()
         mouse.x = refreshed.point.x
         mouse.y = refreshed.point.y
-        await this.send('Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed' })
+        onDispatch?.()
+        await measure('mouseDownMs', () => this.send('Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed' }))
         if (generation === this.generation) {
           // Focusing or hovering a control may change layout between down and up.
-          const release = await this.probe('prepare', { ref }, action, true, context).catch(() => undefined)
-          await this.send('Input.dispatchMouseEvent', {
+          const release = await measure('clickRecheckMs', () =>
+            this.probe('prepare', { ref }, action, true, context).catch(() => undefined))
+          await measure('mouseUpMs', () => this.send('Input.dispatchMouseEvent', {
             ...mouse,
             x: release?.point?.x ?? mouse.x,
             y: release?.point?.y ?? mouse.y,
             type: 'mouseReleased'
-          })
+          }))
         }
       }
       if (action === 'hover') {
@@ -454,11 +559,13 @@ export class PageContext {
         this.check(signal)
         beforeDispatch()
         if (generation !== this.generation)
-          return { pageId: this.pageId, state: 'navigated', url: this.url, dialogs }
-        const name = String(action === 'pressKey' ? input.key : 'Enter')
+          return { pageId: this.pageId, state: 'navigated', url: this.url, dialogs,
+            ...(action === 'type' ? { enterSent: false } : {}) }
+        const name = action === 'pressKey' ? keyName! : 'Enter'
         const [keyCode, code] = keys[name]
         const key = name === 'Space' ? ' ' : name
         const base = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode }
+        onDispatch?.()
         await this.send('Input.dispatchKeyEvent', {
           ...base,
           type: 'keyDown',
@@ -467,6 +574,7 @@ export class PageContext {
         if (this.generation === generation)
           await this.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
       }
+      elapsed('clickDispatchMs')
       // Wait for the target's protocol queue to expose navigation caused by the action.
       await this.send('Page.getFrameTree')
       const navigated =
@@ -477,9 +585,35 @@ export class PageContext {
           if (error instanceof BrowserError && error.code === 'BROWSER_STALE_REF') return false
           throw error
         })
-        if (!delivered) return { pageId: this.pageId, url: this.url, state: 'outcome_unknown', dialogs }
+        if (!delivered && !verification) return { pageId: this.pageId, url: this.url, state: 'outcome_unknown', dialogs,
+          dispatch: 'sent', verification: 'unconfirmed', metrics }
       }
-      return { pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs }
+      if (verification) {
+        // Never keep the input guard active during a business-state wait.
+        await this.releaseGuard(interceptor, metrics)
+        released = true
+        mark = performance.now()
+        const until = Math.min(deadline, Date.now() + Number(input.timeout ?? 2000))
+        let verified = false
+        do {
+          this.check(signal)
+          if (generation !== this.generation) break
+          if (await this.probe('verify', verification, 'after', true, context).catch(() => false)) {
+            verified = true
+            break
+          }
+          await delay(60)
+        } while (Date.now() < until)
+        elapsed('clickVerifyMs')
+        return { pageId: this.pageId, url: this.url, dialogs, metrics, dispatch: 'sent', ...(await menuResult()),
+          state: verified ? 'completed' : 'outcome_unknown', verification: verified ? 'verified' : 'unconfirmed',
+          ...(!verified ? { hint: 'Observe before continuing. Do not repeat this click automatically.' } : {}) }
+      }
+      elapsed('clickVerifyMs')
+      return { ...(await menuResult()),
+        ...(action === 'click' ? { metrics, dispatch: 'sent', verification: 'not_requested' } : {}),
+        pageId: this.pageId, url: this.url, state: navigated ? 'navigated' : 'completed', dialogs,
+        ...(action === 'type' ? { enterSent: Boolean(input.submit), inputMode: input.clear ? 'replace' : 'insert' } : {}) }
     } catch (error) {
       if (
         error instanceof BrowserError &&
@@ -492,26 +626,26 @@ export class PageContext {
         pageId: this.pageId,
         url: this.url,
         state: 'outcome_unknown',
+        ...(action === 'click' ? { metrics, verification: 'unconfirmed' } : {}),
         dialogs,
         hint: 'Inspect the page before considering another action.'
       }
     } finally {
       this.dialogRule = undefined
       this.dialogResults = undefined
-      if (interceptor) {
-        await this.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: interceptor }).catch(
-          () => {}
-        )
-        await Promise.all(
-          [...this.contexts].map((contextId) =>
-            this.send('Runtime.evaluate', {
-              expression: 'globalThis.__budingxInputGuard?.clear()',
-              contextId
-            }).catch(() => {})
-          )
-        )
-      }
+      if (!released) await this.releaseGuard(interceptor, metrics)
     }
+  }
+
+  private async releaseGuard(interceptor: string | undefined, metrics: Record<string, number>) {
+    if (!interceptor) return
+    const start = performance.now()
+    await this.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: interceptor }).catch(() => {})
+    await Promise.all([...this.contexts].map(contextId => this.send('Runtime.evaluate', {
+      expression: 'globalThis.__budingxInputGuard?.clear()',
+      contextId
+    }).catch(() => {})))
+    metrics.clickCleanupMs = Math.round(performance.now() - start)
   }
 }
 

@@ -217,6 +217,18 @@ test('流式响应产出增量文本与完成事件', async (t) => {
   assert.ok(types.indexOf('text_delta') < types.indexOf('message_completed'))
 })
 
+test('object-valued tool arguments are serialized once without dropping desktop fields', async t => {
+  const input = { elementId: 'uia:fixture', value: 'Chart' }
+  const baseUrl = await withServer(t, (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.end(sse({ choices: [{ delta: { tool_calls: [
+      { index: 0, id: 'c1', function: { name: 'computer_set_value', arguments: input } }
+    ] }, finish_reason: 'tool_calls' }] }))
+  })
+  const events = await collect(createOpenAiProvider({ baseUrl }), { model: 'm', messages: [] })
+  assert.equal(events.find(event => event.type === 'tool_call_delta').argsDelta, JSON.stringify(input))
+})
+
 test('工具调用片段按事件产出并保留缺省 index', async (t) => {
   const baseUrl = await withServer(t, (_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })

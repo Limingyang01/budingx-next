@@ -8,8 +8,27 @@ export type ComputerApplication = { id: string; name: string; path?: string; pac
 
 const excluded = new Set(('cmd powershell powershell_ise pwsh conhost openconsole windowsterminal windowsterminalpreview wt wezterm-gui alacritty mintty bash wsl wslhost putty kitty tabby hyper node budingx codex code cursor windsurf consent credentialuibroker logonui winlogon taskmgr mmc applicationframehost startmenuexperiencehost shellexperiencehost searchhost securityhealthsystray securityhealthservice microsoftsecurityapp microsoft.windows.sechealthui rundll32 mshta wscript cscript regedit msiexec').split(' '))
 excluded.add('code - insiders')
+const excludedMac = new Set(('terminal iterm iterm2 wezterm kitty alacritty tabby hyper node budingx codex code cursor windsurf systemuiserver dock controlcenter notificationcenter peekaboo').split(' '))
+excludedMac.add('code - insiders')
 
-export function applicationPath(value: unknown) {
+export function applicationBaseName(value: string): string {
+  const base = value.split(/[\\/]/).at(-1) ?? ''
+  return base.replace(/\.(?:exe|app)$/i, '').toLowerCase()
+}
+
+export function applicationPath(value: unknown, platform: NodeJS.Platform = process.platform) {
+  if (platform === 'darwin') {
+    let file = computerAppPath(value, 'darwin')
+    if (!file) return
+    if (process.platform === 'darwin') {
+      try { file = realpathSync(file) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      }
+    }
+    const base = applicationBaseName(file)
+    if (excludedMac.has(base) || /^(?:unins|uninstall|setup|installer|update)(?:[0-9_-].*)?$/i.test(base)) return
+    return file
+  }
   let file = computerAppPath(value)
   if (!file || !/^[a-z]:\\/.test(file) || /[:*?"<>|]/.test(file.slice(2))) return
   if (process.platform === 'win32') {
@@ -28,22 +47,23 @@ export function applicationPath(value: unknown) {
   return file
 }
 
-export function localFileIdentity(value: string) {
-  const file = applicationPath(value)
-  if (!file || process.platform !== 'win32') return
+export function localFileIdentity(value: string, platform: NodeJS.Platform = process.platform) {
+  const file = applicationPath(value, platform)
+  if (!file || (platform !== 'win32' && platform !== 'darwin')) return
   try {
     const stat = statSync(file, { bigint: true })
-    if (stat.isFile()) return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':')
+    if (stat.isFile() || (platform === 'darwin' && stat.isDirectory()))
+      return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':')
   } catch { return undefined }
 }
 
 export function matchesApplication(app: ComputerApplication, query: string, partial = false) {
-  const file = path.basename(app.path ?? '').toLowerCase().replace(/\.exe$/, '')
+  const file = applicationBaseName(app.path ?? '')
   const aliases: Record<string, string[]> = {
     weixin: ['微信', 'wechat'], wechat: ['微信', 'weixin'], notepad: ['记事本'],
     calculatorapp: ['计算器', 'calculator', 'calc'], chrome: ['谷歌浏览器'], msedge: ['edge']
   }
-  const needle = query.trim().toLowerCase().replace(/\.exe$/, '')
+  const needle = query.trim().toLowerCase().replace(/\.(?:exe|app)$/, '')
   return !!needle && [file, app.name.toLowerCase(), ...(aliases[file] ?? [])]
     .some(name => partial ? name.includes(needle) : name === needle)
 }

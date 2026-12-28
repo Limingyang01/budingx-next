@@ -76,7 +76,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
   /tasks                列出后台或未完成任务（别名 /bashes）
   /browser <任务描述>   让模型操作浏览器（全自动模式）
-  /computer <任务描述>  操作已授权的 Windows 窗口
+  /computer <任务描述>  操作已授权的应用窗口
   /computer stop        停止桌面操作
   /computer resolve     查看旧版未决标记说明（不再阻塞）
   /computer-permissions  管理 Computer Use 开关与窗口权限
@@ -121,7 +121,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /worktree [list|create <name>|remove <path>]  manage isolated worktrees
   /tasks                list background or unfinished tasks (alias /bashes)
   /browser <task>       ask the model to operate the browser in full auto mode
-  /computer <task>      operate an authorized Windows window
+  /computer <task>      operate an authorized application window
   /computer stop       stop desktop control
   /computer resolve    explain the deprecated unresolved marker
   /computer-permissions  manage Computer Use and window permissions
@@ -315,11 +315,11 @@ export function sessionsCommand(
 }
 
 /** SP005: restore a session by id. Unknown ids fail explicitly. */
-export function resumeCommand(
+export async function resumeCommand(
   argument: string,
   context: CommandContext,
   pick: (zh: string, en: string) => string
-): CommandOutcome {
+): Promise<CommandOutcome> {
   const sessions = context.sessions
   if (!sessions) {
     return {
@@ -337,7 +337,18 @@ export function resumeCommand(
       error: pick('用法：/resume <sessionId>', 'Usage: /resume <sessionId>')
     }
   }
-  const restored = sessions.resume(sessionId)
+  const lock = context.interactive && context.confirm && sessionId !== context.session.id &&
+    sessions.list().some(item => item.sessionId === sessionId) ? sessions.inspectLock?.(sessionId) : undefined
+  let expected: string | undefined
+  if (lock?.state === 'stale' && lock.identity && context.confirm) {
+    const accepted = await context.confirm({
+      summary: pick('原写入进程已退出，接管会话？', 'Writer exited. Take over session?'),
+      preview: [sessionId, 'PID ' + lock.pid]
+    })
+    if (!accepted) return { handled: true, message: pick('已取消接管', 'Takeover cancelled') }
+    expected = lock.identity
+  }
+  const restored = sessions.resume(sessionId, expected)
   if (!restored.ok) {
     return {
       handled: true,

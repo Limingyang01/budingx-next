@@ -2,13 +2,14 @@
 // 用 v2 Observations API 拉取观测并按 trace 汇总。Langfuse v4 events_only 模式下
 // 旧 /api/public/traces 端点不可用，必须用 v2 observations（或 Web UI）。
 //
-// 运行：node scripts/langfuse/query-traces.mjs [--trace <id>] [--limit N] [--json]
+// 运行：node scripts/langfuse/query-traces.mjs [--trace <id>] [--limit N] [--json] [--diagnostics]
 // 配置取自 .runtime/langfuse/agent.env，进程环境 LANGFUSE_* 可覆盖。
 // 纯函数 summarizeTraces 导出供测试；main 仅在直接执行时运行。
 
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { metadataOf, codeOf, millis, usageOf } from './observation-fields.mjs'
 import { parseEnv } from 'node:util'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -56,12 +57,12 @@ export function summarizeTraces(observations) {
 }
 
 /** 拉取观测（v2 API，Basic 认证，fields=core,basic,io,metadata）。 */
-export async function fetchObservations(config, { traceId, limit = 200 } = {}, fetchImpl = fetch) {
+export async function fetchObservations(config, { traceId, limit = 200, diagnostics = false } = {}, fetchImpl = fetch) {
   if (!config.publicKey || !config.secretKey) {
     throw new Error('Missing Langfuse keys; run scripts/langfuse/init-local.mjs first.')
   }
   const url = new URL('/api/public/v2/observations', config.baseUrl)
-  url.searchParams.set('fields', 'core,basic,io,metadata')
+  url.searchParams.set('fields', diagnostics ? 'core,basic,metadata' : 'core,basic,io,metadata')
   url.searchParams.set('limit', String(limit))
   if (traceId) url.searchParams.set('traceId', traceId)
   const auth = 'Basic ' + Buffer.from(`${config.publicKey}:${config.secretKey}`).toString('base64')
@@ -74,12 +75,36 @@ export async function fetchObservations(config, { traceId, limit = 200 } = {}, f
   return body.data ?? []
 }
 
+export function toolDiagnostics(observations) {
+  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser|PowerShell|Bash|Read)$/.test(o.name))
+    .sort((a, b) => millis(a.startTime) - millis(b.startTime))
+    .map(o => ({
+      traceId: o.traceId, start: o.startTime, tool: o.name.slice(5), level: o.level,
+      ...(codeOf(o.statusMessage) ? {code:o.statusMessage} : {}), ...metadataOf(o)
+    }))
+}
+
+export function observationDiagnostics(observations) {
+  const rows = toolDiagnostics(observations)
+  for (const o of observations) {
+    if (o.name !== 'agent.run' && o.name !== 'model.request') continue
+    const code = codeOf(o.statusMessage)
+    const usage = usageOf(o)
+    rows.push({
+      traceId: o.traceId, start: o.startTime, tool: o.name, level: o.level,
+      ...(code ? { code } : {}), ...(usage ? { usageDetails: usage } : {}), ...metadataOf(o)
+    })
+  }
+  return rows.sort((a,b) => millis(a.start) - millis(b.start))
+}
+
 function parseArgs(argv) {
   const args = { limit: 200, json: false }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--trace') args.traceId = argv[++i]
     else if (argv[i] === '--limit') args.limit = Number(argv[++i])
     else if (argv[i] === '--json') args.json = true
+    else if (argv[i] === '--diagnostics') args.diagnostics = true
   }
   return args
 }
@@ -88,6 +113,13 @@ async function main() {
   const args = parseArgs(process.argv.slice(2))
   const config = loadLangfuseConfig()
   const observations = await fetchObservations(config, args)
+  if (args.diagnostics) {
+    const rows = observationDiagnostics(observations)
+    if (args.json) console.log(JSON.stringify(rows, null, 2))
+    else console.table(rows, ['modelRequest', 'tool', 'action', 'argumentState', 'parsedFields',
+      'effectiveFields', 'toolFields', 'stage', 'dispatchState', 'consecutiveSameArgs', 'consecutiveSameError', 'activationPhase', 'spaceState', 'engineState', 'engineEvidence', 'engineMechanism', 'engineMode', 'engineRetrySafety', 'engineUnits', 'axTruncation', 'windowRole', 'filePicker', 'attachmentStage', 'filePickerState', 'fileResolveState', 'fileSelectionState', 'transferStage', 'attachmentFileReady', 'pickerAction', 'attachmentBlockedReason', 'downloadState', 'commandExitCode', 'retryCount', 'retryDelayMs', 'openConversationOffered', 'conversationState', 'conversationReason', 'conversationVerified', 'code', 'originalErrorCode', 'reason', 'level'])
+    return
+  }
   const summaries = summarizeTraces(observations)
   if (args.json) {
     console.log(JSON.stringify(summaries, null, 2))

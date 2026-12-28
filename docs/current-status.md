@@ -20,6 +20,8 @@
 
 # 当前状态
 
+**0.13.5（SP013，prepared）待发布。** 2026-12-28 维护者确认 macOS 微信文件发送复测通过。Apple 芯片与 Intel Mac 的 Swift 编译、XCTest 和协议检查已通过。完整 TCC 权限组合、Retina 多屏与性能矩阵仍待核验。发布由维护者在 GitHub Actions 手动触发。[验收记录](../SP/SP013/macos-computer-use/STATUS.md)
+
 **0.10.1（SP010 补丁）此前已公开发布。** 子代理完成摘要随工具结果滚动，token 用量统一使用 K/M 显示，手动压缩提供进度并在成功后清除旧的上下文占用率，终端表格随窗口宽度重排。Windows、Ubuntu、OIDC 及独立安装均通过。 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303) · [0.10.1 发行说明](../release-notes/v0.10.1.md)
 
 **0.10.0（SP010）此前已公开发布。** [GitHub Actions #36](https://github.com/Limingyang01/budingx-next/actions/runs/46347751702) 使用源码 `3036b29`。Windows、Ubuntu 和 OIDC 发布通过，官方源隔离安装、CLI 流式 smoke、签名与来源核验通过。 [0.10.0 发布回执](../release-notes/v0.10.0.md)
@@ -169,7 +171,7 @@ SP009 功能分支 `feature/SP009/tui-distribution-and-npm-release`（基线 mas
 
 首发使用 Node.js >=22.18、TypeScript 和 Node test runner，当前真实命令见 package.json 与 [开发指南](development.md)。禁止引入 Bun；不能把旧项目版本 0.5.0、旧测试成绩或 Git 发布状态当作本仓事实。
 
-用户 2026-11-16 确认参考实现定位：本仓设计与主要核心逻辑必须严格参考本地 `budingWorkerSpace` 参考项目（文档不写死绝对路径，位置以用户环境为准），重点参考其 TUI 命令设计、Agent 主循环与核心工具；设计文档、计划文档和真实开发全程对照该参考，不允许脱离参考开发，允许优化但核心逻辑不得背离、使用体验不得下降；按「读机制、不抄代码」独立编写实现并对齐效果。该参考仓无 LICENSE 声明，本仓制品保持自有 MIT 独立可发布、不嵌入参考代码；细则见 [独立实现与复用边界](independent-development.md)。
+用户 2026-11-16 确认参考实现定位：本仓设计与主要核心逻辑必须严格参考本地 `budingWorkerSpace` 参考项目（文档不写死绝对路径，位置以用户环境为准），重点参考其 TUI 命令设计、Agent 主循环与核心工具；设计文档、计划文档和真实开发全程对照该参考，不允许脱离参考开发，允许优化但核心逻辑不得背离、使用体验不得下降；按「读机制、不抄代码」独立编写实现并对齐效果。该参考仓无 LICENSE 声明，本仓自有新增内容按 MITNC-1.0 独立发布、不嵌入参考代码；细则见 [独立实现与复用边界](independent-development.md)。
 
 用户已授权简易 TUI 验证后发布 npm，并确认 MIT；0.1.0、0.1.1 是历史已发布版本；0.2.0、0.3.0、0.3.1、0.3.2、0.3.4、0.3.5、0.3.6 和 0.4.0 为历史已发布版本，SP005 的 0.5.0–0.5.3 均已发布。发布状态及 integrity 见[发布台账](../release-ledger.json)。没有读取旧用户配置或凭据。用户数据统一通过当前用户 home 解析为 ~/.budingx，禁止使用 ~/.claude。
 

@@ -51,7 +51,11 @@ export function createAgentTools(
       properties: {
         description: { type: 'string', description: 'A short (3-5 word) description of the task.' },
         prompt: { type: 'string', description: 'The self-contained task for the subagent to perform.' },
-        subagent_type: { type: 'string', description: 'The specialized agent type to use; defaults to general-purpose.' },
+        subagent_type: {
+          type: 'string',
+          ...(definitions.length ? { enum: [...new Set(definitions.map(definition => definition.name))] } : {}),
+          description: 'Use an exact registered type. Defaults to general-purpose when omitted.'
+        },
         model: { type: 'string', description: 'Optional model override for this subagent.' },
         run_in_background: { type: 'boolean', description: 'Run in the background and notify on completion.' }
       },
@@ -98,7 +102,7 @@ export function createAgentTools(
   const taskOutput: ToolHandler = {
     name: 'TaskOutput',
     concurrencySafe: true,
-    summary: 'Read the result of a background subagent, optionally blocking until it finishes.',
+    summary: 'Read a background Agent result using the returned agentId as agent_id. Set block=false for a status check. Shell jobs and TeamTask IDs are separate.',
     parameters: {
       type: 'object',
       properties: {
@@ -124,7 +128,7 @@ export function createAgentTools(
 
   const taskStop: ToolHandler = {
     name: 'TaskStop',
-    summary: 'Stop a running subagent and suppress its completion notification.',
+    summary: 'Stop a background Agent using the returned agentId as agent_id and suppress its completion notification. Does not stop shell jobs.',
     parameters: {
       type: 'object',
       properties: {

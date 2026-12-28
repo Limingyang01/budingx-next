@@ -2,6 +2,16 @@
 
 统一 Node.js >=22.18、TypeScript、master，不使用 Bun。SP002 已实现「模型与会话闭环」：`src/core`、`src/provider`、`src/storage` 三个新模块与 `src/tui` 的 Ink 对话界面；完整编码工具仍待后续迭代，见 [路线图](iteration-plan.md)，单仓源码边界见 [仓库布局](repository-layout.md)。
 
+## macOS 本地开发与 XCTest
+
+切换到 0.13.5 后在仓库根目录执行 `npm ci`，再执行 `npm run dev`。需要 Node.js 22.18+、macOS 15+、Swift 6.2+ 和兼容的 macOS SDK。使用系统自带终端或编辑器启动均可。首次 Swift Release 构建可能较慢。
+
+- 本机默认 `BUDINGX_MACOS_HELPER_TESTS=auto`。先检查 `xcrun --find xctest`。若找不到，再单独用 `swiftc -typecheck` 验证能否导入 XCTest。仅当探针明确报告缺少 XCTest 模块时，允许仅装 Command Line Tools 的开发机跳过 Swift 测试。仍编译真实 helper。其他编译故障、测试失败及未执行目标测试均会阻止构建。
+- `artifacts/computer-engine-macos/manifest.json` 包含源码指纹、Swift 和 SDK 信息、文件大小、SHA-256 及 `tests.status`。降级产物标为 `skipped-no-xctest`。开发模式仅在源码、工具链、验证状态及二进制完整性均匹配时复用。
+- 在完整 Xcode 环境用 `BUDINGX_MACOS_HELPER_TESTS=require npm run build` 严格验证。CI 和发布强制执行目标用例，不复用本地测试缓存，拒绝缺少通过证据的 helper。
+- 发布构建在 macOS 上使用 `BUDINGX_REQUIRE_MAC_HELPER=1 node scripts/build-macos-helper.mjs`。脚本运行原生 XCTest，编译另一架构，合并后核对 `arm64` 和 `x86_64` 并记录最终二进制哈希。日常 `npm run dev` 只构建本机版本。
+- 临时只开发聊天界面时可以运行 `BUDINGX_SKIP_MACOS_HELPER=1 npm run dev`。本次构建不带 macOS 执行组件，Computer Use 不可用。取消开关后重新构建即可。严格模式拒绝此开关。
+
 ## SP012 浏览器回归
 
 在仓库根目录运行下列 PowerShell 命令。真实浏览器验收需要本机已安装 Chrome、Edge 或 Chromium；若安装位置不在标准路径，可设置 `BUDINGX_BROWSER_EXECUTABLE`。测试使用私有临时 profile 和本地 HTTP 页面。
@@ -16,7 +26,7 @@ node --test src/browser/test/e2e/*.test.mjs
 
 ## 当前真实命令
 
-在仓库根目录运行 `npm run dev` 会先执行 `npm run build`，构建成功后再执行 `npm start`。构建失败时不会启动旧产物。
+Windows 和 macOS 在仓库根目录统一执行 `npm run dev`。先构建当前代码和平台组件，构建成功后自动检查 Langfuse、启动 TUI 并透传 `--` 后的参数。已配置的本机服务离线时会尝试启动。输入 `/exit` 正常退出后可以查看上报批次统计和桌面诊断文件路径。详见 [Langfuse 测试入口](../ops/langfuse/README.md)。
 
 根目录 `npm start` / `npm run start` 仅用于本地开发测试，使用 Node 原生 `--env-file-if-exists=.env.e2e.local` 自动加载本地测试模型，不写入持久化档案、不打印密钥。没有文件时正常继续；显式进程环境优先。正式安装的 `budingx` 入口不读取该文件，真实环境自行配置。预算与请求数只由显式 live e2e 脚本执行，交互启动不会执行这类计数限制。
 

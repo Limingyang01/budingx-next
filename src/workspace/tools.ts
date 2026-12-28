@@ -214,7 +214,7 @@ export function createWorkspaceTools(
 
   const read: ToolHandler = {
     name: 'Read',
-    summary: 'Read a numbered text file or Jupyter notebook inside the workspace. Text files support an optional line range.',
+    summary: 'Read one workspace file by file_path. Text lines are numbered from 1. Read notebook cells or view a PNG/JPEG directly. Large PNGs may be resized. Use Glob to list files.',
     parameters: {
       type: 'object',
       properties: {
@@ -227,10 +227,11 @@ export function createWorkspaceTools(
     describe: (input) => describeFile('Read', input),
     capability: (): ToolCapability => 'read',
     target: (input) => ({ path: workspaceFilePath(input), kind: 'file' }),
-    async execute(input) {
+    async execute(input, context) {
       const path = workspaceFilePath(input)
       const result = readWorkspaceFile(workspace, {
         path,
+        attachImage: context?.vision !== false,
         offset: optionalNumber(input, 'offset'),
         limit: optionalNumber(input, 'limit'),
         allowEmptyRange: true
@@ -242,7 +243,13 @@ export function createWorkspaceTools(
         const image = result.image
         const size =
           image?.width && image?.height ? `${image.width}x${image.height}, ` : ''
-        return `[image ${image?.mime ?? 'unknown'}, ${size}${result.bytes} bytes] image content is not sent to the model yet`
+        const summary = `[image ${image?.mime ?? 'unknown'}, ${size}${result.bytes} bytes]`
+        if (context?.vision === false) return summary + '\n[图片未附加：当前模型不支持视觉输入]'
+        const attachment = result.attachment
+        if (!attachment) return summary + ' 图片未附加：格式、尺寸或文件内容不支持。请缩小图片或转成非隔行的 8-bit RGB/RGBA PNG 后重试。'
+        const resized = image?.width !== attachment.width || image.height !== attachment.height
+        const text = resized ? summary + ' → ' + attachment.width + 'x' + attachment.height : summary
+        return { text: text + ' 已附图片', images: [attachment] }
       }
       return result.bytes === 0 ? '[The file exists but its contents are empty.]' : result.text
     }
@@ -250,7 +257,7 @@ export function createWorkspaceTools(
 
   const write: ToolHandler = {
     name: 'Write',
-    summary: 'Create or overwrite a text file inside the workspace.',
+    summary: 'Create or overwrite a UTF-8 workspace file with its full content. Use Read first for an existing file and again if it changed. Use Edit for a small replacement.',
     parameters: {
       type: 'object',
       properties: {
@@ -273,7 +280,7 @@ export function createWorkspaceTools(
   const edit: ToolHandler = {
     name: 'Edit',
     summary:
-      'Replace an exact literal string in a file. The match must be unique unless replace_all is set.',
+      'Use Read first for an existing UTF-8 file and again if it changed. Match old_string literally, including whitespace but excluding Read line numbers. Include enough context for a unique match unless replace_all is true.',
     parameters: {
       type: 'object',
       properties: {
@@ -331,7 +338,7 @@ export function createWorkspaceTools(
   const grep: ToolHandler = {
     name: 'Grep',
     summary:
-      'Search file contents by regular expression inside the workspace. Supports output modes, context lines, type filters and pagination.',
+      'Search workspace text with a regex pattern. Defaults to file names. Set output_mode="content" for matching lines and context, or "count" for counts. Use glob to restrict files.',
     parameters: {
       type: 'object',
       properties: {

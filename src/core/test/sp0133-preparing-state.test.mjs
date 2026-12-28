@@ -2,6 +2,61 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
 
+test('browser key failure guides desktop observation and one input step before returning to Browser', async t => {
+  const seen = []
+  const requests = []
+  const capability = { supported: true, enabled: true, hasApplications: true }
+  const queue = [['Browser', 'keypress'], ['Computer', 'observe'], ['computer_snapshot', 'snapshot'], ['computer_keypress', 'keypress'], ['Browser', 'download'], ['Browser', 'snapshot']]
+  const tool = (name, desktopTool = false) => ({
+    name, desktopTool, describe: () => name,
+    async execute(input, ctx) {
+      seen.push([name, input.action])
+      if (name === 'Browser' && input.action === 'keypress') throw Object.assign(new Error('Unsupported shortcut'), { code: 'BROWSER_UNSUPPORTED' })
+      if (input.action === 'download') throw Object.assign(new Error('No direct link'), { code: 'BROWSER_DOWNLOAD_LINK_REQUIRED' })
+      if (name === 'Computer') ctx.desktopToolsReady([computer, tool('computer_snapshot', true), tool('computer_keypress', true), tool('Shell')])
+      return 'observed'
+    }
+  })
+  const computer = tool('Computer', true)
+  const session = new Session({
+    provider: { async *stream(req) {
+      requests.push(req)
+      const step = queue.shift()
+      if (step) yield { type: 'tool_call_delta', index: 0, callId: 'call-' + requests.length,
+        nameDelta: step[0], argsDelta: JSON.stringify({ action: step[1] }) }
+      else yield { type: 'text_delta', text: 'done' }
+      yield { type: 'message_completed', finishReason: step ? 'tool_calls' : 'stop' }
+    } },
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+    tools: [tool('Browser'), computer, tool('Shell')],
+    resolveComputerCapability: () => capability
+  })
+  t.after(() => session.dispose())
+  const run = options => new Promise(resolve => {
+    const off = session.on(event => { if (event.type === 'turn_finalized') { off(); resolve(event) } })
+    session.submit('导出网页图表后在桌面查看', { browserTask: true, ...options })
+  })
+  const expected = queue.slice()
+  assert.equal((await run()).outcome, 'completed')
+  assert.deepEqual(seen, expected)
+  const names = req => req.tools.map(tool => tool.name)
+  assert.deepEqual(names(requests[0]), ['Browser', 'Computer'])
+  assert.match(JSON.stringify(requests[1].messages.at(-1)), /computer_keypress/)
+  assert.deepEqual(names(requests[2]), ['Browser', 'Computer', 'computer_snapshot', 'computer_keypress'])
+  assert.match(JSON.stringify(requests[2].messages.at(-1)), /computer_keypress/)
+  assert.doesNotMatch(JSON.stringify(requests[3].messages.at(-1)), /computer_keypress/)
+  assert.match(JSON.stringify(requests[0].messages), /headless=false/)
+  queue.push(['Browser', 'keypress'])
+  await run({ allowedSkillTools: ['Browser'] })
+  assert.deepEqual(names(requests.at(-1)), ['Browser'])
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages.at(-1)), /computer_keypress/)
+  capability.enabled = false
+  await run()
+  assert.deepEqual(names(requests.at(-1)), ['Browser'])
+})
+
 const computerTool = { name: 'Computer', desktopTool: true, describe: () => 'Computer', execute: async () => 'fixture' }
 const snapshotTool = { name: 'windows_computer_use_snapshot', desktopTool: true, describe: () => 'snapshot', execute: async () => 'tree' }
 

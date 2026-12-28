@@ -115,7 +115,7 @@ export function buildRequestBody(
 }
 
 /** 构造 OTLP 上报请求 init。协议字段由 Langfuse 公开规范规定。 */
-function buildRequestInit(body: string, publicKey: string, secretKey: string): RequestInit {
+export function buildRequestInit(body: string, publicKey: string, secretKey: string): RequestInit {
   const credential = Buffer.from(`${publicKey}:${secretKey}`).toString('base64')
   return {
     method: 'POST',

@@ -13,16 +13,70 @@ export type ToolImage = { mediaType: 'image/png' | 'image/jpeg'; data: string; w
 export type ToolResult = string | { text: string; images?: readonly ToolImage[] }
 type ToolOwner = { sessionId: string; permissionMode?: PermissionMode; browserTask?: boolean }
 
+export type AttachmentTarget = {
+  app: string; pid: number; processStartedAt: string; hwnd: string; ownerHwnd?: string | null; title: string
+  mainWindow?: boolean
+  preferredWindow?: boolean
+  onScreen?: boolean
+  windowRole?: 'window' | 'sheet' | 'dialog'
+  filePicker?: boolean
+  focusedSearch?: boolean
+  focusSource?: 'axWindow' | 'axElement'
+  foreground?: boolean
+}
+
+export type FileDirectory = 'desktop' | 'documents' | 'downloads' | 'workspace'
+export type TransferDiagnostics = {
+  attachmentStage: string
+  attachmentFileReady?: boolean
+  attachmentBlockedReason?: string
+  filePickerState?: 'none' | 'open' | 'sheet'
+  fileResolveState?: 'resolved' | 'ambiguous' | 'missing' | 'changed'
+  fileSelectionState?: 'selected' | 'mismatch' | 'unconfirmed'
+  transferStage?: 'resolve' | 'open_entry' | 'picker' | 'selected' | 'verify' | 'send' | 'unknown'
+}
+
 export type ToolContext = {
+  downloadReceipt?(receipt: {
+    source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
+    state: 'completed' | 'failed' | 'cancelled' | 'timeout' | 'pending' | 'armed' | 'triggered' | 'waiting' | 'dispatched' | 'downloading' | 'validating' | 'publishing' | 'unconfirmed'
+    metrics?: object
+    persistent?: boolean
+    phase?: string
+    id?: string
+    code?: string
+    artifact?: { bytes: number; path?: string; sha256?: string }
+  }): void
+  conversationResult?(state: string, dispatched: boolean, verified: boolean, reason?: string): void
+  desktopWindow?(target: AttachmentTarget): void
+  attachmentNotDispatched?(): void
+  attachmentSelected?(state?: 'selected' | 'mismatch'): void
+  attachmentDiagnostics?(): TransferDiagnostics
+  prepareAttachment?(fileName: string, recipient: string | undefined, target: AttachmentTarget, stem?: string,
+    directory?: FileDirectory): Promise<{ path: string; bytes: number; sha256: string }>
+  observeAttachment?(target: AttachmentTarget, visual: boolean): void | string
+  verifyAttachment?(action: string, input: unknown, target: AttachmentTarget, confirmation?: unknown, verifyRecipient?: (contact: string) => Promise<boolean>): Promise<void | { attachmentNavigation: boolean; selectionPath?: string; bytes?: number; openEntry?: boolean }>
+  commandReceipt?(result: CommandResult): void
   /** Trusted host scope for an explicit /browser task, never read from model arguments. */
   browserTask?: boolean
   /** An explicit false prevents opening a desktop capture for a text-only model. */
   vision?: boolean
   desktopToolsReady?(tools: readonly ToolHandler[]): void
+  desktopStage?(stage: 'window_check' | 'validation' | 'protection' | 'engine' | 'postcheck' | 'activation'): void
+  /** An authorized observation was validated, not just requested. */
+  desktopObserved?(): void
+  /** One validated read-only frame after an uncertain action. Never replay the action. */
+  desktopRecoveryFrame?(image: ToolImage): boolean
+  desktopRecovery?(kind: 'fresh_frame' | 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot' |
+    'main_window_selected' | 'foreground_protection_check'): void
+  /** Project only allowlisted field names and types at the receiving handler. */
+  traceToolInput?(name: string, input: unknown): void
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void
   /** Metadata-only desktop action receipt; never includes input text or screen content. */
+  desktopEvidence?(result: unknown): void
   desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown' }): void
-  desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' | 'snapshotEngine', ms: number): void
+  desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' |
+    'snapshotEngine' | 'recipientCheck' | 'attachmentDispatch', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string
   sessionId?: string

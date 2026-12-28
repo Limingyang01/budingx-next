@@ -1,0 +1,126 @@
+import type { TraceAttributes } from './observability.js'
+import type { ToolCall } from './provider.js'
+
+// OTLP attributes are exported even when content capture is off. No arbitrary
+// keys, argument values, error messages or window identifiers may cross here.
+const known = new Set([
+  'action', 'window', 'app', 'query', 'elementId', 'value', 'text', 'keys', 'thenKeys', 'button',
+  'language', 'region', 'maxWidth', 'maxResults', 'maxBytes', 'controlType', 'ocrFallback', 'resolveControl',
+  'x', 'y', 'coordinateSpace', 'deltaX', 'deltaY', 'path', 'condition', 'timeoutMs', 'appear',
+  'includeScreenshot', 'dispatch', 'method', 'modifiers', 'windowTitle', 'nativeWindowHandle',
+  'processId', 'scope', 'browserTab', 'redactedFields', 'id', 'element_id', 'loc', 'arguments',
+  'contact', 'attachmentConfirmation', 'expectDownload', 'downloadId', 'mode', 'verify', 'useSession',
+  'ref', 'selector', 'url', 'sessionId', 'pageId', 'key', 'submit', 'clear', 'for', 'wait', 'headless'
+])
+
+const reasons = [
+  'history_metadata_only', 'invalid_read_option', 'ocr_language', 'ocr_unavailable', 'ocr_capture', 'ocr_failed',
+  'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
+  'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
+  'protected_title', 'password_control', 'scope_denied', 'not_foreground', 'window_changed', 'no_text_receiver',
+  'missing_contact', 'invalid_contact', 'contact_too_long', 'contact_not_named', 'conversation_fields',
+  'transfer_not_named', 'attachment_unavailable', 'attachment_unverified', 'native_refused', 'overlay_not_ready',
+  'sheet_unconfirmed', 'window_check_unavailable', 'mac_launch_unconfirmed', 'desktop_steps', 'desktop_time',
+  'hit_window', 'hit_owner', 'hit_bounds', 'hit_outside', 'hit_missing', 'hit_stop', 'hit_sheet',
+  'missing_window', 'invalid_window', 'engine_refused', 'app_unavailable', 'app_ambiguous'
+] as const
+export type DiagnosticReason = typeof reasons[number]
+
+export function failureMetadata(error: unknown, code: string): TraceAttributes {
+  const reason = error instanceof Error && 'diagnosticReason' in error
+    ? reasons.find(item => item === error.diagnosticReason) : undefined
+  const required: Partial<Record<DiagnosticReason, string>> = {
+    missing_contact: 'contact', conversation_fields: 'action,contact',
+    missing_target: 'elementId|x+y', missing_query: 'query', missing_element: 'elementId',
+    missing_text: 'text', missing_value: 'value', invalid_keys: 'keys', invalid_window: 'window'
+  }
+  return { originalErrorCode: code, reason: reason ?? code,
+    ...(reason && required[reason] ? { requiredTarget: required[reason] } : {}) }
+}
+
+const macFields = new Set(['fileName', 'directory', 'maxDepth', 'maxNodes', 'intervalMs', 'milliseconds'])
+
+export function fieldShape(input: unknown, mac = false) {
+  const object = input !== null && typeof input === 'object' && !Array.isArray(input)
+  const keys = object ? Object.keys(input) : []
+  const fields = keys.filter(key => known.has(key) || (mac && macFields.has(key))).sort()
+  const types = fields.map(key => {
+    const value = Object.getOwnPropertyDescriptor(input, key)?.value
+    const type = value === null ? 'null' : Array.isArray(value) ? (value.length ? 'array' : 'empty_array')
+      : typeof value === 'string' && !value.trim() ? 'blank' : typeof value
+    return key + ':' + type
+  })
+  return {
+    fields: fields.join(',') || 'none',
+    types: types.join(',') || 'none',
+    unknown: keys.length - fields.length,
+    state: !object ? 'non_object' : keys.length ? 'object' : 'empty_object'
+  }
+}
+
+export function argumentMetadata(call: ToolCall, input: unknown, invalid = false, mac = false): TraceAttributes {
+  const stats = call.diagnostics
+  const parsed = fieldShape(input, mac)
+  const state = invalid ? 'invalid_json' : call.arguments ? parsed.state :
+    stats?.argumentFormat === 'empty_object' ? 'empty_object' :
+    stats?.argumentFormat === 'null' ? 'null' : stats?.argumentFragments ? 'empty_string' : 'omitted'
+  return {
+    ...stats,
+    assembledBytes: Buffer.byteLength(call.arguments),
+    argumentState: state,
+    parsedFields: parsed.fields,
+    parsedTypes: parsed.types,
+    unknownFieldCount: parsed.unknown,
+    effectiveFields: parsed.fields,
+    effectiveTypes: parsed.types,
+    hookRewritten: false
+  }
+}
+
+export function metadata(values: TraceAttributes): TraceAttributes {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) =>
+    ['langfuse.observation.metadata.' + key, value]))
+}
+
+export function browserMetrics(input: unknown): TraceAttributes {
+  const result: TraceAttributes = {}
+  if (!input || typeof input !== 'object') return result
+  for (const key of ['clickLocateMs', 'clickActivateMs', 'clickGuardMs', 'clickDispatchMs', 'clickVerifyMs',
+    'clickCleanupMs', 'mouseMoveMs', 'mouseDownMs', 'mouseUpMs', 'clickRecheckMs', 'downloadWatch', 'beginMs', 'firstByteMs', 'downloadMs', 'validationMs', 'publishMs', 'viewportWidth',
+    'viewportHeight', 'viewportScale', 'downloadBegin', 'originMatched', 'frameMatched']) {
+    const value = Object.getOwnPropertyDescriptor(input, key)?.value
+    if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value) && value >= 0))
+      result[key] = value
+  }
+  return result
+}
+
+// Project only engine enums. Never export native error descriptions or labels.
+export function engineMetadata(value: unknown): TraceAttributes {
+  const data = value as {pickerAction?: unknown;receipt?: Record<string, unknown>; truncation?: Record<string, unknown>}
+  const output: TraceAttributes = {}
+  if (typeof data?.pickerAction === 'string' && ['file_url','go_to_folder','sequence','other_key','native_selection'].includes(data.pickerAction))
+    output.pickerAction = data.pickerAction
+  const receipt = data?.receipt
+  const pick = (field: string, key: string, allowed: string[]) => {
+    const v = receipt?.[field]
+    if (typeof v === 'string' && allowed.includes(v)) output[key] = v
+  }
+  pick('pickerPhase','pickerAction',['row_select','sheet_discovery','sheet_read','sheet_ambiguous','field_discovery',
+    'sheet_focus','path_input','path_check','path_return',
+    'sheet_close','panel_check','selection_check','panel_open'])
+  pick('activationPhase','activationPhase',['app','space','window','readback'])
+  pick('spaceState','spaceState',['not_requested','already_active','unavailable','switch_requested','verified','unconfirmed'])
+  pick('state','engineState',['confirmed_change','confirmed_no_change','partial','dispatched_unverified','suspected_noop','refused','indeterminate'])
+  pick('evidence','engineEvidence',['verified_change','verified_no_change','primary_change_verified_cleanup_failed',
+    'delivery_accepted','operation_still_running','observed_no_change','request_refused','response_lost','completion_unknown'])
+  pick('mechanism','engineMechanism',['composite','accessibility_action','accessibility_value','process_targeted_events',
+    'window_targeted_events','global_events','clipboard_transaction','native_framework','browser_protocol','capture_pipeline'])
+  pick('mode','engineMode',['background','foreground'])
+  pick('retrySafety','engineRetrySafety',['safe','unsafe','not_applicable'])
+  if (typeof receipt?.units === 'number' && Number.isSafeInteger(receipt.units) && receipt.units > 0)
+    output.engineUnits = receipt.units
+  const reasons = ['depth','elements','children','deadline','incompleteAX'].filter(k=>data?.truncation?.[k]===true)
+  if (reasons.length) output.axTruncation = reasons.join('_')
+  return output
+}

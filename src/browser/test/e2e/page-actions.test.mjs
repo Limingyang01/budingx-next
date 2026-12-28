@@ -70,6 +70,209 @@ test('SP012 real Chromium page operations', { skip: process.env.BUDINGX_BROWSER_
   const observe = async (expression) =>
     (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, page.sessionId)).result.value
   await run('navigate', { url: origin, wait: 'domcontentloaded' })
+  await t.test('verify a single click by semantic outcome, never replay uncertain effects', async () => {
+    await observe(`{
+      const b = document.createElement('button')
+      b.id = 'expand'
+      b.setAttribute('aria-expanded','false')
+      b.textContent = 'More'
+      window.times = 0
+      b.onclick = () => { window.times++; setTimeout(() => {
+        b.setAttribute('aria-expanded','true')
+        b.textContent = 'Download'
+      }, 80) }
+      document.body.prepend(b)
+    }`)
+    const result = await run('click', { selector:'#expand', verify:{ type:'expanded' } })
+    assert.equal(result.verification, 'verified')
+    assert.equal(result.dispatch, 'sent')
+    assert.ok(result.metrics.clickDispatchMs >= 0)
+    assert.ok(result.metrics.viewportWidth > 0)
+    assert.ok(result.metrics.clickCleanupMs >= 0)
+    const expanded = await run('click', { selector:'#expand', verify:{ type:'expanded' } })
+    assert.equal(expanded.dispatch, 'not_needed')
+    const uncertain = await run('click', { selector:'#expand', verify:{type:'visibleText',value:'Down'}, timeout:450 })
+    assert.equal(uncertain.verification, 'unconfirmed')
+    assert.equal(await observe('window.times'), 2)
+    await assert.rejects(run('click', {selector:'#expand',verify:{type:'changed'}}), {code:'BROWSER_INVALID_ARGUMENT'})
+    assert.equal(await observe('window.times'), 2)
+    await observe('document.querySelector("#expand").remove()')
+    const region = (await run('snapshot')).refs.find(item => item.name === 'Increment')
+    await observe("document.getElementById('b').onclick=e=>{b.textContent='Increased'}")
+    try {
+      const changed = await run('click', { ref:region.ref, verify:{type:'changed',ref:region.ref} })
+      assert.equal(changed.verification, 'verified')
+    } finally {
+      await observe("b.textContent='Increment';b.onclick=e=>{ if(e.isTrusted) count.textContent=+count.textContent+1 }")
+    }
+  })
+  await t.test('menu click returns scoped live refs without a second lookup or guessing among old menus', async () => {
+    await observe(`{
+      const section = document.createElement('section')
+      section.id = 'quick'
+      section.innerHTML = '<button aria-haspopup="menu" aria-controls="new-menu" id="more">More</button><div role="menu"><button role="menuitem">Download</button></div><div role="menu" id="new-menu" hidden><button role="menuitem">Download</button><button role="menuitem">Download History</button></div>'
+      document.body.prepend(section)
+      document.getElementById('more').onclick = () => setTimeout(() => { document.getElementById('new-menu').hidden = false }, 80)
+    }`)
+    try {
+      const menu = await run('click', {selector:'#more',verify:{type:'visibleText',value:'Download'}})
+      assert.equal(menu.dispatch,'sent')
+      const repeated = await run('click', {selector:'#more',verify:{type:'visibleText',value:'Download'}})
+      assert.equal(repeated.dispatch, 'not_needed')
+      assert.equal(repeated.menu.items[0].ref, menu.menu.items[0].ref)
+      assert.deepEqual(menu.menu.items.map(item=>item.name),['Download','Download History'])
+      assert.equal(menu.menu.untrusted,true)
+      for(const key of ['mouseMoveMs','mouseDownMs','mouseUpMs','clickRecheckMs']) assert.ok(menu.metrics[key] >= 0)
+      const clicked = await run('click',{ref:menu.menu.items[0].ref})
+      assert.equal(clicked.dispatch,'sent')
+    } finally { await observe("document.getElementById('quick').remove()") }
+  })
+  await t.test('search input, submit button and results have distinct observable states', async () => {
+    await observe(`{
+      const form = document.createElement('form')
+      form.id = 'lookup'
+      form.innerHTML = '<input type="search" placeholder="Report"><input type="submit" value="Search reports"><output>Report233</output><button type="button"><svg><title>Reset filters</title></svg></button>'
+      window.searchSubmits = 0
+      window.submitClicks = []
+      window.addEventListener('click', window.trackSubmit = e => {
+        if (e.target.type === 'submit') window.submitClicks.push(e)
+      }, true)
+      form.onsubmit = e => { e.preventDefault(); window.searchSubmits++; form.querySelector('output').textContent = form.elements[0].value }
+      document.body.prepend(form)
+    }`)
+    try {
+      const { refs } = await run('snapshot')
+      const field = refs.find(row => row.name === 'Report')
+      const button = refs.find(row => row.name === 'Search reports')
+      const typed = await run('type', { ref: field.ref, text: 'Report C05' })
+      assert.equal(await observe("lookup.querySelector('output').textContent"), 'Report233')
+      assert.equal(field.role, 'searchbox')
+      assert.equal(typed.enterSent, false)
+      assert.equal(button.role, 'button')
+      assert.ok(refs.some(row => row.name === 'Reset filters'))
+      await run('click', { ref: button.ref })
+      assert.equal(await observe("lookup.querySelector('output').textContent"), 'Report C05')
+      const submitted = await run('type', { ref: field.ref, text: 'Report C06', clear: true, submit: true })
+      assert.equal(submitted.enterSent, true)
+      assert.deepEqual(await observe('window.submitClicks.map(e => [e.isTrusted, e.detail, e.defaultPrevented])'),
+        [[true, 1, false], [true, 0, false]])
+      assert.equal(await observe("lookup.querySelector('output').textContent"), 'Report C06')
+      assert.equal(await observe('window.searchSubmits'), 2)
+      await run('pressKey', { ref: field.ref, key: 'Enter' })
+      assert.equal(await observe('window.searchSubmits'), 3)
+      await observe(`lookup.elements[0].onkeydown = () => {
+        const substitute = document.createElement('button')
+        substitute.type = 'submit'
+        lookup.prepend(substitute)
+      }`)
+      const changed = await run('pressKey', { ref: field.ref, key: 'Enter' })
+      assert.equal(await observe('window.searchSubmits'), 3)
+      assert.equal(changed.state, 'outcome_unknown')
+    } finally {
+      await observe("window.removeEventListener('click', window.trackSubmit, true); lookup.remove()")
+    }
+  })
+  await t.test('pressKey accepts desktop names and uses only the currently focused editable field', async () => {
+    await observe('query.focus()')
+    await run('pressKey', { key: 'down' })
+    assert.equal(await observe('out.textContent'), 'highlighted')
+    await run('pressKey', { key: 'esc' })
+    assert.equal(await observe('out.textContent'), 'closed')
+    await observe('password.focus()')
+    await assert.rejects(run('pressKey', { key: 'SelectAll' }), { code: 'BROWSER_PASSWORD_FIELD' })
+    await assert.rejects(run('pressKey', { key: 'Enter' }), { code: 'BROWSER_PASSWORD_FIELD' })
+    await observe('password.blur()')
+    await assert.rejects(run('pressKey', { key: 'Enter' }), { code: 'BROWSER_ELEMENT_NOT_EDITABLE' })
+  })
+  await t.test('click waits for a late menu without replaying the action', async () => {
+    await observe(`window.clicks = 0; setTimeout(() => {
+      const btn = document.createElement('button')
+      btn.id = 'late'
+      btn.textContent = 'Late menu'
+      btn.onclick = () => window.clicks++
+      document.body.prepend(btn)
+    }, 140)`)
+    try {
+      await run('click', { text: 'Late menu', timeout: 2000 })
+      assert.equal(await observe('window.clicks'), 1)
+    } finally {
+      await observe("document.getElementById('late')?.remove()")
+    }
+  })
+  await t.test('a focused key never follows a switch of input between lookup and dispatch', async () => {
+    await observe(`query.focus(); window.receivedKeys = 0
+      document.addEventListener('keydown', () => window.receivedKeys++, {once:true})`)
+    let change
+    await assert.rejects(page.run('pressKey', { key: 'Enter' }, signal, () => {
+      change ??= observe('password.focus()')
+    }), { code: 'BROWSER_STALE_REF' })
+    await change
+    assert.equal(await observe('window.receivedKeys'), 0)
+    await observe('password.blur()')
+  })
+  await t.test('invalid wait selector returns a CSS diagnostic', async () => {
+    await assert.rejects(run('wait', { for: 'selector', value: 'button:has-text("OK")' }), {
+      code: 'BROWSER_INVALID_SELECTOR', message: /CSS/
+    })
+  })
+  await t.test('select cannot choose a disabled optgroup child', async () => {
+    await observe(`choice.insertAdjacentHTML('beforeend', '<optgroup disabled><option value="c">Cherry</option></optgroup>')`)
+    try {
+      await assert.rejects(run('select', { selector: '#choice', value: 'c' }), {
+        code: 'BROWSER_ELEMENT_NOT_EDITABLE'
+      })
+    } finally {
+      await observe("choice.lastChild.remove()")
+    }
+  })
+  await t.test('window scroll rejects negative distance instead of reporting success', async () => {
+    await assert.rejects(run('scroll', { direction: 'down', amount: -1 }), { code: 'BROWSER_INVALID_ARGUMENT' })
+  })
+  await t.test('click rejects conflicting targets without dispatch', async () => {
+    await assert.rejects(run('click', { selector: '#b', text: 'Other' }), { code: 'BROWSER_INVALID_ARGUMENT' })
+    assert.equal(await observe('count.textContent'), '0')
+  })
+  await t.test('text target changing on mouse move cancels click', async () => {
+    await observe(`{
+      const card = document.createElement('div')
+      card.id = 'changing'
+      card.textContent = 'Preview'
+      card.onmousemove = () => { card.textContent = 'Publish' }
+      card.onclick = () => { card.dataset.clicked = 'yes' }
+      document.body.prepend(card)
+    }`)
+    try {
+      await assert.rejects(run('click', { text: 'Preview' }), { code: 'BROWSER_STALE_REF' })
+      assert.equal(await observe('changing.dataset.clicked'), undefined)
+    } finally {
+      await observe('changing.remove()')
+    }
+  })
+  await t.test('click recovers from invalid CSS using exact text or a pointer card ref', async () => {
+    await observe(`{
+      const cards = document.createElement('section')
+      cards.id = 'cards'
+      cards.innerHTML = '<div style="cursor:pointer"><span>Chart   A01</span></div><div hidden>Chart A01</div><div>Chart A010</div>'
+      cards.addEventListener('click', e => { if (e.isTrusted) cards.dataset.clicked = e.target.innerText })
+      document.body.prepend(cards)
+    }`)
+    try {
+      await assert.rejects(run('click', { selector: 'text=Chart A01' }), {
+        code: 'BROWSER_INVALID_SELECTOR', message: /CSS.*ref.*text/
+      })
+      await run('click', { text: 'Chart A01' })
+      assert.equal(await observe('cards.dataset.clicked'), 'Chart A01')
+      const rows = (await run('snapshot')).refs.filter(row => row.name === 'Chart A01')
+      assert.equal(rows.length, 1)
+      await observe("cards.dataset.clicked = ''; cards.lastChild.textContent = 'Chart A01'")
+      await assert.rejects(run('click', { text: 'Chart A01' }), { code: 'BROWSER_ELEMENT_AMBIGUOUS' })
+      assert.equal(await observe('cards.dataset.clicked'), '')
+      await run('click', { ref: rows[0].ref })
+      assert.equal(await observe('cards.dataset.clicked'), 'Chart A01')
+    } finally {
+      await observe('cards.remove()')
+    }
+  })
   await t.test('AC-PA-01/02/03 unrelated mutation preserves ref, replacement blocks input', async () => {
     const snap = await run('snapshot')
     const ref = snap.refs.find((el) => el.name === 'Increment').ref

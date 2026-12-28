@@ -23,6 +23,7 @@ export function DoctorDialog({ context, close, input }: {
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="gray">
       <Text bold>{pick('诊断', 'Diagnostics')}</Text>
+      {context.computerPermissions?.capabilitySummary && <Text>Computer · {context.computerPermissions.capabilitySummary}</Text>}
       {!report && <Text dimColor>{pick('诊断数据不可用', 'Diagnostics unavailable')}</Text>}
       {report && report.sections.map((section) => (
         <Box key={section.title} flexDirection="column" marginTop={1}>

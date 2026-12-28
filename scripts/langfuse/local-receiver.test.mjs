@@ -144,3 +144,37 @@ test('receiver serves the read-only viewer page and the open query endpoint', as
     await new Promise((resolve) => server.close(resolve))
   }
 })
+
+test('receiver exposes diagnostic metadata and reported token usage even when requesting metadata only', async t=>{
+  const {server,store}=createReceiver({keys:{publicKey:'test',secretKey:'test'}})
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const attrs = {
+    'langfuse.observation.metadata.action':'open_conversation',
+    'langfuse.observation.metadata.conversationVerified':'false',
+    'langfuse.observation.metadata.retryCount':'2',
+    'langfuse.observation.metadata.contact':'PRIVATE',
+    'langfuse.observation.input':'PRIVATE',
+    'langfuse.observation.usage_details':'{"input":34,"output":7,"secret":"PRIVATE"}'
+  }
+  const [row]=toObservations(otlpBody([{name:'tool.Computer',traceId:'a',spanId:'b',
+    attributes:Object.entries(attrs).map(([key,stringValue])=>({key,value:{stringValue}}))}]))
+  store.observations.push({...row,metadata:{outcome:'success'}})
+  const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/public/v2/observations?fields=core,basic,metadata',
+    {headers:{Authorization:'Basic '+Buffer.from('test:test').toString('base64')}})
+  const [item]=(await response.json()).data
+  assert.equal(item.metadata.action,'open_conversation')
+  assert.equal(item.metadata.conversationVerified,false)
+  assert.equal(item.metadata.retryCount,2)
+  assert.deepEqual(item.usageDetails,{input:34,output:7})
+  assert.doesNotMatch(JSON.stringify(item),/PRIVATE/)
+})
+
+test('limited queries include the latest round instead of the oldest fixture',async t=>{
+  const {server,store}=createReceiver()
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  store.observations.push({id:'older',startTime:'1000'},{id:'latest',startTime:'2000'})
+  const response=await fetch('http://127.0.0.1:'+server.address().port+'/ui/observations?limit=1')
+  assert.equal((await response.json()).data[0].id,'latest')
+})

@@ -31,7 +31,8 @@ import type { InkApprovalGateway } from './approval.js'
 import { parseCommandInput } from './commands/registry.js'
 import { changePermissionMode, discoverSkillCommands, effortDisplayLabel, formatTokens, interactiveModeLabel, runCommand, type CommandContext, type CommandOutcome } from './commands.js'
 import { EditorBuffer, INPUT_LENGTH_LIMIT } from './editor/buffer.js'
-import { useWheel } from './editor/mouse.js'
+import { useMouse } from './editor/mouse.js'
+import { SelectionContext, useSelection } from './editor/selection.js'
 import { applyKey } from './editor/keys.js'
 import { formatDuration, reduceFrame, renderTextLines } from './render/reducer.js'
 import { ACCENT, renderHeader, sessionTopic, setupHint, terminalStrategy, terminalTitle } from './render/header.js'
@@ -206,7 +207,10 @@ export function App({
   const zh = strategy === 'pixel'
   const [frame, dispatch] = useReducer(
     (state: ReturnType<typeof initialFrame>, action: { event: SessionEvent; toolElapsedMs?: number }) =>
-      reduceFrame(state, action.event, { width, english: !zh, toolElapsedMs: action.toolElapsedMs }),
+      reduceFrame(state, action.event, {
+        width, english: !zh, toolElapsedMs: action.toolElapsedMs,
+        platformLabel: action.event.type === 'tool_call_completed' ? commandContext.computerPermissions?.platformLabel : undefined
+      }),
     commandContext.permission?.policy.getMode(),
     (mode) => reduceFrame(initialFrame(mode ?? 'read_only'), {
       type: 'conversation_restored', messages: [...session.history]
@@ -272,6 +276,7 @@ export function App({
   const maxScroll = Math.max(0, contentHeight - viewport.clientHeight)
   const offset = Math.min(scrollTop ?? maxScroll, maxScroll)
   const scrolled = fullScreen && offset < maxScroll
+  const selection = useSelection(offset, viewport.clientHeight, width, commandContext.diagnostics?.copyToClipboard ?? copyToClipboard)
   const unseenMessages = scrolled && !transcriptMode ? Math.max(0, frame.transcript.length - historyCountAtScroll) : 0
   function scrollHistory(lines: number) {
     setThinkingTarget(undefined)
@@ -564,6 +569,14 @@ export function App({
   const [, bumpEditor] = useReducer((n: number) => n + 1, 0)
   const ctrlC = useRef(0)
   const pick = (a: string, b: string) => (zh ? a : b)
+  const topHint = pick('回到顶部 · Ctrl+Home', 'Jump to top · Ctrl+Home')
+  const endHint = pick('回到最新 · Ctrl+End', 'Jump to bottom · Ctrl+End')
+  const unread = unseenMessages > 0 ? pick(`${unseenMessages} 条新消息 · `, `${unseenMessages} new messages · `) : ''
+  const directions = offset > 0 ? topHint + '   ' + endHint : endHint
+  const shortcuts = offset > 0 ? 'Ctrl+Home  Ctrl+End' : 'Ctrl+End'
+  const scrollHint = [unread + directions, unread + shortcuts, shortcuts, 'Ctrl+End']
+    .find(label => stringWidth(label) <= width)
+  const borderHint = width >= stringWidth(topHint) + 4 ? topHint : 'Ctrl+Home'
   const effort = commandContext.effort
   const [effortIndex, setEffortIndex] = useState<number>()
   // 0.5.4：上下文占用用「饼图字形 + 百分比」显示（类似参考实现的状态栏），
@@ -1021,7 +1034,10 @@ export function App({
     const base = permission && !literal
       ? workspacePromptOptions(outgoing, permission.workspace, permission.policy)
       : undefined
-    session.submit(outgoing, { ...(base ?? {}), ...(images.length ? { images } : {}), preserveWhitespace: literal })
+    session.submit(outgoing, {
+      ...(base ?? {}), ...(images.length ? { images } : {}), preserveWhitespace: literal,
+      steer: session.isBusy
+    })
     if (consumed.size > 0) {
       setPastedImages((previous) => {
         const next = new Map(previous)
@@ -1162,6 +1178,7 @@ export function App({
     [session, gateway, editor, deliverEvent, refreshContextInfo, requestSuggestion, clearSuggestion]
   )
   usePaste((text) => {
+    selection.clear()
     if (mcpPrompt) return
     if (managerDone.current) {
       managerInput.current?.paste(text)
@@ -1205,6 +1222,14 @@ export function App({
     )
   })
   useInput((text, key) => {
+    if (selection.active()) {
+      if (key.ctrl && text.toLowerCase() === 'c') {
+        selection.copySelection()
+        return
+      }
+      selection.clear()
+      if (key.escape) return
+    }
     if (mcpPrompt) {
       if (text.toLowerCase() === 'y') mcpElicitation?.answer('accept')
       else if (text.toLowerCase() === 'n') mcpElicitation?.answer('decline')
@@ -1542,6 +1567,10 @@ export function App({
     }
     if (!transcriptMode && !frame.approval && key.ctrl && text === 'r') {
       setSearch({ text: '', index: 0 })
+      return
+    }
+    if (fullScreen && key.ctrl && (key.home || key.upArrow) && !commandConfirm && !frame.approval) {
+      scrollHistory(-maxScroll)
       return
     }
     if (fullScreen && key.ctrl && key.end) {
@@ -1891,12 +1920,15 @@ export function App({
     if (overlayDismissed && (text || key.backspace)) setOverlayDismissed(false)
     if (text || key.backspace || key.delete) markTyping()
   })
-  useWheel(fullScreen, (lines) => {
+  useMouse(fullScreen, (lines) => {
+    selection.clear()
     if (sideEntry) {
       scrollSide(lines)
       return
     }
     if (!modelManagerOpen && !rulesManagerOpen && !computerPermissionsOpen && !resumeOpen && !exportOpen && !rewindOpen && !contextOpen && !agentsOpen && !statusOpen && !statsOpen && !doctorOpen && !dialog) scrollHistory(lines)
+  }, event => {
+    if (!managerDone.current && !sideEntry && !dialog && !mcpPrompt && !frame.approval) selection.pointer(event)
   })
   const config = commandContext.getConfig()
   const footerHint = setupHint(config, strategy)
@@ -2201,15 +2233,17 @@ export function App({
               </Text>
             ))}
           </Box>
-          <HistoryWindow entries={displayedHistory} width={width} height={viewport.clientHeight}
-            offset={Math.max(0, offset - headerMetrics.height)} fullScreen={fullScreen}
-            ascii={!zh} expanded={transcriptMode && transcriptExpanded}
-            thinkingView={transcriptMode ? { toggledIds: toggledThinking, selectedId: selectedThinking } : undefined}
-            targetIndex={messageMatch ?? (transcriptMode ? thinkingTarget : undefined)}
-            onTargetOffset={revealHistory} onPriorRowsChanged={correctPriorRows} />
-          {liveEntry && (
-            <TranscriptMessage entry={liveEntry} ascii={!zh} width={width} />
-          )}
+          <SelectionContext.Provider value={fullScreen ? selection.registry : undefined}>
+            <HistoryWindow entries={displayedHistory} width={width} height={viewport.clientHeight}
+              offset={Math.max(0, offset - headerMetrics.height)} fullScreen={fullScreen}
+              ascii={!zh} expanded={transcriptMode && transcriptExpanded}
+              thinkingView={transcriptMode ? { toggledIds: toggledThinking, selectedId: selectedThinking } : undefined}
+              targetIndex={messageMatch ?? (transcriptMode ? thinkingTarget : undefined)}
+              onTargetOffset={revealHistory} onPriorRowsChanged={correctPriorRows} />
+            {liveEntry && (
+              <TranscriptMessage entry={liveEntry} ascii={!zh} width={width} />
+            )}
+          </SelectionContext.Provider>
           {previewTools.map((name, index) => (
             <Text key={index} color={ACCENT} wrap="truncate-end">
               {pick('● ', '* ')}{name}{pick(' · 接收参数…', ' · Receiving arguments…')}
@@ -2382,14 +2416,13 @@ export function App({
         )}
         {scrolled && (
           <Box justifyContent="flex-end">
-            <Text color={ACCENT} wrap="truncate-end">
-              {unseenMessages > 0 && pick(`${unseenMessages} 条新消息 · `, `${unseenMessages} new messages · `)}
-              {pick('回到最新 · Ctrl+End', 'Jump to bottom · Ctrl+End')}
-            </Text>
+            <Text color={ACCENT} wrap="truncate-end">{scrollHint}</Text>
           </Box>
         )}
         {fullScreen && completionMenu}
-        {fullScreen && (
+        {fullScreen && (maxScroll > 0 && !scrolled && !composerHidden && !search && !completionMenu && width >= 12 ? (
+          <Text color={ACCENT} wrap="truncate-end">{'─'.repeat(width - stringWidth(borderHint) - 1)} {borderHint}</Text>
+        ) : (
           <Box
             height={1}
             borderStyle="single"
@@ -2398,7 +2431,7 @@ export function App({
             borderRight={false}
             borderBottom={false}
           />
-        )}
+        ))}
         <Box ref={inputBox}>
           {composerHidden ? null : search ? (
             <Box flexDirection="column">
@@ -2452,7 +2485,7 @@ export function App({
           <Box flexDirection="column" flexShrink={0} height={footerHeight + (footerHint ? 1 : 0) + (frame.computerActivity ? 1 : 0)}>
             {frame.computerActivity && (
               <Text color="cyan" wrap="truncate-end">
-                Computer · {frame.computerActivity.app} · {frame.computerActivity.state === 'paused'
+                Computer · {commandContext.computerPermissions?.platformLabel ?? pick('未连接', 'Disconnected')} · {frame.computerActivity.app} · {frame.computerActivity.state === 'paused'
                   ? pick('已暂停', 'Paused') : frame.computerActivity.action}
                 {' · '}{pick('第', 'Step ')}{frame.computerActivity.step}{pick(' 步', '')}
                 {' · '}{Math.floor(frame.computerActivity.elapsedMs / 1000)}s
@@ -2499,6 +2532,7 @@ export function App({
           </Box>
         )}
       </Box>
+      {selection.overlay}
     </Box>
   )
 }

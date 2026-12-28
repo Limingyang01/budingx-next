@@ -1,4 +1,4 @@
-# SP004 agent-observability §4.7.3：本机 Langfuse 启停控制。
+﻿# SP004 agent-observability §4.7.3：本机 Langfuse 启停控制。
 # start 先初始化凭据，再 docker compose up -d；stop 仅停容器，保留数据卷与凭据。
 # 禁止 down -v（会删除本实例数据）。Windows 无 Docker CLI 时走 WSL 并保活。
 param(
@@ -52,6 +52,20 @@ if (Get-Command docker -ErrorAction SilentlyContinue) {
   $pathOutput = & wsl -d $Distro --exec wslpath -a $windowsRootForWsl
   if ($LASTEXITCODE -ne 0) { throw 'WSL path lookup failed; ensure Docker is installed in the selected distro' }
   $linuxRoot = ($pathOutput -join '').Trim()
+  if (-not $PSBoundParameters.ContainsKey('Project')) {
+    # Reuse the project bound to this checkout, even when another repo uses the default name.
+    $filters = @('--filter', "label=com.docker.compose.project.working_dir=$linuxRoot/ops/langfuse",
+      '--filter', 'label=com.docker.compose.service=langfuse-web', '--format', '{{.Names}}')
+    $containers = & wsl -d $Distro -- docker ps @filters
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the running Langfuse project' }
+    if (-not $containers) {
+      $containers = & wsl -d $Distro -- docker ps -a @filters
+      if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the local Langfuse project' }
+    }
+    $projects = @($containers | ForEach-Object { $_.Trim() -replace '[-_]langfuse-web[-_]\d+$', '' } | Sort-Object -Unique)
+    if ($projects.Count -gt 1) { throw 'Multiple local projects found. Specify -Project.' }
+    if ($projects.Count -eq 1) { $composeArgs[2] = $projects[0].Trim() }
+  }
   & wsl -d $Distro --cd $linuxRoot -- docker @composeArgs
 }
 if ($LASTEXITCODE -ne 0) { throw "Langfuse $Action failed" }

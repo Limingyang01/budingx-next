@@ -1,5 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createBrowserHost } from '../../tui/dist/browser/tools.js'
+
+test('Browser exposes runtime options and distinguishes navigation and DOM waits', () => {
+  const { tool } = createBrowserHost({ getMode: () => 'full_access' })
+  const fields = tool.parameters.properties
+  for (const key of ['button', 'timeout', 'include_text', 'limit']) assert.ok(fields[key], key)
+  assert.ok(fields.wait.enum.includes('networkidle'))
+  assert.ok(fields.for.enum.includes('network_idle'))
+})
+
+test('Browser describes click targeting and retains only safe selector metadata', () => {
+  const { tool } = createBrowserHost({ getMode: () => 'full_access' })
+  assert.match(tool.parameters.properties.selector.description, /CSS/)
+  assert.match(tool.parameters.properties.text.description, /click/)
+  assert.deepEqual(tool.redactInput({ action: 'click', selector: '#private' }), {
+    action: 'click', selector: '[redacted]'
+  })
+  assert.deepEqual(tool.redactInput({ action: 'click', text: 'private' }), {
+    action: 'click', text: '[length 7]'
+  })
+})
 
 function fakeConnection() {
   const listeners = new Map()
@@ -71,4 +92,17 @@ test('AC-PA-05 default dialog handling dismisses only events on the target page'
   assert.equal(handled.length, 1)
   assert.equal(handled[0].params.accept, false)
   assert.equal(handled[0].session, 'ours')
+})
+
+test('network idle drops orphaned requests from a previous document but preserves the committing request', async t => {
+  const { cdp, page } = await harness(t)
+  const url = 'http://localhost/'
+  const signal = new AbortController().signal
+  const wait = timeout => page.run('wait',{for:'network_idle',timeout},signal)
+  cdp.event('Network.requestWillBeSent',{frameId:'frame', loaderId:'doc', requestId:'old', request:{url}})
+  cdp.event('Network.requestWillBeSent',{frameId:'frame', loaderId:'new', requestId:'current', request:{url}})
+  cdp.event('Page.frameNavigated',{frame:{id:'frame',url,loaderId:'new'}})
+  await assert.rejects(wait(650),{code:'BROWSER_TIMEOUT'})
+  cdp.event('Network.loadingFinished',{requestId:'current'})
+  await wait(1800)
 })

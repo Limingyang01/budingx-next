@@ -8,11 +8,10 @@ skills/superpowers/<name>/         15 个 MIT Superpowers 7.0.0 技能及辅助�
 skills/react-ink/                  第三方 MIT React Ink 开发规范快照
 skills/tui-design/                 第三方 MIT TUI/CLI 设计规范快照
 .agents/skills/<entry>/SKILL.md     Codex 等助手的发现入口
-.claude/skills/<entry>/SKILL.md     Claude Code 助手发现入口
 .budingx/skills/<entry>/SKILL.md    预留的开发工具发现入口
 ```
 
-当前新产品没有实现 Skill/MCP runtime，这些入口不证明产品会自动加载或执行技能。`.claude` 工具目录不包含 Claude Code 产品源码。
+本仓只生成上列两类开发助手入口。
 
 ## 适配的项目流程
 
@@ -51,6 +50,6 @@ npm run skills:check
 npm run skills:test
 ```
 
-修改项目技能的元数据后重新生成发现入口，不手写三份正文。同步器只处理管理清单，拒绝覆盖未知手写入口或跟随 symlink。Superpowers 保留完整原文/目录关系、[MIT 许可证](superpowers/LICENSE) 和 [UPSTREAM 哈希](superpowers/UPSTREAM.json)；升级需复核版本、许可、资源、哈希和别名，不能把本地补充规则写进上游文件后仍宣称原哈希有效。
+修改项目技能的元数据后重新生成发现入口，只维护一份正文。同步器只处理管理清单，拒绝覆盖未知手写入口或跟随 symlink。Superpowers 保留完整原文/目录关系、[MIT 许可证](superpowers/LICENSE) 和 [UPSTREAM 哈希](superpowers/UPSTREAM.json)；升级需复核版本、许可、资源、哈希和别名，不能把本地补充规则写进上游文件后仍宣称原哈希有效。
 
 验证工具检查实际生成入口、canonical 引用、文档链接、上游完整性及新仓边界。它们不执行产品、辅助 server 或 Git/npm 发布。来源与本次范围见 [迁移记录](../docs/migration/README.md)。

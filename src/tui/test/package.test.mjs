@@ -7,14 +7,15 @@ const manifest = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8')
 )
 
-test('产品清单声明的运行时依赖恰为渲染白名单', () => {
-  // SP013 内置桌面引擎，不额外引入 npm 依赖。
+test('产品清单只包含渲染和 XLSX 结构校验依赖', () => {
   assert.deepEqual(Object.keys(manifest.dependencies).sort(), [
     'ink',
     'lowlight',
     'marked',
     'react',
-    'string-width'
+    'saxes',
+    'string-width',
+    'yauzl'
   ])
 })
 
@@ -31,7 +32,10 @@ test('bin 指向拍平后的入口且不依赖 workspace/file 协议', () => {
 
 test('files 清单只包含编译产物与说明文件', () => {
   assert.deepEqual(manifest.files, ['dist/', 'README.md', 'LICENSE'])
-  assert.equal(manifest.license, 'MIT')
+  assert.equal(manifest.license, 'SEE LICENSE IN LICENSE')
+  const license = readFileSync(new URL('../LICENSE', import.meta.url), 'utf8')
+  assert.match(license, /LicenseRef-MITNC-1\.0/)
+  assert.equal(license, readFileSync(new URL('../../../LICENSE', import.meta.url), 'utf8'))
   assert.equal(manifest.private, undefined)
 })
 

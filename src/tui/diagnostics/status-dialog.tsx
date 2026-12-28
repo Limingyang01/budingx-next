@@ -37,6 +37,7 @@ export function StatusDialog({ context, close, input }: {
           </Text>
         ))}
       </Text>
+      {context.computerPermissions?.capabilitySummary && <Text>Computer · {context.computerPermissions.capabilitySummary}</Text>}
       {!report && <Text dimColor>{pick('诊断数据不可用', 'Diagnostics unavailable')}</Text>}
       {fields.map((field) => (
         <Text key={field.label}><Text bold>{field.label}: </Text>{field.value}</Text>

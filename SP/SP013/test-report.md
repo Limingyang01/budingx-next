@@ -1,5 +1,56 @@
 # SP013 · Computer Use 验收报告
 
+## 2026-12-28 · 0.13.5 重新集成自审
+
+维护者确认 `2f5a502` 修复后的 macOS 微信文件发送复测通过，授权将 `feature/SP013/0.13.5` 合入 `master`。基线 `ebdd48e` 是上次回退，功能分支已包含该基线。保留此前各轮原始结果。
+
+| 验收项 | 结论 | 依据 |
+| --- | --- | --- |
+| AC-MC-01 | PASS | 两平台共用 Computer 入口、命令与授权面板，见 TUI 平台和权限测试 |
+| AC-MC-02 | PASS | 仓内 Swift 源码和来源清单，553 项哈希、第三方许可及独立构建检查 |
+| AC-MC-03 | PASS | 21 个原生工具与 Computer 协调工具。按维护者后续要求区分平台能力和参数 |
+| AC-MC-04 | PASS | 应用清单、授权与窗口归属回归，兼容原配置 |
+| AC-MC-05 | PASS | 未确认动作禁止重放，成功后重置连续失败计数，停滞检测独立回归 |
+| AC-MC-06 | PASS | macOS 引擎协议用例、两种 CPU 的 XCTest 和 ping |
+| AC-MC-07 | PASS（脚本层） | 发布专项严格模式 77/77，通用二进制、资源清单和打包缺件检查。托管发布另验 |
+| AC-MC-08 | PASS | 用户命令一致，按维护者要求向模型提供宿主系统信息。Windows 原生 22 项与兼容 9 项工具对比及两项窗口实测通过 |
+| AC-MC-09 | PASS（文件发送） | 维护者真机确认。其余平台矩阵按下节补测 |
+
+- 范围复核覆盖原生引擎及宿主、会话锁和工具续接、受控下载与图片读取、桌面诊断、TUI 及打包。授权文件路径与原配置兼容。新增 XLSX 依赖与锁文件及第三方声明一致。0.13.6 仅含设计材料。自有新增内容和历史、第三方许可分列。未引入旧 Agent 运行依赖。
+- 证据分层：L0 逻辑与工具回执、L1 终端模拟和 L2 进程测试见 `2f5a502` 全量 2333 通过、2 跳过及[原生检查](https://github.com/Limingyang01/budingx-next/actions/runs/52215405782)。L3 为维护者本次真机结论。[功能验收报告](macos-computer-use/test-report.md)
+- 回归闭环：第十六轮的文件选择不明后空转、关联弹窗回查与前台停滞用例复现后修复。发布预演前另复现单架构构建及打包缺件未拦截，修复后严格模式发布测试通过。说明书更新至 v1.111。
+
+首次干净快照预演的安装测试继承了本机 MCP 工具上下文，导致本地流式请求正文断言失败。补充双安装目录隔离断言后，发布前的本地安装和发布后的官方源安装都使用独立测试目录并关闭测试进程的 Langfuse 上报。保留原有请求正文与调用次数核验。
+
+### 0.13.5 未验证项与恢复条件（12 月 28 日）
+
+完整 TCC 组合、Retina 多屏、崩溃恢复与性能矩阵 UNVERIFIED，在对应设备按功能验收报告第 5 节执行。托管发布与官方安装回执 UNVERIFIED，维护者从 master 手动触发后核验版本、来源与隔离安装。发布前可继续使用 npm 上的 0.13.4，若需回退集成则保留功能分支并反向提交本次合并。
+
+## 0.13.5 macOS Computer Use 补充（prepared，2026-12-15）
+
+分支 `feature/SP013/macos-computer-use` 按用户要求把 Peekaboo 自动化核心源码快照（MIT）与本仓私有 Swift helper 接入 macOS 15+，复用 `/computer*`、`/computer-permissions`、应用授权、供给与急停，并把模型桌面工具统一为平台无关的 `computer_*`。详情、AC 逐条结果和恢复条件见 [macOS Computer Use 验收报告](macos-computer-use/test-report.md)、[STATUS](macos-computer-use/STATUS.md)。
+
+| 验收域 | 结论 | 证据 |
+| --- | --- | --- |
+| Node 协议/授权/工具面/路径/清单/文案与 Windows 回归 | PASS | `npm test`：技能 10/10、规格 11/11、产品单元 1896 项（1894 通过 / 0 失败 / 2 既有跳过）、checks 82/82、langfuse 70/70、release 10/10、merge 10/10；macOS fixture 9/9、native-recovery 39/39 |
+| 源码进仓、许可、来源清单与构建/发布工作流 | PASS | `src/computer/macos/engine/` 源码与 4 份许可、`PROVENANCE.md`、`sources.json`；`workflow.test.mjs`、`scripts/build-macos-helper.mjs`；`publish-tui.yml` 新增 macOS 构建、协议冒烟与 artifact 传递 |
+| macOS CI 源码编译与协议冒烟 | PASS | run [49510047920](https://github.com/Limingyang01/budingx-next/actions/runs/49510047920)（commit `0363382`）直接 Swift 构建成功；run [49512166206](https://github.com/Limingyang01/budingx-next/actions/runs/49512166206)（commit `4d6060a`）经 `build-macos-helper.mjs` 构建、生成 artifact 清单并完成 `ping` 协议冒烟，全部 success |
+| macOS 15+ 真机 TCC、AX/截图/输入/OCR、Retina/多屏、崩溃/急停与真实模型 | UNVERIFIED | 当前环境为 Windows，无 macOS 真机；Node fixture 或 CI 编译不得当作真机通过 |
+| 0.13.5 正式发布与 npm 回执 | UNVERIFIED | 台账 prepared；等待维护者确认 master 后在 GitHub Actions 手动触发并核验 |
+
+### 0.13.5 恢复条件
+
+- 在 macOS 15+ 真机以带 Swift 6.2+ 工具链（或发布包私有 helper）构建并运行 `ping`/`permissions` 冒烟；按 [功能验收报告 §5](macos-computer-use/test-report.md#5-unverified-与恢复条件) 逐项验证屏幕录制/辅助功能/事件合成授权、窗口捕获、AX 树、OCR、输入、急停/崩溃恢复和多屏/Retina。
+- 维护者在真实 macOS 桌面配置 Provider 后完成至少一组真实模型任务并留存回执；不把 fixture/编译结果当作 macOS 成功率。
+- 维护者确认最新 master 后在 GitHub Actions 手动以 `version=0.13.5`、`dry_run=false` 发布，并核验 npm 版本、integrity、provenance、签名与隔离安装回执。
+
+### 0.13.5 自审与风险
+
+- AC 逐条证据、分层边界、回退与风险见 [macOS Computer Use 验收报告](macos-computer-use/test-report.md)；本轮无旧仓源码/提示词/凭据迁入，第三方源码与许可已登记 `THIRD-PARTY-NOTICES.md` 与引擎 `PROVENANCE.md`/`sources.json`。
+- Windows 公开工具名改为 `computer_*` 属兼容变化，已在发行说明与 PRODUCT 说明；内部 wincu 引擎协议与授权/观察/停止不变量未改。
+- 回退方式：不装配 macOS helper 或回退 0.13.4；macOS 真机失败时优先修正适配层并保留证据，不以 fixture/编译冒充真机通过。
+- 集成：功能分支以 `1e8d9e1` 合入 `master` 并推送；功能分支门禁 `artifacts/merge-gate/feature-SP013-macos-computer-use-2026-12-15T10-05-15-611Z.md` 与合入后 master 门禁 `artifacts/merge-gate/master-2026-12-15T10-13-40-635Z.md` 均 GREEN；0.13.5 台账 prepared，实际发布待维护者手动触发。
+
 ## 0.13.4 正式发布核验（2026-12-15）
 
 [运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968) 基于 master 提交 `9a7b9830cb8046065c96fa2dba9c0eae540128f5`。原生构建、Ubuntu 和 Windows 验证、OIDC 发布均成功。npm 官方源已返回 latest=0.13.4，发布时间为 08:51:18 UTC。

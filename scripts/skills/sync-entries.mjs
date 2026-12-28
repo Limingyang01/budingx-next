@@ -41,7 +41,7 @@ export const SKILLS = [
   ...SUPERPOWERS_SKILLS.map((name) => `superpowers-${name}`),
   ...THIRD_PARTY_SKILLS,
 ]
-export const FAMILIES = ['.claude', '.agents', '.budingx']
+export const FAMILIES = ['.agents', '.budingx']
 
 export function canonicalPath(name) {
   if (!SKILLS.includes(name)) throw new Error(`Unknown managed skill: ${name}`)

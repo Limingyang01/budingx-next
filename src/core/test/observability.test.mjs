@@ -488,3 +488,81 @@ test('tool observation carries input and output payloads so calls can be judged'
   assert.ok(tracer.calls.indexOf(output) < endIndex)
   assert.equal(ends(tracer, tool.handle)[0].outcome, 'success')
 })
+
+test('download telemetry projects safe phases and separates failed business results from dispatch', async () => {
+  const tracer = recordingTracer()
+  const { session } = makeSession({ tracer, script: [[
+    { type:'tool_call_delta', index:0, callId:'c', nameDelta:'Browser', argsDelta:'{"action":"click"}' },
+    { type:'message_completed', finishReason:'tool_calls' }
+  ]], tools: [toolHandler({ name:'Browser', traceActions:['click'], execute: async (_, ctx) => {
+    ctx.downloadReceipt({ state:'timeout', source:'unknown', code:'BROWSER_DOWNLOAD_TIMEOUT', phase:'waiting',
+      metrics:{frameMatched:false, raw:'PRIVATE_FILENAME'} })
+    return JSON.stringify({ ok:false, metrics:{ clickDispatchMs:22, raw:'PRIVATE_FILENAME' },
+      download:{ state:'timeout', artifact:{ path:'PRIVATE_FILENAME' } } })
+  } })] })
+  await submitAndWait(session, 'test')
+  const handle = begins(tracer,'tool.Browser')[0].handle
+  const calls = tracer.calls.filter(c=>c.handle === handle)
+  assert.equal(calls.find(c=>c.op==='end').outcome,'error')
+  const meta = Object.assign({},...calls.map(c=>c.attributes))
+  assert.equal(meta['langfuse.observation.metadata.clickDispatchMs'],22)
+  assert.equal(meta['langfuse.observation.metadata.downloadPhase'],'waiting')
+  assert.equal(meta['langfuse.observation.metadata.frameMatched'],false)
+  assert.doesNotMatch(JSON.stringify(calls), /PRIVATE_FILENAME/)
+})
+
+test('macOS transition and attachment diagnostics expose no app, title, handles or keys', async () => {
+  const tracer = recordingTracer()
+  const { session } = makeSession({tracer,script:[[
+    {type:'tool_call_delta',index:0,callId:'desktop1',nameDelta:'computer_keypress',argsDelta:'{}'},
+    {type:'message_completed',finishReason:'tool_calls'}
+  ]],tools:[toolHandler({name:'computer_keypress',desktopTool:true,execute:async(_,ctx)=>{
+    const window = {app:'PRIVATE_APP',title:'PRIVATE_TITLE',hwnd:'PRIVATE_HANDLE',pid:99,processStartedAt:'s',
+      foreground:true,focusSource:'axElement',windowRole:'window',focusedSearch:false}
+    ctx.desktopWindow(window)
+    ctx.desktopWindow({...window,windowRole:'sheet',filePicker:true})
+    return 'PRIVATE_BODY'
+  }})]})
+  await submitAndWait(session,'fixture')
+  const handle = begins(tracer,'tool.computer_keypress')[0].handle
+  const calls = tracer.calls.filter(c=>c.handle===handle)
+  const meta = Object.assign({},...calls.map(c=>c.attributes))
+  assert.equal(meta['langfuse.observation.metadata.focusSource'],'axElement')
+  assert.equal(meta['langfuse.observation.metadata.windowRole'],'sheet')
+  assert.equal(meta['langfuse.observation.metadata.windowTransition'],'sheet_open')
+  assert.doesNotMatch(JSON.stringify(calls),/PRIVATE_/)
+})
+
+test('model spans project current text and retry time without prompt history, tool arguments or reasoning', async () => {
+  const tracer=recordingTracer()
+  const {session}=makeSession({tracer,script:[[
+    {type:'retry',attempt:2,maxAttempts:5,delayMs:350,errorClass:'network'},
+    {type:'text_delta',text:'答复'},
+    {type:'message_completed',finishReason:'stop'}
+  ]]})
+  await submitAndWait(session,'问题')
+  const handle=begins(tracer,'model.request')[0].handle
+  const calls=tracer.calls.filter(c=>c.handle===handle)
+  const meta=Object.assign({},...calls.map(c=>c.attributes))
+  assert.equal(meta['langfuse.observation.metadata.retryCount'],1)
+  assert.equal(meta['langfuse.observation.metadata.retryDelayMs'],350)
+  assert.match(JSON.stringify(calls.find(c=>c.key==='input')?.value??null),/问题/)
+  assert.match(JSON.stringify(calls.find(c=>c.key==='output')?.value??null),/答复/)
+  assert.doesNotMatch(JSON.stringify(calls),/你是 budingx/)
+})
+
+test('the breaker and root preserve the original error without raw details',async ()=>{
+  const tracer=recordingTracer()
+  const {session}=makeSession({tracer,script:[1,2,3].map(i=>[
+    {type:'tool_call_delta',index:0,callId:'r'+i,nameDelta:'Read',argsDelta:'{}'},
+    {type:'message_completed',finishReason:'tool_calls'}
+  ]),tools:[toolHandler({execute:async()=>{ throw Object.assign(new Error('PRIVATE'),{code:'BUDINGX_WORKSPACE_002'}) }})]})
+  await submitAndWait(session,'check')
+  for(const name of ['tool.Read','agent.run']){
+    const h=begins(tracer,name).at(-1).handle
+    const meta=Object.assign({},...tracer.calls.filter(c=>c.handle===h).map(c=>c.attributes))
+    assert.equal(meta['langfuse.observation.metadata.originalErrorCode'],'BUDINGX_WORKSPACE_002')
+    assert.equal(meta['langfuse.observation.metadata.breakerCode'],'BUDINGX_CORE_010')
+    assert.doesNotMatch(JSON.stringify(meta),/PRIVATE/)
+  }
+})

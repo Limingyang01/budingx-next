@@ -4,7 +4,7 @@
 // tarball may contain, so both use these helpers.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { engineFiles } from '../computer-engine-files.mjs'
+import { engineFiles, macComputerHelperFiles } from '../computer-engine-files.mjs'
 
 export const computerHelperFiles = Object.freeze([
   ...engineFiles.map(file => 'dist/computer/engine/' + file),
@@ -15,12 +15,12 @@ export const computerHelperFiles = Object.freeze([
   'dist/computer/helper/windows-mcp-shim.py',
   'dist/computer/helper/WINDOWS-MCP-LICENSE.md'
 ])
-const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...computerHelperFiles])
+const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...computerHelperFiles, ...macComputerHelperFiles])
 const credentialPattern =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|npm_[A-Za-z0-9]{30,}|sk-proj-[A-Za-z0-9_-]{25,}/
 
 /** Files that may ship in the public package. */
-export function assertPackedFiles(packed) {
+export function assertPackedFiles(packed, { requireMac = false } = {}) {
   if (!packed || !Array.isArray(packed.files))
     throw new Error('Unexpected npm pack output')
   const unexpected = packed.files.filter((file) => {
@@ -34,6 +34,11 @@ export function assertPackedFiles(packed) {
     )
   if (!packed.files.some((file) => file.path === 'dist/tui/cli.js'))
     throw new Error('Product tarball is missing dist/tui/cli.js')
+  if (requireMac || packed.files.some(file => file.path === 'dist/computer/macos/budingx-computer-helper')) {
+    for (const file of macComputerHelperFiles) {
+      if (!packed.files.some(entry => entry.path === file)) throw new Error('Missing macOS resource: ' + file)
+    }
+  }
   if (packed.files.some(file => file.path === 'dist/computer/overlay.js')) {
     for (const file of computerHelperFiles) {
       if (!packed.files.some(entry => entry.path === file)) throw new Error('Missing Computer Use resource: ' + file)

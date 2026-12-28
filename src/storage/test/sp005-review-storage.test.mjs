@@ -15,7 +15,7 @@ import { writeJsonAtomic, writeTextAtomic } from '../../tui/dist/storage/atomic.
 const LOCK_CHILD = `
 const { SessionWriterLock } = await import(process.env.LOCK_MODULE)
 const lock = new SessionWriterLock('s1', process.env.LOCK_HOME)
-const result = lock.acquire()
+const result = lock.acquire(process.env.EXPECTED ? { force: true, expected: process.env.EXPECTED } : {})
 process.stdout.write(JSON.stringify({ pid: process.pid, acquired: result.acquired }))
 `
 
@@ -23,10 +23,10 @@ function tempHome() {
   return mkdtempSync(join(tmpdir(), 'budingx-review-storage-'))
 }
 
-function acquireInChild(moduleUrl, home) {
+function acquireInChild(moduleUrl, home, expected) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', LOCK_CHILD], {
-      env: { ...process.env, LOCK_MODULE: moduleUrl, LOCK_HOME: home },
+      env: { ...process.env, LOCK_MODULE: moduleUrl, LOCK_HOME: home, EXPECTED: expected },
       stdio: ['ignore', 'pipe', 'pipe']
     })
     let out = ''
@@ -159,4 +159,31 @@ test('H4 原子写先收紧临时文件权限再改名', { skip: process.platfor
   const textFile = join(home, 'private', 'data.md')
   writeTextAtomic(textFile, 'note')
   assert.equal(statSync(textFile).mode & 0o777, 0o600)
+})
+
+test('P6 unknown ownership and replaced lock cannot be stolen or released', () => {
+  const lock = new SessionWriterLock('s1', tempHome())
+  assert.ok(lock.acquire().acquired)
+  writeFileSync(lock.path, process.pid + '\n2026-01-01T00:00:00.000Z\n')
+  lock.release()
+  assert.ok(existsSync(lock.path))
+  for (const raw of ['', '999999\n', '999999\nbad\n', '0\n']) {
+    writeFileSync(lock.path, raw)
+    assert.equal(lock.inspect().state, 'unknown')
+    assert.equal(lock.acquire({ force: true }).acquired, false)
+    assert.equal(readFileSync(lock.path, 'utf8'), raw)
+  }
+})
+
+test('P6 concurrent recovery is bound to the stale identity observed at confirmation', async () => {
+  const home = tempHome()
+  const lock = new SessionWriterLock('s1', home)
+  mkdirSync(dirname(lock.path), { recursive: true })
+  writeFileSync(lock.path, '999999\n2026-01-01T00:00:00.000Z\n')
+  const expected = lock.inspect().identity
+  assert.ok(expected)
+  const url = new URL('../../tui/dist/storage/session-store.js', import.meta.url).href
+  const results = await Promise.all(Array.from({ length: 4 }, () => acquireInChild(url, home, expected)))
+  assert.equal(results.filter(result => result.acquired).length, 1)
+  assert.equal(lock.acquire({ force: true, expected }).acquired, false)
 })

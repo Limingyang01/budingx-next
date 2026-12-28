@@ -1,5 +1,7 @@
 # budingx-next
 
+**源码候选 0.13.5（SP013，prepared）。** macOS 15+ Computer Use 文件发送已通过维护者真机复测。此版本还支持运行中补充指令、浏览器下载与工作区图片读取。正式发布由维护者在 GitHub Actions 手动触发。[发行说明](release-notes/v0.13.5.md)
+
 **0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 **0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
@@ -28,7 +30,7 @@
 - [协作约定](AGENTS.md)
 - [第三方声明](THIRD-PARTY-NOTICES.md)
 
-本次不包含旧产品源码、构建产物、系统提示词、用户配置或聊天历史。新产品 MIT 及首发验证后 npm 发布已获用户授权，当前发布状态以 release-ledger.json 为准。已迁入的第三方开发技能按各自许可证保留声明。
+本次不包含旧产品源码、构建产物、系统提示词、用户配置或聊天历史。自有新增内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 源码可用许可。历史 MIT 内容与第三方组件沿用原许可。当前发布状态以 release-ledger.json 为准。已迁入的第三方开发技能按各自许可证保留声明。
 
 迭代统一按 [SP 管理说明](SP/README.md)执行；[16 轮迭代路线图 r8](docs/iteration-plan.md)记录当前交付及依赖。SP001 已验收；SP002 已发布；SP003 已发布至 0.3.6；SP004 随 0.4.0 发布；SP005 随 0.5.0 发布，0.5.1 为同轮复审修复，0.5.2 为同轮长会话优化，均已发布。
 

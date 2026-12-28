@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
@@ -24,6 +25,13 @@ function filesIn(directory) {
     return entry.isDirectory() ? filesIn(file) : [file]
   })
 }
+
+test('project discovery entries exclude Claude artifacts', () => {
+  assert.deepEqual(FAMILIES, ['.agents', '.budingx'])
+  const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+  const forbidden = /(^|\/)(?:\.claude(?:\/|$|(?:\.local)?\.json$)|claude(?:\.local)?\.md$)/i
+  assert.deepEqual(files.split('\0').filter(file => forbidden.test(file)), [])
+})
 
 test('every managed skill is discoverable through all generated entry families', () => {
   assert.deepEqual(syncEntries(root, { check: true }), [])
@@ -89,7 +97,6 @@ test('project documentation, canonical workflows and discovery entries have exis
   const candidates = [
     'README.md',
     'AGENTS.md',
-    'CLAUDE.md',
     'THIRD-PARTY-NOTICES.md',
     'skills/README.md',
     ...filesIn('docs').filter((file) => file.endsWith('.md')),

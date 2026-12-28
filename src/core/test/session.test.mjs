@@ -541,6 +541,62 @@ test('打断后保留部分输出并为孤儿 tool_use 补合成 error 结果', 
   assert.equal(results.length, 1)
 })
 
+test('interrupt while waiting after a tool preserves the task and receipts for 继续', async t => {
+  const waiting = deferred()
+  const requests = []
+  let executions = 0
+  const session = new Session({
+    resolveSnapshot: () => SNAPSHOT,
+    approval: approvalGateway({ outcome: 'allow', via: 'user' }).gateway,
+    tools: [{
+      name: 'computer_type_text', desktopTool: true, describe: () => 'type',
+      redactInput: () => ({}),
+      async execute() {
+        executions++
+        return '已派发但结果未确认，请先观察，不要重复输入'
+      }
+    }],
+    provider: {
+      async *stream(request) {
+        requests.push(request)
+        if (requests.length === 1) {
+          yield { type: 'text_delta', text: '先查找联系人' }
+          yield { type: 'tool_call_delta', index: 0, callId: 'typed', nameDelta: 'computer_type_text',
+            argsDelta: '{"text":"private-input"}' }
+          yield { type: 'message_completed', finishReason: 'tool_calls' }
+        } else if (requests.length === 2) {
+          waiting.resolve()
+          yield* blockingProvider().stream(request)
+        } else {
+          yield { type: 'text_delta', text: '重新观察' }
+          yield { type: 'message_completed', finishReason: 'stop' }
+        }
+      }
+    }
+  })
+  t.after(() => session.dispose())
+  const task = '只发设计文档 design.zh.md，先核对收件人'
+  const cancelled = waitFor(session, e => e.type === 'turn_finalized')
+  session.submit(task)
+  await waiting.promise
+  session.interrupt('user')
+  const final = await cancelled
+  assert.equal(final.outcome, 'cancelled')
+  assert.equal(final.restoreText, undefined)
+  const finished = waitFor(session, e => e.type === 'turn_finalized')
+  session.submit('继续')
+  await finished
+  const messages = requests[2].messages
+  assert.ok(messages.some(m => m.role === 'user' && m.content === task))
+  assert.ok(messages.some(m => m.role === 'assistant' && m.content === '先查找联系人'))
+  assert.equal(messages.filter(m => m.tool_call_id === 'typed').length, 1)
+  assert.match(messages.find(m => m.tool_call_id === 'typed').content, /不要重复输入/)
+  assert.equal(messages.filter(m => m.role === 'user' && m.content === '继续').length, 1)
+  assert.match(messages.at(-1).content, /重新观察.*不得重放/)
+  assert.doesNotMatch(JSON.stringify(messages), /private-input/)
+  assert.equal(executions, 1)
+})
+
 test('纯取消且无新输入时把用户原文还原到输入框并移除该回合内容', async () => {
   const session = new Session({
     provider: blockingProvider(),
@@ -555,6 +611,45 @@ test('纯取消且无新输入时把用户原文还原到输入框并移除该�
   assert.equal(final.outcome, 'cancelled')
   assert.equal(final.restoreText, 'original request')
   assert.equal(session.history.length, 0)
+})
+
+test('interactive steering follows all tool results in a scoped desktop batch', async t => {
+  const started = deferred()
+  const release = deferred()
+  const executed = []
+  const { provider, calls } = scriptProvider([[
+    ...['first','second'].map((name, index) => ({
+      type: 'tool_call_delta', index, callId: name, nameDelta: name, argsDelta: '{}'
+    })),
+    { type: 'message_completed', finishReason: 'tool_calls' }
+  ]])
+  const session = new Session({
+    provider, resolveSnapshot: () => SNAPSHOT,
+    approval: approvalGateway({ outcome: 'allow', via: 'user' }).gateway,
+    tools: ['first','second'].map(name => ({
+      name, desktopTool: true, describe: () => name,
+      async execute() {
+        executed.push(name)
+        started.resolve()
+        await release.promise
+        return 'step done'
+      }
+    }))
+  })
+  t.after(() => session.dispose())
+  const done = waitFor(session, event => event.type === 'turn_finalized')
+  session.submit('只用桌面做两步')
+  await started.promise
+  session.enqueueNotification('后台任务完成')
+  session.submit('之后只查看', { steer: true })
+  release.resolve()
+  await done
+  assert.deepEqual(executed, ['first', 'second'])
+  const messages = calls[1].messages
+  assert.deepEqual(messages.filter(m => m.role === 'tool').map(m => m.tool_call_id), ['first','second'])
+  assert.match(messages.at(-2).content, /step done/)
+  assert.equal(messages.at(-1).content, '之后只查看')
+  assert.equal(session.queuedInputs.length, 1)
 })
 
 test('执行中输入的排队项在工具结果回填后按序注入且不重复', async () => {

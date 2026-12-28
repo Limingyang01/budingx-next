@@ -1,8 +1,55 @@
 # 本机 Langfuse 部署与追踪接入
 
-适用：维护 budingx TUI 的开发者，需要在自己的机器查看 Agent 回合、模型调用、工具执行与错误记录。本部署是**开发者本机自建**观测平台，不是生产高可用部署。追踪**默认关闭**，正文采集需显式开启。
+Windows 与 macOS 的源码测试统一使用 `npm run dev`。本机真实 Langfuse 服务需要项目凭据。正文采集须显式开启。
 
 设计依据：[SP004 agent-observability 设计 §4.7](../../SP/SP004/agent-observability/design/design.zh.md)。
+
+## Windows 与 macOS 统一测试入口
+
+在仓库根目录执行 `npm ci` 后，运行以下命令即可复现。使用当前 TUI 的模型配置，不会安装 Docker、读取其他机器的密钥或自动发送消息。
+
+~~~bash
+npm run dev
+~~~
+
+1. 构建完成后，启动器检查已配置的 Langfuse 服务。若本仓已有 `agent.env` 和 `local.env` 且本机服务离线，Windows 使用 `control.ps1` 启动，macOS 检查 Docker，必要时启动 Colima，再运行 Docker Compose。自定义端点由使用者管理。缺少配置时只在临时回环端口采集脱敏诊断。服务启动失败后仍可使用 TUI，已配置的上报会继续尝试。
+2. 保持目标联系人在微信左侧可见，输入“打开微信，选择左侧列表中的〈联系人完整名称〉，核对右侧标题，不要发送消息或文件”。替换名称后执行。等回合成功、失败或取消收尾，再输入 `/exit` 正常退出。强制关闭进程可能来不及导出。
+3. 退出后查看终端的上报批次统计。若最近三个回合中调用了桌面工具，启动器自动导出 `wechat-diagnostics-*.json` 到 `~/Downloads`，目录不存在或无写入权限时改存用户主目录。报告只含本次进程的白名单诊断信息。真实服务上报失败时本地报告仍可用。
+
+| 验证点 | 诊断字段 |
+|---|---|
+| 测试的是哪个提交 | repositoryHeadAtStart。历史导出仅能提供导出时的 repositoryHeadAtExport |
+| 模型可选哪些工具 | 每次 model.request 的 computerOffered 与 openConversationOffered，代表运行时构造的请求，不证明模型采用 |
+| 实际是否执行 | conversationAttempted、action、stage、dispatchState |
+| 点击与目标确认 | conversationDispatched、conversationState、conversationVerified，不等于附件送达 |
+| 失败与重试 | code、originalErrorCode、breakerCode、retryCount、retryDelayMs、providerDurationMs |
+
+单独执行 `npm run langfuse:wechat:check` 使用合成观测，只验证追踪链路，不消耗模型额度，不创建真实任务报告。`npm run langfuse:wechat:export` 不启动 TUI，只从本机兼容接收端存储中导出最后一个桌面回合。若只有脚本化 Read 自测，会提示没有可用桌面记录。临时接收端不提供网页，退出即释放。
+
+## 工具调用诊断
+
+启用追踪后重新启动 TUI。回合结束时批量上报。以下查询只请求元数据，不拉取输入和输出正文。去掉 `--trace` 可查询最近的记录，默认最多 200 条观测。选定回合建议使用 trace ID。
+
+```sh
+node scripts/langfuse/query-traces.mjs --diagnostics --trace <traceId>
+node scripts/langfuse/query-traces.mjs --diagnostics --trace <traceId> --json
+```
+
+| 检查点 | 主要字段 | 判读 |
+| --- | --- | --- |
+| 模型请求 | provider、modelRequest、toolFragments、assembledCalls、invalidArgumentCount、incompleteCallCount | 在同一 trace 内按请求序号关联。缺少工具名或调用 ID 时可在模型请求上看到不完整计数。 |
+| 适配器输出 | argumentFormat、argumentBytes、argumentFragments、placeholderDropped | 字节数按适配器解码或序列化后的参数片段计算，包含占位对象，不是 HTTP 字节数。 |
+| 参数组装 | assembledBytes、argumentState、parsedFields、parsedTypes、unknownFieldCount | omitted 表示没收到参数，empty_object 表示空对象，invalid_json 表示无法解析。无参截图可能完全正常。 |
+| 调度和工具入口 | hookRewritten、effectiveFields、effectiveTypes、toolFields、toolTypes | 比较解析、钩子处理和工具入口三处字段。none 表示没有白名单字段，须结合未知字段数量判断。 |
+| 执行 | action、stage、reason、requiredTarget、originalErrorCode | 例如 missing_target 对应缺少控件或坐标，password_control 对应密码控件保护。保留熔断前的原始错误码。 |
+| 桌面派发 | engineCalled、dispatchState、desktopReceipt | engine_requested 表示已向桌面引擎请求，不能证明操作生效。sent 只表示派发，observed 代表收到核验回执。窗口枚举等宿主操作可以不调用引擎。 |
+| 桌面恢复 | desktopRecovery | find_without_screenshot 表示已去掉查找不支持的截图选项，ocr_default_language 表示指定语言不可用后改用默认语言。frame_verified 和 frame_changed 表示画面复核结果，fresh_observation_credit 表示本回合已使用一次纠错机会。用 --json 查看。 |
+| 文件导出 | downloadState、downloadSource、downloadBytes、downloadCode | completed 表示校验完成。失败、取消、超时分别为 failed、cancelled、timeout。没有下载回执时，点击成功不能证明文件已保存。来源为 blob、http 或 direct。 |
+| 命令 | commandOutcome、commandExitCode、commandPending | Bash 和 PowerShell 工具调用成功不代表命令退出码为 0。running 表示已转后台，本次未获得终态，不标记成功。 |
+
+出现 `history_metadata_only` 时，工具只收到历史字段列表，没有真实操作参数。OCR 原因码可区分 `ocr_language`、`ocr_unavailable`、`ocr_capture` 和 `ocr_failed`。没有明确证据时保留通用错误码，不上传底层异常正文。
+
+新字段只描述结构，不记录字段值、任意未知字段名或原始错误正文。Computer Use 工具 span 继续禁止采集 I/O。Browser 和其他普通工具仍受原有正文开关控制。新记录不能还原旧 trace，也不能单凭空对象区分模型输出与上游网关改写。
 
 ## 1. 环境要求
 
@@ -50,13 +97,13 @@ node scripts/langfuse/init-local.mjs
 docker compose -p budingx-langfuse --env-file .runtime/langfuse/local.env -f ops/langfuse/compose.yaml up -d
 ```
 
-脚本在 Windows 找不到 Docker CLI 时使用 WSL。WSL 模式会启动隐藏的保活连接，使启动脚本退出后服务继续可用；记录在 `wsl-keeper.json`。它不更改全局启动项，不控制任何桌面窗口。Windows 重启后重新执行 start。
+脚本在 Windows 找不到 Docker CLI 时使用 WSL。WSL 模式会启动隐藏的保活连接，记录在 `wsl-keeper.json`。默认先查找当前仓库已运行的 Compose 项目，再查找已停止的项目。存在多个候选时可用 `-Project` 指定目标。Windows 重启后重新执行 start。
 
 ## 3. 登录与追踪配置
 
 打开 `http://localhost:3000`，用本机 `login.json` 中的邮箱/密码登录。项目为 **budingX Agent**。初始化用户、组织、项目和 API Key 由 Langfuse 的 headless initialization 创建，不需要手工注册。
 
-TUI 追踪通过显式 env 文件接入。把 `BUDINGX_LANGFUSE_ENV_FILE` 指向 `agent.env` 的**绝对路径**，再启动 TUI：
+`npm run dev` 优先使用进程环境中的追踪字段，再从 `BUDINGX_LANGFUSE_ENV_FILE` 指定的文件或本仓 `.runtime/langfuse/agent.env` 补充。两者均未配置时，尝试 `.env.e2e.local`。只加载追踪白名单字段。`BUDINGX_LANGFUSE_ENABLED=0` 关闭本次采集和上报。临时接收端使用随机凭据，转发到配置的 Langfuse 服务时使用项目凭据。若直接运行 `npm start`，可以显式指定追踪文件的绝对路径。
 
 ```powershell
 $env:BUDINGX_LANGFUSE_ENV_FILE = (Resolve-Path .runtime/langfuse/agent.env).Path
@@ -71,7 +118,7 @@ npm start
 
 SP011 团队运行时，lead、团队成员和普通子代理各有独立会话。展开 agent.run 观测查看 agentScope 与 parentSessionId，模型与工具观测都挂在对应回合下。Team、TeamTask、TeamMessage 的 action 可区分具体动作。团队操作与系统事件使用 team.operation，action 和 source 标记发生的操作与入口，outcome 区分完成、失败、取消和阻断。
 
-使用 `node scripts/langfuse/query-traces.mjs --trace <traceId> --json` 回查单条 trace 的会话归属和操作摘要。开启正文采集后才能看到模型或工具的 Input/Output。
+使用 `node scripts/langfuse/query-traces.mjs --trace <traceId> --json` 回查单条 trace 的会话归属和操作摘要。显式开启正文后，主回合 model.request 记录消息与工具数量、结束原因和调用数。普通对话的首次请求附当前用户文字，无工具调用的普通答复可附文本，各限 4096 字符并沿用脱敏。不会复制整段历史、系统提示、思考、截图或工具参数。桌面工具 I/O 保持关闭。成功观测的 statusMessage 允许为空，请看 outcome。retryDelayMs 是计划退避总和，providerDurationMs 为请求耗时，未修改实际重试策略。
 
 ## 4. 无界面验证
 
@@ -125,7 +172,7 @@ stop 仅停止本实例容器，保留数据卷和本机凭据，不关闭 WSL �
 
 ```bash
 npm run langfuse:init        # 首次：生成 .runtime/langfuse/{local.env,agent.env,login.json}
-npm run langfuse:receiver    # 启动：默认 http://127.0.0.1:3000（可用 --port/--storage 覆盖）
+npm run langfuse:receiver    # 自动读取本机 agent.env 的项目密钥。启动：默认 http://127.0.0.1:3000（可用 --port/--storage 覆盖）
 ```
 
 | 端点 | 用途 | 鉴权 |
@@ -189,3 +236,21 @@ UI 登不上，通常不是服务没起来，而是**账号密码不是这一套
 npm run langfuse:login   # { csrfOk: true, sessionEmail: ..., ok: true }
 npm run langfuse:smoke   # { sent: true, hierarchyOk: true, ... ok: true }
 ```
+
+### 0.13.5 下载与输入诊断
+
+使用 query-traces.mjs 的 --diagnostics。按 downloadKey 关联本回合的导出与查询，用 downloadPhase、downloadBegin、frameMatched、originMatched 区分等待和事件过滤，beginMs、firstByteMs、downloadMs、validationMs、publishMs 分别反映开始、首字节、传输完成和校验、发布用时。clickLocateMs、clickActivateMs、clickGuardMs、clickDispatchMs、clickVerifyMs、clickCleanupMs 与 viewportWidth、viewportHeight、viewportScale 用于拆分页面动作。businessFailure 标记结构化下载失败和命令非零退出。pending 和 verification=unconfirmed 都不能当作交付成功。文件路径不写入这些字段。桌面和文件回执不记录工具输出正文。
+
+点击诊断中 mouseMoveMs、mouseDownMs、mouseUpMs 和 clickRecheckMs 分别记录移动、按下、释放及两次目标复核的耗时，均包含在 clickDispatchMs 里，不应重复相加。downloadWatch 标记是否开启了原生下载监听。请分别比较明确无下载的点击和实际导出的耗时。
+
+macOS 桌面诊断使用 desktopPlatform、windowRole、windowTransition、focusSource、focusedSearch、foreground 和 filePicker 判断系统识别的目标与面板切换。attachmentStage 和 attachmentBlockedReason 描述文件传输助手流程，send_attempted 仅代表已占用发送机会，不代表微信送达。核对 dispatchState、desktopReceipt 与后续观察。字段不含窗口标题、句柄、聊天正文、文件名、文件路径与实际按键。
+
+macOS 本地文件操作可结合 `fileResolveState`（resolved、ambiguous、missing、changed）、`filePickerState`（none、open、sheet）、`fileSelectionState`（selected、mismatch、unconfirmed）与 `transferStage` 判断进度。open_entry 表示已解析文件、等待打开入口，picker 表示有面板观察，selected 表示取得原生选择凭据，verify 和 send 表示回到应用核验和派发，unknown 表示选择结果待核实。sheet 只表示附属弹窗，不能据此断定已打开路径框。面板未开时检查后续是否出现 click 或 invoke，再看截图的 filePicker。
+
+macOS 桌面工具的 `consecutiveSameArgs` 和 `consecutiveSameError` 分别记录同参数、同错误码的当前连续失败次数。成功时为 0。根事件的 `desktopToolErrors` 是整轮失败总数，不能用于推断连续失败次数。
+
+macOS 原生选择成功时，`pickerAction` 为 `file_url`（直接按文件 URL 选中）或 `go_to_folder`（走“前往”）。失败时 `row_select` 表示原生行选择，`sheet_read` 表示读取层级失败，`sheet_ambiguous` 表示多个弹窗，`sheet_discovery` 表示未确认弹窗，`field_discovery` 表示未找到唯一输入框。选择回执未知时检查 `desktopRecovery=fresh_frame` 判断是否取得只读回查画面。
+
+desktopRecovery=fresh_frame 表示失败时补充了同一授权窗口的新画面。它不是原动作成功回执。错误仍按实际原因记录，回传给模型的桌面截图不作为 Langfuse 正文。
+
+macOS 微信会话定位的 conversationState、conversationDispatched、conversationVerified 分别记录识别结果、是否尝试点击及标题核对结果。不写联系人名称、识别内容或实际坐标。selected 仅表示观察到同名标题，不能作为文件已发送的证据。

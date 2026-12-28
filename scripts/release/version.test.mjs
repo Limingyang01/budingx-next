@@ -19,12 +19,13 @@ test('SemVer increments reset lower fields; invalid kinds/versions fail', () => 
   assert.throws(() => bumpVersion('0.1.0', 'oops'))
 })
 test('release validates name, product license, channel and prepared ledger entry', () => {
-  const pkg = { name: 'budingx', version: '0.1.0', license: 'MIT' }
+  const pkg = { name: 'budingx', version: '0.1.0', license: 'SEE LICENSE IN LICENSE' }
   const ledger = {
     schemaVersion: 1,
     releases: [{ version: '0.1.0', iteration: 'bootstrap', status: 'prepared' }]
   }
   assert.equal(validateRelease(pkg, ledger, 'latest').iteration, 'bootstrap')
+  assert.throws(() => validateRelease({ ...pkg, license: 'MIT' }, ledger, 'latest'))
   assert.throws(() =>
     validateRelease({ ...pkg, private: true }, ledger, 'latest')
   )

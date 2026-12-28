@@ -12,10 +12,24 @@ const workflow = parse(
 
 test('Linux release jobs consume the native helpers built on Windows', () => {
   assert.equal(workflow.jobs.native?.['runs-on'], 'windows-latest')
-  assert.equal(workflow.jobs.verify.needs, 'native')
+  assert.deepEqual(workflow.jobs.verify.needs, ['native', 'native-macos'])
   for (const job of [workflow.jobs.verify, workflow.jobs.publish])
     assert.ok(job.steps.some(step => step.uses?.startsWith('actions/download-artifact@') &&
       step.with.path === 'artifacts/computer-engine/scripts/native'))
+})
+
+test('release workflow builds the macOS helper from vendored source and carries its artifact', () => {
+  const job = workflow.jobs['native-macos']
+  assert.equal(job?.['runs-on'], 'macos-latest')
+  assert.ok(job.steps.some(step => step.run === 'node scripts/build-macos-helper.mjs' &&
+    step.env?.BUDINGX_REQUIRE_MAC_HELPER === '1' &&
+    step.env?.BUDINGX_MACOS_HELPER_TESTS === 'require'))
+  for (const target of [workflow.jobs.verify, workflow.jobs.publish]) {
+    assert.ok(target.steps.some(step => step.uses?.startsWith('actions/download-artifact@') &&
+      step.with.name === 'macos-engine' && step.with.path === 'artifacts/computer-engine-macos'))
+    const pub = target.steps.find(step => step.run?.includes('npm run publish'))
+    assert.equal(pub?.env?.BUDINGX_REQUIRE_MAC_HELPER, '1')
+  }
 })
 
 test('release workflow is manual, dry by default, serial and read-only outside publish', () => {
@@ -79,4 +93,15 @@ test('the publishing job only runs through the OIDC identity and the master bran
   assert.match(publishStep.run, /--auth-mode oidc/)
   assert.doesNotMatch(publishStep.run, /--dry-run/)
   assert.match(workflow.jobs.publish.if, /!inputs\.dry_run/)
+})
+
+test('the feature branch checks macOS helper tests and ping independently on both architectures', () => {
+  const check = parse(readFileSync(new URL('../../.github/workflows/macos-helper-check.yml',import.meta.url),'utf8'))
+  const job = check.jobs.build
+  assert.deepEqual(job.strategy.matrix.runner, ['macos-latest', 'macos-15-intel'])
+  assert.equal(job.strategy['fail-fast'], false)
+  assert.equal(job['runs-on'], '$' + '{{ matrix.runner }}')
+  assert.ok(job.steps.some(step => step.env?.BUDINGX_REQUIRE_MAC_HELPER?.includes("matrix.runner == 'macos-latest'")))
+  assert.ok(job.steps.some(step => step.env?.BUDINGX_MACOS_HELPER_TESTS === 'require'))
+  assert.ok(job.steps.some(step => step.run?.includes('"op":"ping"')))
 })

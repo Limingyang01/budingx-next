@@ -121,6 +121,8 @@ for (const [moduleName, rule] of Object.entries(RULES)) {
       // 相对导入的模块目录位于仓库根下的 src/<模块>/，因此按前缀判断，
       // 不能用 '/src/<dir>/'（顶层路径不含前导斜杠，会漏报全部跨模块依赖）。
       const rel = relative(root, target).split('\\').join('/')
+      // Workspace Read shares the pure PNG resizer with screenshot tools.
+      if (file === join(root, 'src/workspace/read.ts') && rel === 'src/imaging/png.js') continue
       const hit = rule.dirs.find((dir) => rel === `src/${dir}` || rel.startsWith(`src/${dir}/`))
       if (hit) report(file, `禁止依赖其他模块 src/${hit}（${spec}）`)
     }
@@ -131,8 +133,8 @@ const productManifest = JSON.parse(
   readFileSync(join(root, 'src', 'tui', 'package.json'), 'utf8')
 )
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-// SP013 内置桌面引擎，不额外引入 npm 依赖。
-const allowedDeps = ['ink', 'lowlight', 'marked', 'react', 'string-width']
+// 渲染依赖和浏览器 XLSX 的 ZIP、XML 校验依赖。
+const allowedDeps = ['ink', 'lowlight', 'marked', 'react', 'saxes', 'string-width', 'yauzl']
 const actualDeps = Object.keys(productManifest.dependencies ?? {}).sort()
 for (const dep of actualDeps) {
   if (!allowedDeps.includes(dep)) {

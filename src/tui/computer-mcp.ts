@@ -13,6 +13,20 @@ import { McpError } from './mcp/types.js'
 import { ComputerError, COMPUTER_ERROR } from '../computer/errors.js'
 import { nativeReads } from '../computer/native-policy.js'
 
+/** macOS 后端连接包装：沿用产品图片通道，归一化 helper 返回的截图体积。 */
+export function createMacConnector(engine: ReturnType<typeof import('../computer/macos-engine.js')['createMacComputerEngine']>) {
+  return async (signal?: AbortSignal): Promise<WindowsMcpConnection> => {
+    const connection = await engine.connect(signal)
+    return {
+      ...connection,
+      async callTool(name, args, callSignal) {
+        return normalizeToolImages(await connection.callTool(name, args, callSignal)) as unknown as Awaited<ReturnType<typeof connection.callTool>>
+      },
+      async close() { await connection.close() },
+    }
+  }
+}
+
 export function computerEnginePath() {
   const server = fileURLToPath(new URL('../computer/engine/mcp/server.mjs', import.meta.url))
   if (!existsSync(server)) throw new Error('Computer Use 内置执行引擎缺失，请重新构建或安装 Budingx')
@@ -51,11 +65,21 @@ export function createWincuConnector(home: string = homedir()) {
     async function dispatch(name: string, input: unknown, signal?: AbortSignal) {
       try { return await client.callTool(name, input, signal) }
       catch (error) {
-        if (error instanceof McpError && error.notDispatched) throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+        if (error instanceof McpError && error.notDispatched) {
+          // Keep the validation category, never echo the raw MCP message or field values.
+          const field = /INVALID_ARGUMENTS: arguments\.(x|y|button|keys|thenKeys|elementId|dispatch|deltaX|deltaY|text|value|path)\b/.exec(error.message)?.[1]
+          const reason = field ? '参数格式有误 arguments.' + field
+            : error.message.includes('INVALID_ARGUMENTS') ? '引擎参数检查未通过'
+            : error.message.includes('BUDINGX_SCOPE_DENIED') ? '目标范围检查未通过'
+            : '引擎在派发前拒绝了操作'
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, reason + '。先用 Computer observe 重新观察，不要重用旧截图坐标')
+        }
         throw error
       }
     }
     return {
+      platformLabel: 'Windows',
+      capabilitySummary: 'Windows · UIA · 屏幕物理像素，截图坐标用 image。组件已连接，支持浮层和终端内 Esc 停止',
       tools,
       async callTool(name: string, args: unknown, callSignal?: AbortSignal) {
         const input = { ...(args as Record<string, unknown>) }
@@ -98,8 +122,12 @@ export function createWindowsMcpConnector(home: string = homedir(),
     const env = { ...runtime.env, BUDINGX_WINDOWS_MCP_CONFIG: config,
       BUDINGX_WINDOWS_MCP_PARENT_PID: String(process.pid), WINDOWS_MCP_DISABLE_FLASH: '1' }
     const refs = Object.fromEntries(Object.keys(env).map(key => [key, '${' + key + '}']))
-    return McpClient.connect({ name: 'budingx-windows-mcp', command: runtime.command,
+    const client = await McpClient.connect({ name: 'budingx-windows-mcp', command: runtime.command,
       args: ['-I', fileURLToPath(new URL('../computer/helper/windows-mcp-shim.py', import.meta.url))], env: refs },
     { env, signal, connectTimeoutMs: 30_000, callTimeoutMs: 30_000 })
+    return Object.assign(client, {
+      platformLabel: 'Windows' as const,
+      capabilitySummary: 'Windows · 上游组件已连接，支持浮层和终端内 Esc 停止'
+    })
   }
 }

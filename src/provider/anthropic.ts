@@ -420,12 +420,19 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
           const block = payload.content_block
           if (block?.type === 'tool_use') {
             received = true
-            countChars(String(block.id ?? '').length + String(block.name ?? '').length)
+            // Some compatible endpoints supply the full input in the start
+            // frame. The standard empty object precedes partial_json chunks.
+            const initial = block.input == null ? undefined : JSON.stringify(block.input)
+            const args = initial === '{}' ? undefined : initial
+            countChars(String(block.id ?? '').length + String(block.name ?? '').length + (args?.length ?? 0))
             pending.push({
               type: 'tool_call_delta',
               index: payload.index,
               callId: block.id,
-              nameDelta: block.name
+              nameDelta: block.name,
+              ...(args ? { argsDelta: args, argumentFormat: 'object' as const }
+                : initial === '{}' ? { argumentFormat: 'empty_object' as const }
+                : block.input === null ? { argumentFormat: 'null' as const } : {})
             })
           }
           return
@@ -571,6 +578,7 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
   }
 
   return {
+    protocol: 'anthropic',
     async *stream(request: ChatRequest): AsyncGenerator<ProviderEvent> {
       let attemptNumber = 0
       while (attemptNumber < limits.maxAttempts) {

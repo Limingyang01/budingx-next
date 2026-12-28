@@ -54,11 +54,26 @@ export function hexId(bytes: number): string {
   return randomBytes(bytes).toString('hex')
 }
 
-/**
- * 追踪上下文：维护当前回合的观测缓冲与句柄表。
- *
- * 一个实例对应一个会话。回合之间互不串写。
- */
+// Only stable descriptions, never raw exception text or tool parameters.
+const summaries: Record<string, string> = {
+  BUDINGX_CORE_010: '重复工具失败达到上限',
+  BUDINGX_WORKSPACE_002: '目标文件不存在',
+  BUDINGX_PROVIDER_001: '模型服务认证失败',
+  BUDINGX_PROVIDER_003: '模型服务限流',
+  BUDINGX_PROVIDER_005: '模型服务连接失败',
+  BUDINGX_PROVIDER_006: '模型服务请求超时',
+  BUDINGX_COMPUTER_004: '目标受保护或禁止操作',
+  BUDINGX_COMPUTER_005: '桌面观察或控件已失效',
+  BUDINGX_COMPUTER_006: '前台窗口或输入焦点变化',
+  BUDINGX_COMPUTER_014: '桌面动作结果未确认',
+  BUDINGX_COMPUTER_015: '桌面动作未派发',
+  BUDINGX_COMPUTER_017: '桌面引擎未完成操作',
+  BUDINGX_COMPUTER_018: '桌面输入参数无效',
+  BROWSER_DOWNLOAD_TIMEOUT: '未在等待时限内收到已完成的下载',
+  COMMAND_EXIT_FAILED: '命令退出失败'
+}
+
+/** 追踪上下文维护每回合的观测缓冲与句柄表。 */
 export class TraceContext {
   /** 句柄 ID → 观测状态。 */
   private readonly observations = new Map<string, Observation>()
@@ -171,7 +186,11 @@ export class TraceContext {
     if (outcome === 'error') {
       span.attributes['langfuse.observation.level'] = 'ERROR'
       span.status = { code: 2 }
-      span.attributes['langfuse.observation.status_message'] = this.statusMessage(error)
+      const code = this.statusMessage(error)
+      span.attributes['langfuse.observation.status_message'] = code
+      const cause = span.attributes['langfuse.observation.metadata.originalErrorCode'] ?? code
+      span.attributes['langfuse.observation.metadata.errorSummary'] =
+        Object.hasOwn(summaries, cause) ? summaries[cause] : '操作失败，请结合错误码与执行阶段排查'
     } else if (outcome === 'cancelled' || outcome === 'blocked') {
       span.attributes['langfuse.observation.level'] = 'WARNING'
       if (error !== undefined) {

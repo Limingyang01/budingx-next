@@ -4,6 +4,15 @@ export type Rectangle = { left: number; top: number; width: number; height: numb
 export type DesktopBounds = Rectangle
 
 export type DesktopWindow = FixtureWindow & {
+  /** Native owner of a top-level popup, when known to belong to the same process. */
+  ownerHwnd?: string | null
+  mainWindow?: boolean
+  preferredWindow?: boolean
+  onScreen?: boolean
+  windowRole?: 'window' | 'sheet' | 'dialog'
+  focusSource?: 'axWindow' | 'axElement'
+  focusedSearch?: boolean
+  filePicker?: boolean
   processStartedAt: string
   app: string
   path: string
@@ -70,6 +79,7 @@ export type StopReceipt = {
 }
 
 export interface ComputerDriver {
+  overlay?: typeof import('./overlay.js').createComputerOverlay
   prepare?(): Promise<void>
   displays(): Promise<Display[]>
   windows(): Promise<DesktopWindow[]>
