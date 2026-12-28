@@ -1,5 +1,11 @@
 # macOS Computer Use STATUS
 
+## 2026-12-28 · 第 64 次发布运行的构建机修复
+
+- `91d244c` 上的发布运行因 ARM 托管容量不足取消。已将 `05d1207` 合入 master，合并提交 `ac63a16`。两份门禁报告均为 GREEN，见 `artifacts/merge-gate/feature-SP013-0.13.5-2026-12-28T07-08-19-157Z.md` 与 `artifacts/merge-gate/master-2026-12-28T07-17-59-948Z.md`。
+- [Intel Mac 验证](https://github.com/Limingyang01/budingx-next/actions/runs/52245182257/job/161563487163)用时 22 分 43 秒，Xcode 26 选择、原生 XCTest、通用文件构建、双架构检查和协议冒烟通过。ARM 对照任务因容量不足取消。正式工作流默认仅使用 Intel 构建机，另可手动选择 ARM。
+- Windows Node 22.22.0、npm 11.21.2、真实 8.3 临时目录下锁定安装与发布预演通过。2337 项通过、2 项跳过。305 个文件通过完整性验证，CLI 版本 0.13.5，本地请求 1 次。本地包和托管 Mac 构件分别验证。组合包与正式上传等待维护者新建运行。
+
 ## 2026-12-28 · 0.13.5 合入与预演
 
 - 从 `ebdd48e` 合入 `feature/SP013/0.13.5` 的 `852e28c`，合并提交 `ad91410`，预演与合入后的文件树均为 `57c71df`。功能分支和 master 交叉验证均为 GREEN，报告分别为 `artifacts/merge-gate/feature-SP013-0.13.5-2026-12-28T04-09-09-520Z.md`、`artifacts/merge-gate/master-2026-12-28T04-23-24-334Z.md`。隔离升级与回退覆盖 0.13.4 → 0.13.5 → 0.13.4。
