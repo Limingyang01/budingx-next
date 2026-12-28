@@ -18,9 +18,21 @@ test('Linux release jobs consume the native helpers built on Windows', () => {
       step.with.path === 'artifacts/computer-engine/scripts/native'))
 })
 
+test('release can build on Intel when hosted Apple silicon runners have no capacity', () => {
+  const input = workflow.on.workflow_dispatch.inputs.macos_runner
+  assert.equal(input?.type, 'choice')
+  assert.equal(input.default, 'macos-15-intel')
+  assert.deepEqual(input.options, ['macos-15-intel', 'macos-latest'])
+  const job = workflow.jobs['native-macos']
+  assert.equal(job['runs-on'], "${{ inputs.macos_runner == 'macos-latest' && 'macos-latest' || 'macos-15-intel' }}")
+  const select = job.steps.findIndex(step => step.if === "runner.arch == 'X64'" &&
+    step.run === 'node scripts/select-macos-xcode.mjs >> "$GITHUB_ENV"')
+  assert.ok(select >= 0 && select < job.steps.findIndex(step => step.run === 'swift --version'))
+  assert.ok(job['timeout-minutes'] >= 45)
+})
+
 test('release workflow builds the macOS helper from vendored source and carries its artifact', () => {
   const job = workflow.jobs['native-macos']
-  assert.equal(job?.['runs-on'], 'macos-latest')
   assert.ok(job.steps.some(step => step.run === 'node scripts/build-macos-helper.mjs' &&
     step.env?.BUDINGX_REQUIRE_MAC_HELPER === '1' &&
     step.env?.BUDINGX_MACOS_HELPER_TESTS === 'require'))
@@ -101,7 +113,11 @@ test('the feature branch checks macOS helper tests and ping independently on bot
   assert.deepEqual(job.strategy.matrix.runner, ['macos-latest', 'macos-15-intel'])
   assert.equal(job.strategy['fail-fast'], false)
   assert.equal(job['runs-on'], '$' + '{{ matrix.runner }}')
-  assert.ok(job.steps.some(step => step.env?.BUDINGX_REQUIRE_MAC_HELPER?.includes("matrix.runner == 'macos-latest'")))
+  assert.ok(job.steps.some(step => step.env?.BUDINGX_REQUIRE_MAC_HELPER === '1'))
+  const release = workflow.jobs['native-macos']
+  const upload = release.steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'))
+  assert.ok(upload > 0)
+  assert.deepEqual(job.steps, release.steps.slice(0, upload))
   assert.ok(job.steps.some(step => step.env?.BUDINGX_MACOS_HELPER_TESTS === 'require'))
   assert.ok(job.steps.some(step => step.run?.includes('"op":"ping"')))
 })

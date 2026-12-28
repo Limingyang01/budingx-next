@@ -13,6 +13,11 @@ on:
         type: choice
         options: [latest, next]
         default: latest
+      macos_runner:
+        description: Mac build host (both choices produce a universal helper)
+        type: choice
+        options: [macos-15-intel, macos-latest]
+        default: macos-15-intel
       dry_run:
         description: Verify only; do not publish
         required: true
@@ -54,8 +59,8 @@ jobs:
 
   native-macos:
     if: github.ref == 'refs/heads/master' && github.repository == 'Limingyang01/budingx-next'
-    runs-on: macos-latest
-    timeout-minutes: 30
+    runs-on: ${{ inputs.macos_runner == 'macos-latest' && 'macos-latest' || 'macos-15-intel' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -64,6 +69,10 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Select Xcode 26 on Intel
+        if: runner.arch == 'X64'
+        shell: bash
+        run: node scripts/select-macos-xcode.mjs >> "$GITHUB_ENV"
       - run: swift --version
       - run: node scripts/build-macos-helper.mjs
         env:
