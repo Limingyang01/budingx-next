@@ -5,7 +5,7 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AttachmentTarget, FileDirectory, ToolContext, TransferDiagnostics } from '../core/tools.js'
-import { availability } from './delivery.js'
+import { availability, verifiedDirectory } from './delivery.js'
 import { BrowserError } from './errors.js'
 import { checkContent, checkName } from './transfers.js'
 import { excelMime, validateWorkbook } from './xlsx.js'
@@ -31,7 +31,8 @@ export async function observeDownload(options: Watch, perform: () => Promise<unk
     if (!allowed()) throw new BrowserError('BROWSER_DOWNLOAD_DENIED', 'Download access revoked')
   }
   check()
-  if (relative(directory, await realpath(directory)) || !(await lstat(directory)).isDirectory())
+  const physicalDirectory = await verifiedDirectory(directory)
+  if (!physicalDirectory)
     throw new BrowserError('BROWSER_DOWNLOAD_DENIED', 'Cannot verify system Downloads folder')
   const baseline = new Set(await readdir(directory))
   check()
@@ -56,7 +57,8 @@ export async function observeDownload(options: Watch, perform: () => Promise<unk
       const path = join(directory, name)
       const mime = checkName(name, 'DOWNLOAD')
       const stat = await lstat(path)
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit || relative(path, await realpath(path)))
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit ||
+          relative(join(physicalDirectory, name), await realpath(path)))
         return unknown('BROWSER_DOWNLOAD_DENIED')
       const signature = JSON.stringify([name, stat.dev, stat.ino, stat.size, stat.mtimeMs])
       if (!stat.size || previous !== signature) { previous = signature; continue }
@@ -150,7 +152,7 @@ export function createAttachmentGuard(strict = false, home = homedir(),
     if (!directory || !fileName || basename(fileName) !== fileName || fileName.startsWith('.') ||
         /[\\/:\p{Cc}\p{Cf}]/u.test(fileName) || workspace?.sensitive(fileName))
       return reject('invalid_local_file', '请只传原指令中允许的普通文件名和来源目录。')
-    if (!(await lstat(directory)).isDirectory() || relative(directory,await realpath(directory)))
+    if (!await verifiedDirectory(directory))
       return reject('invalid_local_file','无法确认来源目录。')
     if (stem) {
       const entries = await readdir(directory, { withFileTypes: true })

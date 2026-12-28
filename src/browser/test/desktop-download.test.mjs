@@ -1,10 +1,49 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtemp, rm, writeFile, link } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile, link } from 'node:fs/promises'
 import { observeDownload, createAttachmentGuard } from '../../tui/dist/browser/desktop-download.js'
+import { availability, deliver } from '../../tui/dist/browser/delivery.js'
 import { workbook } from './workbook.mjs'
+
+test('Windows short home aliases allow downloads and attachments but never a junction in a parent', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'budingx-transfer-long-home-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const home = await realpath(root)
+  const alias = execFileSync('cmd.exe', ['/d', '/c', 'for %I in ("%BX_LONG_HOME%") do @echo %~sI'], {
+    env: { ...process.env, BX_LONG_HOME: home }, encoding: 'utf8', windowsVerbatimArguments: true, windowsHide: true
+  }).trim()
+  if (alias.toLowerCase() === home.toLowerCase()) return t.skip('Windows volume has no short alias')
+  assert.equal(await realpath(alias), home)
+  const directory = join(alias, 'Downloads')
+  await mkdir(directory)
+  const options = { directory, signal: new AbortController().signal, allowed: () => true,
+    limit: 10000, timeout: 3000, confirm: async () => true }
+  const fileName = 'weekly report.csv'
+  const path = join(directory, fileName)
+  const receipt = await observeDownload(options, () => writeFile(path, 'a,b\n1,2\n'))
+  assert.equal(receipt.download.artifact.path, path)
+  const target = { app: 'Editor', pid: 7, hwnd: '7', processStartedAt: '1', windowRole: 'window', foreground: true }
+  const prepare = base => createAttachmentGuard(false, base).prepareLocal(fileName, undefined, target, undefined, 'downloads')
+  const file = await prepare(alias)
+  assert.equal(file.path, path)
+  const saved = await deliver(file, directory, () => {})
+  assert.equal(await availability(saved), 'available')
+  const linked = join(alias, 'linked')
+  await symlink(home, linked, 'junction')
+  const redirected = join(linked, 'Downloads')
+  await assert.rejects(prepare(linked), /无法确认来源目录/)
+  await assert.rejects(deliver(file, redirected, () => {}), { code: 'BROWSER_DELIVERY_FAILED' })
+  assert.equal(await availability({ ...file, path: join(redirected, fileName) }), 'changed')
+  let dispatched = false
+  await assert.rejects(observeDownload({ ...options, directory: redirected }, () => { dispatched = true }),
+    { code: 'BROWSER_DOWNLOAD_DENIED' })
+  assert.equal(dispatched, false)
+})
 
 test('ordinary Chrome file is only released after explicit confirmation and checked before attach and send', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'bx-candidates-'))

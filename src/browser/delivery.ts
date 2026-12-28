@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { BrowserError } from './errors.js'
 
@@ -32,8 +32,24 @@ export async function systemDownloads(home?: string): Promise<string> {
 
 type FileSummary = { path: string; sha256: string; bytes: number }
 
+export async function verifiedDirectory(path: string): Promise<string | undefined> {
+  const directory = await lstat(path, { bigint: true })
+  if (!directory.isDirectory() || directory.isSymbolicLink()) return
+  const physical = await realpath(path)
+  if (!relative(path, physical)) return physical
+  if (process.platform !== 'win32') return
+  let current = dirname(resolve(path))
+  while (dirname(current) !== current) {
+    const parent = await lstat(current)
+    if (!parent.isDirectory() || parent.isSymbolicLink()) return
+    current = dirname(current)
+  }
+  const resolved = await lstat(physical, { bigint: true })
+  if (resolved.isDirectory() && resolved.dev === directory.dev && resolved.ino === directory.ino) return physical
+}
+
 async function checkDirectory(path: string) {
-  if (!(await lstat(path)).isDirectory() || relative(path, await realpath(path))) throw Error('Unsafe directory')
+  if (!await verifiedDirectory(path)) throw Error('Unsafe directory')
 }
 
 async function readVerified(file: FileSummary) {
