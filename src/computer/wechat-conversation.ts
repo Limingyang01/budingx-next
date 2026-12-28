@@ -1,3 +1,4 @@
+import { basename, extname } from 'node:path'
 import type { Rectangle } from './driver.js'
 
 type Label = { text: string; x: number; y: number; left: number; height: number; confidence: number }
@@ -20,7 +21,8 @@ export function namesContact(request: string | undefined, name: string) {
   while (offset !== -1) {
     const left = text.slice(0, offset)
     const right = text.slice(offset + name.length)
-    if ((!left || /(?:[^\p{L}\p{N}_]|给|向|与|打开|选择|找到|查找|进入|联系|联系人(?:是|叫|为)?|(?:微信|列表|通讯录)(?:(?:里|中)的?|的)|名为|点击|搜索|发送至|发至|切换到|切到)$/u.test(left)) &&
+    const channel = /(?:发给|发送给|传给|发至|发送至)\s*(?:微信|wechat|weixin)$/iu.test(left)
+    if ((channel || !left || /(?:[^\p{L}\p{N}_]|给|向|与|打开|选择|找到|查找|进入|联系|联系人(?:是|叫|为)?|(?:微信|列表|通讯录)(?:(?:里|中)的?|的)|名为|点击|搜索|发送至|发至|切换到|切到)$/u.test(left)) &&
         (!right || /^(?:[^\p{L}\p{N}_]|的(?:微信|聊天|会话|对话)|发送|发(?:消息|条消息|个|一|文|图)|聊天|说|并|进行|对话)/u.test(right))) return true
     offset = text.indexOf(name, offset + 1)
   }
@@ -131,22 +133,42 @@ function matchLabels(rows: Label[], target: string, bounds: Rectangle, allowRowW
   return { state:'row', x:candidates[0].x, y:candidates[0].y }
 }
 
-// The name must belong to the send instruction, not merely appear elsewhere.
-export function namesDesktopTransfer(request: string, file: string, contact: string) {
+// Only infer a recipient when the instruction has one complete destination.
+// Never infer it from window titles, search results or attachment metadata.
+export function desktopTransferRecipient(request: string): string | undefined {
+  const text = request.normalize('NFC').trim()
+  const destinations = [...text.matchAll(/(?:发给|发送给|传给|发至|发送至|\bto\s+)\s*/giu)]
+  if (destinations.length !== 1 || !/(?:发给|发送给|传给|发至|发送至|\bsend\b|\bshare\b)/iu.test(text)) return
+  const verb = destinations[0]
+  const rest = text.slice(verb.index! + verb[0].length)
+    .replace(/^(?:微信|wechat|weixin)(?:(?:里|中)的?|的)?\s*/iu, '')
+    .replace(/[。.!！?？]+$/u, '').trim()
+  const quoted = /^[「“‘"'](.+)[」”’"']$/u.exec(rest)
+  const name = quoted?.[1] ?? rest
+  if (!quoted && /[，,、;；\n]|以及|还有|同时|然后|并且/u.test(name)) return
+  if (name.length <= 40 && namesContact(text, name)) return name
+}
+
+// Preserve the original filename token so an inferred extension always
+// requires a unique filesystem match, even if the model supplied it.
+export function desktopTransferReference(request: string, file: string, contact: string) {
   const text = request.normalize('NFC')
-  const name = file.normalize('NFC')
+  const fullName = file.normalize('NFC')
+  const stem = basename(fullName, extname(fullName))
+  const name = text.includes(fullName) ? fullName : stem
   const at = text.indexOf(name)
-  if (!name || at < 0 || !namesContact(text, contact) || !/(微信|wechat|weixin)/i.test(text) ||
+  if (!name || at < 0 || !contact || basename(fullName) !== fullName || desktopTransferRecipient(text) !== contact ||
+      !/(微信|wechat|weixin)/i.test(text) ||
       /不要|禁止|别发|勿发|不发|不要传|别将|勿将|别把|勿把|do not send|don't send/i.test(text) ||
-      /下载目录|下载文件夹|文档目录|downloads[\\/]|documents[\\/]/i.test(text)) return false
+      /下载目录|下载文件夹|文档目录|downloads[\\/]|documents[\\/]/i.test(text)) return
   const before = text.slice(0, at)
   const after = text.slice(at + name.length)
-  if (/[\p{L}\p{N}_.\/\\-]$/u.test(before) && !/(?:桌面上?的?|名为|叫做|将|把)$/u.test(before)) return false
-  if (!/(桌面|desktop)/i.test(text) && !/^(?:请|帮我|请帮我|麻烦)?(?:将|把)?\s*[「“‘"']?$/u.test(before)) return false
-  if (/^[\p{L}\p{N}_.-]/u.test(after) && !/^(?:的|通过|文件|发给|发送)/u.test(after)) return false
-  const destinations = [...text.matchAll(/(?:发给|发送给|传给|发至|发送至|\bto\s+)\s*[「“‘"']?/giu)]
-  if (destinations.length !== 1 || !/(?:发给|发送给|传给|发至|发送至|\bsend\b|\bshare\b)/iu.test(text)) return false
-  const verb = destinations[0]
-  const rest = text.slice(verb.index! + verb[0].length).replace(/^(?:微信|wechat|weixin)(?:(?:里|中)的?|的)?\s*(?:联系人)?\s*[「“‘"']?/iu, '')
-  return rest.startsWith(contact) && !/^[\p{L}\p{N}_]/u.test(rest.slice(contact.length))
+  if (/[\p{L}\p{N}_.\/\\-]$/u.test(before) && !/(?:桌面上?的?|名为|叫做|将|把)$/u.test(before)) return
+  if (!/(桌面|desktop)/i.test(text) && !/^(?:请|帮我|请帮我|麻烦)?(?:将|把)?\s*[「“‘"']?$/u.test(before)) return
+  if (/^[\p{L}\p{N}_.-]/u.test(after) && !/^(?:的|通过|文件|发给|发送)/u.test(after)) return
+  return { fileName: fullName, stem: name === fullName && extname(name) ? undefined : stem }
+}
+
+export function namesDesktopTransfer(request: string, file: string, contact: string) {
+  return !!desktopTransferReference(request, file, contact)
 }

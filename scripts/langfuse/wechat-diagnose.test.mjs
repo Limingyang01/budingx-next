@@ -198,12 +198,15 @@ test('desktop diagnostic export preserves native delivery and truncation evidenc
   const result=diagnosticReport([row('agent.run','t'),row('tool.computer_click','t',{
     [prefix+'engineState']:'partial',[prefix+'engineMechanism']:'window_targeted_events',
     [prefix+'activationPhase']:'space',[prefix+'spaceState']:'verified',
+    [prefix+'consecutiveSameArgs']:0,[prefix+'consecutiveSameError']:2,
     [prefix+'engineRetrySafety']:'unsafe',[prefix+'axTruncation']:'depth_children',
     [prefix+'dispatchState']:'unknown',[prefix+'engineUnits']:2,[prefix+'recipient']:'PRIVATE_NAME'
   })],'live')
   const event=result.runs[0].events.at(-1)
   assert.equal(event.engineState,'partial')
   assert.equal(event.activationPhase,'space')
+  assert.equal(event.consecutiveSameArgs,0)
+  assert.equal(event.consecutiveSameError,2)
   assert.equal(event.spaceState,'verified')
   assert.equal(event.engineUnits,2)
   assert.equal(event.dispatchState,'unknown')

@@ -1,5 +1,11 @@
 # macOS Computer Use STATUS
 
+## 2026-12-25 · 22:09 / 22:11 收件人识别和连续失败计数
+
+- 基线 439cb01。原始指令中渠道名直接连接姓名，旧规则拒绝完整姓名。已改为识别唯一发送目标，省略扩展名时仍核对文件主干唯一性。已观察的聊天窗口中 resolve_file 和 prepare_attachment 使用同一收件人、文件与窗口核验。提前打开面板又没有凭据时，提示按 Escape 取消面板，重新观察原窗口。
+- 旧计数每轮开始清零，但在同轮内按动作保留过往同参失败。macOS 桌面调用现在记录相邻失败，成功结果清零。Langfuse 的 consecutiveSameArgs、consecutiveSameError 和整轮 desktopToolErrors 分开记录。已同步 PRODUCT v1.109、发行说明和诊断说明。
+- 7 个初始复现用例修改前失败，修复后通过。构建、模块边界检查通过。最终定向测试 492 项，491 通过、1 跳过。CLI 模拟覆盖 21:11 和 22:11 指令，核验选择、发送各一次并回读。Windows 原生 22 项、兼容 9 项工具定义与基线一致，两项 Windows 原生窗口测试通过。macOS 实际联系人选择、附件发送及送达 UNVERIFIED。
+
 ## 2026-12-25 · 21:11 文件面板未开与重复准备
 
 - 用户要求先审查附件设计、编写实施计划，再修复并隔离 Windows。基线 e9f1247，交付到 feature/SP013/0.13.5。[设计 v1.0](design/desktop-file-transfer.zh.md) 和 [实施计划](design/desktop-file-transfer-plan.zh.md) 已自审。修订覆盖面板入口归属、重复解析、自动上传风险、文件与进程绑定、实际回读和一次派发。设计 SHA-256 为 `0f276cafaf4e164b48bfb868d4212d502c6447f4e9d863cf92135d061024a65a`。

@@ -247,6 +247,8 @@ macOS 桌面诊断使用 desktopPlatform、windowRole、windowTransition、focus
 
 macOS 本地文件操作可结合 `fileResolveState`（resolved、ambiguous、missing、changed）、`filePickerState`（none、open、sheet）、`fileSelectionState`（selected、mismatch、unconfirmed）与 `transferStage` 判断进度。open_entry 表示已解析文件、等待打开入口，picker 表示有面板观察，selected 表示取得原生选择凭据，verify 和 send 表示回到应用核验和派发，unknown 表示选择结果待核实。sheet 只表示附属弹窗，不能据此断定已打开路径框。面板未开时检查后续是否出现 click 或 invoke，再看截图的 filePicker。
 
+macOS 桌面工具的 `consecutiveSameArgs` 和 `consecutiveSameError` 分别记录同参数、同错误码的当前连续失败次数。成功时为 0。根事件的 `desktopToolErrors` 是整轮失败总数，不能用于推断连续失败次数。
+
 desktopRecovery=fresh_frame 表示失败时补充了同一授权窗口的新画面。它不是原动作成功回执。错误仍按实际原因记录，回传给模型的桌面截图不作为 Langfuse 正文。
 
 macOS 微信会话定位的 conversationState、conversationDispatched、conversationVerified 分别记录识别结果、是否尝试点击及标题核对结果。不写联系人名称、识别内容或实际坐标。selected 仅表示观察到同名标题，不能作为文件已发送的证据。

@@ -5,7 +5,7 @@ import { invalidMacInput, macCoordinator, validateMacArguments, validateMacCoord
 import { fileEntryHint, macFileReference, openFileEntry, pickerFacts } from './macos-file-transfer.js'
 import { validateObservation } from './observation-policy.js'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, extname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { PermissionMode } from '../core/permissions.js'
 import type { ToolContext, ToolHandler, ToolResult } from '../core/tools.js'
@@ -20,7 +20,7 @@ import { createComputerOverlay } from './overlay.js'
 import type { ComputerPermissionsPanelController } from './permissions.js'
 import type { ProvisioningController } from './provisioning.js'
 import { ComputerJournal } from './task-journal.js'
-import { accessibleConversation, locateConversation, namesContact, namesDesktopTransfer } from './wechat-conversation.js'
+import { accessibleConversation, desktopTransferRecipient, desktopTransferReference, locateConversation, namesContact } from './wechat-conversation.js'
 import { cleanDisplayText } from './task-input.js'
 import { WindowsComputerDriver } from './windows-driver.js'
 
@@ -1766,59 +1766,52 @@ export function createWindowsMcpToolHost(options: Options) {
           throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '仅能选择本轮已准备的文件。此操作不接受路径且需允许输入、按键和点击。')
         return makeNativeTool({name:'BudingxSelectAttachment'}, true).execute({}, ctx)
       }
-      if (input.action === 'resolve_file') {
+      if (input.action === 'resolve_file' || input.action === 'prepare_attachment') {
         ctx.desktopStage?.('validation')
-        if (!ctx.prepareAttachment) return invalidMacInput('当前回合缺少本地文件解析能力。')
-        const { fileName, stem, directory } = macFileReference(input, ctx.userRequest ?? '')
+        if (!ctx.prepareAttachment)
+          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '当前无法准备桌面附件。', 'attachment_unavailable')
+        const request = ctx.userRequest ?? ''
+        const prepare = input.action === 'prepare_attachment'
+        const fileName = typeof input.fileName === 'string' ? input.fileName.normalize('NFC') : ''
+        if (!fileName.trim()) return invalidMacInput(input.action + ' 缺少 fileName，请传原请求中的文件名。')
+        if (/[\\/:\p{Cc}\p{Cf}]/u.test(fileName) || fileName.startsWith('.'))
+          return invalidMacInput('fileName 仅传普通文件名，不接受目录、完整路径或隐藏文件。')
+        if (prepare && (typeof input.contact !== 'string' || !input.contact.trim()))
+          return invalidMacInput('prepare_attachment 缺少 contact。补充原请求中的收件人全名，并保留 fileName。')
+        if (prepare && Object.keys(input).some(key => !['action', 'contact', 'fileName'].includes(key)))
+          return invalidMacInput('仅传 action、fileName 和 contact。')
+        const reference = prepare ? undefined : macFileReference(input, request)
+        if (!task.selected && !task.observedBounds)
+          return JSON.stringify({ ok: false, nextAction: 'observe', status: '先用 Computer observe 传 app 观察目标应用主窗口，再核对文件。' })
         const window = await target(task)
         ctx.desktopWindow?.(window)
-        if (isWeChat(window)) return invalidMacInput('需要核验收件人。请调用 prepare_attachment，传 fileName 和 contact。')
+        if (window.filePicker && ctx.attachmentDiagnostics?.().attachmentFileReady === false)
+          return JSON.stringify({ ok: false, nextAction: 'computer_keypress', status: '文件面板已开，尚未核验原窗口。用 computer_keypress 传 {"keys":["escape"]} 取消面板，再 observe 原窗口。' })
         if (!task.observedBounds || task.needsObservation || !sameBounds(task.observedBounds, window.bounds))
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '先用 Computer observe 核对目标应用主窗口。')
-        await verifyReadTarget(task, window)
+        let contact: string | undefined
+        let stem = reference?.stem
+        if (prepare || isWeChat(window)) {
+          contact = prepare ? String(input.contact).trim().normalize('NFC') : desktopTransferRecipient(request)
+          const transfer = contact && desktopTransferReference(request, fileName, contact)
+          if (!contact || !transfer || contact.length > 40 || cleanDisplayText(contact) !== contact || (reference && reference.directory !== 'desktop'))
+            throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
+              '请核对本轮原文的唯一收件人和文件名。contact 只传姓名，去掉发送动词和渠道名。仅支持桌面文件，不能猜测扩展名。', 'transfer_not_named')
+          stem = transfer.stem
+          if (!await verifyRecipient(task, ctx, window, contact))
+            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '收件人未核实。请先 observe 并用 open_conversation 定位指定会话，再核对附件。')
+        } else {
+          await verifyReadTarget(task, window)
+        }
         try {
-          const info = await ctx.prepareAttachment(fileName, undefined, window, stem, directory)
+          const info = await ctx.prepareAttachment(fileName, contact, window, stem, reference?.directory)
           live(task)
-          return JSON.stringify({ ok: true, fileName: basename(info.path), ...info, picker: pickerFacts(window), ...openFileEntry })
+          return JSON.stringify({ ok: true, fileName: basename(info.path), ...info,
+            ...(contact ? { recipientVerified: true } : {}), picker: pickerFacts(window), ...openFileEntry })
         } catch (error) {
           live(task)
           throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
             (error as {code?:string})?.code === 'BROWSER_ATTACHMENT_UNVERIFIED' ? (error as Error).message : '文件读取失败，停止选择。',
-            'attachment_unverified')
-        }
-      }
-      if (input.action === 'prepare_attachment') {
-        ctx.desktopStage?.('validation')
-        const file = typeof input.fileName === 'string' ? input.fileName : ''
-        const contact = typeof input.contact === 'string' ? input.contact.trim().normalize('NFC') : ''
-        if (!ctx.prepareAttachment || task.native.platform !== 'darwin')
-          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '当前无法准备桌面附件。', 'attachment_unavailable')
-        if (!file.trim()) return invalidMacInput('prepare_attachment 缺少 fileName。必填 fileName 和 contact，文件名不含路径。')
-        if (/[\\/:\p{Cc}\p{Cf}]/u.test(file) || file.startsWith('.'))
-          return invalidMacInput('fileName 仅传桌面文件名，不接受目录、完整路径或隐藏文件。')
-        if (!contact) return invalidMacInput('prepare_attachment 缺少 contact。补充原请求中的收件人全名，并保留 fileName。')
-        if (contact.length > 40 || cleanDisplayText(contact) !== contact ||
-            Object.keys(input).some(k => !['action', 'contact', 'fileName'].includes(k)))
-          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '仅传 action、fileName 和 contact。', 'invalid_parameters')
-        const request = ctx.userRequest ?? ''
-        const stem = basename(file, extname(file))
-        const exact = namesDesktopTransfer(request, file, contact)
-        if (!exact && !namesDesktopTransfer(request, stem, contact))
-          throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请核对原请求中的文件名与发送目标。fileName 只传文件名，contact 只传收件人全名，勿加入应用名或“里的”。', 'transfer_not_named')
-        const window = await target(task)
-        ctx.desktopWindow?.(window)
-        if (!task.observedBounds || task.needsObservation || !sameBounds(task.observedBounds, window.bounds) ||
-            !await verifyRecipient(task, ctx, window, contact))
-          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,'请先观察并核对当前聊天对象，再准备附件。')
-        try {
-          const info = await ctx.prepareAttachment(file, contact, window, exact && extname(file) ? undefined : stem)
-          live(task)
-          return JSON.stringify({ ok: true, fileName: basename(info.path), ...info, recipientVerified: true,
-            picker: pickerFacts(window), ...openFileEntry })
-        } catch (error) {
-          live(task)
-          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
-            (error as {code?:string})?.code==='BROWSER_ATTACHMENT_UNVERIFIED' ? (error as Error).message : '桌面文件不可用，未准备附件。',
             'attachment_unverified')
         }
       }

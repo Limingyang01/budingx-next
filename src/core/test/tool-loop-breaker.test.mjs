@@ -52,6 +52,71 @@ function waitFor(session, predicate) {
   })
 }
 
+for (const [label, steps, stopAt] of [
+  ['observe resets repeated arguments', ['x', 'x', 'observe', 'x', 'x']],
+  ['click and screenshot reset repeated arguments', ['x', 'click', 'x', 'screenshot', 'x']],
+  ['another successful tool resets the same error', ['a', 'b', 'c', 'd', 'Read', 'e', 'f']],
+  ['three fresh identical failures still stop', ['x', 'x', 'select', 'x', 'x', 'x', 'x'], 6],
+  ['five fresh failures with changing parameters still stop', ['a', 'b', 'screenshot', 'c', 'd', 'e', 'f', 'g'], 8]
+]) test('macOS desktop breaker: ' + label, async t => {
+  let index = 0
+  const spans = []
+  const tracer = {
+    begin(name, attrs) {
+      const span = { id: String(spans.length), name, attrs }
+      spans.push(span)
+      return span
+    },
+    setAttributes(span, attrs) { Object.assign(span.attrs, attrs) },
+    setPayload() {},
+    end() {}
+  }
+  const session = new Session({
+    tracer,
+    provider: { async *stream() {
+      const step = steps[index++]
+      if (step) {
+        const name = { Read: 'Read', click: 'computer_click', screenshot: 'computer_screenshot' }[step] ?? 'Computer'
+        const args = step.length === 1 ? { action: 'prepare_attachment', fileName: step, contact: 'test' } : { action: step }
+        yield { type: 'tool_call_delta', index: 0, callId: 'step-' + index, nameDelta: name, argsDelta: JSON.stringify(args) }
+      } else yield { type: 'text_delta', text: 'done' }
+      yield { type: 'message_completed', finishReason: step ? 'tool_calls' : 'stop' }
+    } },
+    resolveSnapshot: () => SNAPSHOT,
+    resolveComputerCapability: () => ({ platform: 'macOS', supported: true, enabled: true }),
+    approval: { async request() { return { outcome: 'allow', via: 'user' } } },
+    tools: ['Computer', 'computer_click', 'computer_screenshot', 'Read'].map(name => ({
+      name, desktopTool: name !== 'Read', describe: () => name, async execute(input) {
+        if (input.action === 'prepare_attachment') throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT)
+        return 'ok'
+      }
+    }))
+  })
+  t.after(() => session.dispose())
+  const done = waitFor(session, e => e.type === 'turn_finalized')
+  session.submit('fixture')
+  const result = await done
+  assert.equal(result.outcome, stopAt ? 'error' : 'completed')
+  if (stopAt) assert.equal(result.error.code, ERROR_CODES.coreToolLoopDetected)
+  assert.equal(index, stopAt ?? steps.length + 1)
+  const key = 'langfuse.observation.metadata.'
+  const root = spans.find(span => span.name === 'agent.run')
+  const executed = steps.slice(0, stopAt)
+  assert.equal(root.attrs[key + 'desktopToolErrors'], executed.filter(step => step.length === 1).length)
+  const tools = spans.filter(span => span.name.startsWith('tool.'))
+  let previous
+  let sameArguments = 0
+  let sameError = 0
+  for (const [i, step] of executed.entries()) {
+    sameArguments = step.length === 1 ? (previous === step ? sameArguments + 1 : 1) : 0
+    sameError = step.length === 1 ? sameError + 1 : 0
+    previous = step
+    if (step === 'Read') continue
+    assert.equal(tools[i].attrs[key + 'consecutiveSameArgs'], sameArguments)
+    assert.equal(tools[i].attrs[key + 'consecutiveSameError'], sameError)
+  }
+})
+
 for (const corrected of [false, true]) test('Windows covered click gets one recovery after a verified observation: ' + corrected, async t => {
   const requests = []
   let attempts = 0

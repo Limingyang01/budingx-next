@@ -225,6 +225,7 @@ type ActiveTurn = {
   computerOffered?: boolean
   browserHandoff?: 'awaiting_observation' | 'observed'
   desktopCorrection?: { scope: string; signature: string; needsObservation: boolean } | 'used'
+  macDesktopFailure?: { name: string; signature: string; code?: string; count: number; streak: number }
   tools?: ToolHandler[]
   desktopReceipts?: { observed: number; sent: number; unconfirmed: number; not_dispatched: number; unknown: number }
   desktopToolCalls?: number
@@ -1950,7 +1951,7 @@ export class Session {
             : '') +
           '勿在聊天输入框按回车切换会话。文件传输助手必须在文件选择框填写完整回执路径。回到聊天后重新截图，核对标题、待发附件名和大小。确认无误才调用一次发送，传 attachmentConfirmation 的 recipient、fileName 和回执 bytes。结果未知只观察，不重发。' : undefined,
       this.options.resolveComputerCapability?.().platform === 'macOS' && this.isWeChatTransfer(turn.resumedTransfer ?? turn.humanRequest ?? '')
-        ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。准备仅核验文件。下一步按当前截图用 computer_click 单击工具栏的文件夹或附件入口，或用 computer_invoke 操作已核实的入口按钮。用 computer_screenshot 确认 picker.open=true 后调用 Computer {"action":"file_dialog_select"}（兼容 select_attachment）。勿直接点文件列表。返回聊天后重新截图核对文件名和收件人，再按工具指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
+        ? '发送桌面已有文件时，先观察并核对指定联系人，再用 Computer {"action":"prepare_attachment","fileName":"用户指定的桌面文件名","contact":"收件人全名"}。contact 只填收件人姓名，不含前置的应用名。只在 recipientVerified=true 后继续。下一步按当前截图用 computer_click 单击工具栏的文件夹或附件入口，或用 computer_invoke 操作已核实的入口按钮。用 computer_screenshot 确认 picker.open=true 后调用 Computer {"action":"file_dialog_select"}（兼容 select_attachment）。勿直接点文件列表。返回聊天后重新截图核对文件名和收件人，再按工具指引提供 attachmentConfirmation。未核验不得发送，发送后观察回读。点击结果不明先观察，不要反复点击或改成双击重放。'
         : undefined,
       turn.allowedSkillTools ? undefined : toolSearch?.notice(),
       turn.browserTask
@@ -2627,7 +2628,14 @@ export class Session {
     if (toolTrace && handler?.desktopTool) this.desktopTraces.add(toolTrace)
     const diagnostic = (values: TraceAttributes) => this.traceAttributes(toolTrace, traceMetadata(values))
     const monitored = toolTrace && (handler?.desktopTool || call.name === 'Browser')
-    const macTrace = !!monitored && !!handler?.desktopTool && this.options.resolveComputerCapability?.().platform === 'macOS'
+    const macDesktop = !!handler?.desktopTool && this.options.resolveComputerCapability?.().platform === 'macOS'
+    const macTrace = !!monitored && macDesktop
+    const traceFailureRun = () => {
+      if (macTrace) diagnostic({
+        consecutiveSameArgs: turn.macDesktopFailure?.count ?? 0,
+        consecutiveSameError: turn.macDesktopFailure?.streak ?? 0
+      })
+    }
     let input: unknown
     try {
       input = JSON.parse(call.arguments || '{}')
@@ -2676,7 +2684,8 @@ export class Session {
     }
     const owner = { sessionId: this.id, browserTask: turn.browserTask, permissionMode: this.options.permissionPolicy?.getMode() }
     const rejectPreflight = (reason: string) => {
-      const error = this.recordToolFailure(call.name, call.arguments, ERROR_CODES.permissionDenied)
+      const error = this.recordToolFailure(turn, macDesktop, call, ERROR_CODES.permissionDenied)
+      traceFailureRun()
       this.traceEnd(toolTrace, 'blocked')
       pushResult(error?.message ?? reason, true, error?.code ?? ERROR_CODES.permissionDenied)
       return error ? { error } : {}
@@ -3033,7 +3042,7 @@ export class Session {
             this.traceAttributes(toolTrace, { ['langfuse.observation.metadata.' + phase + 'Ms']: Math.round(ms) })
         },
         userRequest: handler.desktopTool && call.name === 'Computer' &&
-          (action === 'open_conversation' || action === 'prepare_attachment')
+          (action === 'open_conversation' || action === 'prepare_attachment' || action === 'resolve_file')
           ? turn.resumedTransfer ?? turn.humanRequest : turn.humanRequest,
         signal: turn.controller.signal,
         changes: (records) => {
@@ -3142,7 +3151,7 @@ export class Session {
       }
       if (turn.transferRecovery !== 'ineligible' && action === 'observe' && errorCode === 'BUDINGX_COMPUTER_023')
         turn.transferRecovery = 'waiting'
-      if (handler.desktopTool && turn.desktopCorrection !== 'used') {
+      if (handler.desktopTool && !macDesktop && turn.desktopCorrection !== 'used') {
         const scope = this.failureScope(call.name, call.arguments)
         if (error instanceof Error && 'diagnosticReason' in error && error.diagnosticReason === 'history_metadata_only') {
           turn.desktopCorrection = { scope, signature: this.toolSignature(call.name, call.arguments), needsObservation: false }
@@ -3189,7 +3198,8 @@ export class Session {
     //       参数签名变了但错误类型没变，同样不会带来新信息。
     // 两种情况都只会让长任务空转到最大迭代次数，因此必须显式停下并给出稳定原因。
     if (isError) {
-      const error = this.recordToolFailure(call.name, call.arguments, errorCode, call.id)
+      const error = this.recordToolFailure(turn, macDesktop, call, errorCode, call.id)
+      traceFailureRun()
       if (error) {
         if (errorCode && /^(?:BUDINGX_[A-Z_]+_\d{3}|BROWSER_[A-Z_]+)$/.test(errorCode)) {
           const cause = { breakerCode: error.code, originalErrorCode: errorCode }
@@ -3210,8 +3220,11 @@ export class Session {
         else if (call.name !== 'Computer' || !['windows', 'select', 'activate'].includes(String(action)))
           turn.browserHandoff = undefined
       }
-      // A corrected call can succeed with different arguments. Clear the whole
-      // action's failures, but don't let an intervening snapshot clear clicks.
+      // A successful tool result ends the macOS failure run, including when
+      // recovery uses a different tool. Receipts and telemetry are independent.
+      turn.macDesktopFailure = undefined
+      traceFailureRun()
+      // Other backends retain their action-specific recovery policy.
       this.repeatedToolFailures.delete(this.failureScope(call.name, call.arguments))
       this.toolFailureStreaks.delete(call.name)
       // One correction per turn after a verified observation. Never replay input.
@@ -3243,22 +3256,31 @@ export class Session {
     return typeof action === 'string' ? name + '\0' + action : name
   }
 
-  private recordToolFailure(name: string, args: string | undefined, code?: string, callId?: string): ErrorInfo | undefined {
-    const scope = this.failureScope(name, args)
-    const failures = this.repeatedToolFailures.get(scope) ?? new Map<string, number>()
-    // A stale frame never dispatched an input. Keep its cap separate from
-    // actual engine failures, without resetting either counter on every read.
+  private recordToolFailure(turn: ActiveTurn, macDesktop: boolean, call: ToolCall, code?: string, callId?: string): ErrorInfo | undefined {
+    const { name, arguments: args } = call
     const stale = code === 'BUDINGX_COMPUTER_005' && name.startsWith('computer_')
     const signature = (stale ? 'stale:' : '') + this.toolSignature(name, args)
-    const count = (failures.get(signature) ?? 0) + 1
-    failures.set(signature, count)
-    this.repeatedToolFailures.set(scope, failures)
-    const previous = this.toolFailureStreaks.get(name)
-    const streak = previous && previous.code === code ? previous.count + 1 : 1
-    this.toolFailureStreaks.set(name, { code, count: streak })
+    let count: number
+    let streak: number
+    if (macDesktop) {
+      const previous = turn.macDesktopFailure
+      count = previous?.signature === signature ? previous.count + 1 : 1
+      streak = previous?.name === name && previous.code === code ? previous.streak + 1 : 1
+      turn.macDesktopFailure = { name, signature, code, count, streak }
+    } else {
+      turn.macDesktopFailure = undefined
+      const scope = this.failureScope(name, args)
+      const failures = this.repeatedToolFailures.get(scope) ?? new Map<string, number>()
+      count = (failures.get(signature) ?? 0) + 1
+      failures.set(signature, count)
+      this.repeatedToolFailures.set(scope, failures)
+      const previous = this.toolFailureStreaks.get(name)
+      streak = previous && previous.code === code ? previous.count + 1 : 1
+      this.toolFailureStreaks.set(name, { code, count: streak })
+    }
     const sameArguments = count >= MAX_REPEATED_TOOL_FAILURES
     if (!sameArguments && streak < MAX_TOOL_FAILURE_STREAK) return undefined
-    this.repeatedToolFailures.delete(scope)
+    this.repeatedToolFailures.delete(this.failureScope(name, args))
     this.toolFailureStreaks.delete(name)
     const failure = sameArguments ? `failed ${count} times with the same arguments (${code ?? 'unknown'})`
       : `failed ${streak} times in a row with the same error (${code ?? 'unknown'})`

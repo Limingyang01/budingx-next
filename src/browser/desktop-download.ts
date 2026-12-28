@@ -317,7 +317,9 @@ export function createAttachmentGuard(strict = false, home = homedir(),
       const goToFolder = action === 'keypress' && keys.length === 3 &&
         keys.map(k => k === 'command' ? 'cmd' : k).sort().join('+') === 'cmd+g+shift'
       if (action === 'select_attachment') {
-        if (!localSource || !current || !chat) return reject('no_receipt', '缺少本轮文件凭据。先回到原窗口解析指定文件。')
+        if (!localSource || !current || !chat) return reject('no_receipt', target?.filePicker
+          ? '文件面板已开，尚无本轮文件凭据。用 computer_keypress 传 {"keys":["escape"]} 取消面板，再 observe 原窗口核验文件。'
+          : '缺少本轮文件凭据。先用 Computer observe 核对主窗口，再调用 resolve_file。')
         if (selected || attempted || selecting || navigationSheet)
           return reject('selection_unknown','已开始选择或发送，用 computer_screenshot 核对结果。禁止重选或重发。')
         if (!target || !sameProcess(chat, target) || !target.foreground || target.onScreen === false ||

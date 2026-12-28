@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { locateConversation, namesContact } from '../../tui/dist/computer/wechat-conversation.js'
+import { locateConversation, namesContact, namesDesktopTransfer } from '../../tui/dist/computer/wechat-conversation.js'
+
+test('22:11: a recipient can directly follow the channel without matching part of another name', () => {
+  const request = '将test001文件发给微信菜菜'
+  assert.ok(namesContact(request, '菜菜'))
+  assert.ok(namesDesktopTransfer(request, 'test001', '菜菜'))
+  assert.ok(namesDesktopTransfer(request, 'test001.txt', '菜菜'))
+  assert.equal(namesContact(request, '菜'), false)
+  assert.equal(namesContact('将test001文件发给微信小菜菜', '菜菜'), false)
+  assert.equal(namesContact('我在微信菜菜的聊天记录里看到了文件', '菜菜'), false)
+  for (const text of ['将test001.pdf发给微信菜菜', '不要将test001文件发给微信菜菜',
+    '将test001文件发给微信菜菜酱', '将test001文件发给微信菜菜和小李', '将test001文件发给微信小菜菜'])
+    assert.equal(namesDesktopTransfer(text, 'test001.txt', '菜菜'), false, text)
+})
 
 test('Chinese recipient boundaries and quoted names preserve the exact contact', () => {
   assert.equal(namesContact('通过微信发给测试联系人','测试联系人'),true)
