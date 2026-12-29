@@ -171,7 +171,7 @@ SP009 功能分支 `feature/SP009/tui-distribution-and-npm-release`（基线 mas
 
 首发使用 Node.js >=22.18、TypeScript 和 Node test runner，当前真实命令见 package.json 与 [开发指南](development.md)。禁止引入 Bun；不能把旧项目版本 0.5.0、旧测试成绩或 Git 发布状态当作本仓事实。
 
-用户 2026-11-16 确认参考实现定位：本仓设计与主要核心逻辑必须严格参考本地 `budingWorkerSpace` 参考项目（文档不写死绝对路径，位置以用户环境为准），重点参考其 TUI 命令设计、Agent 主循环与核心工具；设计文档、计划文档和真实开发全程对照该参考，不允许脱离参考开发，允许优化但核心逻辑不得背离、使用体验不得下降；按「读机制、不抄代码」独立编写实现并对齐效果。该参考仓无 LICENSE 声明，本仓自有新增内容按 MITNC-1.0 独立发布、不嵌入参考代码；细则见 [独立实现与复用边界](independent-development.md)。
+用户 2026-11-16 确认参考实现定位：本仓设计与主要核心逻辑必须严格参考本地 `budingWorkerSpace` 参考项目（文档不写死绝对路径，位置以用户环境为准），重点参考其 TUI 命令设计、Agent 主循环与核心工具；设计文档、计划文档和真实开发全程对照该参考，不允许脱离参考开发，允许优化但核心逻辑不得背离、使用体验不得下降；未开源参考材料按「读机制、不抄代码」独立编写实现并对齐效果。该参考仓无 LICENSE 声明，本仓自有新增内容按 MITNC-1.0 独立发布、不嵌入其参考代码。2026-12-29 起用户确认：明确采用 MIT 许可的开源代码可直接照搬其实现并复用，按许可保留版权声明与许可文本、登记来源台账；细则见 [独立实现与复用边界](independent-development.md)。
 
 用户已授权简易 TUI 验证后发布 npm，并确认 MIT；0.1.0、0.1.1 是历史已发布版本；0.2.0、0.3.0、0.3.1、0.3.2、0.3.4、0.3.5、0.3.6 和 0.4.0 为历史已发布版本，SP005 的 0.5.0–0.5.3 均已发布。发布状态及 integrity 见[发布台账](../release-ledger.json)。没有读取旧用户配置或凭据。用户数据统一通过当前用户 home 解析为 ~/.budingx，禁止使用 ~/.claude。
 
@@ -334,3 +334,9 @@ SP002 的制品布局已变更（bin 由 `dist/cli.js` 改为 `dist/tui/cli.js`�
 ## 0.8.0 正式发布完成（2026-11-22）
 
 维护者触发 [运行 #45010118350](https://github.com/Limingyang01/budingx-next/actions/runs/45010118350)（源码 `b71b3f5`），`Verify (windows-latest)`、`Verify (ubuntu-24.04)` 与 `Publish verified TUI using npm OIDC` 三个作业全部 success；publishedAt=2026-11-22T10:06:13.912Z，latest=0.8.0。官方 registry integrity `sha512-jS+9yNUKokLC7A9cM8lsdhwb52q4a9BMj8rfDamsVwopzjgcQAowA7a6VHbO8Q9jxi+UGcK19ElNlkefa780vA==`，180 files，shasum `3ac13a14be68b92e5b60caa083805d607d5c57b1`；2 条 attestation（npm publish + SLSA provenance）核验通过，provenance 指向 master@`b71b3f5` 与本次 invocationId，subject SHA-512 与 integrity 解码一致，身份为 GitHub Trusted Publisher。本机从官方 registry 隔离安装 0.8.0 成功（53 包），`--version` 输出 0.8.0，`npm audit signatures` 53 包签名、7 条 attestation 核验通过，本地 HTTP 流式 smoke 返回 `{version:0.8.0, fixtureRequests:1}`，制品内无用户数据；本机下载 tarball 重算 SHA-1/SHA-512 与 registry 一致。原始 CI artifact 下载要求认证，未取得，使用公开 provenance 与独立安装证据；ledger 已 published，`ciArtifactDownloaded: false`。首次运行 #45003613733（源码 `9a34ede`）曾在 ubuntu-24.04 验证作业因 `sp008-shared-history` 只读恢复用例的并发取样竞态失败并被跳过（restore 经核实纯只读，非产品缺陷），修复于 `37a4cfd` 后重新触发成功；0.8.0 不可重复上传。
+
+## 2026-12-29 MIT 开源实现复用规则（文档变更）
+
+用户确认调整协作约定：对明确采用 MIT 许可的开源代码，可以直接照搬其实现（整体或部分，必要时适配本仓接口），不再要求独立改写；其他开源许可按其具体条款处理。复用时须保留原版权声明与许可文本，并在 [第三方声明](../THIRD-PARTY-NOTICES.md) 与来源台账登记来源、版本/commit、许可、版权方、依赖和处理决定。未开源参考材料（本地 `budingWorkerSpace` 参考项目）仍只读，沿用 SP001 决定 3「读机制、不抄代码」，不得复制其源码、提示词、内部类型或 bundle。
+
+已同步 [AGENTS.md](../AGENTS.md)、[独立实现与复用边界](independent-development.md) 与 [文档索引](index.md)。本次仅调整文档规则，产品行为、依赖与用户可见功能未变，产品说明书无需更新。
