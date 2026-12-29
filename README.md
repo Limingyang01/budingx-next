@@ -34,7 +34,7 @@ budingx
 
 - **终端优先的交互体验**：四区终端布局、帧级差分渲染、多行输入、`@` 引用文件、图片粘贴与 `/image`、`/plan` 规划模式、`/btw` 旁路提问、`/rewind` 检查点、`/context` 上下文占用、`/compact` 手动压缩。
 - **完整编码闭环**：工作区文件读取/搜索/编辑（改动预览与 `/undo`）、受控命令执行、Git 工作树管理、三档权限（仅可查看 / 工作区内修改 / 完全权限）、审批、规则 `/rules` 与拒绝记录；支持无头 `--prompt` 与 `--output-format text|json|stream-json`。
-- **会话与多任务**：会话持久化、`/resume`/`/continue` 恢复、`/branch` 派生、`/rename`、`/sessions`、`/export`；`/tasks` 管理后台命令与子代理；`/agents` 面板；`/team` 团队任务与工作树协作。当前 `/new`、`/reset` 是 `/clear` 的别名（清空当前会话历史，保留项目规则）。
+- **会话与多任务**：会话持久化、`/resume`/`/continue` 恢复、`/branch` 派生、`/rename`、`/sessions`、`/export`；`/tasks` 管理后台命令与子代理；`/agents` 面板；`/team` 团队任务与工作树协作。功能分支中，`/new` 开启独立会话，`/reset` 仍是 `/clear` 的别名。
 - **桌面与浏览器操作**：全自动模式下可用 `/browser` 驱动本机 Chromium；`/computer-permissions` 授权应用后，模型可通过 `Computer` 与 `computer_*` 工具在已授权窗口操作，也支持用 `/computer <任务>` 发起任务。支持 Windows 与 macOS 15+，内置按 MIT 来源维护的引擎/组件，运行时无需另装 Python、Swift 或编译器。
 - **扩展能力**：项目/用户/内置技能与 `/skills`、`/reload-skills`；MCP 客户端（`/mcp`，含 stdio 与远程连接）；受控 hooks；状态栏外部命令；`budingx serve` 的进程内/stdio/WebSocket 宿主契约。
 - **多模型与多模态**：模型档案管理、流式工具调用、OpenAI 兼容与 Anthropic 协议适配、图片输入与终端图片缩放、用量与缓存指标展示。
@@ -50,11 +50,14 @@ budingx
 | `/permission` | 查看或切换权限模式（`read` / `workspace` / `full`） |
 | `/plan` | 进入/退出只读规划模式 |
 | `/context`、`/compact` | 查看上下文占用、手动压缩历史 |
-| `/clear`、`/new`、`/reset` | 清空当前会话历史（三者当前等价，保留项目规则） |
+| `/new` | 开启新会话，已保存的旧会话可用 `/resume` 恢复（0.13.6 功能分支） |
+| `/clear`、`/reset` | 清空当前会话历史（ID 不变，保留项目规则） |
 | `/resume`、`/continue`、`/sessions` | 恢复/列出工作区保存的会话 |
 | `/branch`、`/rename`、`/export` | 派生独立会话、命名、导出 |
 | `/rules`、`/undo`、`/diff`、`/rewind` | 权限规则、撤销改动、工作区差异、检查点回滚 |
 | `/computer-permissions`、`/computer <任务>` | 管理 Computer Use 应用授权、执行桌面任务或急停 |
+| `/computer --auto <任务>`、`/computer --dry-run <任务>` | 优先后台操作或只读预演（0.13.6 功能分支） |
+| `/computer --quick screenshot`、`/computer --quick scroll up` 或 `down`、`/doctor computer` | 本地窗口截图摘要、单步滚动和效率统计，不调用模型（0.13.6 功能分支） |
 | `/browser`、`/team`、`/tasks` | 浏览器任务、团队协作、后台任务/子代理 |
 | `/status`、`/stats`、`/doctor` | 状态、用量与安装/配置诊断 |
 

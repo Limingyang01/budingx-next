@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { Session } from '../../tui/dist/core/session.js'
+import { nativeReads } from '../../tui/dist/computer/native-policy.js'
+
+const ordinary = ['Shell', 'Browser', 'Write', 'mcp__fixture', 'Agent', 'ToolSearch', 'computer_fake']
+const reads = [...nativeReads].map(name => 'computer_' + name)
+const ready = { supported: true, enabled: true, hasApplications: true, platform: 'macOS' }
+
+function fixture(context, script, options = {}) {
+  const requests = []
+  const prepared = []
+  const executed = []
+  const events = []
+  const tool = (name, desktopTool = false) => ({
+    name, desktopTool, describe: () => name,
+    async execute(input, owner) {
+      executed.push({ name, input, mode: owner.computerMode, request: owner.userRequest, turnId: owner.turnId })
+      if (name === 'Computer') owner.desktopToolsReady?.(catalog)
+      if (name === 'computer_find') throw new Error('fixture target not found')
+      return 'fixture receipt: ' + name
+    }
+  })
+  const computer = tool('Computer', true)
+  const catalog = [computer, ...reads.map(name => tool(name, true)), tool('computer_click', true), tool('Shell')]
+  const session = new Session({
+    provider: { async *stream(request) {
+      requests.push(request)
+      const step = script.shift() ?? {}
+      for (const [index, entry] of (step.calls ?? []).entries()) {
+        const [name, action] = Array.isArray(entry) ? entry : [entry]
+        yield { type: 'tool_call_delta', index, callId: requests.length + '-' + index,
+          nameDelta: name, argsDelta: JSON.stringify({ action, computerMode: 'normal' }) }
+      }
+      if (step.snapshot) yield { type: 'usage', usage: step.snapshot }
+      if (step.fail) {
+        yield { type: 'failed', error: { class: 'unknown', code: 'FIXTURE', message: 'fixture', retryable: false } }
+        return
+      }
+      if (!step.calls) yield { type: 'text_delta', text: step.reply ?? 'fixture answer' }
+      yield { type: 'message_completed', finishReason: step.calls ? 'tool_calls' : 'stop', usage: step.usage }
+    } },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    resolveComputerCapability: () => ready,
+    prepareComputerTools: async (signal, owner) => {
+      prepared.push(owner)
+      return catalog.slice(0, -1)
+    },
+    tools: [computer, ...ordinary.map(name => tool(name))],
+    queueAutostartMs: 0,
+    ...options
+  })
+  context.after(() => session.dispose())
+  session.on(event => events.push(event))
+  const submit = (text, options) => new Promise(resolve => {
+    const off = session.on(event => {
+      if (event.type === 'turn_finalized') {
+        off()
+        resolve(event)
+      }
+    })
+    session.submit(text, options)
+  })
+  return { session, prepared, requests, executed, events, submit }
+}
+
+const toolNames = request => (request.tools ?? []).map(tool => tool.name)
+
+for (const mode of ['auto', 'dry-run']) {
+  test(mode + ' limits the provider and dispatch before and after desktop tool expansion', async context => {
+    const run = fixture(context, [
+      { calls: [['Computer', 'observe'], ...ordinary] },
+      { calls: ['computer_snapshot', 'computer_click', ...ordinary] },
+      {}
+    ])
+    const result = await run.submit('只用浏览器检查表单', { computerTask: true, computerMode: mode })
+    assert.equal(result.outcome, 'completed')
+    assert.deepEqual(run.prepared, [{ mode, sessionId: run.session.id, turnId: result.turnId,
+      taskId: result.turnId, continuation: false }])
+    const writes = mode === 'auto' ? ['computer_click'] : []
+    assert.equal(run.requests.length, 3)
+    for (const request of run.requests) assert.deepEqual(toolNames(request), ['Computer', ...reads, ...writes])
+    assert.deepEqual(run.executed.map(call => call.name), ['Computer', 'computer_snapshot', ...writes])
+    assert.ok(run.executed.every(call => call.mode === mode && call.turnId === result.turnId))
+    assert.equal(run.events.filter(event => event.type === 'tool_result' && event.isError).length,
+      ordinary.length * 2 + (mode === 'dry-run' ? 1 : 0))
+  })
+
+  test(mode + ' does not inherit or hand off an interrupted desktop instruction', async context => {
+    const run = fixture(context, [
+      { calls: [['Computer', 'observe']] },
+      { calls: [['Computer', 'observe']] },
+      { calls: [['Computer', 'prepare_attachment']] }, {}
+    ])
+    const off = run.session.on(event => {
+      if (event.type === 'tool_result') run.session.interrupt('user')
+    })
+    const previous = '将桌面文件 prior-fixture 通过微信发送给测试联系人'
+    assert.equal((await run.submit(previous)).outcome, 'cancelled')
+    assert.equal((await run.submit('继续', { computerMode: mode })).outcome, 'cancelled')
+    off()
+    await run.submit('continue')
+    assert.doesNotMatch(JSON.stringify(run.requests[1].messages), /prior-fixture|继续此前的桌面任务|fixture receipt/)
+    assert.doesNotMatch(JSON.stringify(run.requests[2].messages), /继续此前的桌面任务/)
+    assert.deepEqual(run.executed.map(call => call.request), [previous, '继续', 'continue'])
+    assert.ok(toolNames(run.requests[2]).includes('Shell'))
+  })
+}
+
+test('dry-run prompts for a read-only plan and refuses coordinator writes even after observation', async context => {
+  const run = fixture(context, [
+    { calls: [['Computer', 'observe']] },
+    { calls: [['Computer', 'activate'], ['Computer', 'launch'], ['Computer', 'batch']] },
+    { reply: '已确认：目标未打开。拟执行：另起任务。未验证：填写。' }
+  ])
+  await run.submit('桌面文档通过微信发送给测试联系人', { computerTask: true, computerMode: 'dry-run' })
+  const instructions = run.requests[0].messages.map(message => message.content).join('\n')
+  for (const label of ['预演', '只读', '已确认', '拟执行', '假设', '未验证', '批次', '前台', '权限', '不自动', '重新观察'])
+    assert.ok(instructions.includes(label), label)
+  assert.doesNotMatch(instructions, /自动启动|可交替使用|发送桌面已有文件时|可直接执行/)
+  assert.deepEqual(run.executed.map(call => call.input.action), ['observe'])
+  assert.match(JSON.stringify(run.session.publicHistory.at(-1)), /目标未打开/)
+})
+
+test('computer mode never falls back to unprepared handlers or ordinary tools', async context => {
+  const run = fixture(context, [{ calls: [['Computer', 'observe'], 'Shell', 'Agent'] }, {}], {
+    prepareComputerTools: async () => { throw new Error('fixture preparation failed') }
+  })
+  await run.submit('inspect', { computerMode: 'auto' })
+  assert.deepEqual(run.executed, [])
+  assert.ok(run.requests.every(request => !toolNames(request).length))
+})
+
+test('an explicit mode cannot use disabled tools or dispatch after the capability is revoked', async context => {
+  let enabled = false
+  const resolveComputerCapability = () => ({ ...ready, enabled })
+  const disabled = fixture(context, [{ calls: [['Computer', 'observe']] }, {}], {
+    resolveComputerCapability, prepareComputerTools: undefined
+  })
+  await disabled.submit('inspect', { computerMode: 'dry-run' })
+  assert.deepEqual(disabled.executed, [])
+  assert.ok(disabled.requests.every(request => !toolNames(request).length))
+  enabled = true
+  const revoked = fixture(context, [{ calls: ['computer_click'] }, {}], {
+    resolveComputerCapability,
+    permissionPolicy: { getMode: () => 'full_access', decide() {
+      enabled = false
+      return { action: 'allow' }
+    } }
+  })
+  await revoked.submit('click', { computerMode: 'auto' })
+  assert.deepEqual(revoked.executed, [])
+  assert.deepEqual(toolNames(revoked.requests.at(-1)), [])
+})
+
+for (const mode of ['auto', 'dry-run']) {
+  test(mode + ' bypasses all execution hooks without changing approval or ordinary lifecycle hooks', async context => {
+    const hooks = []
+    const tools = { calls: [['Computer', 'observe'], 'computer_snapshot', 'computer_find'] }
+    const run = fixture(context, [tools, {}, { fail: true }, tools, {}, { fail: true }], {
+      hooks: { async run(event) { hooks.push(event); return {} } },
+      permissionPolicy: { getMode: () => 'full_access', decide({ tool }) {
+        return { action: tool === 'computer_snapshot' ? 'ask' : 'allow' }
+      } },
+      approval: { request: async () => ({ outcome: 'allow', via: 'user' }) }
+    })
+    assert.equal((await run.submit('inspect', { computerMode: mode })).outcome, 'completed')
+    assert.deepEqual(run.executed.map(call => call.name), ['Computer', 'computer_snapshot', 'computer_find'])
+    assert.equal(run.events.filter(event => event.type === 'approval_requested').length, 1)
+    assert.equal((await run.submit('test failure', { computerMode: mode })).outcome, 'error')
+    assert.deepEqual(hooks, [])
+    assert.equal((await run.submit('ordinary')).outcome, 'completed')
+    assert.equal((await run.submit('ordinary failure')).outcome, 'error')
+    assert.deepEqual(hooks, ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse',
+      'PreToolUse', 'Notification', 'PostToolUse', 'PreToolUse', 'PostToolUseFailure', 'Stop',
+      'UserPromptSubmit', 'StopFailure'])
+  })
+}
+
+test('an isolated Computer turn does not consume context queued by an ordinary Stop hook', async context => {
+  const run = fixture(context, [{}, {}, {}], {
+    hooks: { async run(event) {
+      return event === 'Stop' ? { additionalContext: ['prior-hook-marker'] } : {}
+    } }
+  })
+  await run.submit('ordinary')
+  await run.submit('inspect', { computerMode: 'dry-run' })
+  await run.submit('ordinary again')
+  assert.doesNotMatch(JSON.stringify(run.requests[1].messages), /prior-hook-marker/)
+  assert.match(JSON.stringify(run.requests[2].messages), /prior-hook-marker/)
+})
+
+test('queued modes keep their own turns even with steer; normal computer tasks still expose ordinary tools',
+  { timeout: 5000 }, async context => {
+    const run = fixture(context, [
+      { calls: ['Shell'] }, {}, { calls: [['Computer', 'observe']] }, {},
+      { calls: ['computer_snapshot'] }, {}, { calls: ['Browser'] }, {}
+    ])
+    const finished = new Promise(resolve => run.session.on(event => {
+      if (event.type === 'turn_finalized' && !run.session.queuedInputs.length) resolve()
+    }))
+    run.session.submit('first')
+    run.session.submit('second', { computerMode: 'auto', steer: true })
+    run.session.submit('third', { computerTask: true, computerMode: 'dry-run', steer: true })
+    run.session.submit('fourth', { steer: true })
+    await finished
+    assert.deepEqual(run.prepared.map(owner => owner.mode), ['normal', 'auto', 'dry-run', 'normal'])
+    assert.deepEqual(run.executed.map(call => [call.name, call.mode, call.request]), [
+      ['Shell', 'normal', 'first'], ['Computer', 'auto', 'second'],
+      ['computer_snapshot', 'dry-run', 'third'], ['Browser', 'normal', 'fourth']
+    ])
+    assert.ok(run.events.filter(event => event.type === 'input_injected').every(event => event.boundary === 'inter_turn'))
+    assert.doesNotMatch(JSON.stringify(run.requests[4].messages), /first|second|fourth/)
+    await run.submit('legacy', { computerTask: true })
+    assert.equal(run.prepared.at(-1).mode, 'normal')
+    assert.ok(ordinary.every(name => toolNames(run.requests.at(-1)).includes(name)))
+  })
+
+test('computer usage counts each model request once, associates the host turn and excludes other turns', async context => {
+  const usage = { inputTokens: 8, cacheReadTokens: 2, cacheWriteTokens: 1, outputTokens: 3 }
+  const run = fixture(context, [
+    { usage }, { calls: ['computer_find'], snapshot: { outputTokens: 99 }, usage },
+    { snapshot: usage }, { usage }
+  ])
+  await run.submit('prior')
+  assert.equal(run.session.computerUsageSummary(), undefined)
+  const result = await run.submit('private marker', { computerMode: 'dry-run' })
+  const expected = { sessionId: run.session.id, turnId: result.turnId, mode: 'dry-run',
+    modelRequests: 2, inputTokens: 22, outputTokens: 6, cachedTokens: 4, toolCalls: 1, toolErrors: 1 }
+  assert.deepEqual(run.session.computerUsageSummary(), expected)
+  run.session.computerUsageSummary().modelRequests = 90
+  await run.submit('next')
+  assert.deepEqual(run.session.computerUsageSummary(), expected)
+  assert.equal(run.session.usageTotals.requests, 4)
+  run.session.clearHistory()
+  assert.equal(run.session.computerUsageSummary(), undefined)
+})
+
+test('missing, partial and failed requests do not invent zero tokens or partial totals', async context => {
+  const run = fixture(context, [
+    { calls: ['computer_snapshot'] }, {},
+    { calls: ['computer_snapshot'], usage: { inputTokens: 3, outputTokens: 0 } }, { usage: { outputTokens: 0 } },
+    { calls: ['computer_snapshot'], usage: { inputTokens: 4, outputTokens: 1, cacheReadTokens: 0 } }, { fail: true }
+  ])
+  for (const [index, output] of [undefined, 0, undefined].entries()) {
+    const result = await run.submit('fixture ' + index)
+    const summary = run.session.computerUsageSummary()
+    assert.equal(summary.turnId, result.turnId)
+    assert.equal(summary.mode, 'normal')
+    assert.equal(summary.modelRequests, 2)
+    assert.equal(summary.inputTokens, undefined)
+    assert.equal(summary.outputTokens, output)
+    assert.equal(summary.cachedTokens, undefined)
+  }
+  run.session.adoptIdentity({ id: 'other-session' })
+  assert.equal(run.session.computerUsageSummary(), undefined)
+})
+
+test('usage includes automatic summary requests within a desktop turn without changing the footer', async context => {
+  const usage = { inputTokens: 4, outputTokens: 1, cacheReadTokens: 0 }
+  const run = fixture(context, [
+    { reply: '<summary>fixture history</summary>', usage }, { calls: ['computer_snapshot'], usage }, { usage }
+  ], { contextBudget: { maxTokens: 20000, reservedOutputTokens: 2000 } })
+  run.session.restoreHistory(Array.from({ length: 24 }, (_, index) => ({
+    id: String(index), role: index % 2 ? 'assistant' : 'user', blocks: [{ type: 'text', text: 'x'.repeat(2000) }]
+  })))
+  await run.submit('inspect')
+  assert.equal(run.requests.length, 3)
+  assert.match(JSON.stringify(run.requests[0].messages), /<conversation>/)
+  assert.equal(run.session.usageTotals.requests, 2)
+  const summary = run.session.computerUsageSummary()
+  assert.equal(summary.modelRequests, 3)
+  assert.equal(summary.inputTokens, 12)
+  assert.equal(summary.cachedTokens, 0)
+})

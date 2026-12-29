@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
@@ -23,6 +24,7 @@ import { unfinishedToolCalls } from '../core/context-budget.js'
 import type { SessionWorktreeBinding } from '../core/transcript.js'
 import { writeJsonAtomic } from './atomic.js'
 import {
+  PRIVATE_DIR_MODE,
   createPrivateFileExclusive,
   ensurePrivateDirectory,
   isRegularFile,
@@ -73,6 +75,7 @@ export type SessionMeta = {
 }
 
 export type SessionChangeResult = { ok: true; sessionId: string } | { ok: false; message: string }
+export type NewSessionWriter = { sessionId: string; lock: SessionWriterLock; transcript: SessionTranscript }
 export type SessionSearchEntry = SessionSummary & { body: string }
 
 export type RestoreStatus = 'restored' | 'not_found' | 'unsupported_schema' | 'corrupt' | 'locked' | 'workspace_mismatch'
@@ -488,6 +491,54 @@ export class SessionStore {
       return { ok: true, sessionId }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : 'Session rename failed' }
+    }
+  }
+
+  create(
+    options: { permissionMode?: PermissionMode; worktree?: SessionWorktreeBinding } = {},
+    activate?: (created: NewSessionWriter) => void
+  ): SessionChangeResult {
+    const sessionId = randomUUID()
+    const directory = this.directory(sessionId)
+    const staging = join(directory, '.starting')
+    const file = join(directory, TRANSCRIPT_FILE)
+    let reserved = false
+    let lock: SessionWriterLock | undefined
+    try {
+      ensurePrivateDirectory(this.root)
+      mkdirSync(directory, { mode: PRIVATE_DIR_MODE })
+      reserved = true
+      const claim = this.acquire(sessionId)
+      if (!claim.acquired) throw new Error(claim.reason)
+      lock = claim.lock
+      const ts = this.now()
+      const records: TranscriptRecord[] = [{
+        type: 'session_started', ts, schemaVersion: TRANSCRIPT_VERSION, sessionId,
+        title: UNTITLED_SESSION, workspaceId: this.sourceWorkspaceIds?.[0]
+      }]
+      if (options.permissionMode) records.push({ type: 'permission_mode', ts, mode: options.permissionMode })
+      if (options.worktree) records.push({
+        type: 'worktree_binding', ts, binding: options.worktree, originBranch: options.worktree.baseBranch
+      })
+      createPrivateFileExclusive(staging, records.map(record => JSON.stringify(record)).join('\n') + '\n')
+      if (!lock.isOwned) throw new Error('New session writer lock changed')
+      renameSync(staging, file)
+      if (activate) {
+        const transcript = createSessionTranscript({ sessionId, home: this.options.home, now: this.now })
+        activate({ sessionId, lock, transcript })
+      } else lock.release()
+      return { ok: true, sessionId }
+    } catch (error) {
+      if (lock?.isOwned) {
+        for (const path of [staging, file]) {
+          try { rmSync(path, { force: true }) } catch {}
+        }
+        lock.release()
+      }
+      if (reserved) {
+        try { rmdirSync(directory) } catch {}
+      }
+      return { ok: false, message: error instanceof Error ? error.message : 'Session creation failed' }
     }
   }
 

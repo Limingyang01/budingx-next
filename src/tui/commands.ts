@@ -77,6 +77,11 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /tasks                列出后台或未完成任务（别名 /bashes）
   /browser <任务描述>   让模型操作浏览器（全自动模式）
   /computer <任务描述>  操作已授权的应用窗口
+  /computer --auto <任务>  优先后台操作，置前前确认
+  /computer --dry-run <任务>  只读预演，不启动或输入
+  /computer --quick screenshot | scroll up | scroll down  本地快捷操作
+  /computer -- <原文>   将参数当作普通任务
+  /doctor computer      查看最近一次桌面操作的效率摘要
   /computer stop        停止桌面操作
   /computer resolve     查看旧版未决标记说明（不再阻塞）
   /computer-permissions  管理 Computer Use 开关与窗口权限
@@ -91,7 +96,8 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /skills               查看已发现技能
   /reload-skills        重新发现技能（新建/修改 SKILL.md 后刷新）
   /export [--format jsonl|text] [--path <路径>]  导出会话
-  /clear                清空会话（别名 /new /reset，保留项目规则）
+  /new                  在当前工作区开启新会话，已保存的旧会话可通过 /resume 恢复
+  /clear                清空当前会话（别名 /reset，保留项目规则）
   /exit                 退出 budingx（别名 /quit）`
     : `Commands:
   /help                 show this help
@@ -122,6 +128,11 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /tasks                list background or unfinished tasks (alias /bashes)
   /browser <task>       ask the model to operate the browser in full auto mode
   /computer <task>      operate an authorized application window
+  /computer --auto <task>  prefer background actions; confirm foreground use
+  /computer --dry-run <task>  preview without activating or writing
+  /computer --quick screenshot | scroll up | scroll down  local actions
+  /computer -- <text>   treat flags as task text
+  /doctor computer      show last desktop task metrics
   /computer stop       stop desktop control
   /computer resolve    explain the deprecated unresolved marker
   /computer-permissions  manage Computer Use and window permissions
@@ -136,7 +147,8 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /skills               show discovered skills
   /reload-skills        rediscover skills after adding/editing SKILL.md
   /export [--format jsonl|text] [--path <path>]  export the session
-  /clear                clear the conversation (aliases /new /reset, keeps project rules)
+  /new                  start a new session in this workspace; use /resume for saved sessions
+  /clear                clear the current conversation (alias /reset, keeps project rules)
   /exit                 leave budingx (alias /quit)`
 }
 

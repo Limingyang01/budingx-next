@@ -44,7 +44,8 @@ test('CMD-02 别名解析到正式命令，正式名优先', () => {
   const registry = getDefaultRegistry()
   assert.equal(registry.resolve('/quit').definition.name, 'exit')
   assert.equal(registry.resolve('/quit').alias, true)
-  assert.equal(registry.resolve('/new').definition.name, 'clear')
+  assert.equal(registry.resolve('/new').definition.name, 'new')
+  assert.equal(registry.resolve('/new').alias, false)
   assert.equal(registry.resolve('/reset').definition.name, 'clear')
   assert.equal(registry.resolve('/usage').definition.name, 'cost')
   assert.equal(registry.resolve('/allowed-tools').definition.name, 'permissions')
@@ -92,8 +93,8 @@ test('CMD-12 注册表覆盖既有命令与新增命令且可直接解析', () =
     assert.ok(registry.get(name), `missing /${name}`)
     assert.ok(listed.has(name), `/${name} 未列出`)
   }
-  for (const name of ['branch', 'rename']) assert.ok(listed.has(name))
-  assert.equal(listed.size, ALL.length + EXTENDED.length + 2)
+  for (const name of ['branch', 'rename', 'new']) assert.ok(listed.has(name))
+  assert.equal(listed.size, ALL.length + EXTENDED.length + 3)
 })
 
 test('CMD-12 runCommand 委派注册表后行为不变（清理/退出/配置/帮助/未知）', async () => {

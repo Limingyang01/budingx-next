@@ -70,6 +70,7 @@ import type {
   ApprovalGateway,
   AttachmentTarget,
   ApprovalRequest,
+  ComputerMode,
   PreparedTool,
   ToolContext,
   ToolHandler
@@ -182,7 +183,7 @@ export type SessionOptions = {
   }
   /** Prepare the desktop executor tools when Computer Use is ready in an ordinary turn. */
   prepareComputerTools?(signal: AbortSignal, context: {
-    sessionId: string; turnId: string; taskId: string; continuation: boolean
+    sessionId: string; turnId: string; taskId: string; continuation: boolean; mode: ComputerMode
   }, report?: (text: string) => void): Promise<readonly ToolHandler[]>
   resolveLocalInstructions?: (target: { path: string; kind?: string }) => { key: string; content: string } | undefined
   /** SP006 §9：hooks 宿主端口；未注入时所有 hook 事件为空操作。 */
@@ -199,6 +200,7 @@ export type SubmitOptions = {
   browserTask?: boolean
   /** Legacy /computer marker kept for CLI prompt routing; tools are always ordinary tools. */
   computerTask?: boolean
+  computerMode?: Exclude<ComputerMode, 'normal'>
   /** File references brought in with @ (SP003 AC FC-04). */
   context?: { source: string; content: string }[]
   /** Resolve at the model boundary so queued prompts see current files and rules. */
@@ -215,6 +217,8 @@ export type SubmitOptions = {
 type QueuedInput = { id: string; text: string; options?: SubmitOptions; notification?: boolean; notice?: string; shouldDeliver?: () => boolean }
 
 type ActiveTurn = {
+  computerMode: ComputerMode
+  requestUsage: (Usage | undefined)[]
   // Original model input stays off Message, persistence, hooks, tracing and side questions.
   desktopInputs?: WeakMap<MessageBlock, string>
   restrictDesktopExpansion?: boolean
@@ -259,7 +263,51 @@ type ActiveTurn = {
   traceRoot?: TraceHandle
 }
 
-type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'automation' | 'tools' | 'allowedSkillTools' | 'frozenToolNames'>
+type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'automation' | 'tools' | 'allowedSkillTools' | 'frozenToolNames' | 'computerMode'>
+
+export type ComputerUsageSummary = {
+  sessionId: string
+  turnId: string
+  mode: ComputerMode
+  modelRequests: number
+  inputTokens?: number
+  outputTokens?: number
+  cachedTokens?: number
+  toolCalls: number
+  toolErrors: number
+}
+
+const dryRunTools = new Set([
+  'Computer', 'computer_snapshot', 'computer_screenshot', 'computer_find', 'computer_element_info',
+  'computer_ocr', 'computer_wait', 'computer_wait_for', 'computer_accessibility_tree'
+])
+const dryRunActions = new Set(['observe', 'windows', 'list_windows', 'select', 'status', 'stop'])
+
+function computerToolAllowed(mode: ComputerMode, tool: ToolHandler): boolean {
+  return mode === 'normal' || ((tool.name === 'Computer' || !!tool.desktopTool) &&
+    (mode !== 'dry-run' || dryRunTools.has(tool.name)))
+}
+
+function computerUsage(sessionId: string, turn: ActiveTurn): ComputerUsageSummary {
+  const sum = (read: (usage: Usage) => number | undefined) => {
+    let total = 0
+    for (const usage of turn.requestUsage) {
+      const count = usage && read(usage)
+      if (count === undefined) return undefined
+      total += count
+    }
+    return total
+  }
+  return {
+    sessionId, turnId: turn.id, mode: turn.computerMode,
+    modelRequests: turn.requestUsage.length,
+    inputTokens: sum(usage => usage.inputTokens === undefined ? undefined : billedInputTokens(usage)),
+    outputTokens: sum(usage => usage.outputTokens),
+    cachedTokens: sum(usage => usage.cacheReadTokens),
+    toolCalls: turn.desktopToolCalls ?? 0,
+    toolErrors: turn.desktopToolErrors ?? 0
+  }
+}
 
 /** SP007 SA-05：并行派发组内缓冲的工具结果，按调用原序回灌。 */
 type DispatchResult = {
@@ -426,6 +474,7 @@ export class Session {
    * context window is in use (0.5.2 context usage display).
    */
   private lastUsage?: Usage
+  private lastComputerUsage?: ComputerUsageSummary
   // 0.5.4 /cost：会话累计用量（跨回合），清空会话时重置。
   // SP012 0.12.2：四桶不相交；inputTokens 字段对外表示账单输入（三桶和）。
   private totalUsage = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 }
@@ -439,7 +488,7 @@ export class Session {
   private readonly perfSamples: { requestMs: number; firstTokenMs?: number }[] = []
   // 0.5.4 /rewind：回合顺序日志，用于把文件撤销对齐到对话检查点。
   private turnLog: { turnId: string }[] = []
-  private readonly startedAt = Date.now()
+  private startedAt = Date.now()
   /**
    * SP005 FR-05：同一工具 + 同一参数的连续失败计数。
    * 达到上限后熔断，避免模型在同一个失败调用上空转。
@@ -481,6 +530,7 @@ export class Session {
    * 渲染进可见转录。此前历史只进模型上下文，用户看到的是一片空白。
    */
   restoreHistory(messages: readonly Message[]): void {
+    this.lastComputerUsage = undefined
     this.pendingDesktopRequest = undefined
     this.previousAutomation = undefined
     this.transferToAssistant = false
@@ -503,6 +553,7 @@ export class Session {
    * 只换身份，绝不重放任何工具步骤。
    */
   adoptIdentity(next: { id: string; transcript?: SessionTranscript }): void {
+    this.lastComputerUsage = undefined
     this.pendingDesktopRequest = undefined
     if (this.currentId !== next.id) this.waitingForHuman = false
     this.currentId = next.id
@@ -585,7 +636,7 @@ export class Session {
       const summaryText = await this.generateCompactionSummary({
         provider: this.options.resolveProvider?.() ?? this.options.provider,
         snapshot,
-        scope: { effort: this.options.resolveReasoningEffort?.() },
+        scope: { effort: this.options.resolveReasoningEffort?.(), computerMode: 'normal' },
         dropped: messages.slice(probe.replacedRange.from, probe.replacedRange.to + 1),
         signal: new AbortController().signal,
         instruction,
@@ -655,6 +706,10 @@ export class Session {
   /** Provider-reported usage of the last request since the context was compacted. */
   get usage(): Usage | undefined {
     return this.lastUsage
+  }
+
+  computerUsageSummary(): ComputerUsageSummary | undefined {
+    return this.lastComputerUsage && { ...this.lastComputerUsage }
   }
 
   /** 0.5.4 /cost：累计 token 与会话时长。inputTokens 为账单输入（三桶和）。 */
@@ -1171,7 +1226,7 @@ export class Session {
     this.waitingForHuman = false
     const submitted = options?.preserveWhitespace ? text : text.trim()
     if (this.state !== 'idle') {
-      const item: QueuedInput = { id: randomUUID(), text: submitted, ...(options ? { options } : {}) }
+      const item: QueuedInput = { id: randomUUID(), text: submitted, ...(options ? { options: { ...options } } : {}) }
       this.queue.push(item)
       this.emit({ type: 'input_queued', queueId: item.id, preview: previewOf(submitted) })
       return
@@ -1206,9 +1261,42 @@ export class Session {
     turn.cancelTimer = timer
   }
 
+  resetForNewSession(id: string, transcript?: SessionTranscript): void {
+    if (this.isBusy || this.activeTurn || this.queue.length || this.planModeState || this.pendingQuestionState ||
+        this.pendingApproval || this.pendingPlanDecision || this.waitingForHuman || this.pendingToolCalls.size)
+      throw new Error('Session must be idle before starting a new session')
+    if (!id.trim() || id === this.id) throw new Error('A new session ID is required')
+    if (transcript && transcript === this.options.transcript) throw new Error('Cannot reuse the previous transcript')
+
+    this.options.permissionPolicy?.clearRemembered?.()
+    this.options.codingTask?.reset?.()
+    this.options.toolSearch?.state.discovered.clear()
+    this.options.transcript = transcript
+    this.currentId = id
+    this.startedAt = Date.now()
+    this.turnLog.length = 0
+    this.hookContext.length = 0
+    this.sessionStartHooked = false
+    this.previousAutomation = undefined
+    this.transferToAssistant = false
+    this.approvalForMemory = undefined
+    this.approvedPlanCheck = undefined
+    this.lastToolElapsed = undefined
+    this.persistenceError = undefined
+    this.compactionFailures = 0
+    this.repeatedToolFailures.clear()
+    this.toolFailureStreaks.clear()
+    this.resetConversation(id)
+  }
+
   /** Clear the conversation. Only allowed at a turn boundary. */
   clearHistory(): void {
+    this.resetConversation()
+  }
+
+  private resetConversation(sessionId?: string): void {
     this.lastUsage = undefined
+    this.lastComputerUsage = undefined
     this.totalUsage = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 }
     this.measuredCache = { input: 0, read: 0 }
     this.perfSamples.length = 0
@@ -1220,7 +1308,11 @@ export class Session {
     this.messages.length = 0
     this.pendingDesktopRequest = undefined
     this.waitingForHuman = false
-    this.emit({ type: 'conversation_cleared' })
+    if (!sessionId) return this.emit({ type: 'conversation_cleared' })
+    const event: SessionEvent = { type: 'conversation_cleared', sessionId }
+    for (const listener of [this.options.onEvent, ...this.listeners]) {
+      try { listener?.(event) } catch { continue }
+    }
   }
 
   /** Move queued input back to the host (SP002 design §3.3 idle Esc). */
@@ -1229,7 +1321,8 @@ export class Session {
       clearTimeout(this.queueTimer)
       this.queueTimer = undefined
     }
-    const texts = this.queue.filter((item) => !item.shouldDeliver).map((item) => item.text)
+    const texts = this.queue.filter((item) => !item.shouldDeliver).map((item) => item.options?.computerMode
+      ? '/computer --' + item.options.computerMode + ' ' + item.text : item.text)
     if (this.queue.length > 0) {
       this.queue.length = 0
       this.emit({
@@ -1283,19 +1376,22 @@ export class Session {
    * 绝不能让 hook 的故障改变回合或工具的结局（HK-07）。
    */
   private async runHook(
+    turn: ActiveTurn,
     event: SessionHookEvent,
     input: Record<string, unknown>
   ): Promise<HookRunResult | undefined> {
     const hooks = this.options.hooks
-    if (!hooks) return undefined
+    if (turn.computerMode !== 'normal' || !hooks) return undefined
+    const sessionId = this.id
     let result: HookRunResult
     try {
       result = await hooks.run(event, {
-        session_id: this.id,
+        session_id: sessionId,
         cwd: process.cwd(),
         ...input
       })
     } catch (error) {
+      if (this.id !== sessionId) return undefined
       const message = error instanceof Error ? error.message : String(error)
       this.emit({
         type: 'notice',
@@ -1305,6 +1401,7 @@ export class Session {
       })
       return undefined
     }
+    if (this.id !== sessionId) return undefined
     for (const text of result.systemMessages ?? []) {
       this.emit({ type: 'notice', level: 'info', code: 'hook_output', text })
     }
@@ -1442,11 +1539,25 @@ export class Session {
       /发给|发送给|传给|发至|发送至|send|share/i.test(request)
   }
 
+  private computerReady(): boolean {
+    const capability = this.options.resolveComputerCapability?.()
+    return !!capability?.supported && capability.enabled && capability.hasApplications !== false &&
+      this.options.permissionPolicy?.getMode() === 'full_access' && !this.planMode.active
+  }
+
+  private toolsForTurn(scope: RequestScope): ToolHandler[] {
+    const tools = scope.tools ?? this.tools
+    if (scope.computerMode === 'normal') return tools
+    if (!this.computerReady()) return []
+    return tools.filter(tool => computerToolAllowed(scope.computerMode, tool))
+  }
+
   private setDesktopTools(turn: ActiveTurn, prepared: readonly ToolHandler[]) {
     if (this.activeTurn !== turn || turn.finalized || turn.controller.signal.aborted) return
-    const base = this.tools.filter(tool => !tool.desktopTool && tool.name !== 'Computer')
+    const base = turn.computerMode === 'normal' ? this.tools.filter(tool => !tool.desktopTool && tool.name !== 'Computer') : []
     turn.tools = [...base, ...prepared]
     for (const tool of prepared) {
+      if (!computerToolAllowed(turn.computerMode, tool)) continue
       // Only the desktop coordinator can supply these handlers after observation.
       if (!turn.restrictDesktopExpansion && (turn.browserTask || turn.automation) && turn.allowedSkillTools?.has('Computer') && tool.desktopTool)
         turn.allowedSkillTools.add(tool.name)
@@ -1463,7 +1574,9 @@ export class Session {
   ): Promise<void> {
     const snapshot = this.options.resolveSnapshot()
     const turnId = randomUUID()
-    const pending = this.pendingDesktopRequest
+    const computerMode = options?.computerMode ?? 'normal'
+    const computerOnly = computerMode !== 'normal'
+    const pending = computerOnly ? undefined : this.pendingDesktopRequest
     this.pendingDesktopRequest = undefined
     const resume = pending?.after === 'interrupt'
       ? /^(?:请)?(?:继续|接着做|continue|resume)[。!！.]?$/i.test(userText.trim())
@@ -1471,17 +1584,19 @@ export class Session {
         /^(?:我)?(?:已经|已)(?:切换到|切到|打开了?|切换至)\s*(?:微信|wechat|weixin)(?:主?窗口)?(?:了)?[。!！]?(?:[，, ]+请?继续[。!！]?)?$/i.test(userText.trim())
     const resumedTransfer = resume && !queued && !options?.browserTask && !options?.allowedSkillTools
       ? pending?.text : undefined
-    const automation = queued?.notification ? undefined : automationScope(resumedTransfer ?? userText, this.previousAutomation)
+    const automation = computerOnly ? 'desktop' : queued?.notification ? undefined : automationScope(resumedTransfer ?? userText, this.previousAutomation)
     if (!queued?.notification) {
       this.transferToAssistant = automation === 'combined' && (/文件传输助手|file transfer/i.test(userText) ||
         (!automationScope(userText) && this.transferToAssistant))
-      this.previousAutomation = automation
+      this.previousAutomation = computerOnly ? undefined : automation
     }
     const turn: ActiveTurn = {
+      computerMode,
+      requestUsage: [],
       automation,
       restrictDesktopExpansion: !!options?.allowedSkillTools,
       attachments: this.options.createAttachmentGuard?.(!!automation && this.transferToAssistant),
-      browserTask: options?.browserTask,
+      browserTask: computerOnly ? false : options?.browserTask,
       provider: this.options.resolveProvider?.() ?? this.options.provider,
       id: turnId,
       controller: new AbortController(),
@@ -1489,7 +1604,7 @@ export class Session {
       userText,
       humanRequest: queued?.notification ? undefined : userText,
       resumedTransfer,
-      transferRecovery: resumedTransfer || queued?.notification || options?.allowedSkillTools || options?.browserTask ||
+      transferRecovery: computerOnly || resumedTransfer || queued?.notification || options?.allowedSkillTools || options?.browserTask ||
         !this.isWeChatTransfer(userText)
         ? 'ineligible' : undefined,
       messageIds: []
@@ -1497,7 +1612,8 @@ export class Session {
     this.activeTurn = turn
     // SP012 0.12.2：回合开始冻结推理强度与工具集合，保证回合内请求前缀恒定。
     turn.effort = this.options.resolveReasoningEffort?.()
-    turn.frozenToolNames = new Set(this.tools
+    if (computerOnly && this.options.prepareComputerTools) turn.tools = []
+    turn.frozenToolNames = new Set(this.toolsForTurn(turn)
       .filter((tool) => !turn.humanRequest || tool.availableForRequest?.(turn.humanRequest) !== false)
       .map((tool) => tool.name))
     this.turnLog.push({ turnId: turn.id })
@@ -1549,18 +1665,13 @@ export class Session {
     })
     const desktopAllowed = automation !== 'browser' && !turn.browserTask && (!options?.allowedSkillTools ||
       options.allowedSkillTools.some(name => name.startsWith('Computer') || name.startsWith('computer_') || name.startsWith('windows_computer_use_')))
-    const computerReady = () => {
-      const capability = this.options.resolveComputerCapability?.()
-      return capability?.supported && capability.enabled && capability.hasApplications !== false &&
-        this.options.permissionPolicy?.getMode() === 'full_access' &&
-        !this.planMode.active && snapshot.capabilities.tools
-    }
+    const computerReady = () => snapshot.capabilities.tools && this.computerReady()
     this.setState('requesting')
     const userMessage = this.userMessage(userText, options)
     if (desktopAllowed && this.options.prepareComputerTools && computerReady()) {
       try {
         const prepared = await this.options.prepareComputerTools(turn.controller.signal, {
-          sessionId: this.id, turnId: turn.id, taskId: turnId, continuation: false
+          sessionId: this.id, turnId: turn.id, taskId: turnId, continuation: false, mode: turn.computerMode
         }, text => this.emit({ type: 'notice', level: 'info', code: 'computer_provisioning', text }))
         if (turn.finalized || turn.controller.signal.aborted) return
         if (!computerReady()) throw new Error('桌面权限或运行状态已变化')
@@ -1587,9 +1698,9 @@ export class Session {
       this.limitSkillTools(turn, composite ? ['Browser', 'Computer'] : ['Browser'])
     }
     if (automation) {
-      const allowed = (turn.tools ?? this.tools).filter(tool =>
+      const allowed = this.toolsForTurn(turn).filter(tool =>
         (automation !== 'desktop' && tool.name === 'Browser') ||
-        (automation !== 'browser' && tool.desktopTool)).map(tool => tool.name)
+        (automation !== 'browser' && (tool.desktopTool || (computerOnly && tool.name === 'Computer')))).map(tool => tool.name)
       this.limitSkillTools(turn, allowed)
     }
     this.limitSkillTools(turn, options?.allowedSkillTools)
@@ -1779,6 +1890,7 @@ export class Session {
         provider: turn.provider,
         snapshot,
         scope: turn,
+        requestUsage: turn.requestUsage,
         dropped,
         signal: turn.controller.signal,
         traceParent: turn.traceRoot,
@@ -1820,6 +1932,7 @@ export class Session {
     provider: ModelProvider
     snapshot: TurnSnapshot
     scope: RequestScope
+    requestUsage?: ActiveTurn['requestUsage']
     dropped: Message[]
     signal: AbortSignal
     instruction?: string
@@ -1848,6 +1961,9 @@ export class Session {
       )
       let raw = ''
       let completed = false
+      let usage: Usage | undefined
+      const usageIndex = opts.requestUsage?.length
+      opts.requestUsage?.push(undefined)
       for await (const event of opts.provider.stream(request)) {
         if (opts.signal.aborted) {
           this.traceEnd(trace, 'cancelled')
@@ -1858,7 +1974,11 @@ export class Session {
           return undefined
         }
         if (event.type === 'text_delta') raw += event.text
-        if (event.type === 'message_completed') completed = event.finishReason === 'stop'
+        if (event.type === 'usage') usage = event.usage
+        if (event.type === 'message_completed') {
+          completed = event.finishReason === 'stop'
+          if (opts.requestUsage && usageIndex !== undefined) opts.requestUsage[usageIndex] = event.usage ?? usage
+        }
       }
       const summary = completed ? extractSummary(raw) : ''
       this.tracePayload(trace, 'output', summary)
@@ -1939,8 +2059,9 @@ export class Session {
     // Append runtime context after the tool results so earlier wire messages
     // stay byte-stable between requests and the same context survives resume.
     const toolSearch = this.options.toolSearch
-    const hookContext = this.hookContext.splice(0, this.hookContext.length).join('\n\n')
-    const baseDynamic = turn.dynamicBaseAttached ? [] : [
+    const hookContext = turn.computerMode === 'normal'
+      ? this.hookContext.splice(0, this.hookContext.length).join('\n\n') : ''
+    const baseDynamic = turn.dynamicBaseAttached || turn.computerMode !== 'normal' ? [] : [
       turn.resumedTransfer
         ? '继续此前的桌面任务。先重新观察当前窗口，结合已有工具回执核对进度。已派发或结果未知的输入和发送不得重放。'
         : undefined,
@@ -1981,7 +2102,7 @@ export class Session {
       this.recordMessage(context)
     }
     request.messages = request.messages.concat(
-      normalizeForApi(this.messages,
+      normalizeForApi(this.messagesForTurn(turn),
         turn.provider.preserveToolReasoning?.(snapshot.model)
         ? (message) => {
             const source = this.reasoningSource.get(message)
@@ -2024,6 +2145,12 @@ export class Session {
     return request
   }
 
+  private messagesForTurn(turn: ActiveTurn): Message[] {
+    if (turn.computerMode === 'normal') return this.messages
+    const ids = new Set(turn.messageIds)
+    return this.messages.filter(message => ids.has(message.id))
+  }
+
   private buildRequestPrefix(snapshot: TurnSnapshot, scope: RequestScope): ChatRequest {
     const request: ChatRequest = {
       model: snapshot.model,
@@ -2038,7 +2165,16 @@ export class Session {
       }]
     }
     const computerCapability = this.options.resolveComputerCapability?.()
-    if (computerCapability && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))) {
+    if (scope.computerMode !== 'normal') {
+      request.messages.push({ role: 'system', content:
+        '本轮是独立的 Computer 任务。只使用本轮提供的已授权桌面工具，不继续此前任务，不绕过权限。' +
+        (scope.computerMode === 'dry-run'
+          ? '只读预演：仅观察已运行、已授权且可安全读取的窗口。不得启动、激活、恢复、输入、写入、提交或更改授权。' +
+            '区分已确认事实、拟执行步骤、假设和未验证项，标出可合并的批次、需前台的步骤和所需权限。' +
+            '未打开或无法安全观察时只列假设与缺失条件。预演结束不自动执行，执行必须另起真实任务并重新观察。'
+          : 'Auto 模式：先观察，优先使用安全的后台操作。需要前台时遵循宿主的单次确认，不得自行切换或重放未确认的操作。')
+      })
+    } else if (computerCapability && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))) {
       if (computerCapability.enabled && computerCapability.platform === 'Windows')
         request.messages.push({ role: 'system', content: 'Windows 桌面使用 UIA 和屏幕物理像素。按截图定位传 coordinateSpace="image"。快捷键用分开的键名，如 ["ctrl","f"]。发送文件时使用应用的附件控件和文件选择框，切换窗口后重新观察。' })
       if (computerCapability.enabled && computerCapability.platform === 'macOS')
@@ -2082,8 +2218,8 @@ export class Session {
       request.messages.push({ role: 'system', content: this.systemContextCache.text })
     }
     const toolSearch = this.options.toolSearch
-    toolSearch?.scanHistory(this.messages)
-    const tools = scope.tools ?? this.tools
+    if (scope.computerMode === 'normal') toolSearch?.scanHistory(this.messages)
+    const tools = this.toolsForTurn(scope)
     if (tools.length > 0 && snapshot.capabilities.tools) {
       // SP012 0.12.2：工具段按注册顺序稳定输出；发现集只增；availableForRequest 回合级冻结。
       const visible = !scope.browserTask && !scope.automation && toolSearch?.enabled ? toolSearch.filter(tools) : tools
@@ -2131,11 +2267,11 @@ export class Session {
 
     // SP006 §9：会话首回合触发一次 SessionStart；UserPromptSubmit 每回合都要跑，
     // 并被允许在进入模型请求前阻断（HK-02/HK-03）。
-    if (!this.sessionStartHooked) {
+    if (turn.computerMode === 'normal' && !this.sessionStartHooked) {
       this.sessionStartHooked = true
-      await this.runHook('SessionStart', { source: 'startup' })
+      await this.runHook(turn, 'SessionStart', { source: 'startup' })
     }
-    const submitted = await this.runHook('UserPromptSubmit', { prompt: turn.userText })
+    const submitted = await this.runHook(turn, 'UserPromptSubmit', { prompt: turn.userText })
     if (submitted?.blocked) {
       this.finalize(turn, 'error', {
         class: 'unknown',
@@ -2154,7 +2290,7 @@ export class Session {
       }
       if (iteration > 1) this.injectQueued(turn)
       // SP009 0.9.1：请求前按需自动压缩（模型摘要，对齐参考仓）。
-      await this.autoCompact(turn, snapshot)
+      if (turn.computerMode === 'normal') await this.autoCompact(turn, snapshot)
       if (turn.controller.signal.aborted) {
         outcome = 'cancelled'
         break
@@ -2209,6 +2345,7 @@ export class Session {
             computerOffered: !!computer, openConversationOffered: Array.isArray(actions) && actions.includes('open_conversation')
           }))
         }
+        const usageIndex = turn.requestUsage.push(undefined) - 1
         for await (const event of turn.provider.stream(request)) {
           if (turn.finalized) break
           switch (event.type) {
@@ -2267,6 +2404,7 @@ export class Session {
             case 'message_completed': {
               finishReason = event.finishReason
               modelUsage = event.usage ?? modelUsage
+              turn.requestUsage[usageIndex] = modelUsage
               usage = modelUsage
               this.lastUsage = modelUsage
               if (modelUsage) this.accumulateModelUsage(modelUsage)
@@ -2358,6 +2496,7 @@ export class Session {
           outcome = 'cancelled'
         } else if (
           providerFailure.class === 'context_overflow' &&
+          turn.computerMode === 'normal' &&
           !overflowRetried &&
           this.budget &&
           this.compactForOverflow(turn)
@@ -2370,7 +2509,7 @@ export class Session {
           providerFailure.class === 'bad_request' &&
           isImageUnsupportedError(providerFailure.message) &&
           !imageRetried &&
-          this.stripLatestUserImages()
+          this.stripLatestUserImages(turn)
         ) {
           // SP007 MM-08：错误驱动降级——剥离最近 user 图片后无图重试一次。
           this.emit({
@@ -2417,7 +2556,7 @@ export class Session {
       if (calls.length > 0) {
         for (const call of calls) {
           const parsed = parseToolArguments(call)
-          const handler = (turn.tools ?? this.tools).find(tool => tool.name === call.name)
+          const handler = this.toolsForTurn(turn).find(tool => tool.name === call.name)
           const block: MessageBlock = {
             type: 'tool_use',
             id: call.id,
@@ -2458,7 +2597,7 @@ export class Session {
         // CT-07：完成声明必须附带真实证据；无证据时回喂原因并继续迭代。
         // SP009 0.9.1：主循环不再有固定回合上限，因此这里必须有有界重试，
         // 否则模型持续给出无证据的「完成」声明会无限循环。
-        const claim = this.options.codingTask?.canClaimDone()
+        const claim = turn.computerMode === 'normal' ? this.options.codingTask?.canClaimDone() : undefined
         if (claim && !claim.ok && this.options.codingTask?.get()) {
           completionRejections++
           const reason = claim.reason ?? '未运行测试'
@@ -2550,14 +2689,14 @@ export class Session {
     while (index < calls.length) {
       if (turn.controller.signal.aborted) return { cancelled: true }
       const call = calls[index]
-      const handler = (turn.tools ?? this.tools).find((tool) => tool.name === call.name)
+      const handler = this.toolsForTurn(turn).find((tool) => tool.name === call.name)
       // SP007 SA-05/SA-15：连续且全部 concurrencySafe 的调用并行成组（D6 范围限定），
       // 其余工具保持顺序。结果按调用原序回灌；审批由串行队列保证弹窗不竞争。
       if (handler?.concurrencySafe) {
         const group = [call]
         let next = index + 1
         while (next < calls.length) {
-          const nextHandler = (turn.tools ?? this.tools).find((tool) => tool.name === calls[next].name)
+          const nextHandler = this.toolsForTurn(turn).find((tool) => tool.name === calls[next].name)
           if (!nextHandler?.concurrencySafe) break
           group.push(calls[next])
           next += 1
@@ -2600,7 +2739,7 @@ export class Session {
     call: ToolCall,
     sink?: (result: DispatchResult) => void
   ): Promise<{ cancelled?: boolean; error?: ErrorInfo }> {
-    const handler = (turn.tools ?? this.tools).find(tool => tool.name === call.name)
+    const handler = this.toolsForTurn(turn).find(tool => tool.name === call.name)
     const desktopClosed = () => handler?.desktopTool &&
       (turn.finalized || this.activeTurn !== turn || turn.controller.signal.aborted)
     const pushResult = (content: string, isError: boolean, code?: string, trace?: TraceHandle, images?: ToolImageBlock[]): void => {
@@ -2609,6 +2748,10 @@ export class Session {
       else this.pushToolResult(turn, call.id, content, isError, code, trace, images)
     }
     if (turn.controller.signal.aborted) return { cancelled: true }
+    if (turn.computerMode !== 'normal' && (!turn.snapshot?.capabilities.tools || !handler || !turn.frozenToolNames?.has(call.name))) {
+      pushResult('This tool is unavailable in the current Computer mode.', true, ERROR_CODES.permissionDenied)
+      return {}
+    }
     if (turn.allowedSkillTools && !turn.allowedSkillTools.has(call.name)) {
       pushResult(`Tool "${call.name}" is outside the active skill's allowed-tools scope`, true, ERROR_CODES.permissionDenied)
       return {}
@@ -2691,12 +2834,18 @@ export class Session {
       pushResult(error?.message ?? reason, true, error?.code ?? ERROR_CODES.permissionDenied)
       return error ? { error } : {}
     }
-    const blocked = handler.preflight?.(input, owner)
+    const preflight = (raw: unknown) => {
+      if (turn.computerMode === 'dry-run' && call.name === 'Computer' &&
+          !(raw && typeof raw === 'object' && 'action' in raw && typeof raw.action === 'string' && dryRunActions.has(raw.action)))
+        return '只读预演不允许此操作。'
+      return handler.preflight?.(raw, owner)
+    }
+    const blocked = preflight(input)
     if (blocked) {
       return rejectPreflight(blocked)
     }
     // SP006 §9：PreToolUse 在权限判定之前运行，可阻断、改写入参或给出审批意见。
-    const preTool = await this.runHook('PreToolUse', {
+    const preTool = await this.runHook(turn, 'PreToolUse', {
       tool_name: call.name,
       tool_input: visibleInput,
       tool_use_id: call.id
@@ -2723,7 +2872,7 @@ export class Session {
           effectiveState: shape.state })
       }
       visibleInput = handler.redactInput ? handler.redactInput(input) : input
-      const blocked = handler.preflight?.(input, owner)
+      const blocked = preflight(input)
       if (blocked) {
         return rejectPreflight(blocked)
       }
@@ -2883,7 +3032,7 @@ export class Session {
         ...(request.planVersion !== undefined ? { planVersion: request.planVersion } : {})
       })
       // SP006 §9：审批等待属于可通知事件，hook 只能旁听、不能改变结局。
-      void this.runHook('Notification', {
+      void this.runHook(turn, 'Notification', {
         notification_type: 'approval_requested',
         message: request.summary
       })
@@ -2942,6 +3091,7 @@ export class Session {
     let startedAt: number | undefined
     try {
       const toolContext: ToolContext = {
+        computerMode: turn.computerMode,
         desktopRecoveryFrame: handler.desktopTool && turn.snapshot?.capabilities.vision !== false &&
           turn.frozenToolNames?.has('computer_screenshot') &&
           (!turn.allowedSkillTools || turn.allowedSkillTools.has('computer_screenshot'))
@@ -3079,7 +3229,8 @@ export class Session {
             }
           : {})
       }
-      if (permissionRequest && policy?.decide(permissionRequest).action === 'deny') {
+      if ((turn.computerMode !== 'normal' && (turn.controller.signal.aborted || !this.computerReady())) ||
+          (permissionRequest && policy?.decide(permissionRequest).action === 'deny')) {
         this.traceEnd(toolTrace, 'blocked')
         pushResult('Permission changed before execution', true, ERROR_CODES.permissionDenied)
         return {}
@@ -3189,7 +3340,7 @@ export class Session {
       })
     }
     // SP006 §9：PostToolUse 只旁听执行结果，失败走 PostToolUseFailure。
-    await this.runHook(isError ? 'PostToolUseFailure' : 'PostToolUse', {
+    await this.runHook(turn, isError ? 'PostToolUseFailure' : 'PostToolUse', {
       tool_name: call.name,
       tool_input: visibleInput,
       tool_use_id: call.id,
@@ -3441,9 +3592,10 @@ export class Session {
    * SP007 MM-08：错误驱动降级——从最近一条含图片的 user 消息剥离 image 块
    * （保留 text/context），后续轮该消息无图。返回是否确有移除。
    */
-  private stripLatestUserImages(): boolean {
-    for (let i = this.messages.length - 1; i >= 0; i--) {
-      const message = this.messages[i]
+  private stripLatestUserImages(turn: ActiveTurn): boolean {
+    const messages = this.messagesForTurn(turn)
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]
       if (message.role !== 'user' && message.role !== 'tool') continue
       const before = message.blocks.length
       message.blocks = message.blocks.filter((block) => block.type !== 'image' && block.type !== 'tool_image')
@@ -3453,8 +3605,8 @@ export class Session {
   }
 
   private injectQueued(turn: ActiveTurn): void {
-    if (this.queue.length === 0) return
-    const nextTask = this.queue.findIndex(item => item.options?.browserTask || item.options?.computerTask ||
+    if (this.queue.length === 0 || turn.computerMode !== 'normal') return
+    const nextTask = this.queue.findIndex(item => item.options?.browserTask || item.options?.computerTask || item.options?.computerMode ||
       (!item.notification && automationScope(item.text)))
     const items = this.queue.splice(0, nextTask < 0 ? this.queue.length : nextTask)
     if (turn.browserTask || turn.automation) {
@@ -3527,7 +3679,7 @@ export class Session {
     if (outcome === 'completed' && turn.transferRecovery === 'waiting' && turn.humanRequest &&
         this.options.resolveComputerCapability?.().platform === 'macOS')
       this.pendingDesktopRequest = { text: turn.humanRequest, after: 'window' }
-    if (outcome === 'cancelled' && turn.desktopStopSource === 'user' && turn.desktopToolCalls &&
+    if (turn.computerMode === 'normal' && outcome === 'cancelled' && turn.desktopStopSource === 'user' && turn.desktopToolCalls &&
         !turn.restrictDesktopExpansion && !turn.browserTask && turn.humanRequest && !this.queue.length &&
         !['send_attempted', 'send_recheck'].includes(turn.attachments?.diagnostics?.().attachmentStage ?? '')) {
       this.pendingDesktopRequest = { text: turn.resumedTransfer ?? turn.humanRequest, after: 'interrupt' }
@@ -3577,7 +3729,7 @@ export class Session {
         this.messages.length,
         ...this.messages.filter((message) => !turn.messageIds.includes(message.id))
       )
-      restoreText = turn.userText
+      restoreText = turn.computerMode === 'normal' ? turn.userText : '/computer --' + turn.computerMode + ' ' + turn.userText
     } else if (outcome === 'cancelled') {
       this.keepCancelArtifacts(turn)
     } else if (outcome === 'error') {
@@ -3590,7 +3742,8 @@ export class Session {
       )
     }
 
-    if (this.activeTurn === turn) this.activeTurn = undefined
+    const sessionId = this.id
+    if (turn.desktopToolCalls) this.lastComputerUsage = computerUsage(sessionId, turn)
     this.setState('idle')
     if ((turn.desktopToolCalls ?? 0) > 0 || (turn.desktopToolErrors ?? 0) > 0) {
       const receipts = turn.desktopReceipts ?? { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
@@ -3636,6 +3789,7 @@ export class Session {
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {})
     })
+    if (this.activeTurn === turn) this.activeTurn = undefined
     this.emit({
       type: 'turn_finalized',
       finishedAt: Date.now(),
@@ -3647,9 +3801,10 @@ export class Session {
       // 本轮结果仍然有效，但要明确标出持久化出了问题。
       ...(this.persistenceError ? { persistenceError: this.persistenceError } : {})
     })
+    if (this.id !== sessionId) return
     this.persistenceError = undefined
     // SP006 §9：Stop/StopFailure 只旁听回合结局，不改变已交付的结果。
-    void this.runHook(outcome === 'completed' ? 'Stop' : 'StopFailure', {
+    void this.runHook(turn, outcome === 'completed' ? 'Stop' : 'StopFailure', {
       stop_hook_active: false,
       outcome
     })

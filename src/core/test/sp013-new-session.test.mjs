@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createCodingTaskTracker } from '../../tui/dist/core/coding.js'
+import { Session } from '../../tui/dist/core/session.js'
+import { createToolSearch } from '../../tui/dist/core/tool-search.js'
+import { createSessionTranscript, TRANSCRIPT_FILE } from '../../tui/dist/storage/session-transcript.js'
+
+function fixture(context, options = {}) {
+  const events = []
+  const requests = []
+  const remembered = new Set()
+  const codingTask = createCodingTaskTracker()
+  const tools = [
+    { name: 'Computer', desktopTool: true, describe: () => 'computer', execute: async () => 'prior-tool' },
+    { name: 'mcp__fixture', describe: () => 'fixture', execute: async () => 'fixture' }
+  ]
+  const toolSearch = createToolSearch({ tools, contextWindow: 1000, env: {} })
+  tools.push(toolSearch.tool)
+  const permissionPolicy = {
+    getMode: () => 'full_access', setMode() {}, decide: () => ({ action: 'allow' }),
+    clearRemembered: () => remembered.clear()
+  }
+  const session = new Session({
+    id: 'prior', tools, toolSearch, permissionPolicy, codingTask,
+    provider: { async *stream(request) {
+      requests.push(request)
+      if (requests.length === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'prior-call', nameDelta: 'Computer', argsDelta: '{"action":"observe"}' }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+        return
+      }
+      yield { type: 'text_delta', text: requests.length === 2 ? 'prior-answer' : 'fresh-answer' }
+      yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 9, outputTokens: 3, cacheReadTokens: 1 } }
+    } },
+    resolveSystemContext: () => 'fixture-project-rule',
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    planMode: { snapshot: () => ({}) },
+    ...options
+  })
+  session.on(event => events.push(event))
+  context.after(() => session.dispose())
+  const submit = text => new Promise(resolve => {
+    const off = session.on(event => {
+      if (event.type === 'turn_finalized') {
+        off()
+        resolve(event)
+      }
+    })
+    session.submit(text)
+  })
+  return { session, requests, events, submit, remembered, codingTask, toolSearch }
+}
+
+test('memory reset clears the visible conversation, counters and transient state, preserving the host', async context => {
+  const starts = []
+  const run = fixture(context, {
+    hooks: { async run(event, input) {
+      if (event === 'SessionStart') starts.push(input.session_id)
+      return {}
+    } }
+  })
+  const { session, requests, events, submit, remembered, codingTask, toolSearch } = run
+  const prior = await submit('只用电脑 prior-prompt')
+  assert.equal(prior.outcome, 'completed')
+  assert.equal(session.computerUsageSummary().turnId, prior.turnId)
+  assert.equal(session.usageTotals.requests, 1)
+  codingTask.start('prior-goal')
+  remembered.add('prior-approval')
+  toolSearch.state.discovered.add('mcp__fixture')
+  session.resetForNewSession('fresh')
+  assert.equal(session.id, 'fresh')
+  assert.deepEqual(session.history, [])
+  assert.deepEqual(session.rewindCheckpoints, [])
+  assert.equal(session.usage, undefined)
+  assert.equal(session.computerUsageSummary(), undefined)
+  assert.equal(session.usageTotals.inputTokens, 0)
+  assert.equal(session.usageTotals.outputTokens, 0)
+  assert.equal(session.usageTotals.cacheHitPercent, null)
+  assert.equal(session.performance.requests, 0)
+  assert.equal(session.performance.firstTokenMs, undefined)
+  assert.equal(session.toolElapsedMs(prior.turnId, 'prior-call'), undefined)
+  assert.equal(remembered.size, 0)
+  assert.equal(codingTask.get(), undefined)
+  assert.equal(toolSearch.state.discovered.size, 0)
+  assert.deepEqual(events.filter(event => event.type === 'conversation_cleared'),
+    [{ type: 'conversation_cleared', sessionId: 'fresh' }])
+  assert.equal(requests.length, 2)
+  await submit('continue')
+  assert.deepEqual(starts, ['prior', 'fresh'])
+  assert.equal(requests.length, 3)
+  assert.ok(requests.at(-1).tools.some(tool => tool.name === 'ToolSearch'))
+  assert.ok(!requests.at(-1).tools.some(tool => tool.name === 'mcp__fixture'))
+  const body = JSON.stringify(requests.at(-1).messages)
+  assert.match(body, /fixture-project-rule/)
+  assert.match(body, /continue/)
+  assert.doesNotMatch(body, /prior-|仅允许已授权桌面操作/)
+  session.clearHistory()
+  assert.deepEqual(events.at(-1), { type: 'conversation_cleared' })
+  assert.equal(session.id, 'fresh')
+  assert.deepEqual(session.history, [])
+})
+
+test('switching transcripts and then detaching into memory never appends to the old files', async context => {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-core-new-'))
+  context.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 4 }))
+  const prior = createSessionTranscript({ sessionId: 'prior', home })
+  const fresh = createSessionTranscript({ sessionId: 'fresh', home })
+  const bytes = transcript => readFileSync(join(transcript.directory(), TRANSCRIPT_FILE))
+  const { session, submit, requests } = fixture(context, { transcript: prior })
+  await submit('prior-prompt')
+  const original = bytes(prior)
+  assert.match(original.toString(), /prior-tool/)
+  session.resetForNewSession('fresh', fresh)
+  assert.deepEqual(fresh.read().records, [])
+  await submit('fresh-prompt')
+  const written = bytes(fresh)
+  assert.match(written.toString(), /fresh-prompt/)
+  assert.doesNotMatch(written.toString(), /prior-/)
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /prior-/)
+  session.resetForNewSession('memory-only')
+  await submit('memory-prompt')
+  assert.deepEqual(bytes(prior), original)
+  assert.deepEqual(bytes(fresh), written)
+  assert.equal(session.id, 'memory-only')
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /prior-|fresh-prompt/)
+})
+
+test('busy, queued, plan and pending-decision resets fail without mutating identity or work', async context => {
+  const { session, submit, events } = fixture(context)
+  const blocked = () => {
+    const history = structuredClone(session.history)
+    const queue = [...session.queuedInputs]
+    const state = session.currentState
+    assert.throws(() => session.resetForNewSession('blocked'), /idle|busy|active|空闲/i)
+    assert.equal(session.id, 'prior')
+    assert.equal(session.currentState, state)
+    assert.deepEqual(session.history, history)
+    assert.deepEqual(session.queuedInputs, queue)
+  }
+  session.setQueuePaused(true)
+  const pending = submit('prior-prompt')
+  blocked()
+  assert.equal((await pending).outcome, 'completed')
+  session.enqueueNotification('queued')
+  assert.equal(session.currentState, 'idle')
+  blocked()
+  assert.deepEqual(session.recycleQueued(), ['queued'])
+  assert.ok(session.enterPlanMode().ok)
+  blocked()
+  assert.ok(session.planMode.active)
+  session.leavePlanMode()
+  session.askForUserDecision('fixture decision')
+  blocked()
+  assert.ok(!events.some(event => event.type === 'conversation_cleared'))
+})
+
+test('invalid identity and reused transcript are rejected before clearing the old session', async context => {
+  const records = []
+  const transcript = { append: record => records.push(record) }
+  const { session, submit } = fixture(context, { transcript })
+  await submit('prior-prompt')
+  const history = structuredClone(session.history)
+  assert.throws(() => session.resetForNewSession('   '), /identity|id/i)
+  assert.throws(() => session.resetForNewSession('prior'), /identity|id/i)
+  assert.throws(() => session.resetForNewSession('fresh', transcript), /transcript/i)
+  assert.equal(session.id, 'prior')
+  assert.deepEqual(session.history, history)
+  await submit('still-attached')
+  assert.match(JSON.stringify(records), /still-attached/)
+})
+
+test('late context from the old Stop hook cannot cross into a new session', async context => {
+  const gate = Promise.withResolvers()
+  const { session, requests, submit } = fixture(context, {
+    hooks: { async run(event, input) {
+      if (event === 'Stop' && input.session_id === 'prior') return gate.promise
+      return {}
+    } }
+  })
+  await submit('prior-prompt')
+  session.resetForNewSession('fresh')
+  gate.resolve({ additionalContext: ['prior-hook-data'] })
+  await submit('next')
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /prior-hook-data/)
+})
+
+test('a failed observer cannot undo the new identity or suppress later clear listeners', async context => {
+  const { session, submit, events } = fixture(context, {
+    onEvent(event) {
+      if (event.type === 'conversation_cleared') throw new Error('observer failed')
+    }
+  })
+  await submit('prior-prompt')
+  const records = []
+  session.resetForNewSession('fresh', { append: record => records.push(record) })
+  assert.deepEqual(events.at(-1), { type: 'conversation_cleared', sessionId: 'fresh' })
+  await submit('next-prompt')
+  assert.match(JSON.stringify(records), /next-prompt/)
+  assert.doesNotMatch(JSON.stringify(records), /prior-/)
+})
+
+test('the idle status callback cannot switch transcripts before the final turn record', async context => {
+  const oldRecords = []
+  const newRecords = []
+  const { session, submit } = fixture(context, { transcript: { append: record => oldRecords.push(record) } })
+  let blocked = false
+  session.on(event => {
+    if (event.type !== 'status' || event.state !== 'idle') return
+    try {
+      session.resetForNewSession('fresh', { append: record => newRecords.push(record) })
+    } catch {
+      blocked = true
+    }
+  })
+  const turn = await submit('prior-prompt')
+  assert.equal(blocked, true)
+  assert.equal(oldRecords.at(-1).turnId, turn.turnId)
+  assert.deepEqual(newRecords, [])
+})

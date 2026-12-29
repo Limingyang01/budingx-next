@@ -17,8 +17,8 @@ function baseCtx(extra = {}) {
   }
 }
 
-test('0.5.4 /new 与 /reset 为 /clear 别名且保留规则提示', async () => {
-  for (const cmd of ['/new', '/reset', '/clear']) {
+test('/reset 为 /clear 别名且保留规则提示', async () => {
+  for (const cmd of ['/reset', '/clear']) {
     const out = await runCommand(cmd, baseCtx())
     assert.match(out.message, /会话已清空/)
   }

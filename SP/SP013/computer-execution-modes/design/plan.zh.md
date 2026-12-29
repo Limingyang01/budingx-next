@@ -14,7 +14,7 @@
 
 - 工作分支 `feature/SP013/0.13.6-computer-efficiency`，基线 master `2ac8683`；实施前核对 `git status --short`，保留用户未提交改动；每个任务完成后本地提交（中文提交说明），不自动合入 master、推送、打标签、发布或清理分支/worktree，除非用户明确授权。
 - 不改现有权限模型：不新增系统输入授权、审批类型、子智能体权限规则或确认弹窗；继续使用应用授权、完全权限门禁、Computer Use 总开关、既有单次前台确认、停止/撤权/接管、敏感界面/高影响规则与每轮 120 步/15 分钟上限。
-- 不引入 PTC/任意代码执行、Python、MCP 服务、常驻服务、实时预览、动画或新运行时依赖；不修改 `src/computer/engine` 与 `src/computer/macos` 的引擎源码（除非任务明确要求，且需另评许可与来源）。
+- 不引入 PTC/任意代码执行、Python、MCP 服务、常驻服务、实时预览、动画或新运行时依赖；不替换引擎。Windows 只在已登记的 MIT 源码快照内适配后台原生写入；保留原许可和来源，macOS helper 不改。
 - 测试命令以真实 `package.json` 为准：修改 TypeScript 后先 `npm run build`（产物在 `src/tui/dist`），再运行 `node --test …`；不手改 `dist`；不提交依赖、日志、截图、凭据、缓存或构建产物。
 - 测试只用临时 home/临时配置与合成夹具窗口；禁止读取或操作用户真实 API Key、会话、微信/邮件/终端/密码管理器；不得把历史成绩当作本次通过证明。
 - 用户可见命令新增 `/computer --auto`、`--dry-run`、`--quick …`、`--` 转义与 `/doctor computer`；保持既有 `/computer status|stop|revoke|allow|resolve` 与 `/computer <任务>` 行为。不在输入框上方新增被动提示行。
@@ -62,14 +62,14 @@
   - `normalizeObserveAfter(raw: unknown): ObserveAfter | undefined`（`true`→`{ mode: 'compact' }`，非法值抛出带可读消息的 `ComputerError`/Error）
   - `normalizeBatchSteps(raw: unknown, limit?: number): BatchStep[]`（拒绝空、超限、非对象、未知工具、嵌套 `batch`/`Computer`、缺 `input`）
   - `dryRunAllowsTool(short: string): boolean`（仅 `nativeReads` 的 8 个只读工具）
-  - `autoBackgroundAllowsTool(short: string): boolean`（只读集合 + `set_value` + `invoke`）
+  - `autoBackgroundAllowsTool(short: string): boolean`（只读集合 + 受验证的 `set_value`）
   - `type EfficiencyCounters`（`toolCalls`、`readCalls`、`writeCalls`、`batchCalls`、`batchSteps`、`observeAfterCalls`、`readbacks`、`diffRequests`、`diffFallbacks`、`screenshots`、`treeBytes`、`imageBytes`、`windowListCalls`、`windowReuseHits`、`phaseMs: { observation; dispatch; readback; wait }`）
   - `createEfficiencyCounters(): EfficiencyCounters`
 
 - [ ] **Step 1: 写失败测试** `src/computer/test/efficiency.test.mjs`
   - 断言 `normalizeObserveAfter` 接受 `undefined`/`true`/`false`/`'compact'`/`{ mode: 'full', maxNodes: 200 }`，拒绝未知 mode、非整数/越界 `maxNodes`、随意字符串。
   - 断言 `normalizeBatchSteps` 接受 1 步与恰好 12 步；拒绝 0、13、`null`、字符串、数组元素缺 `tool`/`input`、`tool` 不是 `computer_*`、`computer_batch`、`Computer`、未知短名；每条返回只含 `{ tool, input }`。
-  - 断言两个 allow 函数：`dryRunAllowsTool` 仅 8 个只读短名；`autoBackgroundAllowsTool` 另含 `set_value`、`invoke`，不含 `click`、`type_text`、`keypress`、`scroll`、`drag`、`move`、`focus`、`close_window`、`move_window`、`activate_window`。核对 `autoBackgroundAllowsTool` 的只读集合与 `nativeReads` 一致。
+  - 断言两个 allow 函数：`dryRunAllowsTool` 仅 8 个只读短名；`autoBackgroundAllowsTool` 另含 `set_value`，不含 `invoke`、 `click`、`type_text`、`keypress`、`scroll`、`drag`、`move`、`focus`、`close_window`、`move_window`、`activate_window`。核对 `autoBackgroundAllowsTool` 的只读集合与 `nativeReads` 一致。
   - 断言 `createEfficiencyCounters()` 返回独立对象（两次创建互不影响），初值全 0、`phaseMs` 四个键为 0。
 - [ ] **Step 2: 运行确认失败**
   Run: `npm run build && node --test src/computer/test/efficiency.test.mjs`
@@ -132,7 +132,7 @@
 
 **Files:**
 - Modify: `src/computer/windows-mcp.ts`、`src/tui/runtime.ts`
-- Create test: `src/computer/test/efficiency-dry-run.test.mjs`
+- Create test: `src/computer/test/efficiency-host.test.mjs`
 - Test fixture 复用/扩展：`src/computer/test/windows-mcp.test.mjs` 已有 fake peer/nativeDriver 模式（可复制 setup 到新文件；不 mock 被测校验逻辑）。
 
 **Interfaces:**
@@ -149,7 +149,7 @@
   - `Computer { action:'activate' }` / `launch` 在 dry-run 被拒，零激活/零启动调用；`observe` 一个后台（`foreground:false`）窗口不会调用 `BudingxActivate`/`activate_window`/`native.perform`，返回只读结果或明确受限。
   - normal 模式原回归（写工具仍可用、前台检查不变）。
 - [ ] **Step 2: 运行确认失败**
-  Run: `npm run build && node --test src/computer/test/efficiency-dry-run.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs`
   Expected: 新断言 FAIL。
 - [ ] **Step 3: 实现**
   - 在 `windows-mcp.ts` 的 `serialize` 之后/`execute` 内（覆盖 coordinator 与 native 工具）加入模式门控：dry-run 下 coordinator 动作白名单、native 短名白名单；拒绝发生在任何引擎调用、激活、日志写副作用之前（读工具仍按既有检查）。
@@ -159,7 +159,7 @@
 - [ ] **Step 4: 复跑通过**（同上命令）。
 - [ ] **Step 5: 提交**
   ```bash
-  git add src/computer/windows-mcp.ts src/tui/runtime.ts src/computer/test/efficiency-dry-run.test.mjs
+  git add src/computer/windows-mcp.ts src/tui/runtime.ts src/computer/test/efficiency-host.test.mjs
   git commit -m "feat: 增加 Computer 预演只读门控"
   ```
 
@@ -169,7 +169,7 @@
 
 **Files:**
 - Modify: `src/computer/windows-mcp.ts`、`src/computer/native-policy.ts`（如需显式允许后台语义参数）、`src/tui/runtime.ts`（注入 `confirmForeground`）
-- Create test: `src/computer/test/efficiency-auto.test.mjs`
+- Create test: `src/computer/test/efficiency-host.test.mjs`
 
 **Interfaces:**
 - Consumes: Task 1 `autoBackgroundAllowsTool`；Task 2 `computerMode`；现有 `windows-mcp.ts` `target()/observationTarget()/makeNativeTool()` 与 fake peer 测试模式。
@@ -182,7 +182,7 @@
   - `computer_set_value` 的引擎回执为 `unconfirmed` 时不自动重试、不尝试前台 fallback；`computer_click` 在后台且 `confirmForeground` 返回 `skip-step` 时零激活、零点击、零询问重复；`allow-once` 时 `BudingxActivate`/激活仅一次且点击只派发一次；`stop-task` 时任务停止、零派发；已在后台且用户拒绝时下一次同调用仍按规则重新询问或拒绝（不缓存确认）。
   - normal 模式对后台窗口写入仍按原前台规则拒绝（旧回归不变）；macOS 平台语义写入需 `confirmForeground` 且允许前零派发。
 - [ ] **Step 2: 运行确认失败**
-  Run: `npm run build && node --test src/computer/test/efficiency-auto.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs`
   Expected: 新断言 FAIL。
 - [ ] **Step 3: 实现**
   - `makeNativeTool`/`makeTool`/coordinator 的目标检查按 `task.mode === 'auto'` 放宽到 `target(task, false)` 并补 `needsObservation`/观察代次/敏感内容/授权检查；写工具设置 `windows-mcp.ts` 所需的引擎后台参数（检查引擎 schema；显式禁用 fallback，补齐 Windows 引擎原生 ValuePattern 校验与读回；不将 invoke 直接当成后台写入）。
@@ -191,7 +191,7 @@
 - [ ] **Step 4: 复跑通过**（同上命令；再跑 `node --test src/computer/test/windows-mcp.test.mjs src/computer/test/native-recovery.test.mjs` 防回归）。
 - [ ] **Step 5: 提交**
   ```bash
-  git add src/computer/windows-mcp.ts src/computer/native-policy.ts src/tui/runtime.ts src/computer/test/efficiency-auto.test.mjs
+  git add src/computer/windows-mcp.ts src/computer/native-policy.ts src/tui/runtime.ts src/computer/test/efficiency-host.test.mjs
   git commit -m "feat: Auto 模式支持后台语义写入与前台确认"
   ```
 
@@ -201,7 +201,7 @@
 
 **Files:**
 - Modify: `src/computer/windows-mcp.ts`、`src/computer/native-policy.ts`（工具 schema 增加可选 `observeAfter`）、`src/computer/efficiency.ts`（若需结构调整）
-- Create test: `src/computer/test/efficiency-observe-after.test.mjs`
+- Create test: `src/computer/test/efficiency-host.test.mjs`
 
 **Interfaces:**
 - Consumes: Task 1 `normalizeObserveAfter`；`windows-mcp.ts` 的 `makeNativeTool`/`makeTool` 与 `peer.callTool`/`ensure` 观察路径。
@@ -215,7 +215,7 @@
   - 非法 `observeAfter` 在派发前被拒（引擎调用 0）；`screenshot` 模式返回图片且模型不支持视觉时不强行请求图片；`full` 使用 snapshot；回读抛错时原动作结果仍在、`readback.error` 存在且不重复派发。
   - 回读后旧元素 ID/旧截图失效（用另一个动作验证 `STALE_ELEMENT` 且零派发）。
 - [ ] **Step 2: 运行确认失败**
-  Run: `npm run build && node --test src/computer/test/efficiency-observe-after.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs`
   Expected: 新断言 FAIL。
 - [ ] **Step 3: 实现**
   - 在 `makeNativeTool`/coordinator 校验前从输入取出并校验 `observeAfter`（不得把该字段透传给引擎，引擎 schema 会拒绝）；在 `makeNativeTool`/`makeTool` 的 `preflight`/`visibleSchema` 中同步加入可选 schema（统一由 helper 生成，避免只给一种工具加）。
@@ -225,7 +225,7 @@
 - [ ] **Step 4: 复跑通过**（同上命令；再跑 `node --test src/computer/test/windows-mcp.test.mjs src/computer/test/macos-engine.test.mjs`）。
 - [ ] **Step 5: 提交**
   ```bash
-  git add src/computer/windows-mcp.ts src/computer/native-policy.ts src/computer/efficiency.ts src/computer/test/efficiency-observe-after.test.mjs
+  git add src/computer/windows-mcp.ts src/computer/native-policy.ts src/computer/efficiency.ts src/computer/test/efficiency-host.test.mjs
   git commit -m "feat: 效果工具支持 observeAfter 合并回读"
   ```
 
@@ -235,7 +235,7 @@
 
 **Files:**
 - Modify: `src/computer/windows-mcp.ts`、`src/computer/config.ts`（新增 `batchLimit` 默认 12，旧配置读取兼容）
-- Create test: `src/computer/test/efficiency-batch.test.mjs`
+- Create test: `src/computer/test/efficiency-host.test.mjs`
 - Modify test: `src/computer/test/config.test.mjs`（默认值与旧配置字段保留）
 
 **Interfaces:**
@@ -252,18 +252,18 @@
   - Auto 批含后续 `computer_click`：前段后台 `set_value` 成功，`click` 零派发、`confirmForeground` 零调用、结果 `requires_foreground`；normal 批内 click 按既有前台/确认规则处理。
   - 嵌套/重入调用不产生无限递归（batch 不在 raw handlers 白名单内）。
 - [ ] **Step 2: 运行确认失败**
-  Run: `npm run build && node --test src/computer/test/efficiency-batch.test.mjs src/computer/test/config.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs src/computer/test/config.test.mjs`
   Expected: 新断言 FAIL，既有 config 测试仅因新字段需更新。
 - [ ] **Step 3: 实现**
   - `config.ts`：`ComputerConfig.batchLimit` 加入默认 12、加载校验 2–20 正整数、损坏/未知旧值回退并保留旧字段；同步 `config.test.mjs` 默认值与读写断言。
   - `windows-mcp.ts`：`installNativeTools` 保存 raw handlers 映射；coordinator actions/参数 schema 增加 `batch`/`steps`；实现顺序执行与停止规则；在 Auto 批内按白名单预检，避免进入确认流程；每步回执合并为紧凑 JSON；更新 `counters.batchCalls/batchSteps`。
   - 协调工具描述说明 batch 仅用于已观察、确定性、不需要用户决策的连续步骤，遇变即停，最多默认 12 步；该说明不得承诺任意代码/循环。
 - [ ] **Step 4: 复跑通过**
-  Run: `npm run build && node --test src/computer/test/efficiency-batch.test.mjs src/computer/test/config.test.mjs src/computer/test/efficiency-auto.test.mjs src/computer/test/efficiency-observe-after.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs src/computer/test/config.test.mjs src/computer/test/efficiency-host.test.mjs`
   Expected: 全部通过。
 - [ ] **Step 5: 提交**
   ```bash
-  git add src/computer/windows-mcp.ts src/computer/config.ts src/computer/test/efficiency-batch.test.mjs src/computer/test/config.test.mjs
+  git add src/computer/windows-mcp.ts src/computer/config.ts src/computer/test/efficiency-host.test.mjs src/computer/test/config.test.mjs
   git commit -m "feat: 支持有界 Computer batch 顺序执行"
   ```
 
@@ -273,7 +273,7 @@
 
 **Files:**
 - Modify: `src/computer/windows-mcp.ts`、`src/computer/native-policy.ts`、`src/computer/efficiency.ts`
-- Create test: `src/computer/test/efficiency-observation.test.mjs`
+- Create test: `src/computer/test/efficiency-host.test.mjs`
 
 **Interfaces:**
 - Consumes: 现有 `task.selected`、`task.windows`、`task.needsObservation`、`task.observedBounds`、`scopedInput`、`windowsMcpResult`、fake peer 的 `accessibility_tree` 描述；Task 1 counters；Task 5 readback helper。
@@ -288,7 +288,7 @@
   - 初始 observe 后连续 3 步 batch（Task 6）中 `task.native.windows`/peer 列窗口调用不随步数增长；`windowReuseHits` 增长；目标失效后重新列窗口/重新观察。
   - 普通 observeAfter compact（Task 5）不产生 images；`TOOL_OUTPUT_CAP` 仍生效；新增 `showDiff` schema 不破坏不传该参数的旧测试。
 - [ ] **Step 2: 运行确认失败**
-  Run: `npm run build && node --test src/computer/test/efficiency-observation.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs`
   Expected: 新断言 FAIL。
 - [ ] **Step 3: 实现**
   - `native-policy.ts` 的 `visibleSchema` 为 `accessibility_tree` 增加 `showDiff` 布尔字段与简短说明（只在增量可用时建议使用；截断/首次会回退完整树）；`scopedInput` 不把 `showDiff` 当 reserved 或透传字段。
@@ -296,11 +296,11 @@
   - 复用现有 `target(task,false)`/`needsObservation` 逻辑减少重复 `discover`；不要把一次无效缓存沿用超过一次动作；显式 `Computer windows/list_windows` 仍强制刷新。
   - 保持 `observeAfter` 回读与 `showDiff` 兼容（compact 可自动带上次 treeId；若无则全量并标回退）。
 - [ ] **Step 4: 复跑通过**
-  Run: `npm run build && node --test src/computer/test/efficiency-observation.test.mjs src/computer/test/macos-engine.test.mjs src/computer/test/efficiency-observe-after.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs src/computer/test/macos-engine.test.mjs src/computer/test/efficiency-host.test.mjs`
   Expected: 全部通过。
 - [ ] **Step 5: 提交**
   ```bash
-  git add src/computer/windows-mcp.ts src/computer/native-policy.ts src/computer/efficiency.ts src/computer/test/efficiency-observation.test.mjs
+  git add src/computer/windows-mcp.ts src/computer/native-policy.ts src/computer/efficiency.ts src/computer/test/efficiency-host.test.mjs
   git commit -m "feat: 增加观察复用与增量树观察"
   ```
 
@@ -312,7 +312,7 @@
 - Create: `src/computer/quick.ts`
 - Create: `src/computer/test/quick.test.mjs`
 - Modify: `src/computer/windows-mcp.ts`（或新增宿主内部 quick 入口）、`src/tui/runtime.ts`、`src/tui/cli.ts`、`src/tui/commands/index.ts`（使用 Task 2 的 parser 已接入快捷端口）
-- Create test: `src/tui/test/sp013-computer-quick.test.mjs`
+- Create test: `src/tui/test/sp013-computer-modes.test.mjs`
 
 **Interfaces:**
 - Consumes: Task 2 `ComputerQuickRequest`、`CommandContext.computerQuick`；Task 3/4 的权限/模式检查；现有 `Driver`/native 工具与窗口状态；`session.id`、`policy`、`provisioning`。
@@ -330,18 +330,18 @@
   - `src/computer/test/quick.test.mjs`：门状态机：未经确认或未观察交接→拒绝；其他窗口先于目标成为前台→cancelled；目标在 5 秒内成为前台→ready；超时→cancelled；目标最小化/消失→cancelled；ready 后再次 evaluate 不变；边界 `now` 由调用方传入（不读真实时钟）。
   - `src/tui/test/sp013-computer-quick.test.mjs`：用假 `CommandContext` 调 `/computer --quick screenshot` 与 `--quick scroll down`，断言 `computerQuick` 被调用、命令结果不含 `prompt`、模型 Provider 请求数/Tokens 不增加；`--quick bad` 不调用、不进入模型；通过 fake host 单元验证 `quick` 的 screenshot 不调用任何激活/写入且不返回图片附件；scroll 仅当目标在前台且 gate ready 时调用滚动一次，切错窗口/超时零滚动。按现有 TUI 命令测试入口构造，不 mock 被测命令解析。
 - [ ] **Step 2: 运行确认失败**
-  Run: `npm run build && node --test src/computer/test/quick.test.mjs src/tui/test/sp013-computer-quick.test.mjs`
+  Run: `npm run build && node --test src/computer/test/quick.test.mjs src/tui/test/sp013-computer-modes.test.mjs`
   Expected: 功能断言 FAIL（文件/接口未实现）。
 - [ ] **Step 3: 实现**
   - `quick.ts` 纯状态机，接受 `DesktopWindow` 身份比较（沿用 `hwnd`/`pid`/`processStartedAt`/`path`）与注入时间；不访问系统时钟。
   - `windows-mcp.ts` 为 quick 提供独立的短生命周期任务/不进入模型 turn 计数器；复用现有授权、敏感内容、窗口身份与归属校验，但不要求前台观察即可 screenshot；scroll 必须前台；结束后关闭该任务并释放锁；不污染 `previous`/会话计数（或在成功后更新当前观察但不生成模型内容）。
   - `runtime.ts` 实现 `computerQuick` 与滚动 watcher；`cli.ts` 注入该端口；确保 `app.tsx`/会话的模型请求计数不变；取消清理在 `close`/dispose 上；不新增 UI 被动行。若实现时发现需要 TUI 交互卡，优先复用现有确认组件而不是新建持久提示。
 - [ ] **Step 4: 复跑通过**
-  Run: `npm run build && node --test src/computer/test/quick.test.mjs src/tui/test/sp013-computer-quick.test.mjs src/tui/test/sp013-computer-modes.test.mjs`
+  Run: `npm run build && node --test src/computer/test/quick.test.mjs src/tui/test/sp013-computer-modes.test.mjs`
   Expected: 全部通过；真机焦点交接未实跑时在 STATUS/报告标 UNVERIFIED，而不宣称已验收。
 - [ ] **Step 5: 提交**
   ```bash
-  git add src/computer/quick.ts src/computer/windows-mcp.ts src/tui/runtime.ts src/tui/cli.ts src/tui/commands/index.ts src/computer/test/quick.test.mjs src/tui/test/sp013-computer-quick.test.mjs
+  git add src/computer/quick.ts src/computer/windows-mcp.ts src/tui/runtime.ts src/tui/cli.ts src/tui/commands/index.ts src/computer/test/quick.test.mjs src/tui/test/sp013-computer-modes.test.mjs
   git commit -m "feat: 增加本地快捷截图与滚动流程"
   ```
 
@@ -351,9 +351,9 @@
 
 **Files:**
 - Create: `src/computer/efficiency-report.ts`
-- Create: `src/computer/test/efficiency-report.test.mjs`
+- Create: `src/computer/test/efficiency-host.test.mjs`
 - Modify: `src/computer/windows-mcp.ts`、`src/core/session.ts`、`src/tui/runtime.ts`、`src/tui/commands/builtin-diagnostics.ts`
-- Create test: `src/tui/test/sp013-doctor-computer.test.mjs`
+- Create test: `src/tui/test/sp013-computer-modes.test.mjs`
 
 **Interfaces:**
 - Consumes: Task 1 `EfficiencyCounters`；`windows-mcp.ts` host 计数；Session 的 `totalUsage`（`requests`、四桶 token）与 `turn.desktopToolCalls/desktopToolErrors`；`CommandContext.computerEfficiencyReport`。
@@ -362,12 +362,12 @@
   - Session 方法 `computerUsageSummary(): { mode: ComputerMode; modelRequests: number; inputTokens: number; outputTokens: number; cachedTokens: number; toolCalls: number; toolErrors: number } | undefined`：在包含桌面工具调用的回合开始时记录 `totalUsage` 与开始时间，回合 finalize 时计算差值并保存为「最近电脑任务」；`clear()`/重置时清除；不更改既有用量累计与 footer。
   - `efficiency-report.ts`：`formatEfficiencyReport({ session, host }): string` 生成脱敏文本：模式、模型请求数、工具调用数、批处理调用/步数、回读、增量请求/回退、截图数、树字节、回读合并、分段时间（observation/dispatch/readback/wait，缺失标「不可测」）、成功/失败/取消结果；无可用数据返回「暂无最近电脑任务」类文本。
   - `runtime.ts` 暴露 `computerEfficiencyReport = () => 格式化合并结果`；`builtin-diagnostics.ts` 的 `doctor` 命令：`args.trim() === 'computer'` 时调用该报告返回文本（handled，不打开 DoctorDialog）；其他参数保持原行为。
-- [ ] **Step 1: 写失败测试** `src/computer/test/efficiency-report.test.mjs`
+- [ ] **Step 1: 写失败测试** `src/computer/test/efficiency-host.test.mjs`
   - 给定人工 session/host 计数，断言输出含模型请求/工具/批处理步数/增量命中回退/截图/树字节/分段时间与缺失「不可测」；断言输出不含输入文本、窗口标题、路径、控件值、截图内容；`host` 缺失或 session 无记录时返回无数据文本。
   - 断言计数 `createEfficiencyCounters` 与 formatter 对未记录段不填 0；`phaseMs` 出现多段时只按记录求和展示（不伪造重叠）。
-  - `src/tui/test/sp013-doctor-computer.test.mjs`：注册命令后 `/doctor computer` 返回文本且带 `handled`、`openDoctor` 为假；不带参数 `/doctor` 仍返回原有对话框 outcome；报告端口缺失时给出不可用文本；清空会话后（假 Session）返回无数据。
+  - `src/tui/test/sp013-computer-modes.test.mjs`：注册命令后 `/doctor computer` 返回文本且带 `handled`、`openDoctor` 为假；不带参数 `/doctor` 仍返回原有对话框 outcome；报告端口缺失时给出不可用文本；清空会话后（假 Session）返回无数据。
 - [ ] **Step 2: 运行确认失败**
-  Run: `npm run build && node --test src/computer/test/efficiency-report.test.mjs src/tui/test/sp013-doctor-computer.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs src/tui/test/sp013-computer-modes.test.mjs`
   Expected: 新断言 FAIL。
 - [ ] **Step 3: 实现**
   - host 在 Task 上保存 `counters` 并在动作/批处理/回读/增量/快捷成功或失败时更新；`efficiency(sessionId)` 读取最近任务并复制返回，避免外部修改内部对象。
@@ -375,11 +375,11 @@
   - `efficiency-report.ts` 纯函数格式化（不做 I/O、不写日志）；`runtime` 共享 session + host 汇总；`builtin-diagnostics.ts` 分支 `/doctor computer`，保持 `/doctor`/`/status` 原有行为；**不新增操作事件总线**。
   - 同步添加 `/doctor computer` 到命令帮助与补全文案；若工具卡/状态区已显示 Computer 状态不重复添加被动提示。
 - [ ] **Step 4: 复跑通过**
-  Run: `npm run build && node --test src/computer/test/efficiency-report.test.mjs src/tui/test/sp013-doctor-computer.test.mjs src/tui/test/sp007-diagnostics-ui.test.mjs`
+  Run: `npm run build && node --test src/computer/test/efficiency-host.test.mjs src/tui/test/sp013-computer-modes.test.mjs src/tui/test/sp007-diagnostics-ui.test.mjs`
   Expected: 全部通过。
 - [ ] **Step 5: 提交**
   ```bash
-  git add src/computer/efficiency-report.ts src/computer/test/efficiency-report.test.mjs src/computer/windows-mcp.ts src/core/session.ts src/tui/runtime.ts src/tui/commands/builtin-diagnostics.ts src/tui/test/sp013-doctor-computer.test.mjs
+  git add src/computer/efficiency-report.ts src/computer/test/efficiency-host.test.mjs src/computer/windows-mcp.ts src/core/session.ts src/tui/runtime.ts src/tui/commands/builtin-diagnostics.ts src/tui/test/sp013-computer-modes.test.mjs
   git commit -m "feat: 汇总 Computer Use 效率指标并接入 doctor"
   ```
 
@@ -481,7 +481,7 @@
 - [ ] **Step 1: 全量受影响回归**
   Run（按仓库实际脚本）：
   - `npm run build`
-  - `node --test src/computer/test/efficiency.test.mjs src/computer/test/task-args.test.mjs src/computer/test/efficiency-dry-run.test.mjs src/computer/test/efficiency-auto.test.mjs src/computer/test/efficiency-observe-after.test.mjs src/computer/test/efficiency-batch.test.mjs src/computer/test/efficiency-observation.test.mjs src/computer/test/efficiency-report.test.mjs src/computer/test/quick.test.mjs src/computer/test/efficiency-eval.test.mjs src/computer/test/windows-mcp.test.mjs src/computer/test/config.test.mjs src/computer/test/native-recovery.test.mjs src/computer/test/macos-engine.test.mjs src/core/test/sp013-computer-mode.test.mjs src/core/test/sp013-new-session.test.mjs src/tui/test/sp013-computer-modes.test.mjs src/tui/test/sp013-computer-quick.test.mjs src/tui/test/sp013-doctor-computer.test.mjs src/tui/test/sp013-new-session.test.mjs`
+  - `node --test src/computer/test/efficiency*.test.mjs src/computer/test/task-args.test.mjs src/computer/test/quick*.test.mjs src/computer/test/windows-mcp.test.mjs src/computer/test/config.test.mjs src/computer/test/native-recovery.test.mjs src/computer/test/macos-engine.test.mjs src/core/test/sp013*.test.mjs src/tui/test/sp013*.test.mjs`
   - 按环境执行 `npm test`（或届时配置的合并门禁）与 `npm run spec:check`、`npm run skills:check`；记录真实数量/退出码。环境不允许的真机/live 层单列 UNVERIFIED（恢复条件：具备隔离桌面/授权模型后按 Task 10 运行）。
 - [ ] **Step 2: 对照设计检查**
   - 逐条核对 AC-06.1–AC-12.3 与 TC-06-01–TC-12-03：每条至少有实现/测试或明确 UNVERIFIED；确认未新增权限/审批类型、未改默认关闭与预算、未引入新依赖/外部服务、未把被动提示塞进输入区上方；确认 `/new` 与 `/clear`/`/reset` 语义分界、旧会话恢复、忙时拒绝与失败回滚有测试证据。
@@ -499,7 +499,15 @@
 
 ---
 
-**计划自审（写完后执行）**
+## 实际实施与验证入口
+
+- Task 3–7 共用 `src/computer/windows-mcp.ts`、`src/computer/observation-state.ts` 与 `src/computer/test/efficiency-host.test.mjs`。紧凑回读复用随包引擎的增量游标；运行时不新增独立观察引擎。Auto 串行批次锁定后台目标，只有合格的 Windows RuntimeId 能写入，事件竞争、截断、未确认和回读工具不可用时安全停止。
+- Task 4 的后台输入由 `src/tui/computer-mcp.ts` 与随包 Windows 引擎完成。复用已有 `Set-NativeEditText`，新增可写性、旧值与读回校验；不引入官方 Harness 的 SDK、权限或 PTC。 `src/computer/test/efficiency-engine.test.mjs` 的隔离窗口验证了单次写入和整套宿主批次。早期 ValuePattern 派发即使偶尔通过仍出现焦点变化和不确定回执，未沿用。
+- Task 2/3 同时隔离显式模式的执行型 hooks，并保留普通回合；Task 8 使用 `armQuickScroll` / `quickScroll` 原生事件交接及 TUI 既有确认。Task 9 基于相同会话与回合合并摘要，记录实际四段耗时，不填造缺失阶段。
+- Task 10 使用 `summarizeRuns(runs, { expected, baseline, candidate })`；评测 CLI、预期样本与配对格式见 `src/computer/test/efficiency-eval.test.mjs`。Task 11 的实现用 `Session.resetForNewSession(id, transcript?)` 和 `SessionStore.create(options, activate?)` 原子切换。
+- 前面各步骤保留原任务分解和红绿判据；实际测试文件、命令、运行数量与环境边界以 [验证记录](../evidence/efficiency-baseline.md) 为准。未运行真实模型或实体焦点交接，不作为本地 E2E 的等价证据。
+
+**计划自审**
 - 需求覆盖：§8 的 19 条子 AC 与 19 个 TC 都至少映射到 Task 1–12；Task 10 覆盖 AC-11 三层证据；Task 11 覆盖 AC-12 新会话；Task 12 收口。
 - 类型/接口一致：`ComputerMode`、`ObserveAfter`、`BatchStep`、`EfficiencyCounters`、`ParsedComputerCommand`、`ComputerQuickRequest`、`QuickScrollGate`、`EfficiencyRun` 在各任务 Consumes/Produces 中同名；实现时如改名需同步设计与测试。
 - 步骤可执行性：每任务先写失败测试、确认失败、实现、复跑、提交；真机/live 缺环境时标 UNVERIFIED，不伪造 PASS。

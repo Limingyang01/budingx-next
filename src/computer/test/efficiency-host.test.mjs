@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { encodePng } from '../../tui/dist/imaging/png.js'
+import { COMPUTER_ERROR } from '../../tui/dist/computer/errors.js'
+import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
+import { formatEfficiencyReport } from '../../tui/dist/computer/efficiency-report.js'
+import { Session } from '../../tui/dist/core/session.js'
+import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
+
+const prefix = 'windows_computer_use_'
+const fields = ['uia:rt:1-2', 'uia:rt:1-3', 'uia:rt:1-4']
+const steps = fields.map(elementId => ({ tool: 'computer_set_value', input: { elementId, value: 'private-text' } }))
+const batch = { action: 'batch', steps }
+
+async function fixture(context, mode = 'normal', foreground = true, platform = 'win32') {
+  const home = await mkdtemp(join(tmpdir(), 'desktop-steps-'))
+  context.after(() => rm(home, { recursive: true, force: true }))
+  const window = { hwnd: '5', pid: 22, processStartedAt: '123', path: 'C:\\test.exe', app: 'test',
+    title: 'private-title', foreground, bounds: { left: 20, top: 10, width: 200, height: 100 } }
+  const state = { calls: [], confirms: 0, lists: 0, window, fields, mode, revision: 0, allowed: true }
+  const host = createWindowsMcpToolHost({
+    home, permissions: { enabled: true, isAppEnabled: path => state.allowed && path === window.path,
+      get revision() { return state.revision }, list: () => [], onRevoke: () => () => {} },
+    getMode: () => 'full_access', checkPolicy: () => true,
+    confirmForeground: async () => { state.confirms++; return state.decision ?? 'skip-step' },
+    nativeDriver: () => ({ platform, windows: async () => { state.lists++; return [window] },
+      inspectWindow: async () => state.inspect?.() ?? { ...window }, hasProtectedContent: async () => false, stop() {}, close() {} }),
+    overlay: () => ({ show() {}, close() {} }),
+    connect: async () => ({ platformLabel: 'Windows', tools: ['snapshot','screenshot','set_value','click','type_text',
+      'invoke','accessibility_tree','activate_window'].map(short => ({ name: prefix + short, inputSchema: { type: 'object', properties: {} } })),
+      async callTool(name, args) {
+        const short = name.replace(prefix, '')
+        state.calls.push({ short, args })
+        if (short === 'BudingxActivate') window.foreground = true
+        if (short === 'screenshot') return { content: [
+          { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', bounds: { x: 20, y: 10, width: 200, height: 100 } } }) },
+          { type: 'image', mimeType: 'image/png', data: encodePng(10, 10, Buffer.alloc(400)).toString('base64') }
+        ] }
+        const elements = state.fields.map(id => ({ id, value: '', controlType: 'Edit', isEnabled: true }))
+        const data = state.reply?.(short, args) ?? (short === 'snapshot' ? { elements }
+          : short === 'accessibility_tree' ? { treeId: 'tree' + state.calls.length, tree: { id: 'root', children: elements } }
+          : { verification: 'observed' })
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, ...data }) }] }
+      }, async close() {} })
+  })
+  context.after(() => host.close())
+  const ctx = { sessionId: 'owner', turnId: 'turn', computerMode: mode, permissionMode: 'full_access', signal: new AbortController().signal }
+  await host.prepare(ctx.signal, { sessionId: 'owner', turnId: 'turn', continuation: false, mode })
+  const run = (name, input, extra) => host.tools.find(tool => tool.name === name).execute(input, { ...ctx, ...extra })
+  const observe = () => run('Computer', { action: 'observe' })
+  return { host, state, run, observe, ctx }
+}
+
+test('dry-run pins mode, filters tools and cannot activate, write, launch or request access', async context => {
+  const { host, state, run, observe } = await fixture(context, 'dry-run', false)
+  assert.equal(host.toolsFor('dry-run').some(tool => tool.name === 'computer_click'), false)
+  await observe()
+  for (const input of [{ action: 'activate' }, batch, { action: 'launch' }]) await assert.rejects(run('Computer', input))
+  await assert.rejects(run('computer_set_value', steps[0].input))
+  await assert.rejects(run('computer_click', { x: 50, y: 30 }, { computerMode: 'normal' }))
+  await run('Computer', { action: 'observe', app: 'missing' })
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+  assert.equal(state.confirms, 0)
+})
+
+test('auto never upgrades background input without a decision or repeats an uncertain write', async context => {
+  const { state, run, observe } = await fixture(context, 'auto', false)
+  await observe()
+  assert.equal(state.window.foreground, false)
+  await run('computer_set_value', steps[0].input)
+  const write = state.calls.at(-1)
+  assert.equal(write.args.fallbackType, false)
+  assert.equal(write.args._budingx_target.backgroundValue, true)
+  await assert.rejects(run('computer_click', { x: 50, y: 30 }))
+  assert.equal(state.confirms, 1)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'set_value'])
+  state.decision = 'allow-once'
+  await run('computer_click', { x: 50, y: 30 })
+  assert.deepEqual(state.calls.slice(-3).map(call => call.short), ['BudingxActivate', 'snapshot', 'click'])
+})
+
+test('native action joins compact observation without forwarding host fields and invalidates old IDs', async context => {
+  const { state, run, observe } = await fixture(context)
+  await observe()
+  state.fields = fields.slice(1)
+  const result = JSON.parse(await run('computer_set_value', { ...steps[0].input, observeAfter: true }))
+  assert.equal(result.readback.mode, 'compact')
+  assert.deepEqual(JSON.parse(result.observation).removed, [fields[0]])
+  assert.deepEqual(JSON.parse(result.observation).changed, [{ id: 'root' }])
+  assert.equal(state.calls[1].args.observeAfter, undefined)
+  await assert.rejects(run('computer_set_value', steps[0].input), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot','set_value','accessibility_tree'])
+})
+
+test('failed readback preserves original receipt, invalid input does not dispatch', async context => {
+  const { state, run, observe } = await fixture(context)
+  await observe()
+  await assert.rejects(run('computer_set_value', { ...steps[0].input, observeAfter: 'bogus' }))
+  state.reply = short => { if (short === 'accessibility_tree') throw new Error('private-title') }
+  const result = JSON.parse(await run('computer_set_value', { ...steps[0].input, observeAfter: true }))
+  assert.match(result.receipt, /observed/)
+  assert.ok(result.readback.error)
+  assert.doesNotMatch(JSON.stringify(result), /private-title/)
+  assert.equal(state.calls.filter(call => call.short === 'set_value').length, 1)
+})
+
+test('batch validates all tools and permissions before dispatch, reuses selection, budgets actions not readbacks', async context => {
+  const { host, state, run, observe } = await fixture(context)
+  await observe()
+  await assert.rejects(run('Computer', { action: 'batch', steps: [...steps, { tool: 'Computer', input: batch }] }))
+  await assert.rejects(run('Computer', batch, { allowedToolNames: ['Computer'] }))
+  assert.equal(state.calls.length, 1)
+  const result = JSON.parse(await run('Computer', batch, { callId: 'batch-id' }))
+  assert.equal(result.completed, 3)
+  assert.equal(result.ok, true)
+  assert.equal(state.lists, 1)
+  assert.equal(state.calls.length, 7)
+  const summary = host.efficiency('owner')
+  assert.equal(summary.batchSteps, 3)
+  assert.equal(summary.readbacks, 3)
+  assert.equal(summary.steps, 4)
+  assert.doesNotMatch(JSON.stringify(summary), /private-|test.exe/)
+  assert.equal(host.efficiency('another'), undefined)
+})
+
+test('uncertain second batch action stops immediately, never dispatches remaining step', async context => {
+  const { state, run, observe } = await fixture(context)
+  await observe()
+  state.reply = (short, args) => args.elementId === fields[1] ? { verification: 'unconfirmed' } : undefined
+  const result = JSON.parse(await run('Computer', batch))
+  assert.equal(result.completed, 1)
+  assert.equal(result.skipped, 1)
+  assert.ok(result.stoppedReason)
+  assert.equal(state.calls.filter(call => call.short === 'set_value').length, 2)
+})
+
+test('tree delta cursor is host owned and invalidated by a changed surface', async context => {
+  const { state, run } = await fixture(context)
+  const tree = () => run('computer_accessibility_tree', { showDiff: true })
+  await tree()
+  await tree()
+  state.window.bounds = { ...state.window.bounds, left: 25 }
+  await tree()
+  assert.deepEqual(state.calls.map(call => call.args.treeDeltaBase), ['start','tree1','start'])
+  assert.ok(state.calls.every(call => !('showDiff' in call.args)))
+  await assert.rejects(run('computer_accessibility_tree', { treeDeltaBase: 'tree1' }))
+})
+
+test('quick screenshot uses a previously selected authorized window, no model or image in history', async context => {
+  const { host, state, observe, ctx } = await fixture(context)
+  await observe()
+  await host.close()
+  state.window.foreground = false
+  const message = await host.quick({ kind: 'screenshot' }, ctx)
+  assert.match(message, /10.*10/)
+  assert.doesNotMatch(message, /private-|base64/)
+  assert.equal(host.efficiency('owner').steps, 0)
+  assert.equal(state.window.foreground, false)
+  state.allowed = false
+  await assert.rejects(host.quick({ kind: 'screenshot' }, ctx))
+  assert.equal(state.calls.length, 2)
+})
+
+test('compact readback sends only changed controls; stale or truncated evidence never drives the next write', async context => {
+  const { run, state, observe } = await fixture(context)
+  await observe()
+  const fieldsAfter = fields.map(id => ({ id, controlType: 'Edit', value: id === fields[0] ? 'changed' : '', isEnabled: true }))
+  state.reply = short => short === 'accessibility_tree' ? { tree: { children: fieldsAfter } } : undefined
+  const result = JSON.parse(await run('computer_set_value', { ...steps[0].input, observeAfter: true }))
+  assert.match(result.observation, /changed/)
+  assert.doesNotMatch(result.observation, /uia:rt:1-3/)
+  state.reply = short => short === 'accessibility_tree' ? { truncated: true, tree: { children: fieldsAfter } } : undefined
+  const stopped = JSON.parse(await run('Computer', batch))
+  assert.equal(stopped.ok, false)
+  assert.equal(stopped.stoppedReason, 'incomplete_observation')
+  assert.equal(state.calls.filter(call => call.short === 'set_value').length, 2)
+})
+
+test('auto batch is pinned to background and stops before any foreground confirmation', async context => {
+  const { state, run, observe } = await fixture(context, 'auto', false)
+  await observe()
+  const result = JSON.parse(await run('Computer', { action: 'batch', steps: [
+    steps[0], { tool: 'computer_click', input: { elementId: fields[1] } }, steps[2]
+  ] }))
+  assert.equal(result.stoppedReason, 'requires_foreground')
+  assert.equal(result.completed, 1)
+  assert.equal(state.confirms, 0)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot','set_value','accessibility_tree'])
+})
+
+test('auto batch rejects a foreground race between its preflight and native tool execution', async context => {
+  const { state, run, observe } = await fixture(context, 'auto', false)
+  await observe()
+  let probes = 0
+  state.inspect = () => ({ ...state.window, foreground: ++probes > 1 })
+  const result = JSON.parse(await run('Computer', { action: 'batch', steps }))
+  assert.equal(result.completed, 0)
+  assert.equal(state.confirms, 0)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+})
+
+test('unstable element tokens and missing readback capability stop the whole batch before any writes', async context => {
+  const { state, run, observe } = await fixture(context)
+  state.fields = [...fields, 'uia:active.4']
+  await observe()
+  await assert.rejects(run('Computer', { action: 'batch', steps: [
+    steps[0], { tool: 'computer_set_value', input: { elementId: 'uia:active.4', value: 'wrong target' } }
+  ] }))
+  await assert.rejects(run('Computer', batch, { allowedToolNames: ['Computer', 'computer_set_value'] }))
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+})
+
+test('macOS snapshot-scoped element tokens are not accepted for write batches, but single actions remain available', async context => {
+  const { state, run, observe } = await fixture(context, 'normal', true, 'darwin')
+  await observe()
+  await assert.rejects(run('Computer', batch))
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+  await run('computer_set_value', steps[0].input)
+  assert.equal(state.calls.at(-1).short, 'set_value')
+})
+
+test('batch reports the last dispatched action even when its verification read fails', async context => {
+  const { state, run, observe } = await fixture(context)
+  await observe()
+  state.reply = short => { if (short === 'accessibility_tree') throw new Error('private-text') }
+  const result = JSON.parse(await run('Computer', batch))
+  assert.equal(result.ok, false)
+  assert.equal(result.results[0].verification, 'observed')
+  assert.equal(result.stoppedReason, 'readback_failed')
+  assert.equal(result.skipped, 2)
+  assert.doesNotMatch(JSON.stringify(result), /private-text/)
+  assert.equal(state.calls.filter(call => call.short === 'set_value').length, 1)
+})
+
+test('efficiency report never pairs a different turn, exposes private data or retains a cleared summary', async context => {
+  const { host, run, observe } = await fixture(context)
+  await observe()
+  await run('Computer', batch)
+  await host.close()
+  const summary = host.efficiency('owner')
+  const usage = { turnId: 'turn', sessionId: 'owner', modelRequests: 3, inputTokens: 10, outputTokens: 2 }
+  assert.match(formatEfficiencyReport(summary, usage), /模型请求 3.*10\/2/)
+  assert.match(formatEfficiencyReport(summary, { ...usage, turnId: 'other' }), /模型请求 不可测/)
+  assert.doesNotMatch(formatEfficiencyReport(summary, usage), /private|test.exe/)
+  host.resetEfficiency()
+  assert.equal(host.efficiency('owner'), undefined)
+})
+
+async function runScriptedSession(context, program) {
+  const { host, state } = await fixture(context)
+  const requests = []
+  const provider = createOpenAiProvider({ baseUrl: 'http://localhost', fetchImpl: async (_, options) => {
+    const index = requests.push(JSON.parse(options.body))
+    const call = program[index - 1]
+    const delta = call ? { tool_calls: [{ index: 0, id: 'step' + index, function: { name: call.tool, arguments: JSON.stringify(call.input) } }] }
+      : { content: 'done' }
+    return new Response([{ delta }, { finish_reason: call ? 'tool_calls' : 'stop' }]
+      .map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n').join('') + 'data: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } })
+  } })
+  const session = new Session({ provider, tools: host.tools, permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }) })
+  context.after(() => session.dispose())
+  const events = []
+  await new Promise(resolve => {
+    session.on(event => {
+      events.push(event)
+      if (event.type === 'turn_finalized') resolve()
+    })
+    session.submit('fill the three fields')
+  })
+  assert.equal(events.at(-1).outcome, 'completed', JSON.stringify(events.slice(-4)))
+  assert.deepEqual(state.calls.filter(call => call.short === 'set_value').map(call => call.args.elementId), fields)
+  assert.equal(host.efficiency('owner'), undefined)
+  return { requests, summary: host.efficiency(session.id) }
+}
+
+test('session E2E: the same three writes require 2 tool calls with batch versus 7 sequential calls', async context => {
+  const initial = { tool: 'Computer', input: { action: 'observe' } }
+  const normal = await runScriptedSession(context, [initial, ...steps.flatMap(step => [
+    step, { tool: 'computer_accessibility_tree', input: {} }
+  ])])
+  const optimized = await runScriptedSession(context, [initial, { tool: 'Computer', input: batch }])
+  assert.equal(normal.requests.length, 8)
+  assert.equal(optimized.requests.length, 3)
+  assert.equal(normal.summary.toolCalls, 7)
+  assert.equal(optimized.summary.toolCalls, 2)
+  assert.equal(optimized.summary.batchSteps, 3)
+  assert.match(JSON.stringify(optimized.requests.at(-1).messages), /completed.*3/)
+})

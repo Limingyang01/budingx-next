@@ -16,10 +16,40 @@ test('computer config: 缺失文件时使用安全默认', async (t) => {
   t.after(() => rm(home, { recursive: true, force: true }))
   const loaded = loadComputerConfig(home)
   assert.equal(loaded.config.schemaVersion, 1)
+  assert.equal(loaded.config.batchLimit, 12)
   assert.equal(loaded.config.enabled, false)
   assert.deepEqual(loaded.config.allowedApps, [])
   assert.equal(loaded.config.safety.requireFullAccess, true)
   assert.equal(loaded.warnings.length, 0)
+})
+
+test('computer config: 旧配置默认 12 步，2–20 整数可读写且保留未知字段', async context => {
+  const home = await mkdtemp(join(tmpdir(), 'budingx-computer-config-'))
+  context.after(() => rm(home, { recursive: true, force: true }))
+  await writeConfig(home, { schemaVersion: 1, enabled: true, futureOption: true })
+  const loaded = loadComputerConfig(home)
+  assert.equal(loaded.config.batchLimit, 12)
+  assert.deepEqual(loaded.warnings, [])
+  for (const batchLimit of [2, 15, 20]) {
+    loaded.config.batchLimit = batchLimit
+    saveComputerConfig(loaded.config, loaded.raw, home)
+    const saved = loadComputerConfig(home)
+    assert.equal(saved.config.batchLimit, batchLimit)
+    assert.equal(saved.raw.futureOption, true)
+    assert.deepEqual(saved.warnings, [])
+  }
+})
+
+test('computer config: 非法 batchLimit 回退默认值，不丢弃其他配置', async context => {
+  const home = await mkdtemp(join(tmpdir(), 'budingx-computer-config-'))
+  context.after(() => rm(home, { recursive: true, force: true }))
+  for (const batchLimit of [1, 21, 5.5, '6', null]) {
+    await writeConfig(home, { enabled: true, batchLimit })
+    const loaded = loadComputerConfig(home)
+    assert.equal(loaded.config.batchLimit, 12)
+    assert.equal(loaded.config.enabled, true)
+    assert.match(loaded.warnings[0], /batchLimit/)
+  }
 })
 
 test('computer config: 损坏文件回退安全默认并给出警告', async (t) => {

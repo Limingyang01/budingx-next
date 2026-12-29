@@ -6,6 +6,9 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import * as worktree from '../dist/git/worktree.js'
 import { runWorktreeCommand } from '../dist/tui/worktree.js'
+import { ConfigStore } from '../dist/storage/config-store.js'
+import { SessionStore } from '../dist/storage/session-store.js'
+import { createAgentRuntime } from '../dist/tui/runtime.js'
 
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim()
@@ -92,6 +95,35 @@ test('enter delegates the verified binding for an existing worktree and exit kee
   assert.equal(exited, true)
   assert.equal(process.cwd(), processCwd)
   assert.ok(existsSync(source))
+})
+
+test('AC-12.2 /new retains the verified worktree in both transcripts and rebinds it on resume', async context => {
+  const { cwd, source } = await setup(context)
+  const home = dirname(cwd)
+  const store = new SessionStore({ home, workspaceRoot: cwd })
+  const runtime = createAgentRuntime({
+    home, cwd, persistence: true, mode: 'workspace_edit', configStore: new ConfigStore(join(home, 'config.json')),
+    getConfig: () => ({ baseUrl: 'https://fixture.invalid/v1', model: 'fixture', apiKey: '', timeoutMs: 2000 }),
+    approval: { request: async () => assert.fail('unexpected approval') }
+  })
+  try {
+    const binding = { path: source, branch: 'trunk-budingx/demo', baseBranch: 'trunk', originalCwd: cwd }
+    await runtime.worktree.enter(binding)
+    const previous = runtime.session.id
+    const fresh = runtime.newSession()
+    assert.equal(fresh.ok, true, fresh.message)
+    assert.equal(runtime.workspace.root, source)
+    assert.deepEqual(store.restore(previous).worktree, binding)
+    assert.deepEqual(store.restore(fresh.sessionId).worktree, binding)
+    assert.equal(store.restore(fresh.sessionId).worktreeOriginBranch, binding.baseBranch)
+    assert.ok(runtime.sessions.resume(previous).ok)
+    await runtime.worktree.exit()
+    assert.equal(runtime.workspace.root, cwd)
+    assert.ok(runtime.sessions.resume(fresh.sessionId).ok)
+    assert.equal(runtime.workspace.root, source)
+  } finally {
+    runtime.session.dispose()
+  }
 })
 
 test('resume verifies the registered checkout, branch, and repository', async (t) => {

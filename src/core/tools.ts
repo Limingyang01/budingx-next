@@ -36,7 +36,10 @@ export type TransferDiagnostics = {
   transferStage?: 'resolve' | 'open_entry' | 'picker' | 'selected' | 'verify' | 'send' | 'unknown'
 }
 
+export type ComputerMode = 'normal' | 'auto' | 'dry-run'
+
 export type ToolContext = {
+  computerMode?: ComputerMode
   downloadReceipt?(receipt: {
     source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
     state: 'completed' | 'failed' | 'cancelled' | 'timeout' | 'pending' | 'armed' | 'triggered' | 'waiting' | 'dispatched' | 'downloading' | 'validating' | 'publishing' | 'unconfirmed'

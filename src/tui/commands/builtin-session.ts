@@ -33,8 +33,30 @@ export function registerSessionCommands(registry: CommandRegistry): void {
   })
 
   registry.register({
+    name: 'new',
+    kind: 'local',
+    summary: '在当前工作区开启新会话',
+    immediate: true,
+    supportsNonInteractive: true,
+    async run(_args, context) {
+      const pick = pickFor(context)
+      const result = context.newSession?.()
+      if (!result?.ok) {
+        const error = result?.message
+          ? pick(`无法开启新会话：${result.message}`, `Cannot start a new session: ${result.message}`)
+          : pick('新会话功能不可用', 'New sessions are unavailable')
+        return outcomeResult({ handled: true, error })
+      }
+      const message = result.saved === false
+        ? pick('已开启新会话（仅在内存中，未保存）', 'New session started (memory only, not saved)')
+        : pick('已开启新会话', 'New session started')
+      return outcomeResult({ handled: true, message })
+    }
+  })
+
+  registry.register({
     name: 'clear',
-    aliases: ['new', 'reset'],
+    aliases: ['reset'],
     kind: 'local',
     summary: '清空会话历史（保留项目规则）',
     immediate: true,

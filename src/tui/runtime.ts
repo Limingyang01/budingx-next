@@ -6,6 +6,8 @@ import { createBrowserHost } from '../browser/tools.js'
 import { isComputerError } from '../computer/errors.js'
 import { createComputerToolHost } from '../computer/tools.js'
 import { createWindowsMcpToolHost } from '../computer/windows-mcp.js'
+import { formatEfficiencyReport } from '../computer/efficiency-report.js'
+import type { CommandContext } from './commands/types.js'
 import { createMacComputerEngine } from '../computer/macos-engine.js'
 import { createProvisioningController, formatProvisionEvent, type ProvisioningController } from '../computer/provisioning.js'
 import { computerEnginePath, createMacConnector, createWindowsMcpConnector, createWincuConnector } from './computer-mcp.js'
@@ -52,6 +54,7 @@ import {
   createSessionStore,
   inspectWriterLock,
   startSession,
+  type NewSessionWriter,
   type SessionChangeResult,
   type SessionSearchEntry,
   type SessionWriterLock,
@@ -134,9 +137,12 @@ export function workspacePromptOptions(
 export type AgentRuntime = {
   browser(args: string): Promise<string>
   computer(args: string): Promise<string>
+  computerQuick: NonNullable<CommandContext['computerQuick']>
+  computerEfficiencyReport(): string
   computerSupported: boolean
   computerPermissions: ComputerPermissionsPanelController
   session: Session
+  newSession(): SessionChangeResult & { saved?: boolean; message?: string }
   workspace: Workspace
   policy: BudingPermissionPolicy
   setPermissionMode(mode: PermissionMode): boolean
@@ -407,7 +413,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     onReceipt: options.onTraceReceipt,
     report: (message) => warnings.push(message)
   })
-  const planMode = createPlanModeHost({
+  let planMode = createPlanModeHost({
     sessionId,
     workspace,
     ...(options.home ? { home: options.home } : {})
@@ -475,6 +481,21 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     provisioning: computerProvisioning
   })
   const windowsMcpHost = createWindowsMcpToolHost({
+    async confirmForeground({ app, title, action }, ctx) {
+      if (!options.interactiveComputerPermissions || ctx.signal.aborted) return 'stop-task'
+      const question = '允许将「' + app + (title ? ' · ' + title : '') + '」切到前台并执行一次 ' + action + ' 吗？'
+      const result = await session.askQuestionOutcome([{
+        header: '确认前台操作', question, multiSelect: false,
+        options: [
+          { label: '停止任务', description: '结束桌面任务，不切换窗口' },
+          { label: '跳过此步', description: '不切换窗口，不执行此操作' },
+          { label: '允许一次', description: '仅本次置前并核对目标后执行' }
+        ]
+      }], { callId: ctx.callId, turnId: ctx.turnId, allowFreeText: false })
+      if (result.status !== 'answered' || ctx.signal.aborted) return 'stop-task'
+      return result.answers[question] === '允许一次' ? 'allow-once' :
+        result.answers[question] === '跳过此步' ? 'skip-step' : 'stop-task'
+    },
     async watchDesktopDownload(pid, ctx, perform, expect, app) {
       if (!expect || browserHost.isManagedProcess(pid) || !/^(?:chrome(?:\.exe)?|google chrome(?:\.app)?|com\.google\.chrome)$/i.test(app ?? ''))
         return browserHost.watchDesktopDownload(pid, ctx, perform, expect)
@@ -756,7 +777,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       const unsubscribe = report ? computerProvisioning.subscribe(event => report(formatProvisionEvent(event))) : undefined
       try {
         await windowsMcpHost.prepare(signal, context)
-        return windowsMcpHost.tools
+        return windowsMcpHost.toolsFor(context.mode)
       } finally {
         unsubscribe?.()
       }
@@ -921,6 +942,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     nextId: () => currentImageCache().nextId?.() ?? 1
   }
   session.on((event) => {
+    if (event.type === 'conversation_cleared' || event.type === 'conversation_restored') windowsMcpHost.resetEfficiency()
     if (event.type === 'denial_recorded') denials.push(event.denial)
     if (event.type === 'question_requested' || event.type === 'question_answered' || event.type === 'question_cancelled')
       windowsMcpHost.questionWaiting(session.id, event.turnId, event.type === 'question_requested')
@@ -938,7 +960,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 
   function canSwitchSession(): boolean {
-    return !session.isBusy && session.queuedInputs.length === 0 && !session.planMode.active &&
+    if (windowsMcpHost.quickActive) return false
+    return !session.isBusy && !session.pendingQuestion && session.queuedInputs.length === 0 && !session.planMode.active &&
       !registry.list().some((agent) => agent.state === 'running' || agent.state === 'backgrounded') &&
       !runner.list().some((task) => task.outcome === 'running')
   }
@@ -951,21 +974,71 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     const plan = createPlanModeHost({ sessionId: targetId, workspace: targetWorkspace, home: options.home })
     const replacements = [...targetTools.tools, ...exec]
     routePlanDraftTools(replacements, session, plan.draftPath, plan.draftWorkspace)
-    return () => {
-      policy.clearRemembered()
+    const planTools = createPlanModeTools(session, plan.draftPath)
+    return (reset?: () => void) => {
+      session.replacePlanModeHost(plan)
+      if (reset) {
+        try {
+          reset()
+        } catch (error) {
+          session.replacePlanModeHost(planMode)
+          throw error
+        }
+      } else policy.clearRemembered()
+      planMode = plan
       activeWorkspace = targetWorkspace
       activeWorktree = binding
       runner = targetRunner
       runners.set(targetId, targetRunner)
       workspaceTools = targetTools
       availableSkills = undefined
-      session.replacePlanModeHost(plan)
       tools.splice(0, workspaceToolCount, ...replacements)
       workspaceToolCount = replacements.length
-      for (const planTool of createPlanModeTools(session, plan.draftPath)) {
+      for (const planTool of planTools) {
         const index = tools.findIndex((entry) => entry.name === planTool.name)
         if (index >= 0) tools[index] = planTool
       }
+    }
+  }
+
+  function newSession(): ReturnType<AgentRuntime['newSession']> {
+    if (options.sessionWriterOwnedExternally || (sessionStore && !writer)) {
+      return { ok: false, message: 'This host owns a fixed session ID' }
+    }
+    if (!canSwitchSession()) {
+      return { ok: false, message: 'Wait for the active plan, turn, queued input or task before starting a new session' }
+    }
+    if (writer && !writer.isOwned) return { ok: false, message: 'Current session writer lock changed' }
+    const activate = (targetId: string, created?: NewSessionWriter) => {
+      const apply = prepareWorkspace(targetId, activeWorktree)
+      const previous = writer
+      const previousTranscript = transcript
+      if (created && (!previous?.isOwned || !created.lock.isOwned)) throw new Error('Session writer lock changed')
+      writer = created?.lock
+      transcript = created?.transcript
+      try {
+        apply(() => session.resetForNewSession(targetId, transcript))
+      } catch (error) {
+        writer = previous
+        transcript = previousTranscript
+        throw error
+      }
+      denials.length = 0
+      teamHost.unbindSession()
+      previous?.release()
+    }
+    try {
+      if (sessionStore) {
+        return sessionStore.create(
+          { permissionMode: policy.getMode(), worktree: activeWorktree },
+          created => activate(created.sessionId, created)
+        )
+      }
+      const targetId = randomUUID()
+      activate(targetId)
+      return { ok: true, sessionId: targetId, saved: false, message: 'Memory only, not saved' }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Cannot start a new session' }
     }
   }
 
@@ -1344,9 +1417,18 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         return label ? label + ' · ' + reason : reason
       }
     },
+    async computerQuick(request, confirm) {
+      if (!canSwitchSession()) return '当前会话忙碌，无法执行快捷操作'
+      try {
+        return await windowsMcpHost.quick(request, { sessionId: session.id, signal: new AbortController().signal, confirm })
+      } catch (error) {
+        return isComputerError(error) ? error.code + ' · ' + error.publicReason : 'Computer Use 快捷操作未完成'
+      }
+    },
+    computerEfficiencyReport: () => formatEfficiencyReport(windowsMcpHost.efficiency(session.id), session.computerUsageSummary()),
     get computerSupported() { return computerHost.supported },
     computerPermissions: computerHost.permissions,
-    session, workspace, policy, setPermissionMode, permissionStore, denials, warnings, taskPanel, skillCatalog,
+    session, newSession, workspace, policy, setPermissionMode, permissionStore, denials, warnings, taskPanel, skillCatalog,
     teams: teamSurface,
     get checkpoint() { return workspaceTools.checkpoint },
     worktree: { origin: getWorktreeOrigin, enter: bindWorktree, exit: () => bindWorktree(), idle: canSwitchSession },

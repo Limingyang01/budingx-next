@@ -86,7 +86,7 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   rewind: { zh: '回滚对话+文件到检查点', en: 'rewind conversation+files' },
   denials: { zh: '查看拒绝历史', en: 'show denial history' },
   clear: { zh: '清空会话', en: 'clear conversation' },
-  new: { zh: '清空会话（同 /clear）', en: 'clear conversation' },
+  new: { zh: '开启新会话', en: 'start a new session' },
   reset: { zh: '清空会话（同 /clear）', en: 'clear conversation' },
   resume: { zh: '恢复会话（当前工作区）', en: 'resume a session' },
   continue: { zh: '恢复最近会话', en: 'resume latest session' },

@@ -56,7 +56,9 @@ const doctorCommand: CommandDefinition = {
   kind: 'local-jsx',
   summary: '诊断安装、配置、MCP、键位与上下文警告（/doctor）',
   immediate: true,
-  async run(_args, context) {
+  async run(args, context) {
+    if (args.trim().toLowerCase() === 'computer')
+      return text(context.computerEfficiencyReport?.() ?? unavailable(context), { handled: true })
     const port = context.diagnostics
     if (!port) return text(unavailable(context), { handled: true })
     const report = buildDoctorReport(port.doctorInput())

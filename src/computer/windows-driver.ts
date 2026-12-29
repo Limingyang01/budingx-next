@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { COMPUTER_ERROR, ComputerError, computerErrorCode } from './errors.js'
+import { createQuickScrollGate, isQuickTarget, matchesQuickTarget, quickScrollTimeoutMs } from './quick.js'
 import type {
   ComputerDriver, DesktopAction, DesktopSnapshot, DesktopWindow, Display, FixtureWindow, Screenshot, StopReceipt
 } from './driver.js'
@@ -13,6 +14,7 @@ const stopDeadlineMs = 1000
 const maxFrame = 2 * 1024 * 1024
 const stopped = () => new ComputerError(COMPUTER_ERROR.STOPPED)
 const crashed = () => new ComputerError(COMPUTER_ERROR.HELPER_CRASHED)
+const focusChanged = () => new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
 
 type Pending = {
   resolve: (value: unknown) => void
@@ -98,6 +100,14 @@ class HelperChannel {
 
 type Options = { platform?: NodeJS.Platform; startTimeoutMs?: number; actionTimeoutMs?: number }
 
+type ScrollWatch = {
+  channel: HelperChannel
+  target: DesktopWindow
+  signal: AbortSignal
+  cancel: () => void
+  armed: boolean
+}
+
 export class WindowsComputerDriver implements ComputerDriver {
   private control?: HelperChannel
   private worker?: HelperChannel
@@ -110,6 +120,7 @@ export class WindowsComputerDriver implements ComputerDriver {
   private generation = 0
   private snapshotGeneration = 0
   private helperHash?: string
+  private scrollWatch?: ScrollWatch
 
   constructor(private readonly options: Options = {}) {}
 
@@ -152,7 +163,62 @@ export class WindowsComputerDriver implements ComputerDriver {
     return this.call('snapshot', { target, maxNodes, generation: ++this.snapshotGeneration })
   }
 
+  async armQuickScroll(target: DesktopWindow, signal: AbortSignal): Promise<void> {
+    if (this.stopping || signal.aborted) throw stopped()
+    if ((this.options.platform ?? process.platform) !== 'win32') throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
+    if (this.scrollWatch) throw new ComputerError(COMPUTER_ERROR.BUSY)
+    if (!isQuickTarget(target)) throw focusChanged()
+    const pinned = structuredClone(target)
+    const channel = new HelperChannel('worker')
+    const cancel = () => {
+      if (this.scrollWatch?.channel !== channel) return
+      signal.removeEventListener('abort', cancel)
+      this.scrollWatch = undefined
+      channel.terminate(stopped())
+    }
+    const watch: ScrollWatch = { channel, signal, cancel, target: pinned, armed: false }
+    this.scrollWatch = watch
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const reply = await channel.request<{ armed: boolean }>('prepareAction',
+        { target: watch.target, action: { kind: 'armQuickScroll' } }, this.options.startTimeoutMs ?? 15_000)
+      if (signal.aborted || this.stopping) throw stopped()
+      if (reply?.armed !== true) throw focusChanged()
+      watch.armed = true
+    } catch (error) {
+      cancel()
+      throw error
+    }
+  }
+
+  async quickScroll(target: DesktopWindow, direction: 'up' | 'down', signal: AbortSignal): Promise<void> {
+    if (this.stopping || signal.aborted) throw stopped()
+    const watch = this.scrollWatch
+    if (!watch?.armed) throw focusChanged()
+    watch.armed = false
+    try {
+      if (watch.signal !== signal || !matchesQuickTarget(watch.target, target)) throw focusChanged()
+      if (direction !== 'up' && direction !== 'down') throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT)
+      const deadline = Date.now() + quickScrollTimeoutMs
+      const limit = performance.now() + quickScrollTimeoutMs
+      const request = <Result>(action: object) => {
+        if (this.stopping || signal.aborted) throw stopped()
+        const remaining = Math.floor(Math.min(limit - performance.now(), deadline - Date.now()))
+        if (remaining < 1) throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)
+        return watch.channel.request<Result>('prepareAction', { target: watch.target, action }, remaining)
+      }
+      const current = await request<DesktopWindow>({ kind: 'waitQuickScroll', deadline })
+      if (!current?.bounds || createQuickScrollGate(watch.target).evaluate([current], performance.now()) !== 'ready')
+        throw focusChanged()
+      const reply = await request<{ dispatched: boolean }>({ kind: 'commitQuickScroll', direction })
+      if (reply?.dispatched !== true) throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
+    } finally {
+      watch.cancel()
+    }
+  }
+
   async perform(target: DesktopWindow, action: DesktopAction): Promise<void> {
+    if (action.kind.endsWith('QuickScroll')) throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT)
     const prepared = await this.call<{ dispatched?: boolean }>('prepareAction', { target, action })
     if (prepared?.dispatched) return
     if (!prepared) throw crashed()
@@ -228,14 +294,16 @@ export class WindowsComputerDriver implements ComputerDriver {
     clearInterval(this.heartbeat)
     const generation = ++this.generation
     const worker = this.worker
-    const cancelled = worker?.pendingCount ?? 0
+    const watch = this.scrollWatch
+    const cancelled = (worker?.pendingCount ?? 0) + (watch?.channel.pendingCount ?? 0)
     const control = this.control
     const deadline = performance.now() + stopDeadlineMs
+    watch?.cancel()
     worker?.terminate(stopped())
     let timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
-        worker?.exited,
+        Promise.all([worker?.exited, watch?.channel.exited]),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT)), stopDeadlineMs)
         })

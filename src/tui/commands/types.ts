@@ -66,9 +66,12 @@ export type CommandOutcome = {
 export type CommandContext = {
   browser?: (args: string) => Promise<string>
   computer?: (args: string) => Promise<string>
+  computerQuick?: (request: import('../../computer/quick.js').ComputerQuickRequest, confirm?: CommandContext['confirm']) => Promise<string>
+  computerEfficiencyReport?: () => string
   computerSupported?: boolean
   computerPermissions?: ComputerPermissionsPanelController
   session: Session
+  newSession?: () => { ok: boolean; sessionId?: string; message?: string; saved?: boolean }
   configStore: ConfigStore
   credentialStore: CredentialStore
   getConfig: () => ResolvedConfig

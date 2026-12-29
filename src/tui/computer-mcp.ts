@@ -33,7 +33,7 @@ export function computerEnginePath() {
   return server
 }
 
-export function createWincuConnector(home: string = homedir()) {
+export function createWincuConnector(home: string = homedir(), options?: { isolatedDesktop?: boolean }) {
   return async (signal?: AbortSignal): Promise<WindowsMcpConnection> => {
     signal?.throwIfAborted()
     const server = computerEnginePath()
@@ -42,6 +42,7 @@ export function createWincuConnector(home: string = homedir()) {
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
         /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|HOME|USERPROFILE|TMP|TEMP|TMPDIR|LANG|LC_.*|APPDATA|LOCALAPPDATA|PROGRAMFILES|PROGRAMDATA)$/i.test(name))),
       WCU_LEARNING_MODE: 'off',
+      ...(options?.isolatedDesktop ? { WCU_BACKGROUND_DESKTOP: '1' } : {}),
       DSH_HOME: root,
       WCU_COMPUTER_USE_ENABLED: '1',
       WCU_BROWSER_ENABLED: '0',
@@ -68,9 +69,11 @@ export function createWincuConnector(home: string = homedir()) {
         if (error instanceof McpError && error.notDispatched) {
           // Keep the validation category, never echo the raw MCP message or field values.
           const field = /INVALID_ARGUMENTS: arguments\.(x|y|button|keys|thenKeys|elementId|dispatch|deltaX|deltaY|text|value|path)\b/.exec(error.message)?.[1]
+          const backgroundReason = /BUDINGX_BACKGROUND_(VALUE_DENIED|NOT_OBSERVED|NOT_EDITABLE|CHANGED|FOCUS_(?:THREAD_UNAVAILABLE|TARGET_BUSY|DESKTOP_UNAVAILABLE|DESKTOP_SCOPE|FOREGROUND_UNAVAILABLE|POINTER_UNAVAILABLE))\b/.exec(error.message)?.[1]
           const reason = field ? '参数格式有误 arguments.' + field
             : error.message.includes('INVALID_ARGUMENTS') ? '引擎参数检查未通过'
             : error.message.includes('BUDINGX_SCOPE_DENIED') ? '目标范围检查未通过'
+            : backgroundReason ? '后台输入校验未通过（' + backgroundReason + '）'
             : '引擎在派发前拒绝了操作'
           throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, reason + '。先用 Computer observe 重新观察，不要重用旧截图坐标')
         }
@@ -83,8 +86,18 @@ export function createWincuConnector(home: string = homedir()) {
       tools,
       async callTool(name: string, args: unknown, callSignal?: AbortSignal) {
         const input = { ...(args as Record<string, unknown>) }
-        const target = input._budingx_target as { hwnd: string; pid: number } | undefined
+        const target = input._budingx_target as { hwnd: string; pid: number; backgroundValue?: boolean } | undefined
         delete input._budingx_target
+        if ('_budingxBackgroundValue' in input || 'backgroundValue' in input)
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+        if (target?.backgroundValue !== undefined) {
+          if (target.backgroundValue !== true || name !== WINCU_PREFIX + 'set_value' ||
+              Object.keys(input).some(key => !['elementId', 'value', 'fallbackType'].includes(key)) ||
+              input.fallbackType !== false || typeof input.elementId !== 'string' || !/^uia:rt:-?\d+(?:--?\d+)+$/.test(input.elementId) ||
+              typeof input.value !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(input.value))
+            throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+          input._budingxBackgroundValue = true
+        }
         if (name === WINCU_PREFIX + 'launch_app') throw new Error('启动应用需要独立的应用授权，当前未开放')
         if (isNativeTool(name)) {
           if (!target) throw new Error(name + ' 缺少授权目标')

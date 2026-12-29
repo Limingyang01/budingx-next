@@ -42,7 +42,21 @@ namespace Budingx
         private struct LastInput { public int Size; public uint Tick; }
 
         private delegate bool EnumWindow(IntPtr window, IntPtr data);
+        private delegate void WinEvent(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEvent callback,
+            uint process, uint thread, uint flags);
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out Point point);
+        [DllImport("kernel32.dll")]
+        private static extern bool AttachConsole(uint process);
+        [DllImport("kernel32.dll")]
+        private static extern bool FreeConsole();
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetConsoleWindow();
         [DllImport("user32.dll")]
         private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")]
@@ -865,12 +879,226 @@ namespace Budingx
             if (!OnDisplay(active.Bounds) || DesktopLayout() != StringField(target, "desktopLayout")) throw Error(FocusChanged);
         }
 
+        private const string TimedOut = "BUDINGX_COMPUTER_007";
+        private const uint ForegroundEvent = 3, MinimizeStart = 0x16, DesktopSwitch = 0x20;
+        private const uint ObjectDestroy = 0x8001, ObjectHide = 0x8003;
+
+        private sealed class QuickHandoff
+        {
+            private readonly IntPtr terminal, target;
+            private bool confirmed, arrived, cancelled;
+            private uint started, switched;
+            private IntPtr pointerHit;
+            private Point pointer;
+            public readonly ManualResetEventSlim Changed = new ManualResetEventSlim();
+
+            public QuickHandoff(IntPtr terminal, IntPtr target)
+            {
+                if (terminal == IntPtr.Zero || target == IntPtr.Zero || terminal == target) throw Error(FocusChanged);
+                this.terminal = terminal;
+                this.target = target;
+            }
+
+            public void Confirm(IntPtr current, uint now)
+            {
+                lock (Changed)
+                {
+                    if (cancelled || confirmed || current != terminal) throw Error(FocusChanged);
+                    confirmed = true;
+                    started = now;
+                }
+            }
+
+            public void Observe(uint kind, IntPtr window, int objectId, int childId, uint time)
+            {
+                if (kind != ForegroundEvent && kind != DesktopSwitch &&
+                    !(kind == MinimizeStart && window == target) &&
+                    !((kind == ObjectDestroy || kind == ObjectHide) && window == target && objectId == 0 && childId == 0))
+                    return;
+                lock (Changed)
+                {
+                    if (kind != ForegroundEvent || window != target || objectId != 0 || childId != 0 ||
+                        !confirmed || arrived || unchecked((int)(time - started)) <= 0) cancelled = true;
+                    else { arrived = true; switched = time; }
+                    Changed.Set();
+                }
+            }
+
+            public void Check(IntPtr current, uint lastInput, uint now)
+            {
+                lock (Changed)
+                {
+                    if (!confirmed || !arrived || cancelled || current != target ||
+                        unchecked((int)(lastInput - switched)) > 0 || unchecked((int)(now - switched)) < 0)
+                        throw Error(FocusChanged);
+                    if (unchecked(now - started) >= 5000) throw Error(TimedOut);
+                }
+            }
+
+            public void PinPointer(IntPtr hit, int left, int top)
+            {
+                lock (Changed)
+                {
+                    if (!arrived || cancelled || hit == IntPtr.Zero || pointerHit != IntPtr.Zero) throw Error(FocusChanged);
+                    pointerHit = hit;
+                    pointer = new Point { X = left, Y = top };
+                }
+            }
+
+            public int Take(string direction, IntPtr current, uint lastInput, uint now, IntPtr hit, int left, int top)
+            {
+                lock (Changed)
+                {
+                    Check(current, lastInput, now);
+                    cancelled = true;
+                    if (hit == IntPtr.Zero || hit != pointerHit || left != pointer.X || top != pointer.Y)
+                        throw Error(FocusChanged);
+                    if (direction != "up" && direction != "down") throw Error(Denied);
+                    return direction == "up" ? 120 : -120;
+                }
+            }
+        }
+
+        private sealed class QuickWatch
+        {
+            private readonly Dictionary<string, object> target;
+            private readonly QuickHandoff gate;
+            private readonly ManualResetEventSlim ready = new ManualResetEventSlim();
+            private readonly Window original;
+            private Control pump;
+            private long deadline;
+
+            private static IntPtr TerminalWindow()
+            {
+                FreeConsole();
+                if (!AttachConsole(UInt32.MaxValue)) throw Error(FocusChanged);
+                try
+                {
+                    var console = GetConsoleWindow();
+                    var root = GetAncestor(console, 3);
+                    if (console == IntPtr.Zero || root == IntPtr.Zero || !IsWindowVisible(root) ||
+                        root != GetForegroundWindow()) throw Error(FocusChanged);
+                    return root;
+                }
+                finally { FreeConsole(); }
+            }
+
+            public QuickWatch(Dictionary<string, object> target)
+            {
+                this.target = target;
+                original = Target(target, false, true);
+                var terminal = TerminalWindow();
+                gate = new QuickHandoff(terminal, original.Handle);
+                var thread = new Thread(Watch) { IsBackground = true };
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                if (!ready.Wait(2000) || pump == null || GetForegroundWindow() != terminal) throw Error(FocusChanged);
+            }
+
+            private void Watch()
+            {
+                WinEvent callback = delegate (IntPtr hook, uint kind, IntPtr hwnd, int obj, int child, uint thread, uint time) {
+                    gate.Observe(kind, hwnd, obj, child, time);
+                };
+                var handle = GCHandle.Alloc(callback);
+                IntPtr system = IntPtr.Zero, lifetime = IntPtr.Zero;
+                try
+                {
+                    Initialize();
+                    using (var control = new Control { Visible = false })
+                    {
+                        if (control.Handle == IntPtr.Zero) return;
+                        system = SetWinEventHook(ForegroundEvent, DesktopSwitch, IntPtr.Zero, callback, 0, 0, 0);
+                        lifetime = SetWinEventHook(ObjectDestroy, ObjectHide, IntPtr.Zero, callback, original.Pid, 0, 0);
+                        if (system == IntPtr.Zero || lifetime == IntPtr.Zero) return;
+                        pump = control;
+                        ready.Set();
+                        Application.Run();
+                    }
+                }
+                finally
+                {
+                    gate.Observe(DesktopSwitch, IntPtr.Zero, 0, 0, 0);
+                    ready.Set();
+                    if (lifetime != IntPtr.Zero) UnhookWinEvent(lifetime);
+                    if (system != IntPtr.Zero) UnhookWinEvent(system);
+                    handle.Free();
+                }
+            }
+
+            private int Remaining()
+            {
+                var remaining = deadline - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (remaining <= 0 || remaining > 5000) throw Error(TimedOut);
+                return (int)remaining;
+            }
+
+            public object Wait(long expires)
+            {
+                deadline = expires;
+                gate.Confirm(GetForegroundWindow(), unchecked((uint)Environment.TickCount));
+                if (!gate.Changed.Wait(Remaining())) throw Error(TimedOut);
+                gate.Check(GetForegroundWindow(), InputTick(), unchecked((uint)Environment.TickCount));
+                var window = Target(target, true, true);
+                Point point;
+                if (!GetCursorPos(out point)) throw Error(FocusChanged);
+                gate.PinPointer(Hit(window, point), point.X, point.Y);
+                return window.Serialize(DesktopLayout());
+            }
+
+            public object Commit(string direction)
+            {
+                Remaining();
+                var window = Target(target, true, true);
+                var focus = FocusedWindow(window);
+                uint tick = InputTick();
+                gate.Check(GetForegroundWindow(), tick, unchecked((uint)Environment.TickCount));
+                Point point;
+                if (!GetCursorPos(out point) || NativePassword(focus) || PasswordAreas(window).Count != 0) throw Error(Denied);
+                var endpoint = Resolve(window, AutomationElement.FromHandle(window.Handle),
+                    new Dictionary<string, object> { { "x", point.X }, { "y", point.Y } });
+                pump.Invoke((Action)delegate {
+                    try
+                    {
+                        VerifyEffect(target, window, focus, tick, endpoint, null);
+                        Application.DoEvents();
+                        Point current;
+                        if (!GetCursorPos(out current) || current.X != point.X || current.Y != point.Y ||
+                            FocusedWindow(window) != focus) throw Error(FocusChanged);
+                        var hit = Hit(window, current);
+                        if (hit != endpoint.Hit) throw Error(FocusChanged);
+                        DefaultDesktop();
+                        Remaining();
+                        int delta = gate.Take(direction, GetForegroundWindow(), InputTick(),
+                            unchecked((uint)Environment.TickCount), hit, current.X, current.Y);
+                        if (Send(new List<Input> { Mouse(0x0800, delta) }) != 1) throw Error(FocusChanged);
+                    }
+                    finally { Application.ExitThread(); }
+                });
+                return new { dispatched = true };
+            }
+        }
+
+        private static QuickWatch quickWatch;
+
         public static object PrepareAction(string targetJson, string actionJson)
         {
             Initialize();
             var target = Parse(targetJson);
             var action = Parse(actionJson);
             string kind = StringField(action, "kind");
+            if (kind == "armQuickScroll")
+            {
+                if (quickWatch != null) throw Error(FocusChanged);
+                quickWatch = new QuickWatch(target);
+                return new { armed = true };
+            }
+            if (kind == "waitQuickScroll" || kind == "commitQuickScroll")
+            {
+                if (quickWatch == null) throw Error(FocusChanged);
+                if (kind == "waitQuickScroll") return quickWatch.Wait(Convert.ToInt64(Field(action, "deadline")));
+                return quickWatch.Commit(StringField(action, "direction"));
+            }
             if (kind == "activate")
             {
                 Activate(target);

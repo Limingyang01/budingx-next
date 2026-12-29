@@ -124,6 +124,7 @@ export const COMMAND_NAMES = [
   'diff',
   'rewind',
   'denials',
+  'new',
   'clear',
   'resume',
   'sessions',
@@ -753,7 +754,7 @@ export function App({
   const execute = (text: string) => {
     fileCache.current = null
     schedule(async () => {
-      if (session.isBusy) {
+      if (session.isBusy && parseCommandInput(text)?.name !== 'new') {
         await new Promise<void>((resolve) => {
           const off = session.on((event) => {
             if (event.type === 'turn_finalized') {
@@ -1081,32 +1082,32 @@ export function App({
           : undefined
         deliverEvent(event, toolElapsedMs)
         if (event.type === 'context_compacted') refreshContextInfo()
-        if (event.type === 'conversation_cleared') {
-          dismissSideQuestion(true)
-          setTopic(undefined)
-          setScrollTop(undefined)
-          setAgentCards(new Map())
-          clearSuggestion()
-        }
-        if (event.type === 'conversation_restored') {
-          // SP006：恢复出的历史重建了转录，滚动位置与话题都要回到新内容。
+        if (event.type === 'conversation_restored' || event.type === 'conversation_cleared') {
+          const switched = editorSessionId.current !== session.id
           setTopic(undefined)
           setScrollTop(undefined)
           modeScroll.current = {}
           setThinkingTarget(undefined)
           setSelectedThinking(undefined)
           setToggledThinking(new Set())
-          if (editorSessionId.current !== session.id) {
+          if (switched || event.type === 'conversation_cleared') {
             dismissSideQuestion(true)
-            editorSessionId.current = session.id
             setAgentCards(new Map())
+          }
+          if (switched) {
+            editorSessionId.current = session.id
+            if (event.type === 'conversation_cleared') {
+              editor.history.length = 0
+              setContextInfo(undefined)
+              setSearch(undefined)
+            }
             editor.resetDraft()
             setInput('')
             setLongPasteOpen(false)
             confirmedDraft.current = undefined
             stashedImages.current = undefined
             setPastedImages(new Map())
-            nextImageId.current = nextHistoryImageId(event.messages)
+            nextImageId.current = nextHistoryImageId(event.type === 'conversation_restored' ? event.messages : [])
           }
           clearSuggestion()
         }
@@ -1860,6 +1861,11 @@ export function App({
       setHint('')
       setTyping(false)
       if (!literal && submitted.startsWith('/')) {
+        if (parseCommandInput(submitted)?.name === 'new' &&
+          (session.isBusy || session.queuedInputs.length || commands.current.length || pendingActions.current)) {
+          setHint(pick('当前会话忙碌，请等待任务和排队输入完成后再开启新会话', 'Session busy. Wait for pending work before starting a new session.'))
+          return
+        }
         if (/^\/btw(?:\s|$)/i.test(submitted)) {
           askSideQuestion(submitted.slice(4).trim())
           return

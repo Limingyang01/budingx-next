@@ -41,8 +41,7 @@ test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 pe
   await ui.waitFor((f) => f.includes('/permissions') && f.includes('权限白名单'), 3000)
   const frame = ui.last()
   assert.doesNotMatch(frame, /\[命令\]|\[cmd\]/)
-  // 别名不出现在菜单（避免 /new /reset /continue 等重复项）
-  assert.doesNotMatch(frame, /\/new\b|\/reset\b|\/continue\b|\/usage\b/)
+  assert.doesNotMatch(frame, /\/reset\b|\/continue\b|\/usage\b/)
   // 向下导航可到达更多命令（超过旧的 5 条上限）
   for (let i = 0; i < 12; i++) await ui.send('\x1b[B')
   await ui.waitFor((f) => /\/cost|\/plan|\/exit|\/memory/.test(f), 3000)
@@ -52,6 +51,7 @@ test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 pe
 test('验收期修复（m02582）：曾缺描述的命令在菜单中显示中文短描述', async (t) => {
   const ui = await mountTty(t, { fullScreen: true, columns: 90, rows: 40, config: { model: 'fixture' }, provider: { async *stream() { yield { type: 'message_completed', finishReason: 'stop' } } } })
   const cases = [
+    ['new', '开启新会话'],
     ['init', '生成项目指令骨架'],
     ['btw', '旁路提问'],
     ['worktree', '管理隔离工作树'],

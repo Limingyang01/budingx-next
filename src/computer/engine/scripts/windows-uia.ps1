@@ -956,6 +956,64 @@ public static class WindowsComputerUseNative {
   [StructLayout(LayoutKind.Sequential)]
   public struct GUITHREADINFO { public int cbSize; public uint flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
   [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO info);
+  [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr handle, int index, System.Text.StringBuilder name, int size, out int needed);
+  [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW")] static extern bool GetDesktopInputInformation(IntPtr handle, int index, out int value, int size, out int needed);
+  [DllImport("user32.dll")] static extern bool IsWindowUnicode(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+
+  static string DesktopName(IntPtr desktop) {
+    int needed;
+    var name = new System.Text.StringBuilder(256);
+    return desktop != IntPtr.Zero && GetUserObjectInformation(desktop, 2, name, 512, out needed) ? name.ToString() : null;
+  }
+
+  public static string BackgroundInputState(IntPtr window, IntPtr edit, bool isolated) {
+    uint owner;
+    uint thread = GetWindowThreadProcessId(edit, out owner);
+    IntPtr front = GetForegroundWindow();
+    var info = new GUITHREADINFO { cbSize = Marshal.SizeOf(typeof(GUITHREADINFO)) };
+    if (thread == 0 || !GetGUIThreadInfo(thread, ref info)) return "!THREAD_UNAVAILABLE";
+    if (info.hwndFocus == edit || info.hwndCapture != IntPtr.Zero || (info.flags & 0x1C) != 0) return "!TARGET_BUSY";
+    if (isolated) {
+      IntPtr desktop = GetThreadDesktop(GetCurrentThreadId());
+      const int UOI_IO = 6;
+      int input, needed;
+      if (desktop == IntPtr.Zero || !GetDesktopInputInformation(desktop, UOI_IO, out input, sizeof(int), out needed))
+        return "!DESKTOP_UNAVAILABLE";
+      string current = DesktopName(desktop);
+      if (input != 0 || String.IsNullOrEmpty(current) ||
+          !System.Text.RegularExpressions.Regex.IsMatch(current, @"^Wincu-[0-9a-f]{32}$") ||
+          current != DesktopName(GetThreadDesktop(thread))) return "!DESKTOP_SCOPE";
+      if (info.hwndActive == window) return "!TARGET_BUSY";
+      return String.Join(":", info.hwndActive, info.hwndFocus, GetClipboardSequenceNumber());
+    }
+    if (front == IntPtr.Zero || front == window || GetAncestor(front, 3) == window || !IsWindow(front)) return "!FOREGROUND_UNAVAILABLE";
+    POINT point;
+    if (!GetCursorPos(out point)) return "!POINTER_UNAVAILABLE";
+    return String.Join(":", front, FocusedWindow(front), info.hwndActive, info.hwndFocus, point.x, point.y, GetClipboardSequenceNumber());
+  }
+
+  public static string BackgroundEditIdentity(IntPtr window, IntPtr edit, uint processId, string className) {
+    uint owner, childOwner;
+    uint thread = GetWindowThreadProcessId(window, out owner);
+    var name = new System.Text.StringBuilder(128);
+    RECT outer, inner;
+    UIntPtr mask;
+    const int ES_MULTILINE = 4, ES_PASSWORD = 0x20, ES_READONLY = 0x800;
+    int style = GetWindowLong(edit, -16);
+    if (thread == 0 || owner != processId || GetWindowThreadProcessId(edit, out childOwner) != thread || childOwner != owner ||
+        edit == window || GetAncestor(edit, 2) != window || !IsWindowVisible(window) || IsIconic(window) ||
+        !IsWindowVisible(edit) || !IsWindowEnabled(edit) || !IsWindowEnabled(window) || !IsWindowUnicode(edit) ||
+        GetClassName(edit, name, name.Capacity) == 0 || !String.Equals(name.ToString(), className, StringComparison.OrdinalIgnoreCase) ||
+        (style & 0x40000000) == 0 || (style & (ES_MULTILINE | ES_PASSWORD | ES_READONLY | 0x2000 | 0x18)) != 0 ||
+        !GetWindowRect(window, out outer) || !GetWindowRect(edit, out inner) || inner.right <= inner.left || inner.bottom <= inner.top ||
+        SendMessageTimeout(edit, 0x00D2, UIntPtr.Zero, IntPtr.Zero, 3, 100, out mask) == IntPtr.Zero || mask != UIntPtr.Zero) return null;
+    using (var process = System.Diagnostics.Process.GetProcessById((int)owner)) {
+      return String.Join(":", window, edit, owner, process.StartTime.ToFileTimeUtc(), thread, className, style,
+        outer.left, outer.top, outer.right, outer.bottom, inner.left, inner.top, inner.right, inner.bottom);
+    }
+  }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)]
   public static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
   [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -1780,6 +1838,84 @@ function New-ElementCacheRequest {
 }
 
 $script:ElementGeneration = [long]0
+$script:BackgroundEdits = @{}
+$script:PlainEditClass = '^(Edit|WindowsForms10\.EDIT\.app\.0\.[0-9a-f]+_r\d+_ad\d+)$'
+
+function Get-BackgroundEdit {
+  param($Element, $Id, $Window, $ProcessId)
+  $current = $Element.Current
+  if ($current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or $current.ClassName -notmatch $script:PlainEditClass -or
+      $current.FrameworkId -notin @('Win32','WinForm') -or $current.ProcessId -ne $ProcessId -or -not $current.IsEnabled -or
+      $current.IsOffscreen -or $current.HasKeyboardFocus -or -not $current.NativeWindowHandle -or
+      $Element.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::IsPasswordProperty, $true) -ne $false -or
+      ('uia:rt:' + ($Element.GetRuntimeId() -join '-')) -cne $Id) { return $null }
+  $handle = [IntPtr]$current.NativeWindowHandle
+  $identity = [WindowsComputerUseNative]::BackgroundEditIdentity([IntPtr]([long]$Window), $handle, $ProcessId, $current.ClassName)
+  if (-not $identity) { return $null }
+  $pattern = $null
+  if (-not $Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
+      $pattern.Current.IsReadOnly -ne $false) { return $null }
+  $value = $pattern.Current.Value
+  if ($null -eq $value -or $value.Length -gt 32768 -or $value -match '[\p{Cc}\u2028\u2029]') { return $null }
+  $nativeValue = [WindowsComputerUseNative]::ReadEditText($handle, $value.Length + 2)
+  if ($null -eq $nativeValue -or -not [string]::Equals($value, $nativeValue, [StringComparison]::Ordinal)) { return $null }
+  return @{ identity=$identity; handle=$handle; value=$value; pattern=$pattern }
+}
+
+function Set-BackgroundEdit {
+  param($InputObject)
+  $id = Get-Prop $InputObject 'elementId'
+  $value = Get-Prop $InputObject 'value'
+  $window = [long]$InputObject.nativeWindowHandle
+  $owner = [int]$InputObject.processId
+  $denied = 'BUDINGX_BACKGROUND_VALUE_DENIED'
+  if (-not $window -or -not $owner -or $id -cnotmatch '^uia:rt:-?\d+(?:--?\d+)+$' -or
+      $value -isnot [string] -or $value.Length -gt 32768 -or $value -match '[\p{Cc}\u2028\u2029]' -or
+      $InputObject.fallbackType -isnot [bool] -or $InputObject.fallbackType -or $InputObject.activate -or
+      -not $script:WcuQuiet) { throw $denied }
+  $observed = $script:BackgroundEdits[$id]
+  $script:BackgroundEdits = @{}
+  $entry = $script:ElementRegistry[$id]
+  if (-not $observed) { throw 'BUDINGX_BACKGROUND_NOT_OBSERVED' }
+  if ($entry.generation -ne $script:ElementGeneration -or $entry.hwnd -ne $window -or
+      $entry.processId -ne $owner -or ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $entry.ts) -gt 300000) { throw $denied }
+  Assert-InputProcess $owner
+  $edit = Get-BackgroundEdit $entry.element $id $window $owner
+  if (-not $edit) { throw 'BUDINGX_BACKGROUND_NOT_EDITABLE' }
+  if ($edit.identity -cne $observed.identity -or
+      -not [string]::Equals($edit.value, $observed.value, [StringComparison]::Ordinal)) { throw 'BUDINGX_BACKGROUND_CHANGED' }
+  $isolated = $env:WCU_BACKGROUND_DESKTOP -eq '1'
+  $front = [WindowsComputerUseNative]::BackgroundInputState([IntPtr]$window, $edit.handle, $isolated)
+  if ($front.StartsWith('!')) { throw ('BUDINGX_BACKGROUND_FOCUS_' + $front.Substring(1)) }
+  [void](Test-Failsafe -Corner)
+  $script:ActionEntered = $true
+  $verified = $false
+  $verificationReason = 'unconfirmed'
+  try {
+    if ((Set-NativeEditText $entry.element $value) -ne 'EM_REPLACESEL') { throw $denied }
+    foreach ($wait in @(0, 40, 120)) {
+      if ($wait) { Start-Sleep -Milliseconds $wait }
+      if ([WindowsComputerUseNative]::BackgroundInputState([IntPtr]$window, $edit.handle, $isolated) -cne $front) {
+        $verificationReason = 'input_state_changed'
+        break
+      }
+      $after = Get-BackgroundEdit $entry.element $id $window $owner
+      if ($after -and $after.identity -cne $edit.identity) {
+        $verificationReason = 'target_changed'
+        break
+      }
+      if ($after -and [string]::Equals($after.value, $value, [StringComparison]::Ordinal) -and
+          [WindowsComputerUseNative]::BackgroundInputState([IntPtr]$window, $edit.handle, $isolated) -ceq $front) {
+        $verified = $true
+        $verificationReason = 'value_matched'
+        break
+      }
+      $verificationReason = if ($after) { 'value_mismatch' } else { 'value_unavailable' }
+    }
+  } catch { $verificationReason = 'provider_unavailable' }
+  return [ordered]@{ok=$true; action='set_value'; elementId=$id; method='EM_REPLACESEL'; length=$value.Length;
+    verified=$verified; verificationReason=$verificationReason; verification=if ($verified) { 'observed' } else { 'unconfirmed' }}
+}
 $script:ElementRegistry = @{}
 function Register-ObservedElement {
   param([string]$Id,[object]$Element,[object]$Owner)
@@ -1854,6 +1990,15 @@ function Convert-ElementInfo {
     if ($Depth -le 1) { $info["processId"] = try { $cached.ProcessId } catch { $null } }
     $nativeHwnd = try { $cached.NativeWindowHandle } catch { 0 }
     if ($nativeHwnd) { $info["nativeWindowHandle"] = $nativeHwnd }
+  }
+  if ($UseCache -and $rtStr -and $info.controlType -eq 'Edit' -and $info.className -match $script:PlainEditClass -and
+      $script:ObservationOwner.hasKeyboardFocus -eq $false -and $info.isEnabled -and -not $info.isOffscreen -and
+      (Invoke-Safe { $cached.IsPassword } $true) -eq $false) {
+    $edit = Invoke-Safe { Get-BackgroundEdit $Element $info.id $script:ObservationOwner.nativeWindowHandle $script:ObservationOwner.processId }
+    if ($script:BackgroundEdits.ContainsKey($info.id)) { $script:BackgroundEdits[$info.id] = $null }
+    elseif ($edit -and ($DetailLevel -ne 'full' -or [string]::Equals($info.value, $edit.value, [StringComparison]::Ordinal))) {
+      $script:BackgroundEdits[$info.id] = @{ identity=$edit.identity; value=$edit.value }
+    }
   }
   return $info
 }
@@ -4326,6 +4471,7 @@ function Initialize-GeckoPages {
 
 function Get-TreeResult {
   param([string]$Scope, [int]$MaxDepth, [int]$MaxNodes, [object]$InputObject = $null)
+  $script:BackgroundEdits = @{}
   $script:ElementGeneration++
   $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
   $viewMode = Get-ViewMode $InputObject "control"
@@ -4371,6 +4517,7 @@ function Get-TreeResult {
   if ($null -ne $traversal.reason -and $traversal.reason -ne "targetUnresponsive") { $responsive = Get-WindowResponsive $window }
   $stopwatch.Stop()
   $script:ObservationOwner = $null
+  if ($traversal.reason) { $script:BackgroundEdits = @{} }
   $result = [ordered]@{
     ok = $true; scope = $Scope; viewMode = $viewMode; includeOffscreen = $includeOffscreen
     detailLevel = $detailLevel; nodeCount = $count; truncated = ($null -ne $traversal.reason)
@@ -4575,12 +4722,20 @@ function Exit-DesktopInput {
 function Invoke-Action {
   param([string]$Action, [object]$inputObject = $null)
 
+  if ($Action -notin @('set_background_value','test_case_application')) { $script:BackgroundEdits = @{} }
   $boundHwnd = Get-Prop $inputObject 'nativeWindowHandle' $null
   if ($null -ne $boundHwnd) {
     $boundPid = Get-Prop $inputObject 'processId' $null
     if (-not $boundPid -or (Get-WindowProcessId ([int64]$boundHwnd)) -ne $boundPid) { throw 'BUDINGX_TARGET_CHANGED' }
-    if ($Action -ne 'activate_window' -and [WindowsComputerUseNative]::GetForegroundWindow().ToInt64() -ne [int64]$boundHwnd) {
-      throw 'BUDINGX_FOREGROUND_CHANGED'
+    $scopedRead = $Action -in @('snapshot','tree','find','screenshot','wait_for','ocr','element_info')
+    if ($scopedRead -and (Get-Prop $inputObject 'activate' $false)) { throw 'BUDINGX_SCOPE_DENIED' }
+    if ([WindowsComputerUseNative]::GetForegroundWindow().ToInt64() -ne [int64]$boundHwnd) {
+      if ($scopedRead) {
+        $handle = [IntPtr]([int64]$boundHwnd)
+        if ((Get-RootWindow $boundHwnd) -ne $boundHwnd -or -not [WindowsComputerUseNative]::IsWindowVisible($handle) -or
+            [WindowsComputerUseNative]::IsIconic($handle) -or ($Action -eq 'element_info' -and -not (Get-Prop $inputObject 'elementId')) -or
+            ($Action -eq 'ocr' -and (Get-Prop $inputObject 'resolveControl' $false))) { throw 'BUDINGX_SCOPE_DENIED' }
+      } elseif ($Action -notin @('activate_window','set_background_value')) { throw 'BUDINGX_FOREGROUND_CHANGED' }
     }
   }
   $script:WcuImageData = [bool](Get-Prop $inputObject '_wcuImageData' ($env:WCU_IMAGE_MODE -ne 'file'))
@@ -4616,7 +4771,7 @@ function Invoke-Action {
   }
   $inputLease = $null
   try {
-  if ($Action -in @('launch_app','click','double_click','move','drag','scroll','type_text','keypress','focus','invoke','set_value','activate_window','close_window','move_window') -or (Get-Prop $inputObject 'activate' $false)) {
+  if ($Action -in @('launch_app','click','double_click','move','drag','scroll','type_text','keypress','focus','invoke','set_value','set_background_value','activate_window','close_window','move_window') -or (Get-Prop $inputObject 'activate' $false)) {
     $inputLease = Enter-DesktopInput -Skip:$background
     $script:TakeoverProcessId = [int](Get-Prop $inputObject '_wcuTakeoverPid' 0)
     if ($env:WCU_CANCEL_EVENT) { [WindowsComputerUseNative]::SetStopListener($script:TakeoverProcessId) }
@@ -4625,7 +4780,7 @@ function Invoke-Action {
 
   # Element/point lookup is read-only. Mark possible effects immediately after
   # that lookup; all other branches are conservative from the switch onward.
-  $script:ActionEntered = $Action -notin @('click','double_click','move','scroll','focus','invoke','set_value')
+  $script:ActionEntered = $Action -notin @('click','double_click','move','scroll','focus','invoke','set_value','set_background_value')
   switch ($Action) {
     "launch_app" { return (Invoke-LaunchApp $inputObject) }
     "input_state" {
@@ -5284,6 +5439,7 @@ function Invoke-Action {
       if ($null -eq $method) { throw "Element has no supported invokable pattern." }
       return $result
     }
+    "set_background_value" { return (Set-BackgroundEdit $inputObject) }
     "set_value" {
       $elementId = [string](Get-Prop $inputObject "elementId" "")
       $value = [string](Get-Prop $inputObject "value" "")

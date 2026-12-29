@@ -88,6 +88,8 @@ export interface ComputerDriver {
   hasProtectedContent?(target: DesktopWindow): Promise<boolean>
   screenshot(target: DesktopWindow, maxEdge?: number): Promise<Screenshot>
   snapshot(target: DesktopWindow, maxNodes?: number): Promise<DesktopSnapshot>
+  armQuickScroll?(target: DesktopWindow, signal: AbortSignal): Promise<void>
+  quickScroll?(target: DesktopWindow, direction: 'up' | 'down', signal: AbortSignal): Promise<void>
   perform(target: DesktopWindow, action: DesktopAction): Promise<void>
   launch(app: string): Promise<void>
   stop(): Promise<StopReceipt>

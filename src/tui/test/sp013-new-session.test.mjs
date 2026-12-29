@@ -1,0 +1,416 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { ConfigStore } from '../dist/storage/config-store.js'
+import { createProfile } from '../dist/storage/profiles.js'
+import { inspectWriterLock, SessionStore, WRITER_LOCK_FILE } from '../dist/storage/session-store.js'
+import { TRANSCRIPT_FILE } from '../dist/storage/session-transcript.js'
+import { commandHelp, runCommand } from '../dist/tui/commands.js'
+import { getDefaultRegistry } from '../dist/tui/commands/index.js'
+import { reduceFrame } from '../dist/tui/render/reducer.js'
+import { initialFrame } from '../dist/tui/render/types.js'
+import { createAgentRuntime } from '../dist/tui/runtime.js'
+import { mountTty } from './helpers/mount-tty.mjs'
+
+const approval = { tool: 'WebFetch', capability: 'network' }
+
+function fixture(context, { firstTool, gate, ...options } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-new-'))
+  const cwd = join(home, 'project')
+  mkdirSync(cwd)
+  mkdirSync(join(cwd, '.git'))
+  const configStore = new ConfigStore(join(home, 'config.json'))
+  const profile = createProfile({ label: 'fixture', model: 'fixture', baseUrl: 'https://fixture.invalid/v1', tools: true })
+  configStore.save({ version: 1, models: [profile], defaultModelId: profile.id })
+  const config = { profileId: profile.id, model: profile.model, baseUrl: profile.baseUrl, apiKey: '', timeoutMs: 3000, source: 'file' }
+  const requests = []
+  const runtime = createAgentRuntime({
+    home, cwd, configStore, getConfig: () => config, sessionId: 'original', persistence: true,
+    mode: 'workspace_edit', approval: { request: async () => assert.fail('unexpected approval') },
+    provider: { async *stream(request) {
+      requests.push(request)
+      if (gate) await gate
+      if (firstTool && requests.length === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'old-call', nameDelta: firstTool.name, argsDelta: JSON.stringify(firstTool.args) }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+        return
+      }
+      yield { type: 'text_delta', text: requests.length === 1 ? 'first-reply' : 'next-reply' }
+      yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 100, outputTokens: 8, cacheReadTokens: 100 } }
+    } },
+    ...options
+  })
+  context.after(() => {
+    runtime.session.dispose()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const store = new SessionStore({ home, workspaceRoot: cwd })
+  const lock = (id) => inspectWriterLock(id, home)
+  const transcript = (id) => readFileSync(join(store.directory(id), TRANSCRIPT_FILE), 'utf8')
+  return { home, cwd, store, lock, transcript, config, requests, runtime, session: runtime.session }
+}
+
+function turn(session, text) {
+  return new Promise((resolve, reject) => {
+    const off = session.on((event) => {
+      if (event.type !== 'turn_finalized') return
+      off()
+      if (event.outcome !== 'completed') reject(new Error(JSON.stringify(event)))
+      else resolve()
+    })
+    session.submit(text)
+  })
+}
+
+test('AC-12.1 /new is an immediate local command with localized results and no clear fallback', async () => {
+  const command = getDefaultRegistry().get('new')
+  assert.equal(command.name, 'new')
+  assert.equal(command.kind, 'local')
+  assert.equal(command.immediate, true)
+  assert.equal(command.supportsNonInteractive, true)
+  const session = { clearHistory() { assert.fail('must not clear the original') } }
+  for (const lang of ['zh', 'en']) {
+    const context = { session, lang, interactive: false }
+    const missing = await runCommand('/new', context)
+    assert.match(missing.error, lang === 'zh' ? /不可用/ : /unavailable/i)
+    const result = await runCommand('/new', { ...context, newSession: () => ({ ok: true, sessionId: 'fresh' }) })
+    assert.match(result.message, lang === 'zh' ? /已开启新会话/ : /new session/i)
+    assert.equal(result.prompt, undefined)
+    const failed = await runCommand('/new', { ...context, newSession: () => ({ ok: false, message: 'reason' }) })
+    assert.match(failed.error, /reason/)
+    assert.match(commandHelp(lang), /^\s*\/new\s+/m)
+    assert.doesNotMatch(commandHelp(lang), /\/clear[^\n]*\/new/)
+  }
+})
+
+test('AC-12.2 new identities reset the entire frame, unlike /clear in the current session', async context => {
+  const { runtime, session } = fixture(context, { persistence: false })
+  const empty = initialFrame('workspace_edit')
+  const frame = { ...empty, queue: ['old'], denials: [{ tool: 'Write' }], changes: [{ path: 'old.txt' }] }
+  let current = frame
+  const off = session.on(event => { current = reduceFrame(current, event) })
+  await runCommand('/clear', { session })
+  assert.deepEqual(current, frame)
+  const result = await runCommand('/new', { session, newSession: runtime.newSession })
+  off()
+  assert.equal(result.error, undefined)
+  assert.deepEqual(current, empty)
+})
+
+test('AC-12.1/2 persistent /new isolates model requests, usage and approvals, keeps settings and resumes the original', async context => {
+  const prompts = []
+  const mcp = { tools: [], statuses: [] }
+  const { runtime, session, requests, cwd, lock, store, transcript } = fixture(context, {
+    firstTool: { name: 'Read', args: { path: 'note.txt' } }, mcp,
+    hooks: { async run(event, input) {
+      if (event === 'UserPromptSubmit') prompts.push(input.session_id)
+      return { blocked: false }
+    } }
+  })
+  writeFileSync(join(cwd, 'note.txt'), 'old-tool-result')
+  writeFileSync(join(cwd, 'AGENTS.md'), 'persistent-rule')
+  const skill = join(cwd, '.budingx', 'skills', 'fixture')
+  mkdirSync(skill, { recursive: true })
+  writeFileSync(join(skill, 'SKILL.md'), '---\nname: fixture\ndescription: persistent-skill\n---\nFixture')
+  runtime.effort.set('high')
+  runtime.policy.setRules([{ id: 'kept', tool: 'Write', action: 'deny' }])
+  runtime.policy.remember(approval)
+  assert.equal(runtime.policy.decide(approval).action, 'allow')
+  const original = session.id
+  await turn(session, 'old-prompt')
+  assert.match(JSON.stringify(requests.at(-1).messages), /old-tool-result/)
+  assert.ok(session.usageTotals.requests > 0)
+  assert.ok(runtime.sessions.rename('old-title').ok)
+  const before = transcript(original)
+  const originalHistory = structuredClone(session.history)
+  const originalCheckpoint = runtime.checkpoint
+  const result = runtime.newSession()
+  assert.equal(result.ok, true, result.message)
+  const fresh = session.id
+  assert.equal(fresh, result.sessionId)
+  assert.notEqual(fresh, original)
+  assert.equal(lock(fresh).state, 'active')
+  assert.equal(lock(original).state, 'free')
+  assert.deepEqual(session.history, [])
+  assert.equal(session.usageTotals.requests, 0)
+  assert.equal(runtime.contextUsage.usage().source, 'none')
+  assert.equal(session.planMode.active, false)
+  assert.equal(store.summary(fresh).title, 'Untitled session')
+  assert.equal(store.summary(fresh).permissionMode, 'workspace_edit')
+  assert.deepEqual(store.restore(fresh).transcript.read().records.map(row => row.type), ['session_started', 'permission_mode'])
+  assert.equal(runtime.workspace.root, cwd)
+  assert.equal(runtime.policy.getMode(), 'workspace_edit')
+  assert.equal(runtime.policy.decide(approval).action, 'ask')
+  assert.equal(runtime.policy.listRules()[0].id, 'kept')
+  assert.notEqual(runtime.checkpoint, originalCheckpoint)
+  assert.equal(runtime.effort.current(), 'high')
+  assert.equal(runtime.mcp, mcp)
+  assert.equal(requests.length, 2)
+  await turn(session, 'fresh-prompt')
+  assert.deepEqual(prompts, [original, fresh])
+  const request = requests.at(-1)
+  assert.equal(request.model, 'fixture')
+  assert.deepEqual(request.messages.map(message => message.role).filter(role => role !== 'system'), ['user'])
+  assert.match(JSON.stringify(request.messages), /fresh-prompt/)
+  assert.match(JSON.stringify(request.messages), /persistent-rule/)
+  assert.match(JSON.stringify(request.messages), /persistent-skill/)
+  assert.doesNotMatch(JSON.stringify(request.messages), /old-prompt|old-call|old-tool-result|next-reply|\/new/)
+  assert.equal(transcript(original), before)
+  assert.equal(store.summary(fresh).title, 'fresh-prompt')
+  assert.deepEqual(new Set(runtime.sessions.list().map(entry => entry.sessionId)), new Set([original, fresh]))
+  assert.ok(runtime.newSession().ok)
+  assert.ok(![original, fresh].includes(session.id))
+  assert.ok(runtime.sessions.resume(original).ok)
+  assert.deepEqual(session.history, originalHistory)
+  assert.equal(transcript(original), before)
+  assert.equal(store.summary(original).title, 'old-title')
+  assert.equal(lock(original).state, 'active')
+})
+
+test('AC-12.1/3 memory-only /new rotates repeatedly; /reset and /clear keep identity', async context => {
+  const { runtime, session, requests } = fixture(context, { persistence: false })
+  await turn(session, 'old-prompt')
+  runtime.policy.remember(approval)
+  const ids = new Set([session.id])
+  for (const lang of ['zh', 'en']) {
+    const result = await runCommand('/new', { session, lang, newSession: runtime.newSession })
+    assert.match(result.message, lang === 'zh' ? /未保存/ : /not saved/i)
+    assert.equal(ids.has(session.id), false)
+    ids.add(session.id)
+    assert.deepEqual(session.history, [])
+    assert.equal(runtime.policy.decide(approval).action, 'ask')
+  }
+  assert.equal(requests.length, 1)
+  const current = session.id
+  for (const command of ['/clear', '/reset']) {
+    await turn(session, 'local-message')
+    assert.match((await runCommand(command, { session })).message, /cleared/i)
+    assert.deepEqual(session.history, [])
+    assert.equal(session.id, current)
+  }
+})
+
+test('AC-12.3 fixed serve identity cannot be replaced even when idle', async context => {
+  const { runtime, session, transcript } = fixture(context, { sessionWriterOwnedExternally: true })
+  await turn(session, 'keep-fixed')
+  const before = transcript(session.id)
+  const result = runtime.newSession()
+  assert.equal(result.ok, false)
+  assert.match(result.message, /fixed/i)
+  assert.equal(session.id, 'original')
+  assert.match(JSON.stringify(session.history), /keep-fixed/)
+  assert.equal(transcript(session.id), before)
+})
+
+test('AC-12.3 lock/create failure keeps the original writer, approvals, history and subsequent writes', async context => {
+  const { runtime, session, transcript, lock, store } = fixture(context)
+  await turn(session, 'keep-this')
+  runtime.policy.remember(approval)
+  const before = transcript(session.id)
+  const owner = lock(session.id).identity
+  const history = structuredClone(session.history)
+  const checkpoint = runtime.checkpoint
+  for (const [target, method, fail] of [
+    [SessionStore.prototype, 'acquire', () => ({ acquired: false, reason: 'lock failed' })],
+    [SessionStore.prototype, 'create', () => { throw new Error('creation failed') }],
+    [session, 'replacePlanModeHost', () => { throw new Error('switch failed') }]
+  ]) {
+    const injected = context.mock.method(target, method, fail)
+    const result = runtime.newSession()
+    injected.mock.restore()
+    assert.equal(result.ok, false)
+    assert.match(result.message, /failed/)
+    assert.equal(session.id, 'original')
+    assert.equal(lock(session.id).identity, owner)
+    assert.deepEqual(readdirSync(store.sessionsRoot), ['original'])
+    assert.equal(transcript(session.id), before)
+    assert.deepEqual(session.history, history)
+    assert.equal(runtime.checkpoint, checkpoint)
+    assert.equal(runtime.policy.decide(approval).action, 'allow')
+  }
+  await turn(session, 'still-writing')
+  assert.match(transcript('original'), /still-writing/)
+})
+
+test('AC-12.3 a pending decision rejects the switch after staging, without losing old state or leaving an orphan', async context => {
+  const { runtime, session, lock, store, transcript } = fixture(context)
+  await turn(session, 'prior')
+  session.askForUserDecision('pending decision')
+  runtime.policy.remember(approval)
+  const prior = transcript(session.id)
+  const owner = lock(session.id).identity
+  assert.equal(runtime.newSession().ok, false)
+  assert.equal(session.id, 'original')
+  assert.equal(lock(session.id).identity, owner)
+  assert.equal(transcript(session.id), prior)
+  assert.deepEqual(readdirSync(store.sessionsRoot), ['original'])
+  assert.equal(runtime.policy.decide(approval).action, 'allow')
+  assert.match(JSON.stringify(session.history), /pending decision/)
+  await turn(session, 'user decision')
+  assert.match(transcript(session.id), /user decision/)
+})
+
+test('AC-12.3 a failing notification after identity change cannot orphan the committed writer', async context => {
+  const { runtime, session, lock, transcript } = fixture(context)
+  await turn(session, 'old message')
+  const previous = transcript(session.id)
+  const off = session.on(event => {
+    if (event.type === 'conversation_cleared') throw new Error('observer failed')
+  })
+  const result = runtime.newSession()
+  off()
+  assert.equal(result.ok, true)
+  assert.equal(result.sessionId, session.id)
+  assert.equal(lock('original').state, 'free')
+  assert.equal(lock(session.id).state, 'active')
+  await turn(session, 'after notification')
+  assert.match(transcript(session.id), /after notification/)
+  assert.equal(transcript('original'), previous)
+})
+
+test('AC-12.3 loss of writer ownership never silently falls back to memory or removes another lock', async context => {
+  const { runtime, session, lock, store } = fixture(context)
+  const file = join(store.directory(session.id), WRITER_LOCK_FILE)
+  writeFileSync(file, process.pid + '\n' + new Date().toISOString() + '\n')
+  const replacement = lock(session.id)
+  assert.equal(replacement.state, 'active')
+  assert.equal(runtime.newSession().ok, false)
+  assert.equal(session.id, 'original')
+  assert.deepEqual(readdirSync(store.sessionsRoot), ['original'])
+  assert.equal(lock(session.id).identity, replacement.identity)
+})
+
+test('AC-12.3 busy, queued and plan mode reject without cancelling, dropping inputs or rotating writers', async context => {
+  const { runtime, session, lock } = fixture(context)
+  const owner = lock(session.id).identity
+  const reject = () => {
+    const history = structuredClone(session.history)
+    assert.equal(runtime.newSession().ok, false)
+    assert.equal(session.id, 'original')
+    assert.equal(lock(session.id).identity, owner)
+    assert.deepEqual(session.history, history)
+  }
+  const done = turn(session, 'active')
+  try {
+    reject()
+    session.setQueuePaused(true)
+    session.submit('queued')
+  } finally {
+    await done
+  }
+  assert.equal(session.isBusy, false)
+  reject()
+  assert.deepEqual(session.recycleQueued(), ['queued'])
+  session.setQueuePaused(false)
+  assert.ok(session.enterPlanMode().ok)
+  reject()
+  assert.equal(session.planMode.active, true)
+})
+
+test('AC-12.3 a running background shell blocks /new and remains independently stoppable', async context => {
+  const windows = process.platform === 'win32'
+  const { runtime, session } = fixture(context, {
+    persistence: false, mode: 'full_access',
+    firstTool: { name: windows ? 'PowerShell' : 'Bash',
+      args: { command: windows ? 'Start-Sleep -Seconds 10' : 'sleep 10', run_in_background: true } }
+  })
+  await turn(session, 'start fixture')
+  const task = runtime.taskPanel.list().find(row => row.kind === 'shell')
+  assert.equal(task?.status, 'running')
+  try {
+    assert.equal(runtime.newSession().ok, false)
+    assert.equal(session.id, 'original')
+    assert.equal(runtime.taskPanel.list().find(row => row.id === task.id)?.status, 'running')
+  } finally {
+    runtime.taskPanel.stop(task)
+  }
+})
+
+test('AC-12.3 active and background local fixture agents block /new without stopping them', async context => {
+  const gate = Promise.withResolvers()
+  const { runtime, session } = fixture(context, { persistence: false, gate: gate.promise })
+  const started = Promise.withResolvers()
+  const off = session.on(event => {
+    if (event.type === 'agent_started') started.resolve()
+  })
+  const running = runtime.agents.spawn({
+    definition: { name: 'fixture', description: 'fixture', source: 'user', body: 'test' },
+    prompt: 'fixture', description: 'fixture', turnId: 'turn', callId: 'call'
+  })
+  try {
+    await started.promise
+    assert.equal(runtime.agents.list()[0].state, 'running')
+    assert.equal(runtime.newSession().ok, false)
+    assert.equal(runtime.agents.background('call'), true)
+    assert.equal(runtime.newSession().ok, false)
+    assert.equal(runtime.agents.list()[0].state, 'backgrounded')
+    assert.equal(session.id, 'original')
+  } finally {
+    off()
+    gate.resolve()
+    const result = await running
+    await runtime.agents.taskOutput(result.agentId, { block: true, timeoutMs: 3000 })
+  }
+})
+
+for (const fullScreen of [false, true]) {
+  test('AC-12.1 /new clears the real Ink view and /resume restores it, fullScreen=' + fullScreen, async context => {
+    const { runtime, session, requests, config, cwd, home } = fixture(context)
+    const ui = await mountTty(context, {
+      strategy: fullScreen ? 'pixel' : 'ascii', config, fullScreen, sessionFactory: () => session,
+      commandOverrides: { newSession: runtime.newSession, sessions: runtime.sessions, contextUsage: runtime.contextUsage, cwd, home }
+    })
+    await ui.send('first-message\r')
+    await ui.waitFor(frame => frame.includes('first-reply') && frame.includes('%') && !session.isBusy)
+    await ui.send('/new\r')
+    const fresh = await ui.waitFor(frame => /已开启新会话|new session/i.test(frame))
+    assert.doesNotMatch(fresh, /first-message|first-reply|\d+\.\d+%/)
+    assert.notEqual(session.id, 'original')
+    assert.equal(requests.length, 1)
+    await ui.send('\x1b[A')
+    assert.doesNotMatch(ui.last(), /first-message|\/new\b/)
+    await ui.send('another-message\r')
+    const reply = await ui.waitFor(frame => frame.includes('next-reply') && !session.isBusy)
+    assert.doesNotMatch(reply, /first-message|first-reply/)
+    assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /first-message|first-reply|\/new/)
+    await ui.send('/resume original\r')
+    const resumed = await ui.waitFor(frame => frame.includes('first-reply'))
+    assert.doesNotMatch(resumed, /another-message|next-reply/)
+    assert.equal(requests.length, 2)
+  })
+}
+
+test('AC-12.3 Ink refuses busy /new immediately instead of queuing it for the next boundary', async context => {
+  const gate = Promise.withResolvers()
+  const { runtime, session, config, home, cwd } = fixture(context, { gate: gate.promise, persistence: false })
+  const ui = await mountTty(context, {
+    strategy: 'ascii', config, sessionFactory: () => session, commandOverrides: { newSession: runtime.newSession, home, cwd }
+  })
+  try {
+    await ui.send('still-active\r')
+    await ui.waitFor(() => session.isBusy)
+    await ui.send('/new\r')
+    await ui.waitFor(frame => /busy|wait for/i.test(frame))
+    assert.equal(session.isBusy, true)
+  } finally {
+    gate.resolve()
+  }
+  await ui.waitFor(frame => frame.includes('first-reply') && !session.isBusy)
+  assert.equal(session.id, 'original')
+})
+
+test('AC-12.3 pipe CLI handles /new without a model and reports unsaved memory mode', context => {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-new-pipe-'))
+  context.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }))
+  const cli = fileURLToPath(new URL('../dist/tui/cli.js', import.meta.url))
+  const result = spawnSync(process.execPath, [cli], {
+    cwd: home, windowsHide: true, input: '/new\n/exit\n', timeout: 15000, encoding: 'utf8',
+    env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /new session.*not saved/i)
+})

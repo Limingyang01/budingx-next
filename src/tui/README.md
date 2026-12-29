@@ -77,7 +77,11 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /config — show endpoint, model, key state (masked) and the configuration source
 - /models — open the model manager (list profiles in a pipe)
 - /model NAME — switch the model; the conversation is kept and the switch applies from the next turn
-- /clear — clear the in-memory conversation and its visible transcript (input history and pending prompts remain)
+- /clear or /reset — clear the current conversation without changing its identity (input history and pending prompts remain)
+- /new — start an independent session when idle; resume saved sessions with /resume (0.13.6 feature branch, not released)
+- /computer --auto <task> or --dry-run <task> — prefer verified Windows background edits or preview existing authorized windows without acting. Use -- before literal flags.
+- /computer --quick screenshot or --quick scroll up/down — local capture summary or one confirmed Windows scroll on the observed window. No model call.
+- /doctor computer — last desktop task metrics. The optional computer.json batchLimit is 2–20 (default 12); each action still counts against the task limit.
 - /sessions — list sessions saved in the current workspace with session ID, title, updated time and turn count
 - /resume SESSION_ID — restore a saved session from this workspace. Records without a saved workspace identity remain on disk. Unknown tool results are marked for review.
 - /effort [low|medium|high] — choose a reasoning level or set it directly for the next request. Set `BUDINGX_CONTEXT_WINDOW` to show usage against the window next to the active level.

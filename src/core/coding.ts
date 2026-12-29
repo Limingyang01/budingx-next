@@ -41,6 +41,7 @@ export type CodingTaskState = {
 
 export interface CodingTaskTracker {
   get(): CodingTaskState | undefined
+  reset?(): void
   start(goal: string): CodingTaskState
   /** 用户补充：纳入当前目标，不替换。 */
   supplement(text: string): void
@@ -105,6 +106,10 @@ export function createCodingTaskTracker(options: CodingTaskTrackerOptions = {}):
 
   return {
     get: () => state,
+    reset() {
+      state = undefined
+      sequence = 0
+    },
     start(goal) {
       const trimmed = requireText(goal, '编码任务目标')
       sequence += 1

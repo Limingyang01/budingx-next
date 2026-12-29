@@ -82,7 +82,7 @@ Usage: budingx [--model NAME] [--base-url URL] [--timeout MS] [--prompt TEXT]
           [--input-format text|stream-json] [--input-file PATH] [--session ID] [--verbose]
 Environment: BUDINGX_API_KEY, BUDINGX_MODEL, BUDINGX_BASE_URL
 Commands: /help /config /models /model NAME
-  /permission [read|workspace|full] /rules [add|rm] /diff [path] /undo [path] /denials /clear /exit
+  /permission [read|workspace|full] /rules [add|rm] /diff [path] /undo [path] /denials /new /clear /reset /exit
 Keys: Esc interrupts, Shift+Tab switches Allow edits / Full auto in the TUI,
 Enter submits, Ctrl+C interrupts and exits. @path attaches a workspace file, Tab completes.
 File tools run under the permission modes; full access never overrides deny rules or credential protection.`
@@ -173,8 +173,11 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
       if (text.startsWith('/')) {
         const outcome = await runCommand(text, {
           session,
+          newSession: runtime.newSession,
           browser: runtime.browser,
           computer: runtime.computer,
+          computerQuick: runtime.computerQuick,
+          computerEfficiencyReport: runtime.computerEfficiencyReport,
           get computerSupported() { return runtime.computerSupported },
           computerPermissions: runtime.computerPermissions,
           configStore: stores.configStore,
@@ -271,6 +274,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
       session,
       gateway,
       commandContext: {
+        newSession: runtime.newSession,
         configStore: stores.configStore,
         credentialStore: stores.credentialStore,
         getConfig: () => current,
@@ -286,6 +290,8 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
         ...(runtime.tasks ? { tasks: runtime.tasks } : {}),
         browser: runtime.browser,
         computer: runtime.computer,
+        computerQuick: runtime.computerQuick,
+        computerEfficiencyReport: runtime.computerEfficiencyReport,
         get computerSupported() { return runtime.computerSupported },
         computerPermissions: runtime.computerPermissions,
         ...(runtime.taskPanel ? { taskPanel: runtime.taskPanel } : {}),
