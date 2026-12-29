@@ -2,7 +2,7 @@
 
 0.13.5 · [macOS 通用文件传输设计](macos-computer-use/design/desktop-file-transfer.zh.md) · [实施计划](macos-computer-use/design/desktop-file-transfer-plan.zh.md) · [状态](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认 macOS 微信文件发送复测通过。0.13.5 prepared，等待手动发布。[集成自审](test-report.md)
 
-0.13.6（目标） · 2026-12-22 · [P1 06–11 需求](computer-execution-modes/requirements.md) · [设计草案 v0.1](computer-execution-modes/design/design.zh.md) · [状态](computer-execution-modes/STATUS.md) · TUI / Computer / 评测，基线 ca122e4。[x] 范围与草案 [ ] 用户评估 [ ] 计划、实施、验证、集成。仅设计，等待用户评估。
+0.13.6（目标） · 2026-12-29 · [需求 06–12](computer-execution-modes/requirements.md) · [设计草案 v0.5](computer-execution-modes/design/design.zh.md) · [实施计划](computer-execution-modes/design/plan.zh.md) · [状态](computer-execution-modes/STATUS.md) · TUI / Computer / 新会话 `/new` / 评测，分支 feature/SP013/0.13.6-computer-efficiency，基线 master 2ac8683（0.13.5 工程基线 ca122e4）。[x] 范围、v0.5 AC/TC（19 条）、计划草案与 README [ ] 用户评估 [ ] 实施、验证、集成。仅设计/计划，等待用户评估。
 
 0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 已审核，功能分支实现，补充纯浏览器下载结果、点击优化和 macOS 微信前台输入、OCR 与附件恢复，待实机验收。
 
