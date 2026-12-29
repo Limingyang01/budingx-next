@@ -1,6 +1,6 @@
 # 0.13.6 Computer Use 效率优化实施计划
 
-> **面向执行者：** 必需子技能：使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 逐任务执行本计划。步骤用复选符（`- [ ]`）跟踪。本计划当前只产出文档，执行前须取得用户明确开发授权；未授权前不要改动产品代码。
+> **面向执行者：** 必需子技能：使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 逐任务执行本计划。步骤用复选符（`- [ ]`）跟踪。已获用户授权，按设计 §1.1 实施、自测、端到端测试后提交并仅推送功能分支，禁止合入 master。
 
 **Goal**　在保持现有 Computer Use 权限、前台确认、停止/接管与预算不变的前提下，用「动作+回读、有界批处理、观察复用/增量观察、按需读取、本地快捷操作」减少模型往返与界面传输，交付可验证的 0.13.6 效率优化，并补齐 `/new` 开启真正新会话的能力。
 
@@ -8,7 +8,7 @@
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
-**Spec**　[design.zh.md](design.zh.md) v0.5；需求 [requirements.md](../requirements.md)
+**Spec**　[design.zh.md](design.zh.md) v0.6；需求 [requirements.md](../requirements.md)
 
 ## Global Constraints
 
@@ -20,6 +20,20 @@
 - 用户可见命令新增 `/computer --auto`、`--dry-run`、`--quick …`、`--` 转义与 `/doctor computer`；保持既有 `/computer status|stop|revoke|allow|resolve` 与 `/computer <任务>` 行为。不在输入框上方新增被动提示行。
 - 许可：仅参考官方 DSH CUA 的机制；若实施时直接复用 MIT 代码，按 AGENTS 规则保留版权声明与许可文本，并在 `THIRD-PARTY-NOTICES.md` 与来源台账登记来源/版本/改动范围。本计划不复制官方代码。
 - 效率数字均为待验证预估，只有实际运行的配对基准才可报告为结果；缺少环境/真实模型时标 `UNVERIFIED` 并记录恢复条件。
+
+## 执行依赖与验收索引（v0.6）
+
+对照 budingWorkerSpace 的本地命令分流、串行桌面锁和回合回填机制（CAP-L1-07、CAP-L2-16、CAP-L4-01）。以设计 §1.1 的取舍修正原步骤，工作目录为仓库根目录。每组先用合成输入验证行为失败，再最小实现、跑同区域回归和 `git diff --check`；合并同一文件的提交，避免中间提交无法编译。Task 12 记录真实检查数量和未验证项。
+
+| AC / 同编号 TC | 前置 → 责任任务 | 单元 / 端到端判据 |
+| --- | --- | --- |
+| 06.1–06.2 | 1、2 → 3、4 | 白名单与拒绝分支 / 宿主+真实引擎、拒绝或失效零派发 |
+| 06.3–06.4、07.1–07.3 | 1–4 → 5、7 → 6 | 参数、代次、预算 / 真实工具调用与脚本化 Provider 捕获，批内失效不续跑、回读不重放 |
+| 08.1–08.2 | 2 → 3 | 只读白名单 / Session 工具可见性和实际调用双重拒绝，未启动目标不走授权或启动 |
+| 09.1–09.2 | 2、4 → 8 | 命令解析、焦点状态机 / 本地确认和宿主调用，无模型请求，切错窗口零输入 |
+| 10.1–10.2 | 1–8 → 9 | 计数脱敏 / 实际命令分派，快捷与会话切换不串旧记录 |
+| 11.1–11.3 | 9 → 10 | 漏跑、重复、阈值 / CLI 导入固定样本；真机、真实模型成对证据不得用自测替代 |
+| 12.1–12.3 | 独立 11 | 重置、锁和失败分支 / runtime、临时存储、伪 TTY、新请求和旧会话恢复 |
 
 ## Review Focus
 
@@ -131,7 +145,7 @@
   - dry-run 下 coordinator 仅允许：`observe`、`windows`、`list_windows`、`select`、`status`、`stop`；禁止 `activate`、`launch` 及一切写工具；`observe` 不得调用激活/恢复（背景窗口可读则读，不可读或最小化时返回不可见/受限，不改状态、不激活）。
 - [ ] **Step 1: 写失败测试** `efficiency-dry-run.test.mjs`
   - `host.prepare({... mode:'dry-run'})` 后 `host.toolsFor('dry-run')` 的工具名恰为 `Computer` + 8 个只读名（以真实 `nativeReads` 为准）；`normal` 仍返回完整集合。
-  - 直接调用隐藏写工具或 native 动作（`compute_set_value` 等）带 `{ computerMode: 'dry-run' }`，在 `peer.callTool`/`nativeDriver.perform` 之前被拒绝（引擎调用计数 0）。
+  - 直接调用隐藏写工具或 native 动作（`computer_set_value` 等）带 `{ computerMode: 'dry-run' }`，在 `peer.callTool`/`nativeDriver.perform` 之前被拒绝（引擎调用计数 0）。
   - `Computer { action:'activate' }` / `launch` 在 dry-run 被拒，零激活/零启动调用；`observe` 一个后台（`foreground:false`）窗口不会调用 `BudingxActivate`/`activate_window`/`native.perform`，返回只读结果或明确受限。
   - normal 模式原回归（写工具仍可用、前台检查不变）。
 - [ ] **Step 2: 运行确认失败**
@@ -141,7 +155,7 @@
   - 在 `windows-mcp.ts` 的 `serialize` 之后/`execute` 内（覆盖 coordinator 与 native 工具）加入模式门控：dry-run 下 coordinator 动作白名单、native 短名白名单；拒绝发生在任何引擎调用、激活、日志写副作用之前（读工具仍按既有检查）。
   - `begin(ctx)` 记录/校验 `mode`；`toolsFor(mode)` 过滤；`runtime.prepareComputerTools` 改用 `toolsFor`。
   - dry-run 的 observe 分支：不调用激活路径；背景可读的只读观察复用既有 `observationTarget`/`target(task, false)`；最小化窗口不可读时返回说明而非激活。
-  - 在 dry-run 的工具/回合指引中注明预演结束后不自动续执行；不改变普通模式行为（后续 Task 10 可用 live 验证）。
+  - 在 dry-run 的工具/回合指引中注明预演结束后不自动续执行；不改变普通模式行为（同时用脚本化模型检查预演事实/假设/步骤，Task 10 再作 live 验证）。
 - [ ] **Step 4: 复跑通过**（同上命令）。
 - [ ] **Step 5: 提交**
   ```bash
@@ -161,17 +175,17 @@
 - Consumes: Task 1 `autoBackgroundAllowsTool`；Task 2 `computerMode`；现有 `windows-mcp.ts` `target()/observationTarget()/makeNativeTool()` 与 fake peer 测试模式。
 - Produces:
   - `WindowsMcpOptions.confirmForeground?(request: { app: string; title: string; path: string; action: string }, ctx: ToolContext): Promise<'allow-once' | 'skip-step' | 'stop-task'>`
-  - Auto 行为：`Computer observe`/只读工具可在后台已选窗口执行（不激活）；Windows 下 `computer_set_value`/`computer_invoke` 在后台窗口执行且不激活（使用引擎后台语义，显式禁止前台 fallback；引擎若声明不支持/需要前台则视为不可后台执行、零派发）；其余会产生窗口副作用或需要焦点的工具（`click`/`double_click`/`move`/`drag`/`scroll`/`type_text`/`keypress`/`focus`/`close_window`/`move_window`/`activate_window`）在后台目标上先调 `confirmForeground`：`allow-once` 后走现有激活+观察+动作路径一次，`skip-step` 返回未执行且零派发，`stop-task` 终止当前任务且零派发；已在前台则沿用现有前台检查、不额外询问；macOS 的语义写入同样需前台确认。
+  - Auto 行为：`Computer observe`/只读工具可在后台已选窗口执行（不激活）；Windows 下 满足 §1.1 的 `computer_set_value` 在后台窗口执行且不激活（使用引擎后台语义，显式禁止前台 fallback；引擎若声明不支持/需要前台则视为不可后台执行、零派发）；其余会产生窗口副作用或需要焦点的工具（`click`/`double_click`/`move`/`drag`/`scroll`/`type_text`/`keypress`/`focus`/`close_window`/`move_window`/`activate_window`）在后台目标上先调 `confirmForeground`：`allow-once` 后走现有激活+观察+动作路径一次，`skip-step` 返回未执行且零派发，`stop-task` 终止当前任务且零派发；已在前台则沿用现有前台检查、不额外询问；macOS 的语义写入同样需前台确认。
   - `runtime.ts`：`confirmForeground` 用现有 `session.askQuestionOutcome` 显示「允许一次 / 跳过此步 / 停止任务」；取消/无交互按拒绝处理；不新增权限存储或审批类型。
 - [ ] **Step 1: 写失败测试** `efficiency-auto.test.mjs`
-  - fake peer/nativeDriver 初始目标 `foreground:false`，`autoBackgroundAllowsTool` 的读/写工具集合：`Computer observe`、`computer_snapshot`、`computer_set_value`、`computer_invoke` 不触发 `BudingxActivate`/`native.perform`，引擎按批处理路径收到正确窗口范围与语义参数，读回/验证结果正常。
+  - fake peer/nativeDriver 初始目标 `foreground:false`，`autoBackgroundAllowsTool` 的读/写工具集合：`Computer observe`、`computer_snapshot`、满足条件的 `computer_set_value` 不触发 `BudingxActivate`/`native.perform`，引擎按批处理路径收到正确窗口范围与语义参数，读回/验证结果正常。
   - `computer_set_value` 的引擎回执为 `unconfirmed` 时不自动重试、不尝试前台 fallback；`computer_click` 在后台且 `confirmForeground` 返回 `skip-step` 时零激活、零点击、零询问重复；`allow-once` 时 `BudingxActivate`/激活仅一次且点击只派发一次；`stop-task` 时任务停止、零派发；已在后台且用户拒绝时下一次同调用仍按规则重新询问或拒绝（不缓存确认）。
   - normal 模式对后台窗口写入仍按原前台规则拒绝（旧回归不变）；macOS 平台语义写入需 `confirmForeground` 且允许前零派发。
 - [ ] **Step 2: 运行确认失败**
   Run: `npm run build && node --test src/computer/test/efficiency-auto.test.mjs`
   Expected: 新断言 FAIL。
 - [ ] **Step 3: 实现**
-  - `makeNativeTool`/`makeTool`/coordinator 的目标检查按 `task.mode === 'auto'` 放宽到 `target(task, false)` 并补 `needsObservation`/观察代次/敏感内容/授权检查；写工具设置 `windows-mcp.ts` 所需的引擎后台参数（检查引擎 schema；若 `set_value` fallback 默认会前台化，则显式禁用/校验；`invoke` 用其后台动作）。
+  - `makeNativeTool`/`makeTool`/coordinator 的目标检查按 `task.mode === 'auto'` 放宽到 `target(task, false)` 并补 `needsObservation`/观察代次/敏感内容/授权检查；写工具设置 `windows-mcp.ts` 所需的引擎后台参数（检查引擎 schema；显式禁用 fallback，补齐 Windows 引擎原生 ValuePattern 校验与读回；不将 invoke 直接当成后台写入）。
   - 在所有需要前台的入口前集中调用 `confirmForeground`（每动作一次），`stop-task` 走现有停止路径；确保确认前无 `overlay.show` 之外的副作用（不移动、不激活）；不再自动升级或尝试键盘。
   - `runtime.ts` 实现确认适配器（中文/英文文案沿用现有 `pick`/命令语言）；不新增存储。
 - [ ] **Step 4: 复跑通过**（同上命令；再跑 `node --test src/computer/test/windows-mcp.test.mjs src/computer/test/native-recovery.test.mjs` 防回归）。
@@ -310,10 +324,10 @@
     - 仅当 Computer Use 已开启、完全权限、计划模式不活动且有当前会话最近授权窗口（由观察/选择记录）时执行；不创建模型回合、不调用模型 Provider、不写会话消息、不增加模型请求/Token/步骤；
     - `screenshot`：读取该窗口图像，不激活、不置前、不写文件、不作为模型附件；返回本地文本（应用、窗口标题、像素尺寸、短 SHA-256 前缀）；
     - `scroll`：仅当目标当前在前台、窗口/指针命中/授权/观察仍有效时调用现有单步滚动一次；失败/不可派发返回文本且不重试；不新增系统输入授权层。
-  - `runtime.ts` 的 `computerQuick`：`screenshot` 同步调 host.quick 并返回文本；`scroll` 先返回确认/提示文本（说明 5 秒内切回目标窗口），同时启动仅一个的计时 watcher 轮询窗口列表驱动 `createQuickScrollGate`，`ready` 且目标前台有效时调用 `host.quick({kind:'scroll',direction}, …)` 一次；被新快捷、`/computer stop`、撤权、关闭开关、接管、任务切换或超时取消；不产生被动提示行（只可在命令结果/状态中有依据地显示）。
+  - `runtime.ts` 的 `computerQuick`：`screenshot` 同步调 host.quick 并返回文本；`scroll` 先主动确认，确认后限 5 秒，以原生焦点事件和最终检查驱动交接，不依赖窗口轮询，`ready` 且目标前台有效时调用 `host.quick({kind:'scroll',direction}, …)` 一次；被新快捷、`/computer stop`、撤权、关闭开关、接管、任务切换或超时取消；不产生被动提示行（只可在命令结果/状态中有依据地显示）。
   - `/computer --quick screenshot` 返回本地文本，不返回 prompt；`scroll` 返回已确认提示，模型请求数保持 0（L1 假 Provider 捕获）。
 - [ ] **Step 1: 写失败测试**
-  - `src/computer/test/quick.test.mjs`：门状态机：目标已是前台→ready；其他窗口先于目标成为前台→cancelled；目标在 5 秒内成为前台→ready；超时→cancelled；目标最小化/消失→cancelled；ready 后再次 evaluate 不变；边界 `now` 由调用方传入（不读真实时钟）。
+  - `src/computer/test/quick.test.mjs`：门状态机：未经确认或未观察交接→拒绝；其他窗口先于目标成为前台→cancelled；目标在 5 秒内成为前台→ready；超时→cancelled；目标最小化/消失→cancelled；ready 后再次 evaluate 不变；边界 `now` 由调用方传入（不读真实时钟）。
   - `src/tui/test/sp013-computer-quick.test.mjs`：用假 `CommandContext` 调 `/computer --quick screenshot` 与 `--quick scroll down`，断言 `computerQuick` 被调用、命令结果不含 `prompt`、模型 Provider 请求数/Tokens 不增加；`--quick bad` 不调用、不进入模型；通过 fake host 单元验证 `quick` 的 screenshot 不调用任何激活/写入且不返回图片附件；scroll 仅当目标在前台且 gate ready 时调用滚动一次，切错窗口/超时零滚动。按现有 TUI 命令测试入口构造，不 mock 被测命令解析。
 - [ ] **Step 2: 运行确认失败**
   Run: `npm run build && node --test src/computer/test/quick.test.mjs src/tui/test/sp013-computer-quick.test.mjs`
@@ -387,7 +401,7 @@
     - `summarizeRuns(runs: EfficiencyRun[]): { groups: Array<{ scenario; platform; evidence; variant; runs: number; success: { passed: number; total: number; rate: number }; medians: {...}; p95: { wallMs: number | null; samples: number; sufficient: boolean }; gates: {...} }>; failures: string[] }`
     - 规则：按 scenario/platform/evidence/variant 分组；成功率用 passed/total（失败/漏跑计入分母并在 failures 标记缺样本）；中位数用有效样本；P95 仅在 ≥20 个有效样本时计算，否则 `null` 且 `sufficient:false`；拒绝重复提交（`duplicateSubmits>0` 标记 gate 失败）并去重完全相同的 `(scenario,platform,evidence,variant,run)` 重复记录；`evidence` 三表分开且不互相合并；不得把 fixture 结果当作 desktop/live。
     - CLI：`node scripts/eval/computer-efficiency.mjs --input <runs.json> [--baseline <sha>] [--candidate <sha>]` 打印报告/JSON；`--self-test` 用内置固定样本验证聚合器（不访问真实桌面/模型/网络）。
-  - 固定任务集与执行协议：可批处理后台表单（5–10 字段）、自适应 5–10 步、观察密集小变化、观察后窗口变化恢复、快捷截图/滚动、预演；基线 `ca122e4` 与候选版本同机配对、随机顺序、warm-up；成功判定用应用终态/测试窗口事件或服务端记录；真实桌面/真实模型需要用户授权环境，未执行标 UNVERIFIED。
+  - 固定任务集与执行协议：可批处理后台表单（5–10 字段）、自适应 5–10 步、观察密集小变化、观察后窗口变化恢复、快捷截图/滚动、预演；基线 `2ac8683` 与候选版本同机配对、随机顺序、warm-up；成功判定用应用终态/测试窗口事件或服务端记录；真实桌面/真实模型需要用户授权环境，未执行标 UNVERIFIED。
   - `efficiency-baseline.md` 记录执行环境（OS 构建、显示缩放、应用版本、模型、分支/commit）、每条场景逐次 run JSON 路径/摘要、成功率分子/分母、中位数、P95 样本数、安全计数（焦点/指针/剪贴板/重复提交）、对照结论与缺项；不允许只填「提升 x%」而无原始 run。
 - [ ] **Step 1: 写失败测试** `src/computer/test/efficiency-eval.test.mjs`
   - 用内存 run 数组断言：按 scenario/platform/evidence/variant 分组；失败/漏跑计入分母；重复完全相同记录按约定处理并报告；`evidence` 不同不合并；成功率 0/1 边界；中位数奇数/偶数；19 个有效样本 P95=null/sufficient=false，20 个样本计算；`duplicateSubmits>0` 或干扰计数>0 使安全 gate 失败；`modelRequests`/`toolCalls` 的候选相对基线下降达标/不达标判定；`--self-test` 或导出函数可在不启动桌面/模型的情况下运行。
@@ -422,7 +436,7 @@
   - `runtime.newSession(): { ok: boolean; sessionId?: string; message?: string }`，并注入 CLI 的 `CommandContext.newSession`：
     - `!canSwitchSession()` → `ok:false` 且带原因，不改 ID/历史/写入者，不取消运行中任务。
     - 有持久化与 `writer`：生成新 UUID，调用 `sessionStore.create({ permissionMode })`（或等价新会话创建 API）创建全新转录与写入锁，再切换到新会话（沿用/抽取 `resumeSession` 的切换步骤：`session.adoptIdentity({ id, transcript })`、释放旧 writer、`teamHost.unbindSession`、保持权限模式、清空历史/使用量）；任一步失败→释放新锁/清理未用新转录、旧会话与写入者不变、返回 `ok:false`。
-    - 无持久化/固定会话：调用 `Session.resetForNewSession(newId)`，在内存中换新 ID、清消息/用量/缓存并发出让 TUI 刷新的现有事件；返回 `ok:true` 并在消息中说明未保存。
+    - 固定身份宿主拒绝切换；无持久化：调用 `Session.resetForNewSession(newId)`，在内存中换新 ID、清消息/用量/缓存并发出让 TUI 刷新的现有事件；返回 `ok:true` 并在消息中说明未保存。
   - `Session.resetForNewSession(id: string): void`：仅在 `state==='idle'`、无未完成回合/待处理问题时执行；复用 `clearHistory()` 的重置规则但换新 ID、不依赖 transcript；`clearHistory()` 原行为不变。
   - `SessionStore.create(options?: { permissionMode?: PermissionMode }): SessionChangeResult`：不读取/复制来源历史，生成新 UUID，写入带 `session_started`（新会话默认标题）与所需 `permission_mode` 的新转录；不写消息/工具步骤；旧会话文件不改动；失败不留下污染旧会话的状态。
 - [ ] **Step 1: 写失败测试**
