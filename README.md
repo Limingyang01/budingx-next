@@ -1,41 +1,93 @@
-# budingx-next
+# budingx
 
-**源码候选 0.13.5（SP013，prepared）。** macOS 15+ Computer Use 文件发送已通过维护者真机复测。此版本还支持运行中补充指令、浏览器下载与工作区图片读取。正式发布由维护者在 GitHub Actions 手动触发。[发行说明](release-notes/v0.13.5.md)
+[![npm](https://img.shields.io/npm/v/budingx.svg?label=npm)](https://www.npmjs.com/package/budingx)
+![Node](https://img.shields.io/badge/node-%3E%3D22.18-339933)
+![License](https://img.shields.io/badge/license-MITNC--1.0-blue)
 
-**0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
+**在终端里完成定位问题、修改代码、运行测试与提交前审查的 Coding Agent。**
 
-**0.12.3 此前已发布。** 工具续请求的缓存前缀复用和 CLI 用量显示已修正。[0.12.3 发行说明](release-notes/v0.12.3.md)
+budingx 是一个独立实现的终端 Coding Agent，面向 OpenAI 兼容 API，也支持 Anthropic Messages 协议。它把多轮对话、文件/命令工具、权限控制、会话持久化、子代理、技能、MCP 与 Computer Use 收在同一个交互式 TUI 中；同一套核心也支持无头 CLI 与 `budingx serve` 宿主入口。
 
-**0.12.2 此前已发布。** 此版本加入底部缓存命中率和三桶用量。[0.12.2 发行说明与发布回执](release-notes/v0.12.2.md)
+**当前源码版本：0.13.5（SP013，处于 prepared 状态，等待维护者在 GitHub Actions 手动发布）；npm `latest` 仍为 0.13.4。** 版本状态以 [发布台账](release-ledger.json) 为准，变更见 [发行说明](release-notes/) 。
 
-0.12.0 交付了 SP012 浏览器操作与团队管理。全自动模式下可用 `/browser` 驱动本机 Chromium，填写表单、查看页面错误、上传下载并保存截图证据。 [0.12.0 发行说明](release-notes/v0.12.0.md)
+## 安装与快速开始
 
-0.12.0 同步更新团队管理：跨工作区发现并复用用户级团队，删除已关闭团队时确认回收其工作树。
+需要 **Node.js >=22.18** 与 npm，不需要 Bun，也不需要常驻桌面应用。
 
-此前的 0.11.2 支持从 `/t` 选择 `/team`、团队成果交接和退出时提示恢复命令。 [0.11.2 发行说明与回执](release-notes/v0.11.2.md)
+```powershell
+npm install -g budingx@latest
+budingx --help
+```
 
-独立开发 Coding Agent 的仓库。0.9.1（SP009 补丁：主循环去固定回合上限、上下文窗口动态化与模型摘要压缩、子代理默认无预算与通知系统化、技能多级别与 `/skillify` `/reload-skills`）。0.9.0 交付 SP009 TUI 独立交付和 npm 发布工程：触发技能不再把提示词打进会话、`/export` 可选择导出哪个会话、全自动档位不再被工作区边界拦截，并交付干净安装/升级/卸载/回退门禁与发布判定工具链。SP008 能力包括 `budingx serve` 宿主入口（进程内/stdio/WebSocket）、版本化 NDJSON 宿主契约、活动会话归属与崩溃接管、共享配置/历史并发安全，owner 进程与交互 TUI 共用同一份 MCP/hooks 配置。SP007 能力包括：子代理执行（Agent/TaskOutput/TaskStop、`/agents` 面板与代理卡片）、多模态上下文（图片粘贴、`/image` 附件入口、PNG 缩放）、Anthropic 协议适配、ToolSearch 延迟加载、运行时诊断（`/status` `/stats` `/doctor`）与评估回归 runner；并延续 SP006 的四区终端骨架与帧级刷新、上下文键位、状态栏外部命令、项目指令、技能发现、MCP 客户端、受控 hooks、WebFetch、无头 stream-json 与命令注册表三型。**0.9.0 已由 [GitHub Actions 运行 #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785) 发布**（此前 0.8.0 由 [运行 #45010118350](https://github.com/Limingyang01/budingx-next/actions/runs/45010118350) 发布，0.7.0 由 [运行 #27](https://github.com/Limingyang01/budingx-next/actions/runs/44921288352) 发布）。 产品全貌见 [产品说明书](PRODUCT.md)，使用说明见 [TUI README](src/tui/README.md)。
+配置模型端点后运行 `budingx` 进入交互界面（PowerShell 示例，数值替换为你的真实配置）：
 
-默认主分支为 `master`；新项目统一使用 Node.js + TypeScript，不引入 Bun。
+```powershell
+$env:BUDINGX_BASE_URL = "https://api.example.com/v1"
+$env:BUDINGX_MODEL = "your-model"
+$env:BUDINGX_API_KEY = "your-api-key"
+budingx
+```
 
-目标是从自己的需求与公开协议出发实现核心，**当前交付为 TUI 单端（路线图 r8）**。Desktop、VS Code、远程/H5 与 IM 已移出当前 SP，SP008 保留通用宿主边界。现有项目的界面、工具和模块必须经过来源/许可/依赖审计，不能直接视为可复用实现。
+也可在 TUI 内通过 `/models` 管理模型档案与凭据。配置优先级为 **命令行参数 > `BUDINGX_*` 环境变量 > 已保存档案**；不要提交真实密钥或将其放进命令参数。`BUDINGX_BASE_URL` 是 API 前缀（客户端会追加 `/chat/completions`），需要 SSE 流式响应与 `[DONE]` 终止符。安装版不会加载仓库根目录的 `.env.e2e.local`，该文件仅用于本地开发测试。
 
-- [产品说明书](PRODUCT.md)
-- [文档导航](docs/index.md)
-- [产品目标与待确认项](docs/product-brief.md)
-- [独立实现边界](docs/independent-development.md)
-- [架构方向草案](docs/architecture.md)
-- [开发与技能维护](docs/development.md)
-- [迁移记录](docs/migration/README.md)
-- [协作约定](AGENTS.md)
-- [第三方声明](THIRD-PARTY-NOTICES.md)
+## 功能概览
 
-本次不包含旧产品源码、构建产物、系统提示词、用户配置或聊天历史。自有新增内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 源码可用许可。历史 MIT 内容与第三方组件沿用原许可。当前发布状态以 release-ledger.json 为准。已迁入的第三方开发技能按各自许可证保留声明。
+- **终端优先的交互体验**：四区终端布局、帧级差分渲染、多行输入、`@` 引用文件、图片粘贴与 `/image`、`/plan` 规划模式、`/btw` 旁路提问、`/rewind` 检查点、`/context` 上下文占用、`/compact` 手动压缩。
+- **完整编码闭环**：工作区文件读取/搜索/编辑（改动预览与 `/undo`）、受控命令执行、Git 工作树管理、三档权限（仅可查看 / 工作区内修改 / 完全权限）、审批、规则 `/rules` 与拒绝记录；支持无头 `--prompt` 与 `--output-format text|json|stream-json`。
+- **会话与多任务**：会话持久化、`/resume`/`/continue` 恢复、`/branch` 派生、`/rename`、`/sessions`、`/export`；`/tasks` 管理后台命令与子代理；`/agents` 面板；`/team` 团队任务与工作树协作。当前 `/new`、`/reset` 是 `/clear` 的别名（清空当前会话历史，保留项目规则）。
+- **桌面与浏览器操作**：全自动模式下可用 `/browser` 驱动本机 Chromium；`/computer-permissions` 授权应用后，模型可通过 `Computer` 与 `computer_*` 工具在已授权窗口操作，也支持用 `/computer <任务>` 发起任务。支持 Windows 与 macOS 15+，内置按 MIT 来源维护的引擎/组件，运行时无需另装 Python、Swift 或编译器。
+- **扩展能力**：项目/用户/内置技能与 `/skills`、`/reload-skills`；MCP 客户端（`/mcp`，含 stdio 与远程连接）；受控 hooks；状态栏外部命令；`budingx serve` 的进程内/stdio/WebSocket 宿主契约。
+- **多模型与多模态**：模型档案管理、流式工具调用、OpenAI 兼容与 Anthropic 协议适配、图片输入与终端图片缩放、用量与缓存指标展示。
 
-迭代统一按 [SP 管理说明](SP/README.md)执行；[16 轮迭代路线图 r8](docs/iteration-plan.md)记录当前交付及依赖。SP001 已验收；SP002 已发布；SP003 已发布至 0.3.6；SP004 随 0.4.0 发布；SP005 随 0.5.0 发布，0.5.1 为同轮复审修复，0.5.2 为同轮长会话优化，均已发布。
+> Computer Use 需要当前交互桌面会话与完全权限；锁屏、UAC 或更高权限运行的应用会阻止操作。macOS 需为运行 budingx 的终端/编辑器授予“屏幕录制”“辅助功能”（部分输入路径还需要事件合成/输入监控）权限。完整功能、限制与数据说明见 [产品说明书](PRODUCT.md)。
 
-当前单仓布局：外层管理文档/SP/Skills 和编排，产品统一放 src/，不建子仓或 packages/；见 [仓库布局](docs/repository-layout.md)。产品用户数据统一使用当前用户 home 下 ~/.budingx，不读取 ~/.claude。版本按 [SemVer/SP 规范](docs/versioning.md)管理。
+## 常用命令
 
-推荐 TUI 发布方式现为 [GitHub Actions + npm Trusted Publishing](docs/github-actions-npm.md)：在 Actions 手动 Run workflow，无需 NPM_TOKEN secret。首次建包及账号授信仍需维护者在个人可信设备上验证，未配置前不宣称可发布。
+| 命令 | 作用 |
+| --- | --- |
+| `/help` | 查看会话命令与已发现技能 |
+| `/models` | 管理模型档案与凭据 |
+| `/permission` | 查看或切换权限模式（`read` / `workspace` / `full`） |
+| `/plan` | 进入/退出只读规划模式 |
+| `/context`、`/compact` | 查看上下文占用、手动压缩历史 |
+| `/clear`、`/new`、`/reset` | 清空当前会话历史（三者当前等价，保留项目规则） |
+| `/resume`、`/continue`、`/sessions` | 恢复/列出工作区保存的会话 |
+| `/branch`、`/rename`、`/export` | 派生独立会话、命名、导出 |
+| `/rules`、`/undo`、`/diff`、`/rewind` | 权限规则、撤销改动、工作区差异、检查点回滚 |
+| `/computer-permissions`、`/computer <任务>` | 管理 Computer Use 应用授权、执行桌面任务或急停 |
+| `/browser`、`/team`、`/tasks` | 浏览器任务、团队协作、后台任务/子代理 |
+| `/status`、`/stats`、`/doctor` | 状态、用量与安装/配置诊断 |
 
-使用 `npm install -g budingx@latest` 安装或升级。当前公开版本为 [budingx@0.12.3](https://www.npmjs.com/package/budingx/v/0.12.3)。发布历史见 [发布台账](release-ledger.json)。
+完整命令表与参数见 [产品说明书](PRODUCT.md)；版本历史见 [发行说明](release-notes/)。
+
+## 文档
+
+- [产品说明书](PRODUCT.md)：功能、使用说明、限制与版本历史（面向使用者的单份事实入口）
+- [文档导航](docs/index.md)：架构、开发、验证与迭代文档索引
+- [TUI 详细说明](src/tui/README.md)：Computer Use、团队、浏览器等较新能力的说明
+- [开发与发布](docs/development.md)：构建、测试、打包与发布前验证
+- [独立实现与复用边界](docs/independent-development.md)：来源、许可与第三方资产规则
+- [第三方声明](THIRD-PARTY-NOTICES.md)：第三方组件、源码复用与许可证
+
+## 开发与验证
+
+需要 Node.js >=22.18。仓库为单仓布局：文档、SP 迭代与技能在外层，产品源码统一在 `src/`（`core`、`provider`、`storage`、`host`、`tui` 等），不建立子包或子模块。
+
+```powershell
+npm ci
+npm run build
+npm run dev       # 构建后启动本地 TUI（开发用，可读取 .env.e2e.local）
+npm test          # 产品单元/协议/进程回归 + 模块边界与维护检查
+npm run spec:check
+npm run skills:check
+npm run merge:gate
+```
+
+`npm start` 仅用于本地开发测试（自动加载根目录可选的 `.env.e2e.local`）；安装后的 `budingx` 不读取该文件。仓库外真实打包/安装验证使用 `node scripts/release/pack-smoke.mjs`；发布由维护者在 GitHub Actions 手动触发，使用 npm Trusted Publishing，不需要 `NPM_TOKEN` secret。更多验证层次与平台要求见 [开发指南](docs/development.md)。
+
+## 数据与许可
+
+- 产品数据统一存放在当前用户 home 下的 `~/.budingx`（配置、凭据、会话、记忆、浏览器与桌面运行数据等），不会读取或自动迁移 `~/.claude`。卸载程序不会删除 `~/.budingx`，请按需自行清理。
+- 当前交付范围是 **TUI 单端**（路线图 r8）；Desktop、VS Code、远程/H5 与 IM 不在当前 SP 范围，SP008 保留通用宿主契约。
+- 自有新增内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)；历史 MIT 内容与第三方组件保留各自许可。第三方声明与源码复用记录见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+- 协作与仓库约定见 [AGENTS.md](AGENTS.md)，迭代按 [SP 管理说明](SP/README.md) 与 [迭代路线图](docs/iteration-plan.md) 执行。
