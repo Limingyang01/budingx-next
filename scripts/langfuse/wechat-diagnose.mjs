@@ -167,7 +167,7 @@ async function selfTest(env) {
 }
 
 async function startTui(env, args = []) {
-  const child = spawn(process.execPath, ['--env-file-if-exists=.env.e2e.local','src/tui/dist/tui/cli.js', ...args], {
+  const child = spawn(process.execPath, ['--import', './scripts/local-env.mjs', 'src/tui/dist/tui/cli.js', ...args], {
     cwd: root, stdio: 'inherit', env: { ...process.env, ...env }
   })
   const [code] = await once(child,'close')

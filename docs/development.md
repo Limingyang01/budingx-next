@@ -28,7 +28,7 @@ node --test src/browser/test/e2e/*.test.mjs
 
 Windows 和 macOS 在仓库根目录统一执行 `npm run dev`。先构建当前代码和平台组件，构建成功后自动检查 Langfuse、启动 TUI 并透传 `--` 后的参数。已配置的本机服务离线时会尝试启动。输入 `/exit` 正常退出后可以查看上报批次统计和桌面诊断文件路径。详见 [Langfuse 测试入口](../ops/langfuse/README.md)。
 
-根目录 `npm start` / `npm run start` 仅用于本地开发测试，使用 Node 原生 `--env-file-if-exists=.env.e2e.local` 自动加载本地测试模型，不写入持久化档案、不打印密钥。没有文件时正常继续；显式进程环境优先。正式安装的 `budingx` 入口不读取该文件，真实环境自行配置。预算与请求数只由显式 live e2e 脚本执行，交互启动不会执行这类计数限制。
+根目录 `npm start` 和 `npm run dev` 通过 `scripts/local-env.mjs` 加载可选的 `.env.e2e.local`。模型配置优先级：命令行参数 > 显式进程环境变量 > 已记住的模型档案 > 开发文件；有有效选择时不从开发文件注入 `BUDINGX_MODEL`、`BUDINGX_BASE_URL` 或 `BUDINGX_API_KEY`，其余开发配置照常加载。选择模型只记录已保存档案 ID，不写回环境密钥。安装后的 `budingx` 不自动读取本地测试文件。预算与请求数只由显式 live e2e 脚本执行。
 
 ```powershell
 npm ci --ignore-scripts --no-audit --no-fund

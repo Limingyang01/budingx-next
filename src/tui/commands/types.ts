@@ -9,7 +9,7 @@ import type { CredentialStore } from '../../storage/credentials.js'
 import type { ResolvedConfig } from '../../storage/profiles.js'
 import type { PermissionsStore } from '../../storage/permissions.js'
 import type { SessionSearchEntry } from '../../storage/session-store.js'
-import type { discoverModelMetadata, discoverModels, probe } from '../../provider/openai.js'
+import type { discoverModelMetadata, discoverModels } from '../../provider/openai.js'
 import type { BudingPermissionPolicy, PermissionRule } from '../../workspace/policy.js'
 import type { ChangeRecord, UndoOutcome } from '../../workspace/checkpoint.js'
 import type { Workspace } from '../../workspace/paths.js'
@@ -77,7 +77,6 @@ export type CommandContext = {
   getConfig: () => ResolvedConfig
   setConfig: (config: ResolvedConfig) => void
   exit: () => void
-  probe?: typeof probe
   discoverModels?: typeof discoverModels
   /** SP009 0.9.1 LC-01：拉取模型列表时一并读取服务端报告的上下文窗口。 */
   discoverModelMetadata?: typeof discoverModelMetadata

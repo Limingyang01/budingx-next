@@ -1,6 +1,6 @@
 // SP006 §6.4：配置类命令迁移（行为与 0.5.4 一致）。
 import { maskKey } from '../../storage/profiles.js'
-import { selectProfile } from '../model-management.js'
+import { activeProfile, selectProfile, uniqueModelMatch } from '../model-management.js'
 import type { CommandRegistry } from './registry.js'
 import { contextCommand, costCommand, effortCommand } from '../commands.js'
 import { outcomeResult, pickFor } from './util.js'
@@ -40,9 +40,11 @@ export function registerConfigCommands(registry: CommandRegistry): void {
       if (stored.models.length === 0) {
         return outcomeResult({ handled: true, message: pick('尚未存储模型档案', 'No model profiles stored yet') })
       }
+      const config = context.getConfig()
+      const current = activeProfile(stored, config) ?? uniqueModelMatch(stored, config)
       const lines = stored.models.map(
         (profile) =>
-          `${profile.id === stored.defaultModelId ? '*' : ' '} ${profile.label} — ${profile.model} (${profile.baseUrl})`
+          `${profile.id === current?.id ? '*' : ' '} ${profile.label} — ${profile.model} (${profile.baseUrl})`
       )
       return outcomeResult({ handled: true, message: lines.join('\n') })
     }
@@ -70,7 +72,11 @@ export function registerConfigCommands(registry: CommandRegistry): void {
           error: pick(`未知模型档案：${args}`, `Unknown model profile: ${args}`)
         })
       }
-      selectProfile(context, profile)
+      try {
+        selectProfile(context, profile)
+      } catch {
+        return outcomeResult({ handled: true, error: pick('未能切换并记住模型，请重新打开模型管理', 'Could not select and remember the model; reopen the manager') })
+      }
       return outcomeResult({
         handled: true,
         message: pick(

@@ -232,6 +232,15 @@ test('G08 方向键单独移动可见光标而不依赖下一次输入', async (
   assert.ok(ui.raw().slice(third).includes('\x1b[5G'))
 })
 
+async function startDiscovery(ui) {
+  await ui.send('e')
+  const discover = />\s*(拉取模型列表|Fetch model list)/
+  for (let step = 0; step < 10 && !discover.test(ui.last()); step++) await ui.send('\t')
+  assert.match(ui.last(), discover)
+  await ui.send('\r')
+  assert.match(ui.last(), /正在请求|Requesting/)
+}
+
 test('G04/G07 异步命令阻止新提示词和自动队列抢跑', async (t) => {
   let release
   const gate = new Promise((r) => (release = r))
@@ -246,18 +255,20 @@ test('G04/G07 异步命令阻止新提示词和自动队列抢跑', async (t) =>
     },
     [],
     {
-      probe: async () => {
+      discoverModelMetadata: async () => [],
+      discoverModels: async () => {
         await gate
-        return { ok: true, message: 'ok' }
+        return []
       }
     }
   )
   seed(ui, 'a', 'b')
   await openModels(ui)
-  await ui.send('t')
+  await startDiscovery(ui)
   assert.equal(models.length, 0)
   release()
   await pause(120)
+  await ui.send('\x1b')
   await ui.send('\x1b[B')
   await ui.send('\r')
   await ui.send('hello')
@@ -281,9 +292,10 @@ test('G07 自动队列等待回合边界的异步命令', async (t) => {
     },
     [],
     {
-      probe: async () => {
+      discoverModelMetadata: async () => [],
+      discoverModels: async () => {
         await probeGate
-        return { ok: true, message: 'ok' }
+        return []
       }
     }
   )
@@ -295,11 +307,12 @@ test('G07 自动队列等待回合边界的异步命令', async (t) => {
   await ui.send('\r')
   releaseTurn()
   await pause(500)
-  await ui.send('t')
+  await startDiscovery(ui)
   assert.equal(n, 1)
   releaseProbe()
   await pause(120)
   assert.equal(n, 1)
+  await ui.send('\x1b')
   await ui.send('\x1b')
   await pause(530)
   assert.equal(n, 2)
@@ -319,17 +332,19 @@ test('G07 排在延迟提示词后面的 clear 仍等待新回合结束', async 
     },
     [],
     {
-      probe: async () => {
+      discoverModelMetadata: async () => [],
+      discoverModels: async () => {
         await probeGate
-        return { ok: true, message: 'ok' }
+        return []
       }
     }
   )
   seed(ui, 'a')
   await openModels(ui)
-  await ui.send('t')
+  await startDiscovery(ui)
   releaseProbe()
   await pause(120)
+  await ui.send('\x1b')
   await ui.send('\x1b')
   await ui.send('hello')
   await ui.send('\r')

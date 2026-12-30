@@ -55,11 +55,9 @@ Configuration priority is **CLI arguments > BUDINGX\_\* environment > stored pro
 
 ## Model profiles
 
-Run `/models` to open the manager. The cursor selects a row; Enter switches profiles and S sets the startup default without switching. The header shows the active model and any CLI or environment override. An override marks a saved row only if its model, endpoint and protocol match uniquely. A display match never selects credentials.
+Run `/models` to open the manager. On the 0.13.6 feature branch, Enter switches to the highlighted profile and remembers it for next time. The header and current marker show the active model. A temporary command-line or environment override does not change the remembered profile.
 
-Use N for a new profile, E to edit, D to delete, or A to add another model with the selected profile's saved endpoint and key. T sends a real chat probe and, when enabled, a tool-call probe; these may incur usage charges. O appears only for unused keys and requires confirmation before cleanup.
-
-Choose a provider template, paste an API key into the hidden field, and press Enter to load model IDs. Custom accepts a compatible base URL and a manually entered or discovered model ID. Save retains the profile. Save and use also selects it for the conversation. In 0.3.2, use Space to mark several discovered models before pressing Enter. They share one saved endpoint and key. Use A on an existing model to add another under its saved configuration. Editing a shared endpoint or key affects its group; deleting a model keeps the key until the last group member is removed. `/provider` has been removed in 0.3.1.
+Use N to create, E to edit, D to delete, and Esc to return. Choose a provider template, paste a key into the hidden field and press Enter to load the model list. Custom also accepts a manually entered model ID. When creating profiles, select multiple models with Space to share one endpoint and key. Editing a shared endpoint or key affects its group; deleting one member does not remove the key while others still use it. Save keeps the profile without switching; Save and use remembers your choice.
 
 In piped input, `/models` lists profiles and `/model NAME` selects one. Interactive changes to profiles are available in the manager. See the repository's PRODUCT.md for examples and permissions.
 
@@ -78,10 +76,10 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /help — list commands, including /team. /bashes is an alias for /tasks and /quit is an alias for /exit.
 - /config — show endpoint, model, key state (masked) and the configuration source
 - /models — open the model manager (list profiles in a pipe)
-- /model NAME — switch the model; the conversation is kept and the switch applies from the next turn
+- /model NAME — select and remember a profile without clearing the conversation; applies from the next turn
 - /clear or /reset — clear the current conversation without changing its identity (input history and pending prompts remain)
 - /new — start an independent session when idle; resume saved sessions with /resume (0.13.6 feature branch, not released)
-- On the 0.13.6 feature branch, the footer shows the active model before reasoning effort. The manager distinguishes it from the startup default when command-line or environment settings override the profile.
+- On the 0.13.6 feature branch, the footer shows the active model before reasoning effort.
 - Windows turns combine actions with observations and guard against replaying unconfirmed text. BudingX ships the MIT-licensed DeepSeek CUA object API (Zod 4.6.6) and screenshot coordinate mapping. No DeepSeek Harness installation, account, CLI or service is required for desktop execution.
 - /computer --auto <task> or --dry-run <task> — prefer verified Windows background edits or preview existing authorized windows without acting. Use -- before literal flags.
 - /computer --quick screenshot or --quick scroll up/down — local capture summary or one confirmed Windows scroll on the observed window. No model call.

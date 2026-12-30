@@ -12,6 +12,68 @@ import { fixtureStores, frameWidths, mountTty } from './helpers/mount-tty.mjs'
 const baseUrl = 'https://fixture.invalid/v1'
 const effort = { current: () => 'medium', choices: ['low', 'medium', 'high'] }
 
+test('模型列表只保留当前标记，退役热键无副作用，Enter 记住选择', async testContext => {
+  const models = ['first', 'second'].map(model => createProfile({ label: model, model, baseUrl }))
+  const attempts = []
+  const ui = await mountTty(testContext, {
+    config: { model: 'first', profileId: models[0].id, baseUrl },
+    commandOverrides: {
+      discoverModels: async () => { attempts.push('discover'); return [] },
+      discoverModelMetadata: async () => [],
+      probe: async () => { attempts.push('test'); return { ok: true } }
+    }
+  })
+  testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
+  const file = { version: 1, models, defaultModelId: models[0].id, unrelated: { keep: true } }
+  ui.configStore.save(file)
+  ui.credentialStore.set('unused', 'fixture.invalid', 'unused-fixture')
+  await ui.send('/models\r')
+  assert.doesNotMatch(ui.last(), /A 添加|T 测试|O 清理|S 设为|\[默认\]/)
+  await ui.send('\x1b[B')
+  for (const key of 'atossATO') {
+    await ui.send(key)
+    assert.match(ui.last(), /> second/)
+    assert.equal(ui.config().model, 'first')
+    assert.deepEqual(ui.configStore.load(), file)
+    assert.deepEqual(attempts, [])
+  }
+  await ui.send('e')
+  assert.doesNotMatch(ui.last(), /测试连接|启动默认/)
+  await ui.send('\x1b')
+  await ui.send('\r')
+  assert.equal(ui.config().model, 'second')
+  const saved = ui.configStore.load()
+  assert.deepEqual(saved, { ...file, defaultModelId: models[1].id })
+  assert.equal(resolveStartupConfig(saved, ui.credentialStore, [], {}).model, 'second')
+  assert.equal(ui.credentialStore.list().length, 1)
+  assert.doesNotMatch(ui.raw(), /unused-fixture/)
+})
+
+test('只保存、取消或切换失败都不改上次选择，保存并使用和删除替代项随重启生效', testContext => {
+  const storage = fixtureStores()
+  testContext.after(() => rmSync(storage.root, { recursive: true, force: true }))
+  let config = { model: '', baseUrl, apiKey: '', timeoutMs: 1000, source: 'default' }
+  const stores = { ...storage, getConfig: () => config, setConfig: next => { config = next } }
+  const draft = { label: 'one', model: 'one', baseUrl, apiKey: '', tools: true }
+  const restart = () => resolveStartupConfig(storage.configStore.load(), storage.credentialStore, [], {})
+  const first = saveModel(stores, draft, false)
+  assert.equal(restart().model, '')
+  const second = saveModel(stores, { ...draft, label: 'two', model: 'two' }, true)
+  assert.equal(restart().model, 'two')
+  saveModel(stores, { ...draft, label: 'three', model: 'three' }, false)
+  assert.equal(restart().model, 'two')
+  assert.throws(() => selectProfile({ ...stores, configStore: { update() { throw Error('write failed') } } }, first))
+  assert.equal(config.model, 'two')
+  assert.equal(restart().model, 'two')
+  removeModel(stores, second.id, first.id)
+  assert.equal(config.model, 'one')
+  assert.equal(restart().model, 'one')
+  assert.throws(() => selectProfile(stores, second))
+  assert.equal(config.model, 'one')
+  removeModel(stores, first.id)
+  assert.equal(restart().model, '')
+})
+
 test('开发启动覆盖默认模型时定位唯一同端点同模型，移动光标不切换密钥或档案', async testContext => {
   const defaultItem = createProfile({ label: 'default', model: 'default', baseUrl: 'https://other.invalid/v1' })
   const current = createProfile({ label: 'active-model', model: 'active-model', baseUrl })
@@ -26,7 +88,7 @@ test('开发启动覆盖默认模型时定位唯一同端点同模型，移动�
   await ui.send('/model\r')
   assert.match(ui.last(), /当前模型：active-model.*环境变量/)
   assert.match(ui.last(), /> active-model \[当前\]/)
-  assert.match(ui.last(), /default \[默认\]/)
+  assert.doesNotMatch(ui.last(), /\[默认\]/)
   assert.doesNotMatch(ui.last(), /active-model · active-model/)
   await ui.send('\x1b[A')
   assert.match(ui.last(), /> other · active-model/)
@@ -52,7 +114,7 @@ test('同端点同名多档案不得猜测账号，未绑定模型单列，明�
   assert.doesNotMatch(ui.last(), /未绑定档案/)
 })
 
-test('窄屏里共享组和长名称不挤掉当前、默认标记', async testContext => {
+test('窄屏里共享组和长名称不挤掉当前标记', async testContext => {
   const models = ['one', 'two'].map(label => ({
     ...createProfile({ label, baseUrl, model: label + '-long-model-'.repeat(5) }),
     apiKeyRef: 'group:12345678-1234-1234-1234-123456789abc'
@@ -61,7 +123,8 @@ test('窄屏里共享组和长名称不挤掉当前、默认标记', async testC
   testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
   ui.configStore.save({ version: 1, models, defaultModelId: models[1].id })
   await ui.send('/models\r')
-  assert.match(ui.last(), /> two.*\[当前\] \[默认\]/)
+  assert.match(ui.last(), /> two.*\[当前\]/)
+  assert.doesNotMatch(ui.last(), /\[默认\]/)
   assert.ok(frameWidths(ui.last(), stringWidth).every(size => size <= 42))
 })
 
@@ -106,7 +169,7 @@ for (const fullScreen of [true, false]) {
   })
 }
 
-test('/model 打开后定位当前档案，默认标记、切换和下一次请求相互独立', async (testContext) => {
+test('/model 与列表确认都记住选择，并同步底栏和下一次请求', async (testContext) => {
   const models = Array.from({ length: 10 }, (_, index) => createProfile({
     label: 'work-' + index, model: 'model-' + index, baseUrl
   }))
@@ -119,14 +182,16 @@ test('/model 打开后定位当前档案，默认标记、切换和下一次请�
   await ui.send('/model work-9\r')
   await ui.send('/model\r')
   assert.match(ui.last(), /> work-9 · model-9 \[当前\]/)
-  assert.match(ui.last(), /work-8 · model-8 \[默认\]/)
+  assert.doesNotMatch(ui.last(), /\[默认\]/)
+  assert.equal(ui.configStore.load().defaultModelId, models[9].id)
   await ui.send('\x1b[A\r')
   assert.match(ui.last(), /model-8 · ⊙ 中 · \/effort/)
   await ui.send('hello\r')
   await ui.waitFor(() => calls.length === 1 && !ui.session.isBusy)
   assert.equal(calls[0].model, 'model-8')
   await ui.send('/models\r')
-  assert.match(ui.last(), /> work-8 · model-8 \[当前\] \[默认\]/)
+  assert.match(ui.last(), /> work-8 · model-8 \[当前\]/)
+  assert.equal(ui.configStore.load().defaultModelId, models[8].id)
 })
 
 for (const override of [{ BUDINGX_MODEL: 'env-model' }, { BUDINGX_BASE_URL: 'https://fixture.invalid/other' }]) {
@@ -140,27 +205,29 @@ for (const override of [{ BUDINGX_MODEL: 'env-model' }, { BUDINGX_BASE_URL: 'htt
     ui.configStore.save({ version: 1, models: [saved], defaultModelId: saved.id })
     await ui.send('/models\r')
     assert.doesNotMatch(ui.last(), /work · saved-model \[当前\]/)
-    assert.match(ui.last(), /work · saved-model \[默认\]/)
+    assert.doesNotMatch(ui.last(), /\[默认\]/)
     assert.ok(ui.last().includes('当前模型：' + config.model))
     let current = config
     const stores = { ...ui, getConfig: () => current, setConfig: next => { current = next } }
-    saveModel(stores, { ...saved, model: 'edited', apiKey: '', tools: false, startupDefault: true }, false)
+    saveModel(stores, { ...saved, model: 'edited', apiKey: '', tools: false }, false)
     assert.deepEqual(current, config)
     removeModel(stores, saved.id)
     assert.deepEqual(current, config)
   })
 }
 
-test('切换档案同步协议和视觉能力，切回旧档案清除上一个模型的设置', () => {
+test('切换档案同步协议和视觉能力，切回旧档案清除上一个模型的设置', context => {
   let config = { model: '', baseUrl, timeoutMs: 1500 }
-  const stores = {
-    getConfig: () => config, setConfig: next => { config = next },
-    credentialStore: { get: () => undefined }
-  }
-  selectProfile(stores, createProfile({ label: 'direct', model: 'alpha', baseUrl, protocol: 'anthropic', vision: false }))
+  const storage = fixtureStores()
+  context.after(() => rmSync(storage.root, { recursive: true, force: true }))
+  const stores = { ...storage, getConfig: () => config, setConfig: next => { config = next } }
+  const direct = createProfile({ label: 'direct', model: 'alpha', baseUrl, protocol: 'anthropic', vision: false })
+  const legacy = createProfile({ label: 'legacy', model: 'beta', baseUrl })
+  storage.configStore.save({ version: 1, models: [direct, legacy] })
+  selectProfile(stores, direct)
   assert.equal(config.protocol, 'anthropic')
   assert.equal(config.vision, false)
-  selectProfile(stores, createProfile({ label: 'legacy', model: 'beta', baseUrl }))
+  selectProfile(stores, legacy)
   assert.equal(config.protocol, undefined)
   assert.equal(config.vision, undefined)
   assert.equal(config.timeoutMs, 1500)
@@ -249,7 +316,7 @@ test('环境密钥优先，编辑当前档案和重选均不覆盖或持久化�
   let current = resolveStartupConfig(configStore.load(), credentialStore, ['--model', 'alpha'], env)
   const stores = { configStore, credentialStore, getConfig: () => current, setConfig: next => { current = next } }
   const saved = saveModel(stores, {
-    ...profile, label: 'renamed', tools: true, startupDefault: true, apiKey: '', contextWindow: '76543'
+    ...profile, label: 'renamed', tools: true, apiKey: '', contextWindow: '76543'
   }, false)
   assert.equal(current.apiKey, env.BUDINGX_API_KEY)
   selectProfile(stores, saved)

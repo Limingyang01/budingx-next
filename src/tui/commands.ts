@@ -13,9 +13,7 @@ import {
   maskKey,
   type ResolvedConfig
 } from '../storage/profiles.js'
-import { selectProfile } from './model-management.js'
 import type { PermissionsStore } from '../storage/permissions.js'
-import type { discoverModels, probe } from '../provider/openai.js'
 import type { BudingPermissionPolicy, PermissionRule } from '../workspace/policy.js'
 import { changeDiffs, type ChangeRecord, type UndoOutcome } from '../workspace/checkpoint.js'
 import type { Workspace } from '../workspace/paths.js'

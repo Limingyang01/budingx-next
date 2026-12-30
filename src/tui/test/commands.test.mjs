@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { commandHelp, runCommand } from '../dist/tui/commands.js'
 import { ConfigStore } from '../dist/storage/config-store.js'
 import { CredentialStore } from '../dist/storage/credentials.js'
-import { saveModel, removeModel, testProfile, loadModelIds, selectProfile } from '../dist/tui/model-management.js'
+import { saveModel, removeModel, loadModelIds, selectProfile } from '../dist/tui/model-management.js'
 import { createProfile, profileHost, startupProfile } from '../dist/storage/profiles.js'
 
 function stores() {
@@ -82,7 +82,7 @@ test('/model 切换不清空会话历史', async () => {
 
 const draft = {
   label: 'first', baseUrl: 'https://one.invalid/v1', model: 'model-one',
-  apiKey: 'fixture-key', tools: true, startupDefault: false
+  apiKey: 'fixture-key', tools: true
 }
 
 test('models is interactive in the TUI and a read-only list in pipes', async () => {
@@ -122,28 +122,22 @@ test('/clear 清空会话', async () => {
 })
 
 
-test('connection test uses the bound key, requested model and tools preference', async () => {
-  const { context: ctx } = context()
-  const profile = saveModel(ctx, draft, false)
-  const requests = []
-  const result = await testProfile({
-    ...ctx,
-    probe: async (target, options) => {
-      requests.push({ target, options })
-      return { ok: true, message: 'reachable', supportsTools: true }
-    }
-  }, { ...draft, id: profile.id, apiKey: '' }, new AbortController().signal)
-  assert.deepEqual(requests[0].target, { baseUrl: draft.baseUrl, model: draft.model, apiKey: draft.apiKey })
-  assert.equal(requests[0].options.tools, true)
-  assert.equal(result.supportsTools, true)
+test('只读列表的星号跟随本次实际模型而非上次选择，查询不修改配置', async () => {
+  const { context: ctx, store, config } = context()
+  const selected = saveModel(ctx, draft, true)
+  const temporary = saveModel(ctx, { ...draft, model: 'temporary', label: 'other' }, false)
+  Object.assign(config, { model: temporary.model, profileId: undefined, source: 'cli' })
+  const result = await runCommand('/models', ctx)
+  assert.match(result.message, /^\* other — temporary/m)
+  assert.equal(store.configStore.load().defaultModelId, selected.id)
 })
 
 test('saving an edited profile keeps its ID, default, capabilities and same-host key', () => {
   const { context: ctx, store, config } = context()
-  const profile = saveModel(ctx, { ...draft, tools: false, startupDefault: true }, true)
+  const profile = saveModel(ctx, { ...draft, tools: false }, true)
   const edited = saveModel(ctx, {
     ...draft, id: profile.id, model: 'other', label: 'renamed',
-    apiKey: '', tools: false, startupDefault: true
+    apiKey: '', tools: false
   }, false)
   assert.equal(edited.id, profile.id)
   assert.equal(store.configStore.load().defaultModelId, profile.id)
@@ -154,10 +148,10 @@ test('saving an edited profile keeps its ID, default, capabilities and same-host
 
 test('changing hosts clears the stored key, deleting an active/default profile applies the replacement', () => {
   const { context: ctx, store, config } = context()
-  const first = saveModel(ctx, { ...draft, startupDefault: true }, true)
+  const first = saveModel(ctx, draft, true)
   const second = saveModel(ctx, { ...draft, label: 'second', model: 'two' }, false)
   saveModel(ctx, { ...draft, id: first.id, baseUrl: 'https://changed.invalid/v1',
-    apiKey: '', startupDefault: true }, false)
+    apiKey: '' }, false)
   assert.equal(config.apiKey, '')
   assert.equal(store.credentialStore.get(first.id, profileHost(first)), undefined)
   assert.throws(() => removeModel(ctx, first.id, 'missing'), /Replacement/)
@@ -239,41 +233,42 @@ test('one saved provider configuration shares a key across selected models and s
   assert.equal(store.credentialStore.list().length, 0)
 })
 
-test('adding to a legacy profile opts into sharing without merging another account on the same endpoint', () => {
+test('a shared model group stays separate from another account on the same endpoint', () => {
   const { context: ctx, config, store } = context()
-  const first = saveModel(ctx, { ...draft, label: 'account-a', startupDefault: true }, true)
+  const first = saveModel(ctx, { ...draft, label: 'account-a', modelIds: ['model-two'] }, true)
   const separate = saveModel(ctx, { ...draft, label: 'account-b', apiKey: 'other-key' }, false)
-  const second = saveModel(ctx, { ...draft, model: 'model-two', attachTo: first.id, label: '', apiKey: '' }, false)
+  const second = store.configStore.load().models.find(item => item.model === 'model-two')
   assert.equal(store.credentialStore.list().length, 2)
   assert.equal(config.apiKey, draft.apiKey)
   selectProfile(ctx, second)
   assert.equal(config.apiKey, draft.apiKey)
   const after = store.configStore.load().models.find((item) => item.id === first.id)
   saveModel(ctx, { ...draft, id: first.id, updatedAt: after.updatedAt, label: after.label,
-    apiKey: 'new-shared-key', startupDefault: true }, false)
+    apiKey: 'new-shared-key' }, false)
   assert.equal(config.apiKey, 'new-shared-key')
   selectProfile(ctx, separate)
   assert.equal(config.apiKey, 'other-key')
 })
 
 
-test('shared credentials stay bound to the exact endpoint and failed promotion keeps the legacy key', () => {
+test('shared credentials stay bound to the exact endpoint and failed edits restore the key', () => {
   const { context: ctx, store, config } = context()
-  const first = saveModel(ctx, { ...draft, startupDefault: true }, true)
-  const other = { ...draft, attachTo: first.id, label: '', model: 'model-two', apiKey: '' }
+  const first = saveModel(ctx, { ...draft, modelIds: ['model-two'] }, true)
+  const other = { ...draft, id: first.id, apiKey: 'changed-key' }
   const before = store.credentialStore.load()
   assert.throws(() => saveModel({
     ...ctx, configStore: { load: () => store.configStore.load(), save: () => { throw new Error('fixture disk error') } }
   }, other, false), /fixture disk error/)
   assert.deepEqual(store.credentialStore.load(), before)
-  assert.equal(store.configStore.load().models.length, 1)
-
-  const second = saveModel(ctx, other, true)
+  assert.equal(store.configStore.load().models.length, 2)
+  assert.throws(() => saveModel(ctx, { ...other, modelIds: ['third'] }, false), /Only new profiles/)
+  const second = store.configStore.load().models.find(item => item.model === 'model-two')
+  selectProfile(ctx, second)
   assert.equal(config.apiKey, draft.apiKey)
   const parent = store.configStore.load().models.find((model) => model.id === first.id)
   saveModel(ctx, {
     ...draft, id: first.id, updatedAt: parent.updatedAt, apiKey: '',
-    baseUrl: 'https://one.invalid/another-plan', startupDefault: true
+    baseUrl: 'https://one.invalid/another-plan'
   }, false)
   assert.equal(config.profileId, second.id)
   assert.equal(config.baseUrl, 'https://one.invalid/another-plan')

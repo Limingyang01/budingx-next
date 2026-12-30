@@ -8,7 +8,7 @@ import { createElement } from 'react'
 import { render } from 'ink'
 import { ConfigStore, type ConfigFile } from '../storage/config-store.js'
 import { CredentialStore } from '../storage/credentials.js'
-import { profileCredentialRef, type ResolvedConfig } from '../storage/profiles.js'
+import type { ResolvedConfig } from '../storage/profiles.js'
 import { resolveStartupConfig } from './model-management.js'
 import { MODES_EN, MODES_ZH } from '../workspace/policy.js'
 import type { PermissionMode } from '../core/permissions.js'
@@ -98,11 +98,6 @@ function loadStores(): Stores {
   const configStore = new ConfigStore()
   const credentialStore = new CredentialStore()
   const stored = configStore.load()
-  const orphanCount = credentialStore.orphanIds(stored.models.map(profileCredentialRef)).length
-  if (orphanCount)
-    process.stderr.write(
-      `Orphan credentials: ${orphanCount}; use O in the interactive /models panel\n`
-    )
   return { configStore, credentialStore, stored }
 }
 

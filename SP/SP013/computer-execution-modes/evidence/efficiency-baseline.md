@@ -1,5 +1,17 @@
 # 0.13.6 桌面操作验证与配对基线
 
+## 2026-12-30 · AC-13.4 精简模型管理并恢复上次选择
+
+起点 `d2685be`。本条覆盖上轮关于默认标记、快捷键与探测的验收行为。保留原档案和密钥存储，不删除用户数据。
+
+- RED：未关联密钥在启动时仍提示按 O；列表仍有旧快捷键和默认标记；「保存并使用」后退出未能恢复选择。修复后三例通过。
+- 专项：`node --test --test-concurrency=3 src/tui/test/model-manager.test.mjs src/tui/test/sp013-model-status.test.mjs src/tui/test/commands.test.mjs src/tui/test/cli.test.mjs src/tui/test/runtime.test.mjs src/tui/test/wire-e2e.test.mjs src/tui/test/app.test.mjs src/tui/test/local-start.test.mjs src/storage/test/config-store*.test.mjs src/storage/test/profiles.test.mjs src/storage/test/credentials.test.mjs scripts/langfuse/wechat-diagnose.test.mjs src/tui/test/sp006-tui-frames.test.mjs src/tui/test/commands-zh.test.mjs src/tui/test/screen-e2e.test.mjs`，150/150 通过。包含伪 TTY、跨进程 CLI、切换失败、旧配置、共享密钥、删除替代、网络等待和真实本地 HTTP 回环。原来依赖 T 键的队列用例改用异步模型列表请求，先修正中英文选择器再复跑。
+- 独立启动：用临时 home、模拟凭据和本地开发文件，连续四次执行开发启动器 `wechat-diagnose.mjs --dev`。首次读取开发文件并手动选择第二个档案；第二次恢复所选模型与端点且未串用开发密钥；第三次用 `--model` 临时覆盖；第四次仍为手动选择。临时夹具初次缺少启动器的导入文件，补齐后通过。另验证正式 CLI 和 `npm start` 的启动路径。
+- 界面：用截图中的五个模型名和虚拟端点，中文全屏、英文普通模式各在 98、42 和 80 列验证一行当前标记和精简后的操作提示，无 A/T/O/S。未对用户个人配置、外部供应商或真实终端做操作。
+- 制品：`node scripts/release/pack-smoke.mjs` 通过，319 个文件，隔离安装版本仍为 0.13.5。没有发布或合并。
+- 全量：`npm test` 未全绿。技能 11/11、规范 11/11、产品 2,300 通过 / 0 失败 / 5 跳过、模块边界通过；Langfuse 95/105，10 个失败均在未改动的 `scripts/langfuse/init-local.test.mjs` 的 Windows ACL 操作。另起独立临时目录同样失败，`icacls.exe /?` 无输出且返回 -1。本次未改 ACL 或放宽门禁。修复主机工具环境后重跑 `npm run test:langfuse` 与 `npm test`。
+- 被中断的后续脚本单跑：`npm run test:release` 78/78、`npm run merge:test` 10/10。`npm run spec:check`、`npm run skills:check`、`npm run test:checks`、`git diff --check` 均通过。未运行合并操作。
+
 ## 2026-12-30 · AC-13.3 开发环境模型面板复测
 
 - 起点 `829d6b4`。合成启动配置复现：环境模型覆盖默认档案时标题显示真实模型，光标却落在首行且无当前标记。另复现窄屏裁掉标记、无关快捷键常驻、清理确认范围变化。新增五例先失败再通过。面板匹配只用于显示，运行时绑定不变。

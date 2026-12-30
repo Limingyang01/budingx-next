@@ -170,7 +170,7 @@ test('G01 录入凭据按主机绑定，活动档案刷新，非法输入不保�
   }
   const ctx = { ...st, getConfig: () => config, setConfig: (next) => { config = next } }
   const draft = { id: p.id, label: p.label, baseUrl: p.baseUrl, model: p.model,
-    tools: true, startupDefault: false, apiKey: 'fixture-key' }
+    tools: true, apiKey: 'fixture-key' }
   const saved = saveModel(ctx, draft, false)
   assert.equal(config.apiKey, 'fixture-key')
   assert.equal(st.credentialStore.get(p.id, profileHost(p)), 'fixture-key')

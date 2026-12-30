@@ -2,7 +2,7 @@
 
 0.13.5 · [macOS 通用文件传输设计](macos-computer-use/design/desktop-file-transfer.zh.md) · [实施计划](macos-computer-use/design/desktop-file-transfer-plan.zh.md) · [状态](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认 macOS 微信文件发送复测通过。0.13.5 prepared，等待手动发布。[集成自审](test-report.md)
 
-0.13.6（功能分支，未发布） · 2026-12-30 · [需求 06–13](computer-execution-modes/requirements.md) · [设计 v0.8](computer-execution-modes/design/design.zh.md) · [实施计划](computer-execution-modes/design/plan.zh.md) · [状态](computer-execution-modes/STATUS.md) · [验证](computer-execution-modes/evidence/efficiency-baseline.md) · 分支 `feature/SP013/0.13.6-computer-efficiency`，基线 `v0.13.5` → `2ac8683`。[x] 独立随包复用官方 CUA 源码、输入防重、桌面效率、当前模型与面板同步、专项及隔离 E2E [ ] 用户最终验证。仅功能分支交付，不合入 master。
+0.13.6（功能分支，未发布） · 2026-12-30 · [需求 06–13](computer-execution-modes/requirements.md) · [设计 v0.8](computer-execution-modes/design/design.zh.md) · [实施计划](computer-execution-modes/design/plan.zh.md) · [状态](computer-execution-modes/STATUS.md) · [验证](computer-execution-modes/evidence/efficiency-baseline.md) · 分支 `feature/SP013/0.13.6-computer-efficiency`，基线 `v0.13.5` → `2ac8683`。[x] 独立随包复用官方 CUA 源码、输入防重、桌面效率、当前模型与面板同步、精简模型操作并记住上次选择、专项及隔离 E2E [ ] 用户最终验证。仅功能分支交付，不合入 master。
 
 0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 已审核，功能分支实现，补充纯浏览器下载结果、点击优化和 macOS 微信前台输入、OCR 与附件恢复，待实机验收。
 

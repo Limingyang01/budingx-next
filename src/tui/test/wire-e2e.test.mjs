@@ -35,7 +35,7 @@ function stream(res, delta, reason = 'stop') {
 }
 const configured = ({ getConfig, gateway, configStore }) =>
   createConfiguredSession(getConfig, gateway, configStore)
-test('W1 UI 配置两模型、隐藏密钥、真实 HTTP 切换和默认持久化', async (t) => {
+test('W1 UI 配置两模型、隐藏密钥、真实 HTTP 切换和最后选择持久化', async (t) => {
   const a = await endpoint(t, (_, res) => stream(res, { content: 'wire-answer-A' }))
   const b = await endpoint(t, (_, res) => stream(res, { content: 'wire-answer-B' }))
   const ui = await mountTty(t, { sessionFactory: configured })
@@ -66,8 +66,7 @@ test('W1 UI 配置两模型、隐藏密钥、真实 HTTP 切换和默认持久�
     )
   )
   await openModels(ui)
-  await ui.send('\x1b[B')
-  await ui.send('s')
+  await ui.send('\x1b[A')
   await ui.send('\x1b')
   const stored = ui.configStore.load()
   assert.equal(stored.defaultModelId, stored.models.find((m) => m.label === 'b').id)

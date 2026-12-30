@@ -46,7 +46,7 @@ budingx
 | 命令 | 作用 |
 | --- | --- |
 | `/help` | 查看会话命令与已发现技能 |
-| `/model`、`/models` | 查看模型、管理档案与凭据。0.13.6 功能分支的底栏在推理强度左侧显示当前模型，面板区分当前模型和启动默认档案。 |
+| `/model`、`/models` | 管理档案，查看当前模型。0.13.6 功能分支中按 Enter 或用 `/model <档案名>` 选择后，下次启动自动沿用。 |
 | `/permission` | 查看或切换权限模式（`read` / `workspace` / `full`） |
 | `/plan` | 进入/退出只读规划模式 |
 | `/context`、`/compact` | 查看上下文占用、手动压缩历史 |
@@ -87,7 +87,7 @@ npm run skills:check
 npm run merge:gate
 ```
 
-`npm start` 仅用于本地开发测试（自动加载根目录可选的 `.env.e2e.local`）；安装后的 `budingx` 不读取该文件。仓库外真实打包/安装验证使用 `node scripts/release/pack-smoke.mjs`；发布由维护者在 GitHub Actions 手动触发，使用 npm Trusted Publishing，不需要 `NPM_TOKEN` secret。更多验证层次与平台要求见 [开发指南](docs/development.md)。
+`npm start` 仅用于本地开发测试（`.env.e2e.local` 中的模型配置仅在没有已记住的档案时生效，`npm run dev` 同样适用）；安装后的 `budingx` 不读取该文件。仓库外真实打包/安装验证使用 `node scripts/release/pack-smoke.mjs`；发布由维护者在 GitHub Actions 手动触发，使用 npm Trusted Publishing，不需要 `NPM_TOKEN` secret。更多验证层次与平台要求见 [开发指南](docs/development.md)。
 
 ## 数据与许可
 

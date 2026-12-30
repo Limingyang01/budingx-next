@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { mountTty } from './helpers/mount-tty.mjs'
 import { createProfile } from '../dist/storage/profiles.js'
+import { ConfigStore } from '../dist/storage/config-store.js'
 import { createWorkspace } from '../dist/workspace/paths.js'
 import { createPermissionPolicy } from '../dist/workspace/policy.js'
 import { freezeCacheStats, resetFreezeCacheStats } from '../dist/tui/render/history-window.js'
@@ -70,19 +71,14 @@ test('TU-10 外部状态栏命令：stdin 收到 JSON，stdout 显示在页脚',
     "process.stdout.write('SL ' + j.model.display_name + ' ' + j.context_window.context_window_size + '\\n')",
     '})'
   ].join('')
+  const configStore = new ConfigStore(join(root, 'config.json'))
+  configStore.save({ version: 1, models: [next], statusLine: { type: 'command', command: process.execPath, args: ['-e', script] } })
   const ui = await mountTty(t, {
     fullScreen: true, columns: 100, rows: 40, provider, permissionPolicy: policy,
     config: { model: 'fixture' },
     commandOverrides: {
       ...permissionOverrides(workspace, policy),
-      configStore: {
-        path: join(root, 'config.json'),
-        load: () => ({
-          version: 1,
-          models: [next],
-          statusLine: { type: 'command', command: process.execPath, args: ['-e', script] }
-        })
-      },
+      configStore,
       contextUsage: { usage: () => ({ usedTokens: 2000, maxTokens: 200000, percentUsed: 1, source: 'provider' }) }
     }
   })
@@ -98,6 +94,7 @@ test('TU-10 外部状态栏命令：stdin 收到 JSON，stdout 显示在页脚',
   await ui.send('/model second\r')
   await ui.waitFor(output => output.includes('SL second-model'), 3000)
   assert.equal(JSON.parse(readFileSync(seen, 'utf8')).model.id, 'second-model')
+  assert.equal(configStore.load().defaultModelId, next.id)
 })
 
 test('TU-10 外部命令失败静默回落，不中断会话', async (t) => {

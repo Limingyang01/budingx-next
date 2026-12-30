@@ -231,8 +231,7 @@ test('a fresh CLI process can select a grouped model and authenticates with the 
     modelIds: ['secondary'],
     label: '',
     apiKey: 'fixture-shared-key',
-    tools: false,
-    startupDefault: true
+    tools: false
   }, false)
   const { code, out, err } = await run([], '/model secondary\nconfirm group\n',
     { USERPROFILE: home, HOME: home }, home)
