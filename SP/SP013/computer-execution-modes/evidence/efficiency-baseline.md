@@ -1,5 +1,26 @@
 # 0.13.6 桌面操作验证与配对基线
 
+## 2026-12-30 · AC-14 整轮复测与修复
+
+**复测基线**：用户批准「按照你查出的问题优化修复」。按 15:09:37（UTC+8）的 Langfuse Session 逐页只读核验，7 页共 61 条不同观测，与该会话唯一 trace 的记录集合一致。对照 `717bc4f`，未读取业务正文、命令、真实参数值或图片。150.589 s 中，30 次模型请求 76.878 s，6 次 PowerShell 46.393 s，22 次桌面工具 22.448 s，其他工具与间隙 4.870 s。10 次 run：7 次校验拒绝，1 次执行一步后中止，2 次各完成一步；另有一次坐标失效。6 次独立截图不全是重复，仍须保留发送后确认。
+
+**已证实与未知**：前三次 run 在顶层提供 window 即被拒，另外 4 次内部步骤未记录。默认控件回读后，旧图坐标失效但图片仍可能在模型上下文中；隔离 Session 已复现。三次约 15 秒是转后台前的等待，TaskOutput 原来只查询子代理。不能从元数据反推三个命令相同、TaskOutput 的实参或用户业务终态。修复只使用通用规则。
+
+**实现取舍**：复用随包 CUA Window.click 的 clickCount 和已验证的窗口归属链，不把两次不确定点击合并成双击；不引入新的 SDK、CLI、服务或权限。保持单步、批次和提交的界限，不放宽旧坐标校验。同一回合两次 run 参数拒绝后撤掉该动作，原有失败熔断仍然有效。自动移交由同一进程和原超时计时器接管，查询只走当前会话 runner 和原工具权限。
+
+| 证据 | 结果与边界 |
+| --- | --- |
+| 先红后绿 | 旧构建 135 项中 23 项失败。另复现真实 Windows 驱动没有显式 platform、切换会话查询、旧图仍在模型上下文、批次失败回执不再是合法 JSON。修正后聚焦 326/326（包含登录态无关的本地进程、模拟 Provider、原生恢复和查询隔离）。 |
+| Windows 原生隔离进程 | `BUDINGX_COMPUTER_E2E=1` 仅对 `node --test src/computer/test/efficiency-engine.test.mjs` 启用，3 轮各 5/5。真实 Win32、WinForms、UIA，Auto run 两个控件逐一验证；非用户前台应用。 |
+| 模拟模型与窗口 | `node scripts/eval/computer-general-live.mjs --repeat 5`，3 类场景共 15/15 终态通过。点击输入实际 peer 顺序为 snapshot → click → element_info → type_text → accessibility_tree，外层 observe + run 两次工具、3 次模型请求。另用模拟窗口验证带 window 的视觉 run、后续双击、末步所属弹窗和中间换窗停步。 |
+| Windows PowerShell 对照 | 同一构建、同一台电脑，普通与桌面短等待路径各串行调用 3 条不同标记的本地命令，每条使用 16 秒计时后输出标记。前台等待分别为 15018/15019/15026 ms（合计 45063 ms）和 2017/2014/2017 ms（合计 6048 ms）；6 个任务均通过 TaskOutput 核对退出码 0 和对应标记，进程总时长各 16.30–16.44 秒。该对照只测前台等待，并非新旧制品端到端对照。 |
+| 观测 | `node scripts/langfuse/wechat-diagnose.mjs --self-test` 通过。脚本 Session 经本机 OTLP 采集步骤种类、停止位置、回读模式；历史和实时诊断验证移交状态与 TaskOutput，丢弃未识别字段；没有用用户真实业务做回放。 |
+| 独立复核 | 首次复核的 4 项均已复现。修正成功换窗仍有同组按键、中止或校验失败后继续派发、显式末步与回读不匹配、共享 runner 的创建者隔离、回合结束残留图像和附图标记。最后一组 7/7 通过，未更改全局熔断阈值。 |
+| 最终构建复验 | 再跑隔离引擎 3 轮各 5/5，通用脚本 15/15，PowerShell 3 条对照前台等待 45104 ms → 6074 ms，6 个进程均正常结束并从原任务取回输出。`node scripts/release/pack-smoke.mjs` 319 个文件、隔离安装、无 Harness 运行依赖检查通过，版本 0.13.5。 |
+| 全量与收口 | Windows，Node.js 22.22.0。两次 `npm test` 退出码 0，最后一次 2544 通过、0 失败、5 跳过（产品 2327/2332，技能 11、规格 11、Langfuse 107、发行 78、合并脚本 10 全过，专项与全量有交集）。`npm run spec:check`、`npm run skills:check`、`npm run test:checks`、`git diff --check` 通过。PRODUCT.md 同步回读、降级、命令等待、任务查询和诊断。未执行合入、打标签或发布。 |
+
+**UNVERIFIED**：真实模型的隔离评测被 `BOUNDED_LIVE_CONFIG_REQUIRED` 拦截，缺少 `BUDINGX_E2E_PRICE_PER_1K_TOKENS`，未发起付费请求。真实应用、macOS 真机、同条件相对 0.13.5 提速与用户复测尚未验证。复测请重启 `npm run dev`，完成相同任务后用 `/doctor computer` 与同 Session 的 Langfuse 记录比较等待时间、错误、中止、实际多步完成率和总时间。
+
 ## 2026-12-30 · AC-13.4 精简模型管理并恢复上次选择
 
 起点 `d2685be`。本条覆盖上轮关于默认标记、快捷键与探测的验收行为。保留原档案和密钥存储，不删除用户数据。

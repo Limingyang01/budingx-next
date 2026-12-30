@@ -82,6 +82,20 @@ test('dev keeps a private desktop report and forwards each batch to the configur
   assert.doesNotMatch(JSON.stringify(report), /secret|fixture/)
 })
 
+test('desktop report separates pending commands and safe TaskOutput metadata from model usage', () => {
+  const report = diagnosticReport([
+    row('agent.run','test'), row('tool.Computer','test'),
+    row('tool.PowerShell','test',{[prefix+'commandAutoBackgrounded']: 'true', [prefix+'commandPending']: 'true'}),
+    row('tool.TaskOutput','test',{[prefix+'commandOutcome']: 'completed', [prefix+'taskId']: 'PRIVATE_TASK'}),
+    { ...row('model.request','test'), metadata: { 'attributes.langfuse.observation.usage_details': '{"input":123,"cache_read":98}' } }
+  ], 'existing')
+  const events = report.runs[0].events
+  assert.equal(events.find(entry => entry.event === 'tool.PowerShell').commandAutoBackgrounded, true)
+  assert.equal(events.find(entry => entry.event === 'tool.TaskOutput').commandOutcome, 'completed')
+  assert.deepEqual(events.find(entry => entry.event === 'model.request').usage, { input: 123, cache_read: 98 })
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/)
+})
+
 test('older receiver exports keep the latest desktop turn, not a later scripted Read', () => {
   const data = diagnosticReport([
     row('agent.run','t'), row('model.request','t',{[prefix+'computerOffered']:'true'}),
@@ -134,7 +148,8 @@ test('desktop efficiency travels from a scripted Session through local OTLP with
           owner.desktopReceipt?.({ status: 'unconfirmed' })
           owner.desktopStage?.('engine')
           owner.desktopReceipt?.({ status: 'observed' })
-          owner.desktopEfficiencyResult?.({ mode: 'run', steps: 1, readbacks: 1, outcome: 'stopped', detail: 'PRIVATE_DETAIL' })
+          owner.desktopEfficiencyResult?.({ mode: 'run', steps: 1, readbacks: 1, outcome: 'stopped', detail: 'PRIVATE_DETAIL',
+            stoppedIndex: 0, stoppedReason: 'target_changed', readbackMode: 'compact' })
           return 'PRIVATE_OUTPUT'
         } }]
     })
@@ -154,6 +169,11 @@ test('desktop efficiency travels from a scripted Session through local OTLP with
   assert.equal(event.desktopEfficiencyReadbacks, 1)
   assert.equal(event.desktopEfficiencyOutcome, 'stopped')
   assert.equal(event.desktopEfficiencyFields, 'observeAfter,showDiff,steps')
+  assert.equal(event.desktopStepKinds, 'type_text')
+  assert.equal(event.desktopStoppedIndex, 0)
+  assert.equal(event.desktopStoppedReason, 'target_changed')
+  assert.equal(event.desktopReadbackMode, 'compact')
+  assert.equal(report.runs[0].events.find(entry => entry.event === 'agent.run').desktopExecutionOutcome, 'interrupted')
   const metadata = Object.assign({}, ...attributes)
   for (const key of ['parsedFields', 'effectiveFields', 'toolFields'])
     assert.equal(metadata[prefix + key], 'action,observeAfter,showDiff,steps')
@@ -168,7 +188,8 @@ test('desktop efficiency export validates enums and counters in stored metadata 
       [prefix + 'desktopEfficiencySteps']: '1', [prefix + 'desktopEfficiencyReadbacks']: '0'
     }),
     { ...row('tool.Computer', 'same'), metadata: {
-      desktopEfficiencyMode: 'PRIVATE_MODE', desktopEfficiencyOutcome: 'PRIVATE_OUTCOME',
+      desktopEfficiencyMode: 'PRIVATE_MODE', desktopEfficiencyOutcome: 'PRIVATE_OUTCOME', desktopStepKinds: 'click,PRIVATE_TOOL',
+      desktopStoppedIndex: 21, desktopStoppedReason: 'PRIVATE_REASON', desktopReadbackMode: 'PRIVATE_MODE',
       desktopEfficiencySteps: -1, desktopEfficiencyReadbacks: 2.5, parsedFields: 'PRIVATE_FIELD,action'
     } }
   ], 'existing')

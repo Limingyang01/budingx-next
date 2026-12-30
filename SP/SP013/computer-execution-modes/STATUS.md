@@ -1,6 +1,6 @@
 # SP013 · 0.13.6 桌面操作 P1 状态
 
-2026-12-30 · [需求](requirements.md) · [设计 v0.8](design/design.zh.md) · [实施计划](design/plan.zh.md) · [迭代索引](../requirements-summary.md)
+2026-12-30 · [需求](requirements.md) · [设计 v0.9](design/design.zh.md) · [实施计划](design/plan.zh.md) · [迭代索引](../requirements-summary.md)
 
 - [x] 已按用户指定的 SP013、目标 0.13.6 和 P1 06–11 整理范围；2026-12-29 用户追加 12（`/new` 新会话）。
 - [x] 已起草中文设计并检查 P0 依赖、命令冲突、焦点切换及证据边界（v0.1，2026-12-22）。
@@ -19,7 +19,8 @@
 - [x] v0.8 复测修订：`observeAfter` 协议一致性、通用可见目标优先、输入结果未知时防重、控件树基线和截图坐标归属。官方 MIT 坐标源码随包交付，未引入 Harness 运行依赖。新增 AC-13 当前模型底栏、启动覆盖与切换一致性。PRODUCT.md 同步模型管理、独立运行和回读边界，见[验证记录](evidence/efficiency-baseline.md)。
 - [x] AC-13.3：开发启动模型来源、唯一匹配行和快捷键可读性修订。同步 PRODUCT.md 与包 README，详见[面板复测](evidence/efficiency-baseline.md)。
 - [x] AC-13.4：按用户最新要求移除 A/T/O/S 及独立默认标记。选择后下次自动恢复，覆盖 AC-13.3 中已撤销的快捷操作。已同步 PRODUCT.md、两个 README 和开发指南。
-- [ ] 全量门禁：模型相关 150 项与跨进程恢复验证通过。Windows `icacls.exe` 本机异常导致 10 项 Langfuse 初始化测试失败，环境恢复后须复测，见[验证记录](evidence/efficiency-baseline.md)。
+- [x] 全量回归：此前 Windows `icacls.exe` 本机异常已恢复。AC-14 最终 `npm test` 共 2549 项、2544 通过、0 失败、5 跳过，含 Langfuse 107 项全过；未改 ACL 或降低门槛。见[验证记录](evidence/efficiency-baseline.md)。
+- [x] AC-14：用户批准按整轮 Langfuse 排查结果修复。窗口断言、视觉回读和旧图失效、连续执行降级、后台命令与查询、脱敏指标、说明书和验证边界见[复测记录](evidence/efficiency-baseline.md)。
 - [ ] 用户最终验证。只交付功能分支，不合入 master、不准备版本、不打标签、不发布。
 
 基线 `v0.13.5` → `2ac8683`；AC 06–12 以本轮实际证据为准。PRODUCT.md 同步新命令、后台写入范围、批次配置、平台限制和 `/new` 恢复路径；根 README 与包 README 标明功能分支行为。包版本仍为 0.13.5。

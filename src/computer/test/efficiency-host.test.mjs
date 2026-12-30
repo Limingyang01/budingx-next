@@ -27,7 +27,7 @@ test('the shipped DeepSeek Harness facade and MIT notice match the pinned offici
   }
 })
 
-async function fixture(context, mode = 'normal', foreground = true, platform = 'win32') {
+async function fixture(context, mode = 'normal', foreground = true, platform) {
   const home = await mkdtemp(join(tmpdir(), 'desktop-steps-'))
   context.after(() => rm(home, { recursive: true, force: true }))
   const window = { hwnd: '5', pid: 22, processStartedAt: '123', path: 'C:\\test.exe', app: 'test',
@@ -42,7 +42,7 @@ async function fixture(context, mode = 'normal', foreground = true, platform = '
       inspectWindow: async expected => state.inspect?.(expected) ?? { ...window }, hasProtectedContent: async () => false, stop() {}, close() {} }),
     overlay: () => ({ show() {}, close() {} }),
     connect: async () => ({ platformLabel: 'Windows', tools: ['snapshot','screenshot','set_value','click','type_text',
-      'invoke','accessibility_tree','activate_window','find','keypress','scroll','element_info'].map(short => ({ name: prefix + short, inputSchema: { type: 'object', properties: {} } })),
+      'invoke','accessibility_tree','activate_window','find','keypress','scroll','element_info','double_click'].map(short => ({ name: prefix + short, inputSchema: { type: 'object', properties: {} } })),
       async callTool(name, args) {
         const short = name.replace(prefix, '')
         state.calls.push({ short, args })
@@ -136,7 +136,7 @@ test('coordinator rejects unknown fields, invalid modes and unavailable final ch
   state.window.foreground = true
   await observe()
   for (const action of ['run', 'batch']) {
-    for (const extra of [{ observeAfter: null }, { observeAfter: 'invalid' }, { observeAfter: true, window: '5' }])
+    for (const extra of [{ observeAfter: null }, { observeAfter: 'invalid' }, { observeAfter: true, window: '6' }])
       await assert.rejects(run('Computer', { action, steps, ...extra }))
     await assert.rejects(run('Computer', { action, steps: [steps[0], { ...steps[1], observeAfter: true }] }))
     await assert.rejects(run('Computer', { action, steps: [steps[0]], observeAfter: 'screenshot' },
@@ -144,6 +144,147 @@ test('coordinator rejects unknown fields, invalid modes and unavailable final ch
     await assert.rejects(run('Computer', { action, steps: [steps[0]], observeAfter: 'screenshot' }, { vision: false }))
   }
   assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+})
+
+for (const action of ['run', 'batch']) {
+  test(action + ' validates the requested readback before writing even with a trailing observation', async context => {
+    const { state, run, observe } = await fixture(context)
+    await observe()
+    const snapshot = { tool: 'computer_snapshot', input: { includeScreenshot: false } }
+    const request = { action, steps: [steps[0], snapshot], observeAfter: 'screenshot' }
+    await assert.rejects(run('Computer', request, { vision: false }), { code: COMPUTER_ERROR.CAPTURE_FAILED })
+    await assert.rejects(run('Computer', request, { allowedToolNames: ['Computer','computer_snapshot','computer_set_value'] }),
+      { code: COMPUTER_ERROR.TARGET_DENIED })
+    await assert.rejects(run('Computer', request), { diagnosticReason: 'invalid_read_option' })
+    assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+    const result = await run('Computer', { ...request, steps: [steps[0], { tool: 'computer_screenshot', input: {} }] })
+    assert.equal(result.images?.length, 1)
+    assert.deepEqual(state.calls.map(call => call.short), ['snapshot','set_value','screenshot'])
+  })
+}
+
+for (const action of ['run', 'batch']) {
+  test(action + ' accepts an exact window assertion without switching, extra reads or forwarding the handle', async context => {
+    const { run, state, observe } = await fixture(context)
+    const request = { action, steps: [steps[0]], window: '5', observeAfter: true }
+    await assert.rejects(run('Computer', request))
+    await observe()
+    const answer = JSON.parse(await run('Computer', request))
+    assert.equal(answer.completed, 1)
+    assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'set_value', 'accessibility_tree'])
+    assert.ok(state.calls.every(call => !('window' in call.args)))
+    for (const window of [5, '', null, '6', ' 5']) {
+      await assert.rejects(run('Computer', { ...request, window }), { diagnosticReason: 'invalid_window' })
+    }
+    await assert.rejects(run('Computer', { ...request, app: 'fixture' }))
+    await assert.rejects(run('Computer', { ...request, steps: [{ ...steps[0], input: { ...steps[0].input, window: '5' } }] }))
+    state.inspect = target => ({ ...target, processStartedAt: 'other' })
+    const stopped = JSON.parse(await run('Computer', request))
+    assert.equal(stopped.ok, false)
+    assert.equal(state.calls.filter(call => call.short === 'set_value').length, 1)
+  })
+}
+
+test('a visual run supplies the next image before a double click, with no extra model screenshot request', async context => {
+  const { run, state } = await fixture(context)
+  const model = { desktopEfficiency: true, vision: true }
+  const point = { x: 4, y: 5, coordinateSpace: 'image' }
+  const click = { tool: 'computer_click', input: point }
+  const double = { tool: 'computer_double_click', input: point }
+  await run('computer_screenshot', {})
+  const first = await run('Computer', { action: 'run', steps: [click] }, model)
+  assert.equal(first.images?.length, 1)
+  const second = await run('Computer', { action: 'run', steps: [double] }, model)
+  assert.equal(second.images?.length, 1)
+  assert.deepEqual(state.calls.map(call => call.short), ['screenshot', 'click', 'screenshot', 'double_click', 'screenshot'])
+  assert.deepEqual(state.calls.filter(call => call.short.endsWith('click')).map(call => [call.args.x, call.args.y]), [[100, 60], [100, 60]])
+  const explicit = await run('Computer', { action: 'run', steps: [click], observeAfter: 'compact' }, model)
+  assert.equal(typeof explicit, 'string')
+  assert.equal(state.calls.at(-1).short, 'accessibility_tree')
+  await assert.rejects(run('computer_double_click', point, model), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  assert.equal(state.calls.filter(call => call.short === 'double_click').length, 1)
+})
+
+test('run does not infer a double click, admit a submission or escalate a scoped readback', async context => {
+  const { run, state, observe } = await fixture(context)
+  const click = { tool: 'computer_click', input: { elementId: fields[0] } }
+  const double = { tool: 'computer_double_click', input: { elementId: fields[0] } }
+  const press = keys => ({ tool: 'computer_keypress', input: { keys } })
+  await observe()
+  for (const invalid of [[click, click], [double, steps[1]], [double, press(['enter'])]]) {
+    await assert.rejects(run('Computer', { action: 'run', steps: invalid }), { diagnosticReason: 'program_sequence' })
+  }
+  await assert.rejects(run('Computer', { action: 'run', steps: [press(['ctrl', 'v'])] }),
+    { diagnosticReason: 'program_key', message: /computer_keypress/ })
+  await assert.rejects(run('Computer', { action: 'run', steps: [double] }, { allowedToolNames: ['Computer', 'computer_click'] }))
+  assert.equal(state.calls.length, 1)
+  const allowed = ['Computer', 'computer_keypress', 'computer_accessibility_tree']
+  const result = await run('Computer', { action: 'run', steps: [press(['ArrowDown'])] },
+    { desktopEfficiency: true, vision: true, allowedToolNames: allowed })
+  assert.equal(JSON.parse(result).completed, 1)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'keypress', 'accessibility_tree'])
+  assert.deepEqual(state.calls[1].args.keys, ['down'])
+})
+
+for (const source of ['single', 'run']) {
+  test(source + ' attaches the fresh owned dialog to the original receipt without another action', async context => {
+    const { state, observe, run } = await fixture(context)
+    const main = state.window
+    const dialog = { ...main, hwnd: '7', ownerHwnd: main.hwnd, title: 'fixture dialog' }
+    const model = { vision: true, desktopEfficiency: true }
+    await observe()
+    state.inspect = expected => (state.windows ?? [main]).find(item => item.hwnd === expected.hwnd)
+    state.reply = short => {
+      if (short === 'click') state.windows = [{ ...main, foreground: false }, dialog]
+      if (short === 'keypress') state.windows = [main]
+      return { verification: 'sent' }
+    }
+    const click = { tool: 'computer_click', input: { elementId: fields[0] } }
+    const result = source === 'run'
+      ? await run('Computer', { action: 'run', steps: [click], observeAfter: 'screenshot' }, model)
+      : await run(click.tool, { ...click.input, observeAfter: 'screenshot' }, model)
+    assert.equal(result.images?.length, 1)
+    assert.equal(JSON.parse(result.text).readback.windowChanged, true)
+    assert.match(result.text, /sent/)
+    assert.equal(state.calls.at(-1).args._budingx_target.hwnd, dialog.hwnd)
+    const back = await run('computer_keypress', { keys: ['escape'] }, model)
+    assert.equal(back.images?.length, 1)
+    assert.equal(state.calls.at(-1).args._budingx_target.hwnd, main.hwnd)
+    assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'click', 'screenshot', 'keypress', 'screenshot'])
+  })
+}
+
+test('a changed window cannot silently grant a new target or run the next step', async context => {
+  const { state, observe, run } = await fixture(context)
+  const main = state.window
+  const other = { ...main, hwnd: '7', title: 'unrelated' }
+  await observe()
+  state.inspect = expected => (state.windows ?? [main]).find(item => item.hwnd === expected.hwnd)
+  state.reply = short => {
+    if (short === 'click') state.windows = [{ ...main, foreground: false }, other]
+    return { verification: 'sent' }
+  }
+  const result = await run('Computer', { action: 'run', steps: [
+    { tool: 'computer_click', input: { elementId: fields[0] } },
+    { tool: 'computer_type_text', input: { text: 'do not dispatch' } }
+  ] }, { vision: true, desktopEfficiency: true })
+  assert.equal(JSON.parse(result).ok, false)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'click'])
+})
+
+test('malformed program input identifies the failing step before any dispatch', async context => {
+  const { run, observe, state } = await fixture(context)
+  await observe()
+  for (const [bad, reason] of [
+    [{ tool: 'computer_set_value' }, 'program_shape'],
+    [{ tool: 'private_action', input: {} }, 'program_tool'],
+    [{ ...steps[1], input: { ...steps[1].input, window: '5' } }, 'program_target'],
+    [{ ...steps[1], observeAfter: false }, 'program_shape']
+  ]) {
+    await assert.rejects(run('Computer', { action: 'run', steps: [steps[0], bad] }),
+      { diagnosticReason: reason, stepIndex: 1 })
+  }
+  assert.equal(state.calls.length, 1)
 })
 
 test('run retains the DSH window object and inspects only the final state for a click and text input', async context => {
@@ -668,19 +809,28 @@ test('efficiency report never pairs a different turn, exposes private data or re
   const summary = host.efficiency('owner')
   const usage = { turnId: 'turn', sessionId: 'owner', modelRequests: 3, inputTokens: 10, outputTokens: 2 }
   assert.match(formatEfficiencyReport(summary, usage), /模型请求 3.*10\/2/)
+  const mixed = { ...usage, modelMs: 76000, commandMs: 46000, commandCalls: 6, commandPending: 3, toolErrors: 8 }
+  const report = formatEfficiencyReport(summary, mixed)
+  assert.match(report, /主模型耗时 76000.*ms/)
+  assert.match(report, /桌面报错 8/)
+  assert.match(report, /命令 6.*前台等待 46000.*ms.*未结束 3/)
+  assert.doesNotMatch(formatEfficiencyReport(summary, { ...mixed, turnId: 'other' }), /76000|46000|桌面报错 8/)
   assert.match(formatEfficiencyReport(summary, { ...usage, turnId: 'other' }), /模型请求 不可测/)
   assert.doesNotMatch(formatEfficiencyReport(summary, usage), /private|test.exe/)
   host.resetEfficiency()
   assert.equal(host.efficiency('owner'), undefined)
 })
 
-async function runScriptedSession(context, program) {
+async function runScriptedSession(context, program, expectedFields = fields, setup) {
   const { host, state } = await fixture(context)
+  setup?.(state)
   const requests = []
   const provider = createOpenAiProvider({ baseUrl: 'http://localhost', fetchImpl: async (_, options) => {
     const index = requests.push(JSON.parse(options.body))
     const call = program[index - 1]
-    const delta = call ? { tool_calls: [{ index: 0, id: 'step' + index, function: { name: call.tool, arguments: JSON.stringify(call.input) } }] }
+    const delta = call ? { tool_calls: [call].flat().map((step, position) => ({
+      index: position, id: 'step' + index + '-' + position, function: { name: step.tool, arguments: JSON.stringify(step.input) }
+    })) }
       : { content: 'done' }
     return new Response([{ delta }, { finish_reason: call ? 'tool_calls' : 'stop' }]
       .map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n').join('') + 'data: [DONE]\n\n',
@@ -688,7 +838,7 @@ async function runScriptedSession(context, program) {
   } })
   const session = new Session({ provider, tools: host.tools, permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
     approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
-    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }) })
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true, vision: true } }) })
   context.after(() => session.dispose())
   const events = []
   await new Promise(resolve => {
@@ -699,10 +849,83 @@ async function runScriptedSession(context, program) {
     session.submit('fill the three fields')
   })
   assert.equal(events.at(-1).outcome, 'completed', JSON.stringify(events.slice(-4)))
-  assert.deepEqual(state.calls.filter(call => call.short === 'set_value').map(call => call.args.elementId), fields)
+  assert.deepEqual(state.calls.filter(call => call.short === 'set_value').map(call => call.args.elementId), expectedFields)
   assert.equal(host.efficiency('owner'), undefined)
-  return { requests, summary: host.efficiency(session.id) }
+  return { session, requests, summary: host.efficiency(session.id), actions: state.calls.map(call => call.short), events }
 }
+
+test('session E2E: a verified dialog and fresh image stop same-response input, including after a successful run', async context => {
+  const initial = { tool: 'Computer', input: { action: 'observe' } }
+  const click = { tool: 'computer_click', input: { elementId: fields[0] } }
+  const press = { tool: 'computer_keypress', input: { keys: ['enter'] } }
+  for (const entry of [
+    { ...click, input: { ...click.input, observeAfter: 'screenshot' } },
+    { tool: 'Computer', input: { action: 'run', steps: [click], observeAfter: 'screenshot' } }
+  ]) {
+    const run = await runScriptedSession(context, [initial, [entry, press]], [], state => {
+      const main = state.window
+      const dialog = { ...main, hwnd: '7', title: 'dialog', ownerHwnd: main.hwnd }
+      state.inspect = target => (state.windows ?? [main]).find(item => item.hwnd === target.hwnd)
+      state.reply = short => {
+        if (short !== 'click') return
+        state.windows = [{ ...main, foreground: false }, dialog]
+        return { verification: 'sent' }
+      }
+    })
+    assert.deepEqual(run.actions, ['snapshot','click','screenshot'])
+    assert.match(JSON.stringify(run.requests.at(-1).messages), /windowChanged/)
+    assert.ok(run.events.some(event => event.type === 'tool_result' && event.callId === 'step2-1' && event.isError && /窗口/.test(event.content)))
+    assert.equal(run.session.computerUsageSummary().interruptions ?? 0, 0)
+  }
+})
+
+test('a stale first program step cannot fall through to a later submit in the same response', async context => {
+  const initial = { tool: 'Computer', input: { action: 'observe' } }
+  const program = { tool: 'Computer', input: { action: 'run', steps: [
+    { tool: 'computer_click', input: { elementId: 'uia:rt:99-100' } }
+  ] } }
+  const press = { tool: 'computer_keypress', input: { keys: ['enter'] } }
+  const result = await runScriptedSession(context, [initial, [program, press]], [])
+  assert.deepEqual(result.actions, ['snapshot'])
+  assert.equal(result.events.filter(event => event.type === 'tool_result' && event.isError).length, 2)
+})
+
+test('a desktop frame from a completed turn is absent from the next ordinary model request', async context => {
+  const { session, requests } = await runScriptedSession(context, [{ tool: 'computer_screenshot', input: {} }], [])
+  assert.match(JSON.stringify(requests.at(-1).messages), /data:image\/png/)
+  await new Promise(resolve => {
+    session.on(event => { if (event.type === 'turn_finalized') resolve() })
+    session.submit('next independent turn')
+  })
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /data:image\/png|image\(s\) attached/)
+})
+
+test('session E2E: visual programs return the next frame, compact observations retire the prior pixels', async context => {
+  const point = { coordinateSpace: 'image', x: 3, y: 4 }
+  const initial = { tool: 'computer_screenshot', input: {} }
+  const program = { tool: 'Computer', input: { action: 'run', window: '5', steps: [
+    { tool: 'computer_click', input: point }, { tool: 'computer_type_text', input: { text: 'draft' } }
+  ] } }
+  const final = { tool: 'computer_double_click', input: { ...point, observeAfter: 'compact' } }
+  const result = await runScriptedSession(context, [initial, program, final], [])
+  assert.deepEqual(result.actions, ['screenshot', 'click', 'element_info', 'type_text', 'screenshot', 'double_click', 'accessibility_tree'])
+  assert.equal(result.requests.length, 4)
+  assert.deepEqual(result.requests.map(request => (JSON.stringify(request.messages).match(/data:image\/png/g) ?? []).length), [0,1,1,0])
+  assert.doesNotMatch(JSON.stringify(result.requests.at(-1).messages), /image\(s\) attached/)
+  assert.ok(!result.events.some(event => event.type === 'tool_result' && event.isError))
+})
+
+test('session E2E: interrupted batches keep a machine-readable receipt and skip the remaining fields', async context => {
+  const request = { action: 'batch', steps: [steps[0], { ...steps[1], input: { elementId: 'uia:rt:19-91', value: 'other' } }, steps[2]] }
+  const result = await runScriptedSession(context, [
+    { tool: 'Computer', input: { action: 'observe' } }, { tool: 'Computer', input: request }
+  ], [fields[0]])
+  const receipt = JSON.parse(result.events.filter(event => event.type === 'tool_result').at(-1).content)
+  assert.equal(receipt.stoppedReason, 'stale_element')
+  assert.equal(receipt.stoppedIndex, 1)
+  assert.equal(receipt.skipped, 1)
+  assert.match(receipt.hint, /不要重放/)
+})
 
 test('session E2E: the same three writes require 2 tool calls with batch versus 7 sequential calls', async context => {
   const initial = { tool: 'Computer', input: { action: 'observe' } }

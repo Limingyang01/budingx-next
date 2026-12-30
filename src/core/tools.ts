@@ -43,11 +43,15 @@ export type DesktopEfficiencyResult = {
   steps: number
   readbacks: number
   outcome: 'completed' | 'stopped' | 'failed'
+  stoppedReason?: string
+  stoppedIndex?: number
+  readbackMode?: 'compact' | 'full' | 'screenshot'
 }
 
 export type ToolContext = {
   computerMode?: ComputerMode
   desktopEfficiency?: boolean
+  desktopCommand?: boolean
   desktopEfficiencyResult?(result: DesktopEfficiencyResult): void
   downloadReceipt?(receipt: {
     source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
@@ -86,7 +90,7 @@ export type ToolContext = {
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void
   /** Metadata-only desktop action receipt; never includes input text or screen content. */
   desktopEvidence?(result: unknown): void
-  desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown' }): void
+  desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown'; windowChanged?: boolean }): void
   desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' |
     'snapshotEngine' | 'recipientCheck' | 'attachmentDispatch', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */

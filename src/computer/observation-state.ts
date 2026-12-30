@@ -13,7 +13,7 @@ export const observeAfterSchema = {
 
 export const batchSchema = {
   type: 'array', minItems: 1, maxItems: 20,
-  description: '仅用于 run 或 batch，按序执行同窗确定步骤，默认上限 12，不嵌套或换窗。目标已可见时直接操作，不额外搜索。可在末尾加一次观察。',
+  description: '仅用于同窗多步 run 或 batch，默认上限 12。每步传 tool（完整 computer_* 工具名）和 input（该工具参数），不传窗口。单个动作直接用原生工具，双击用 computer_double_click 而非两次单击。末尾可加一次观察。',
   items: { type: 'object', additionalProperties: false, required: ['tool','input'],
     properties: { tool: { type: 'string' }, input: { type: 'object' } } }
 }

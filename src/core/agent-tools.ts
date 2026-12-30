@@ -2,11 +2,14 @@
 // Agent 标记 concurrencySafe，dispatchTools 将连续的 Agent 调用并行成组（SA-05/SA-15）；
 // 派发本身只读（capability='read'），子代理的工具各自受裁剪后的权限策略约束。
 import type { ToolHandler, ToolContext } from './tools.js'
+import type { CommandResult } from './exec.js'
 import type { AgentDefinition } from './agent-definitions.js'
 import type { AgentRegistry, AgentSpawnResult } from './agent-runtime.js'
 
 const TASK_OUTPUT_MAX_TIMEOUT_MS = 600_000
 const TASK_OUTPUT_DEFAULT_TIMEOUT_MS = 30_000
+const shellTaskId = /^task-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
+const shellOutputLimit = 16_000
 
 function agentError(message: string, code: string): Error {
   const error = new Error(message) as Error & { code?: string }
@@ -40,7 +43,8 @@ function formatSpawnResult(result: AgentSpawnResult): string {
 
 export function createAgentTools(
   registry: AgentRegistry,
-  definitions: readonly AgentDefinition[]
+  definitions: readonly AgentDefinition[],
+  commandStatus?: (sessionId: string, taskId: string) => CommandResult | undefined
 ): ToolHandler[] {
   const agent: ToolHandler = {
     name: 'Agent',
@@ -102,20 +106,41 @@ export function createAgentTools(
   const taskOutput: ToolHandler = {
     name: 'TaskOutput',
     concurrencySafe: true,
-    summary: 'Read a background Agent result using the returned agentId as agent_id. Set block=false for a status check. Shell jobs and TeamTask IDs are separate.',
+    summary: 'Read a background Agent using agent_id (block=false checks status).' +
+      (commandStatus ? ' For a shell job pass only background_task_id. Returns immediately; running is not completion. Never restart a pending command.' : ''),
     parameters: {
       type: 'object',
       properties: {
         agent_id: { type: 'string', description: 'The agentId returned by async_launched.' },
+        ...(commandStatus ? { background_task_id: { type: 'string', description: 'Shell task ID from this session, instead of agent_id.' } } : {}),
         block: { type: 'boolean', description: 'Wait for a terminal state (default true).' },
         timeout: { type: 'number', description: 'Max wait in milliseconds when blocking.', maximum: TASK_OUTPUT_MAX_TIMEOUT_MS }
       },
-      required: ['agent_id']
+      required: commandStatus ? [] : ['agent_id']
     },
     capability: () => 'read',
     describe: (input) => `TaskOutput(${readString(input as Record<string, unknown>, 'agent_id') ?? '?'})`,
-    async execute(input: Record<string, unknown>): Promise<string> {
+    async execute(input: Record<string, unknown>, context: ToolContext): Promise<string> {
       const agentId = readString(input, 'agent_id') ?? readString(input, 'agentId')
+      if ('background_task_id' in input || commandStatus && agentId && shellTaskId.test(agentId)) {
+        const explicit = 'background_task_id' in input
+        const id = explicit ? readString(input, 'background_task_id') : agentId
+        if (!commandStatus || !id || !shellTaskId.test(id) || explicit && agentId)
+          throw agentError('Provide only the background_task_id returned by the shell.', 'AGENT_FAILED')
+        if (!context.sessionId || context.allowedToolNames || context.permissionMode !== 'full_access' || context.signal.aborted)
+          throw agentError('Shell output is not available in this context.', 'AGENT_FAILED')
+        const job = commandStatus(context.sessionId, id)
+        if (!job || job.taskId !== id || job.ownerSessionId !== context.sessionId)
+          throw agentError('Shell task not available in this session.', 'AGENT_FAILED')
+        context.commandReceipt?.(job)
+        if (job.outcome === 'running') return 'status: running\n尚未完成。请先处理其他步骤，不要重复启动命令或连续轮询。'
+        const exit = job.exitCode === undefined ? '' : '\nexit_code: ' + job.exitCode
+        const clipped = job.truncated || job.output.length > shellOutputLimit
+        const message = 'status: ' + job.outcome + exit + '\n' + job.output.slice(0, shellOutputLimit) +
+          (clipped ? '\n[truncated]' : '')
+        if (job.outcome !== 'completed' || job.exitCode !== 0) throw agentError(message, 'COMMAND_EXIT_FAILED')
+        return message
+      }
       if (!agentId) throw agentError('TaskOutput requires "agent_id".', 'AGENT_FAILED')
       const block = input.block !== false
       const rawTimeout = typeof input.timeout === 'number' ? input.timeout : TASK_OUTPUT_DEFAULT_TIMEOUT_MS

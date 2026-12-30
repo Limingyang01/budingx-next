@@ -24,6 +24,25 @@ test('tool diagnostics only fetch metadata and exclude private and unrelated att
   assert.doesNotMatch(JSON.stringify(result), /private/)
 })
 
+test('existing Langfuse traces show validated desktop program results and shell task status only', () => {
+  const [program, malformed, shell] = toolDiagnostics([
+    { name: 'tool.Computer', metadata: { desktopStepKinds: 'click,type_text', desktopStoppedReason: 'target_changed',
+      desktopStoppedIndex: '1', desktopEfficiencyOutcome: 'stopped', desktopReadbackMode: 'screenshot' } },
+    { name: 'tool.Computer', metadata: { desktopStepKinds: 'click,private', desktopStoppedReason: 'private',
+      desktopStoppedIndex: -2, desktopReadbackMode: 'private' } },
+    { name: 'tool.TaskOutput', metadata: { commandPending: true, commandAutoBackgrounded: true, taskId: 'private' } }
+  ])
+  assert.equal(program.desktopStepKinds, 'click,type_text')
+  assert.equal(program.desktopStoppedReason, 'target_changed')
+  assert.equal(program.desktopStoppedIndex, 1)
+  assert.equal(program.desktopEfficiencyOutcome, 'stopped')
+  assert.equal(program.desktopReadbackMode, 'screenshot')
+  assert.equal(malformed.desktopStoppedIndex, undefined)
+  assert.equal(shell.commandPending, true)
+  assert.equal(shell.commandAutoBackgrounded, true)
+  assert.doesNotMatch(JSON.stringify([malformed, shell]), /private/)
+})
+
 test('download and command receipts distinguish delivery, nonzero exit and pending state', () => {
   const rows = toolDiagnostics([
     { name: 'tool.Browser', metadata: { action: 'click', downloadState: 'completed', downloadSource: 'blob',

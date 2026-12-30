@@ -21,6 +21,7 @@ export function observationMetrics(counters: TaskCounters, result: ToolResult, s
 
 export function formatEfficiencyReport(host?: TaskCounters, usage?: {
   turnId: string; sessionId: string; modelRequests: number; inputTokens?: number; outputTokens?: number
+  modelMs?: number; toolErrors?: number; interruptions?: number; commandMs?: number; commandCalls?: number; commandPending?: number
 }) {
   if (!host) return '暂无最近电脑任务'
   const quick = host.mode === 'quick'
@@ -31,6 +32,12 @@ export function formatEfficiencyReport(host?: TaskCounters, usage?: {
   return [
     'Computer · ' + host.mode + ' · ' + host.outcome + ' · ' + time(host.elapsedMs),
     '模型请求 ' + count(matched?.modelRequests) + ' · Token 输入/输出 ' + count(matched?.inputTokens) + '/' + count(matched?.outputTokens),
+    ...(matched && !quick ? [
+      '主模型耗时 ' + time(matched.modelMs ?? 0) + ' · 桌面报错 ' + count(matched.toolErrors) +
+        ' · 批次中止或回读失败 ' + (matched.interruptions ?? 0),
+      ...(matched.commandCalls ? ['命令 ' + matched.commandCalls + ' · 前台等待 ' + time(matched.commandMs ?? 0) +
+        ' · 返回时未结束 ' + count(matched.commandPending)] : [])
+    ] : []),
     '工具调用 ' + host.toolCalls + ' · 动作预算 ' + host.steps + ' · 批次/步数 ' + host.batchCalls + '/' + host.batchSteps +
       (host.stoppedReason ? ' · 停止 ' + host.stoppedReason : ''),
     '合并回读 ' + host.readbacks + '/' + host.observeAfterCalls + ' · 增量命中/回退 ' + host.diffHits + '/' + host.diffFallbacks +

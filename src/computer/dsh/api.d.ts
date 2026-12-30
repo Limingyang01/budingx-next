@@ -3,7 +3,7 @@ export type CuaOperation = { method: string; params: Record<string, unknown> }
 export type CuaWindow = {
   readonly windowId: string
   getAccessibilityTree(options?: { showDiff?: boolean }): Promise<string>
-  click(target: string | [number, number]): Promise<{ dispatched: boolean }>
+  click(target: string | [number, number], options?: { clickCount: 1 | 2 }): Promise<{ dispatched: boolean }>
   setValue(elementId: string, value: string): Promise<{ dispatched: boolean }>
   invoke(elementId: string): Promise<{ dispatched: boolean }>
   typeText(text: string): Promise<{ dispatched: boolean }>

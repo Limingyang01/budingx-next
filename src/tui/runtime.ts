@@ -829,7 +829,13 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       : {}),
     contextBudget: contextBudgetLive
   })
-  tools.push(...createAgentTools(registry, agentDefinitions))
+  tools.push(...createAgentTools(registry, agentDefinitions, (owner, taskId) => {
+    if (owner !== session.id || runners.get(owner) !== runner || session.planMode.active || policy.getMode() !== 'full_access')
+      return
+    const task = runner.status(taskId)
+    if (task?.sourceTool && policy.decide({ tool: task.sourceTool, capability: 'execute' }).action === 'allow')
+      return task
+  }))
   disposers.push(() => registry.dispose())
 
   // SP011：团队宿主。lead 工具进入主会话工具表；通用 Agent 子代理因

@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { toObservations } from './local-receiver.mjs'
-import { codeOf, metadataOf, millis, usageOf } from './observation-fields.mjs'
+import { codeOf, metadataOf, millis, projectEfficiency, usageOf } from './observation-fields.mjs'
 import { ensureLocalStack } from './dev-stack.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -20,30 +20,11 @@ const fields = ('action stage outcome reason originalErrorCode breakerCode dispa
   'attachmentStage filePickerState fileResolveState fileSelectionState transferStage pickerAction attachmentFileReady attachmentBlockedReason inputCheck ' +
   'engineCalled modelRequest visionMode argumentState desktopExecutionOutcome computerOffered openConversationOffered ' +
   'retryCount retryDelayMs retryClass providerDurationMs downloadState downloadCode downloadPublished ' +
-  'commandExitCode commandOutcome commandPending').split(' ')
+  'desktopInterruptions commandExitCode commandOutcome commandPending commandAutoBackgrounded').split(' ')
 const desktop = event => event.event === 'tool.Computer' || event.event.startsWith('tool.computer_')
 
-function projectEfficiency(row, data) {
-  const read = key => row.metadata?.[key] ?? row.attributes?.['langfuse.observation.metadata.' + key]
-  const fields = read('desktopEfficiencyFields') ?? read('parsedFields')
-  if (typeof fields === 'string' && fields.length <= 1024) {
-    const names = fields.split(',')
-    const safe = ['observeAfter', 'showDiff', 'steps'].filter(name => names.includes(name))
-    if (safe.length) data.desktopEfficiencyFields = safe.join(',')
-  }
-  const mode = read('desktopEfficiencyMode')
-  const outcome = read('desktopEfficiencyOutcome')
-  if (['run', 'auto_readback', 'explicit_readback', 'batch', 'find'].includes(mode)) data.desktopEfficiencyMode = mode
-  if (['completed', 'stopped', 'failed'].includes(outcome)) data.desktopEfficiencyOutcome = outcome
-  for (const key of ['desktopEfficiencySteps', 'desktopEfficiencyReadbacks']) {
-    const raw = read(key)
-    const count = typeof raw === 'string' && /^\d{1,16}$/.test(raw) ? Number(raw) : raw
-    if (Number.isSafeInteger(count) && count >= 0) data[key] = count
-  }
-}
-
 function project(row) {
-  if (!/^(agent\.run|model\.request|tool\.(Computer|computer_[a-z_]+|Browser|Bash|PowerShell))$/.test(row.name)) return
+  if (!/^(agent\.run|model\.request|tool\.(Computer|computer_[a-z_]+|Browser|Bash|PowerShell|TaskOutput))$/.test(row.name)) return
   const data = { event: row.name, level: ['WARNING','ERROR'].includes(row.level) ? row.level : 'DEFAULT' }
   const meta = metadataOf(row)
   if (desktop(data)) projectEfficiency(row, data)

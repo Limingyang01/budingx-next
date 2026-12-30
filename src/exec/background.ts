@@ -12,6 +12,8 @@ import { buildCommandFinishedEvent, persistOutput, resolveTaskOutputPath } from 
 
 interface BackgroundRecord {
   task: BackgroundTask
+  sourceTool?: CommandResult['sourceTool']
+  ownerSessionId?: string
   child: ChildProcess
   stdout: OutputCollector
   stderr: OutputCollector
@@ -41,9 +43,13 @@ export interface BackgroundTableOptions {
 
 export interface BackgroundRegistration {
   command: string
+  sourceTool?: CommandResult['sourceTool']
+  ownerSessionId?: string
   interpreter: string
   cwd: string
   timeoutMs: number
+  startedAt?: number
+  takeTimeout?: (handler: () => void) => NodeJS.Timeout
   autoBackgrounded: boolean
   backgroundedByUser: boolean
 }
@@ -73,6 +79,8 @@ export function createBackgroundTable(options: BackgroundTableOptions): Backgrou
     const endedAt = record.finishedAt ?? Date.now()
     return {
       outcome: record.task.state,
+      sourceTool: record.sourceTool,
+      ownerSessionId: record.ownerSessionId,
       command: record.task.command,
       startedAt: record.task.startedAt,
       exitCode: record.task.exitCode,
@@ -185,7 +193,7 @@ export function createBackgroundTable(options: BackgroundTableOptions): Backgrou
       command: meta.command,
       interpreter: meta.interpreter,
       cwd: meta.cwd,
-      startedAt: Date.now(),
+      startedAt: meta.startedAt ?? Date.now(),
       state: 'running',
       stdout: '',
       stderr: '',
@@ -193,17 +201,17 @@ export function createBackgroundTable(options: BackgroundTableOptions): Backgrou
       autoBackgrounded: meta.autoBackgrounded,
       backgroundedByUser: meta.backgroundedByUser
     }
+    const onTimeout = () => force(record, 'timeout', `命令执行超过 ${meta.timeoutMs}ms 超时限制，已终止进程树`)
     const record: BackgroundRecord = {
       task,
+      sourceTool: meta.sourceTool,
+      ownerSessionId: meta.ownerSessionId,
       child,
       stdout,
       stderr,
       signal,
       onAbort: () => force(record, 'cancelled', '命令已取消'),
-      timer: setTimeout(
-        () => force(record, 'timeout', `命令执行超过 ${meta.timeoutMs}ms 超时限制，已终止进程树`),
-        meta.timeoutMs
-      ),
+      timer: meta.takeTimeout?.(onTimeout) ?? setTimeout(onTimeout, meta.timeoutMs),
       settled: false
     }
     child.on('error', (error) => void finalize(record, undefined, `进程启动失败：${error.message}`))

@@ -7,8 +7,9 @@ export type ObserveAfter = { mode?: 'compact' | 'full' | 'screenshot'; maxNodes?
 export type BatchStep = { tool: string; input: Record<string, unknown> }
 export const DEFAULT_BATCH_LIMIT = 12
 
-function invalid(message: string): never {
-  throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, message)
+function invalid(message: string, index?: number, reason?: 'program_shape' | 'program_target' | 'program_tool'): never {
+  throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
+    index === undefined ? message : '第 ' + (index + 1) + ' 步：' + message + '。本批未执行，改用单步工具。', reason, index)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -51,17 +52,20 @@ export function normalizeBatchSteps(raw: unknown, limit = DEFAULT_BATCH_LIMIT): 
   if (!isBatchLimit(limit)) invalid('batchLimit 必须是 2–20 的整数')
   if (!Array.isArray(raw) || !raw.length || raw.length > limit)
     invalid(`batch.steps 必须包含 1–${limit} 步`)
-  return Array.from(raw, step => {
+  return Array.from(raw, (step, index) => {
     if (!isRecord(step) || typeof step.tool !== 'string' || !isRecord(step.input))
-      invalid('batch 每步必须提供 tool 和 input 对象')
+      invalid('每步必须提供 tool 和 input 对象', index, 'program_shape')
     const { tool, input } = step
     const short = tool.slice(COMPUTER_NATIVE_PREFIX.length)
     if (!tool.startsWith(COMPUTER_NATIVE_PREFIX) || !WINCU_NATIVE_TOOLS.has(short) || windowActions.has(short))
-      invalid('batch 只允许当前窗口的 computer_* 原生工具，不允许窗口操作')
+      invalid('只允许当前窗口的 computer_* 原生工具，不允许窗口操作', index, 'program_tool')
     if (hasBatchOverride(step) || hasBatchOverride(input) || 'tool' in input || 'input' in input)
-      invalid('batch 不允许嵌套调用或另选目标窗口')
-    normalizeObserveAfter(input.observeAfter)
-    return { tool, input }
+      invalid('不允许嵌套调用或另选目标窗口', index, 'program_target')
+    try { normalizeObserveAfter(input.observeAfter) } catch (error) {
+      if (!(error instanceof ComputerError)) throw error
+      invalid('observeAfter 只接受布尔值或有效的回读模式', index, 'program_shape')
+    }
+    return { tool, input: { ...input } }
   })
 }
 

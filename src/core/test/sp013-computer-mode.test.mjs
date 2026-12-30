@@ -7,7 +7,7 @@ const ordinary = ['Shell', 'Browser', 'Write', 'mcp__fixture', 'Agent', 'ToolSea
 const reads = [...nativeReads].map(name => 'computer_' + name)
 const ready = { supported: true, enabled: true, hasApplications: true, platform: 'macOS' }
 
-function fixture(context, script, { computerActions, ...options } = {}) {
+function fixture(context, script, { computerActions, onDesktop, ...options } = {}) {
   const requests = []
   const prepared = []
   const executed = []
@@ -18,6 +18,7 @@ function fixture(context, script, { computerActions, ...options } = {}) {
       executed.push({ name, input, mode: owner.computerMode, efficiency: owner.desktopEfficiency,
         request: owner.userRequest, turnId: owner.turnId })
       if (name === 'Computer') owner.desktopToolsReady?.(catalog)
+      if (desktopTool) onDesktop?.(name, input, owner)
       if (input.action === 'uncertain') {
         owner.desktopReceipt?.({ status: 'unconfirmed' })
         owner.desktopObserved?.()
@@ -38,9 +39,9 @@ function fixture(context, script, { computerActions, ...options } = {}) {
       requests.push(request)
       const step = script.shift() ?? {}
       for (const [index, entry] of (step.calls ?? []).entries()) {
-        const [name, action] = Array.isArray(entry) ? entry : [entry]
+        const [name, action, extra] = Array.isArray(entry) ? entry : [entry]
         yield { type: 'tool_call_delta', index, callId: requests.length + '-' + index,
-          nameDelta: name, argsDelta: JSON.stringify({ action, computerMode: 'normal' }) }
+          nameDelta: name, argsDelta: JSON.stringify({ action, computerMode: 'normal', ...extra }) }
       }
       if (step.snapshot) yield { type: 'usage', usage: step.snapshot }
       if (step.fail) {
@@ -84,6 +85,48 @@ const windows = {
   computerActions: ['observe', 'batch', 'run']
 }
 
+test('repeated invalid Windows programs switch to single actions for this turn only', async context => {
+  const program = ['Computer', 'run']
+  let attempts = 0
+  const run = fixture(context, [
+    { calls: [program] }, { calls: [program] }, { calls: [[...program, { window: '5' }]] }, { calls: ['computer_snapshot'] }, {},
+    { calls: [program] }, {}
+  ], { ...windows, onDesktop(name, input) {
+    if (input.action === 'run' && ++attempts <= 2)
+      throw Object.assign(new Error('invalid step'), { code: 'BUDINGX_COMPUTER_018' })
+  } })
+  const offered = request => request.tools.find(tool => tool.name === 'Computer').parameters.properties.action.enum
+  await run.submit('fill form')
+  assert.ok(offered(run.requests[0]).includes('run'))
+  assert.ok(offered(run.requests[1]).includes('run'))
+  assert.ok(!offered(run.requests[2]).includes('run'))
+  assert.ok(offered(run.requests[2]).includes('observe'))
+  assert.match(instructions(run.requests[2]), /单步/)
+  assert.deepEqual(run.executed.map(item => item.name), ['Computer','Computer','computer_snapshot'])
+  await run.submit('another form')
+  assert.ok(offered(run.requests.at(-1)).includes('run'))
+  assert.equal(run.executed.at(-1).input.action, 'run')
+})
+
+for (const [outcome, first] of [['stopped', ['Computer', 'run']], ['failed', 'computer_click']]) {
+  test(outcome + ' blocks later calls in the same response without replaying an action', async context => {
+    const run = fixture(context, [
+      { calls: [first, 'computer_type_text'] }, { calls: ['computer_snapshot'] }, {}
+    ], { ...windows, onDesktop(name, input, owner) {
+      if (name !== 'computer_snapshot') {
+        owner.desktopReceipt?.({ status: 'sent' })
+        owner.desktopEfficiencyResult?.({ mode: outcome === 'stopped' ? 'run' : 'auto_readback', outcome, steps: 1, readbacks: 0 })
+      }
+    } })
+    await run.submit('fill form')
+    assert.deepEqual(run.executed.map(entry => entry.name), [Array.isArray(first) ? first[0] : first, 'computer_snapshot'])
+    const skipped = run.events.find(event => event.type === 'tool_result' && event.callId === '1-1')
+    assert.match(skipped.content, /未派发.*不要重放/)
+    assert.equal(run.session.computerUsageSummary().toolErrors, 0)
+    assert.equal(run.session.computerUsageSummary().interruptions, 1)
+  })
+}
+
 function assertVisibleTargetGuidance(request) {
   const guide = request.messages.find(message => message.role === 'system' && message.content.includes('唯一可见'))
   assert.ok(guide)
@@ -111,6 +154,7 @@ for (const [label, text, options] of [
     const prefix = instructions(run.requests[0])
     assertVisibleTargetGuidance(run.requests[0])
     assert.match(prefix, /batch.*默认回读/)
+    assert.match(prefix, /单个动作.*直接.*run/)
     for (const token of ['observe', 'app', 'window', 'thenKeys', '"action":"run"', '"steps":[{"tool":"computer_',
       '"input":{', '回读', '截图', '单步', '发送', '不重放']) assert.ok(prefix.includes(token), token)
     if (label === 'auto') assert.match(prefix, /computer_set_value.*computer_set_value/)
@@ -365,6 +409,29 @@ test('queued modes keep their own turns even with steer; normal computer tasks s
     assert.ok(ordinary.every(name => toolNames(run.requests.at(-1)).includes(name)))
   })
 
+test('only a Windows turn with prior desktop work requests short PowerShell waits and counts pending commands without tracing', async context => {
+  const commands = []
+  const tool = name => ({ name, describe: () => name, async execute(_input, owner) {
+    commands.push([name, owner.desktopCommand === true])
+    owner.commandReceipt?.({ outcome: 'running', durationMs: 2001, autoBackgrounded: true })
+    return 'pending'
+  } })
+  for (const platform of ['Windows', 'macOS']) {
+    const run = fixture(context, [{ calls: ['PowerShell'] }, { calls: ['computer_snapshot'] },
+      { calls: ['PowerShell', 'Bash'] }, {}, { calls: ['PowerShell'] }, {}], {
+      resolveComputerCapability: () => ({ ...ready, platform }),
+      tools: [tool('PowerShell'), tool('Bash')]
+    })
+    await run.submit('mixed request')
+    const summary = run.session.computerUsageSummary()
+    assert.equal(summary.commandCalls, 3)
+    assert.equal(summary.commandPending, 3)
+    assert.ok(summary.commandMs >= 0)
+    await run.submit('coding only')
+    assert.deepEqual(commands.splice(0), [['PowerShell', false], ['PowerShell', platform === 'Windows'], ['Bash', false], ['PowerShell', false]])
+  }
+})
+
 test('computer usage counts each model request once, associates the host turn and excludes other turns', async context => {
   const usage = { inputTokens: 8, cacheReadTokens: 2, cacheWriteTokens: 1, outputTokens: 3 }
   const run = fixture(context, [
@@ -374,7 +441,10 @@ test('computer usage counts each model request once, associates the host turn an
   await run.submit('prior')
   assert.equal(run.session.computerUsageSummary(), undefined)
   const result = await run.submit('private marker', { computerMode: 'dry-run' })
+  const modelMs = run.session.computerUsageSummary().modelMs
+  assert.ok(Number.isFinite(modelMs) && modelMs >= 0)
   const expected = { sessionId: run.session.id, turnId: result.turnId, mode: 'dry-run',
+    modelMs, commandCalls: 0, commandPending: 0, commandMs: 0,
     modelRequests: 2, inputTokens: 22, outputTokens: 6, cachedTokens: 4, toolCalls: 1, toolErrors: 1 }
   assert.deepEqual(run.session.computerUsageSummary(), expected)
   run.session.computerUsageSummary().modelRequests = 90

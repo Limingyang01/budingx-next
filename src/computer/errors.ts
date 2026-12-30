@@ -114,7 +114,8 @@ export class ComputerError extends Error {
   }
 
   constructor(code: ComputerErrorCode, detail?: string,
-    readonly diagnosticReason?: import('../core/tool-diagnostics.js').DiagnosticReason) {
+    readonly diagnosticReason?: import('../core/tool-diagnostics.js').DiagnosticReason,
+    readonly stepIndex?: number) {
     detail ??= safeHint(diagnosticReason)
     let summary = MESSAGES[code]
     if (code === COMPUTER_ERROR.OPEN_MANUALLY && safeHint(diagnosticReason)) {

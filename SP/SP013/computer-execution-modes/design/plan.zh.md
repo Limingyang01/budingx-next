@@ -8,7 +8,7 @@
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
-**Spec**　[design.zh.md](design.zh.md) v0.8；需求 [requirements.md](../requirements.md)
+**Spec**　[design.zh.md](design.zh.md) v0.9；需求 [requirements.md](../requirements.md)
 
 ## 复测修订执行顺序（v0.8）
 
@@ -513,6 +513,13 @@
 - [x] G2（06/07）：`src/computer/windows-mcp.ts`、`observation-state.ts` 增加 run、默认回读、查找恢复与图/树独立失效。先验证旧主机拒绝 run、无合并、有效查找后仍失效；再以 `efficiency-host.test.mjs` 覆盖导航、滚动、表单、按控件和图片坐标输入、撤销与失效。
 - [x] G3（10）：Core 依据本轮真实工具和平台注入稳定指导，`desktopEfficiency` 和 `desktopEfficiencyResult` 对接单步和序列，脱敏元数据在 `scripts/langfuse/wechat-diagnose.mjs` 投影。检验禁用、预演、受限技能、普通及混合任务、输入值不泄漏。
 - [x] G4（11）：`node scripts/eval/computer-general-live.mjs --repeat 5` 验证三类输入和终态。Windows 另用 `BUDINGX_COMPUTER_E2E=1` 单独跑 `efficiency-engine.test.mjs`，不自动开启实体桌面。真实模型需要隔离测试的授权预算和价格上界；没有时保持 UNVERIFIED。
+
+## 复测修复（v0.9，AC-14）
+
+- [x] 14.1–2：以 src/computer/test/efficiency-host.test.mjs 复现当前窗口、回读、坐标与弹窗问题；在 cua-program.ts、windows-mcp.ts 复用现有 CUA 和验证过的目标，只读回读而不重放动作。
+- [x] 14.3：以 src/core/test/sp013-computer-mode.test.mjs 和 scripts/langfuse/wechat-diagnose.test.mjs 验证 session.ts 的回合降级、状态分离与脱敏投影。
+- [x] 14.4：用 src/exec/test 和 src/core/test/agent-tools.test.mjs 复现等待及查询断点，复用当前 runner 实现短等待、去重、隔离查询，核对 /doctor computer。
+- [x] 14.5：仓库根目录执行 npm run build、对应 node --test、隔离 Windows 引擎、通用场景多轮、npm test 和安装 smoke；区分脚本、真实进程与真实模型证据。仅提交并推送原功能分支。真实模型仍需配置授权价格上界，详见[验证记录](../evidence/efficiency-baseline.md)。
 
 ## 实际实施与验证入口
 

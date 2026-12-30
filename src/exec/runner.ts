@@ -59,11 +59,7 @@ export function createCommandRunner(options: CommandRunnerOptions): CommandRunne
 
   async function run(
     spec: CommandSpec,
-    context: {
-      signal: AbortSignal
-      cwd: string
-      onStarted?(info: { taskId?: string; startedAt: number }): void
-    }
+    context: Parameters<CommandRunner['run']>[1]
   ): Promise<CommandResult> {
     const started = Date.now()
     const base = (): CommandResult => ({
@@ -135,6 +131,8 @@ export function createCommandRunner(options: CommandRunnerOptions): CommandRunne
         {
           command: spec.command,
           interpreter: interpreter.label,
+          sourceTool: interpreterTool,
+          ownerSessionId: context.ownerSessionId,
           cwd,
           timeoutMs,
           autoBackgrounded: false,
@@ -156,11 +154,14 @@ export function createCommandRunner(options: CommandRunnerOptions): CommandRunne
     return await new Promise<CommandResult>((resolve) => {
       let settled = false
       let forced: { outcome: 'timeout' | 'cancelled'; reason: string } | undefined
-      const timer = setTimeout(() => {
+      let onTimeout = () => {
+        if (forced) return
         forced = { outcome: 'timeout', reason: `命令执行超过 ${timeoutMs}ms 超时限制，已终止进程树` }
         terminateProcessTree(child, spawnFn, platform)
-      }, timeoutMs)
+      }
+      const timer = setTimeout(() => onTimeout(), timeoutMs)
       const onAbort = () => {
+        if (forced) return
         forced = { outcome: 'cancelled', reason: '命令已取消' }
         terminateProcessTree(child, spawnFn, platform)
       }
@@ -169,18 +170,27 @@ export function createCommandRunner(options: CommandRunnerOptions): CommandRunne
 
       // T19：阻塞预算——前台命令超预算即移交后台任务表并立即返回，回合不被长时间阻塞（design §4.4）。
       // 复用同一子进程与收集器（register 不重复挂 data 监听）；超时/取消仍由后台表接管。
-      const blockingBudgetMs = options.blockingBudgetMs ?? EXEC_BLOCKING_BUDGET_MS
+      const blockingBudgetMs = Math.min(
+        options.blockingBudgetMs ?? EXEC_BLOCKING_BUDGET_MS,
+        context.blockingBudgetMs ?? Infinity
+      )
       const budgetTimer = setTimeout(() => {
-        if (settled) return
+        if (settled || forced) return
         settled = true
-        clearTimeout(timer)
         context.signal.removeEventListener('abort', onAbort)
         const taskId = background.register(
           {
             command: spec.command,
             interpreter: interpreter.label,
+            sourceTool: interpreterTool,
+            ownerSessionId: context.ownerSessionId,
             cwd,
             timeoutMs,
+            startedAt: started,
+            takeTimeout: handler => {
+              onTimeout = handler
+              return timer
+            },
             autoBackgrounded: true,
             backgroundedByUser: false
           },

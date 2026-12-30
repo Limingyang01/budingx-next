@@ -220,6 +220,10 @@ type QueuedInput = { id: string; text: string; options?: SubmitOptions; notifica
 type ActiveTurn = {
   computerMode: ComputerMode
   requestUsage: (Usage | undefined)[]
+  modelMs: number
+  commandMs: number
+  commandCalls: number
+  commandPending: number
   // Original model input stays off Message, persistence, hooks, tracing and side questions.
   desktopInputs?: WeakMap<MessageBlock, string>
   restrictDesktopExpansion?: boolean
@@ -237,6 +241,10 @@ type ActiveTurn = {
   desktopReceipts?: { observed: number; sent: number; unconfirmed: number; not_dispatched: number; unknown: number }
   desktopToolCalls?: number
   desktopToolErrors?: number
+  desktopInterruptions?: number
+  desktopBarrier?: 'window' | 'program' | 'readback'
+  desktopImageCallId?: string
+  rejectedRuns?: number
   desktopStopSource?: string
   browserTask?: boolean
   provider: ModelProvider
@@ -266,18 +274,23 @@ type ActiveTurn = {
 }
 
 type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'automation' | 'tools' | 'allowedSkillTools' |
-  'desktopPreparationFailed' | 'frozenToolNames' | 'computerMode'>
+  'desktopPreparationFailed' | 'frozenToolNames' | 'computerMode' | 'rejectedRuns'>
 
 export type ComputerUsageSummary = {
   sessionId: string
   turnId: string
   mode: ComputerMode
   modelRequests: number
+  modelMs: number
+  commandMs: number
+  commandCalls: number
+  commandPending: number
   inputTokens?: number
   outputTokens?: number
   cachedTokens?: number
   toolCalls: number
   toolErrors: number
+  interruptions?: number
 }
 
 const dryRunTools = new Set([
@@ -307,6 +320,9 @@ function computerActions(tool?: ToolSpec): readonly string[] {
   return Array.isArray(actions) ? actions : []
 }
 
+const fallbackToSingle = (scope: RequestScope) => (scope.rejectedRuns ?? 0) >= 2
+const singleActionGuide = '本轮连续操作参数多次无效，已暂停 run。先核对现有观察，然后直接用 computer_* 单步工具，不要重放已派发的动作。'
+
 const desktopGuide = '优先复用已授权窗口和最新有效观察。用户指定的目标唯一可见时直接操作并核实结果。' +
   '目标已选中时直接核实状态，不重复选择或点击。结合已有截图和可访问性树（UIA 等），证据不足时才搜索，歧义未消除先澄清。' +
   '输入前核对目标和焦点。输入、点击或提交结果不确定时只观察查证，绝不重放。'
@@ -320,14 +336,16 @@ function windowsEfficiencyGuide(mode: ComputerMode, actions: readonly string[], 
     : allows('computer_set_value')
       ? '{"action":"run","steps":[{"tool":"computer_set_value","input":{"elementId":"<字段一ID>","value":"甲"}},{"tool":"computer_set_value","input":{"elementId":"<字段二ID>","value":"乙"}}]}'
       : undefined
-  return 'Windows 桌面优先一次 Computer observe（传 app 或已知 window）。同窗确定动作优先 Computer action="run"，' +
+  return 'Windows 桌面优先一次 Computer observe（传 app 或已知 window），不要用 PowerShell 探测或控制界面。' +
+    '单个动作直接调用对应的 computer_* 工具，不要包进 run。只有同窗多个确定动作才用 Computer action="run"，' +
     (mode === 'auto' ? 'Auto 仅合并可后台赋值的字段。' : '可合并多字段赋值、点击后输入、连续导航或同点滚动。') +
-    'steps 仅用本轮允许的工具和最新观察的控件 ID，末尾可加一次只读观察，不传代码。' +
+    '步骤只填 tool、input。复用当前窗口，不传 window、app 或代码。用最新控件 ID 或最新截图像素，末尾可加一次只读观察。' +
     (actions.includes('batch') ? '逐步校验用同结构的 batch，批量写入需要稳定控件 ID。' : '') +
     (example ? '例如 Computer ' + example + '。' : '') +
     (keys && typeof keys === 'object' && Object.hasOwn(keys, 'thenKeys')
       ? '连续确定的按键单独用 computer_keypress 的 thenKeys 合并。' : '') +
-    '先看回执和默认回读，证据足够不重复截图。需判断、切窗、发送或提交时单步核实。'
+    '先看回执和默认回读，有新图就直接用，不重复截图。需判断、切窗、发送或提交时单步核实。' +
+    'run 参数被拒绝时不要重复试错，按错误提示改用单步。命令返回 pending 不等于完成，勿重复启动。'
 }
 
 function computerUsage(sessionId: string, turn: ActiveTurn): ComputerUsageSummary {
@@ -343,10 +361,13 @@ function computerUsage(sessionId: string, turn: ActiveTurn): ComputerUsageSummar
   return {
     sessionId, turnId: turn.id, mode: turn.computerMode,
     modelRequests: turn.requestUsage.length,
+    modelMs: turn.modelMs, commandMs: turn.commandMs,
+    commandCalls: turn.commandCalls, commandPending: turn.commandPending,
     inputTokens: sum(usage => usage.inputTokens === undefined ? undefined : billedInputTokens(usage)),
     outputTokens: sum(usage => usage.outputTokens),
     cachedTokens: sum(usage => usage.cacheReadTokens),
     toolCalls: turn.desktopToolCalls ?? 0,
+    ...(turn.desktopInterruptions ? { interruptions: turn.desktopInterruptions } : {}),
     toolErrors: turn.desktopToolErrors ?? 0
   }
 }
@@ -1634,6 +1655,7 @@ export class Session {
     const turn: ActiveTurn = {
       computerMode,
       requestUsage: [],
+      modelMs: 0, commandMs: 0, commandCalls: 0, commandPending: 0,
       automation,
       restrictDesktopExpansion: !!options?.allowedSkillTools,
       attachments: this.options.createAttachmentGuard?.(!!automation && this.transferToAssistant),
@@ -2277,6 +2299,14 @@ export class Session {
             description = tool.summary ?? tool.describe({})
             this.toolDescriptionCache.set(tool, description)
           }
+          if (tool.name === 'Computer' && fallbackToSingle(scope)) {
+            const properties = tool.parameters?.properties as { action?: { enum?: string[] } } | undefined
+            if (Array.isArray(properties?.action?.enum)) {
+              const action = { ...properties.action, enum: properties.action.enum.filter(name => name !== 'run') }
+              return { name: tool.name, description: singleActionGuide,
+                parameters: { ...tool.parameters, properties: { ...properties, action } } }
+            }
+          }
           return {
             name: tool.name,
             parameters: tool.parameters ?? { type: 'object', properties: {} },
@@ -2289,7 +2319,8 @@ export class Session {
           tools.some(handler => handler.desktopTool && request.tools?.some(tool => tool.name === handler.name))) {
         const actions = computerActions(request.tools.find(tool => tool.name === 'Computer'))
         const efficient = computerCapability?.platform === 'Windows' && actions.includes('observe') && actions.includes('run')
-        const guide = efficient ? windowsEfficiencyGuide(scope.computerMode, actions, request.tools) : ''
+        const guide = fallbackToSingle(scope) ? singleActionGuide :
+          efficient ? windowsEfficiencyGuide(scope.computerMode, actions, request.tools) : ''
         request.messages.push({ role: 'system', content: guide + desktopGuide })
       }
     }
@@ -2511,8 +2542,10 @@ export class Session {
         if (this.activeTurn === turn && fragments.length) {
           for (const listener of this.toolPreviewListeners) listener([])
         }
+        const requestMs = Math.max(0, Date.now() - requestStartedAt)
+        turn.modelMs += requestMs
         if (modelTrace) {
-          this.traceAttributes(modelTrace, traceMetadata({ providerDurationMs: Date.now() - requestStartedAt }))
+          this.traceAttributes(modelTrace, traceMetadata({ providerDurationMs: requestMs }))
           const showText = !turn.automation && !turn.browserTask && !turn.desktopToolCalls &&
             !turn.downloadState && !fragments.length && !providerFailure
           const reply = showText ? assistant.blocks.filter(block => block.type === 'text')
@@ -2523,7 +2556,7 @@ export class Session {
           })
         }
         this.perfSamples.push({
-          requestMs: Date.now() - requestStartedAt,
+          requestMs,
           ...(firstDeltaAt !== undefined ? { firstTokenMs: firstDeltaAt - requestStartedAt } : {})
         })
         if (this.perfSamples.length > 500) this.perfSamples.shift()
@@ -2736,13 +2769,17 @@ export class Session {
     calls: ToolCall[]
   ): Promise<{ cancelled?: boolean; error?: ErrorInfo }> {
     let index = 0
+    turn.desktopBarrier = undefined
     const unresolved = () => (turn.desktopReceipts?.unconfirmed ?? 0) + (turn.desktopReceipts?.unknown ?? 0)
     const initialUnresolved = unresolved()
     while (index < calls.length) {
       if (turn.controller.signal.aborted) return { cancelled: true }
       const call = calls[index]
-      if (unresolved() > initialUnresolved) {
-        this.pushToolResult(turn, call.id, '未派发：上一项桌面操作结果未确认。请先核对返回的观察，不要重放已派发动作。', true)
+      if (turn.desktopBarrier || unresolved() > initialUnresolved) {
+        const reason = turn.desktopBarrier === 'window' ? '目标窗口已变化' :
+          turn.desktopBarrier === 'program' ? '批次未完成' :
+          turn.desktopBarrier === 'readback' ? '回读失败' : '上一项桌面操作结果未确认'
+        this.pushToolResult(turn, call.id, '未派发：' + reason + '。请先核对返回的观察，不要重放已派发动作。', true)
         index++
         continue
       }
@@ -2830,7 +2867,8 @@ export class Session {
     )
     // Desktop tool spans stay metadata-only even when they run in an ordinary
     // chat turn, matching the previous Computer privacy boundary for tool I/O.
-    if (toolTrace && handler?.desktopTool) this.desktopTraces.add(toolTrace)
+    if (toolTrace && (handler?.desktopTool || call.name === 'TaskOutput' ||
+        turn.desktopToolCalls && (call.name === 'PowerShell' || call.name === 'Bash'))) this.desktopTraces.add(toolTrace)
     const diagnostic = (values: TraceAttributes) => this.traceAttributes(toolTrace, traceMetadata(values))
     const monitored = toolTrace && (handler?.desktopTool || call.name === 'Browser')
     const macDesktop = !!handler?.desktopTool && this.options.resolveComputerCapability?.().platform === 'macOS'
@@ -2941,6 +2979,8 @@ export class Session {
     const action = input && typeof input === 'object' && 'action' in input && typeof input.action === 'string'
       ? input.action.trim()
       : undefined
+    const windowsProgram = handler.desktopTool && call.name === 'Computer' && action === 'run' &&
+      this.options.resolveComputerCapability?.().platform === 'Windows'
     if (action && handler.traceActions?.includes(action)) {
       this.traceAttributes(toolTrace, { 'langfuse.observation.metadata.action': action })
     }
@@ -3147,6 +3187,7 @@ export class Session {
     let errorCode: string | undefined
     let publicReason: string | undefined
     let desktopObserved = false
+    let interruptedStep = false
     let desktopReceipt: keyof NonNullable<ActiveTurn['desktopReceipts']> | undefined
     let windowUnavailable = false
     let pickerPhase: string | undefined
@@ -3155,8 +3196,18 @@ export class Session {
       const toolContext: ToolContext = {
         computerMode: turn.computerMode,
         desktopEfficiency: handler.desktopTool ? turn.computerMode !== 'dry-run' : undefined,
-        desktopEfficiencyResult: handler.desktopTool && toolTrace
-          ? result => diagnostic(desktopEfficiencyMetadata(result)) : undefined,
+        desktopCommand: call.name === 'PowerShell' && turn.computerMode === 'normal' && !userApproved && !turn.allowedSkillTools &&
+          owner.permissionMode === 'full_access' && (turn.desktopToolCalls ?? 0) > (turn.desktopToolErrors ?? 0) &&
+          this.options.resolveComputerCapability?.().platform === 'Windows',
+        desktopEfficiencyResult: handler.desktopTool ? result => {
+          if (desktopClosed()) return
+          if (toolTrace) diagnostic(desktopEfficiencyMetadata(result))
+          if (!macDesktop && result.mode !== 'find' && result.outcome !== 'completed') {
+            interruptedStep = true
+            turn.desktopBarrier ??= result.outcome === 'stopped' ? 'program' : 'readback'
+            turn.desktopInterruptions = (turn.desktopInterruptions ?? 0) + 1
+          }
+        } : undefined,
         desktopRecoveryFrame: handler.desktopTool && turn.snapshot?.capabilities.vision !== false &&
           turn.frozenToolNames?.has('computer_screenshot') &&
           (!turn.allowedSkillTools || turn.allowedSkillTools.has('computer_screenshot'))
@@ -3201,10 +3252,18 @@ export class Session {
         verifyAttachment: handler.desktopTool ? turn.attachments?.verify : undefined,
         attachmentSelected: handler.desktopTool ? turn.attachments?.selectionCompleted : undefined,
         attachmentNotDispatched: handler.desktopTool ? turn.attachments?.notDispatched : undefined,
-        commandReceipt: toolTrace && ['Bash', 'PowerShell'].includes(call.name) ? result => {
+        commandReceipt: ['Bash', 'PowerShell', 'TaskOutput'].includes(call.name) ? result => {
+          if (turn.finalized) return
+          if (call.name !== 'TaskOutput') {
+            turn.commandCalls++
+            if (startedAt !== undefined) turn.commandMs += performance.now() - startedAt
+            if (result.outcome === 'running') turn.commandPending++
+          }
+          if (!toolTrace) return
           if (result.outcome === 'failed' || (typeof result.exitCode === 'number' && result.exitCode !== 0))
             this.businessFailures.set(toolTrace, 'COMMAND_EXIT_FAILED')
           diagnostic({ commandOutcome: result.outcome, commandPending: result.outcome === 'running',
+            commandAutoBackgrounded: result.autoBackgrounded === true,
             ...(Number.isInteger(result.exitCode) ? { commandExitCode: result.exitCode! } : {}) })
         } : undefined,
         downloadReceipt: receipt => {
@@ -3256,6 +3315,7 @@ export class Session {
         } : undefined,
         desktopReceipt: receipt => {
           if (!handler.desktopTool) return
+          if (!macDesktop && receipt.windowChanged) turn.desktopBarrier = 'window'
           if (desktopReceipt && receipt.status === 'observed' && desktopReceipt !== 'observed') return
           desktopReceipt = receipt.status
           turn.desktopReceipts ??= { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
@@ -3316,6 +3376,8 @@ export class Session {
       }
       startedAt = performance.now()
       if (monitored) diagnostic({ stage: 'handler' })
+      if (windowsProgram && fallbackToSingle(turn))
+        throw Object.assign(new Error(singleActionGuide), { code: 'BUDINGX_COMPUTER_018' })
       const result = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
       const normalized = toolResultContent(result, call.id, turn.snapshot?.capabilities.vision)
       content = normalized.text
@@ -3350,6 +3412,12 @@ export class Session {
       if (typeof candidate === 'string') errorCode = candidate
       // SP005 FR-06：工具失败必须带稳定错误码，失败位置才能被定位到具体步骤。
       errorCode = errorCode ?? ERROR_CODES.coreToolFailed
+      if (handler.desktopTool && !macDesktop && call.name === 'Computer' && (action === 'run' || action === 'batch'))
+        turn.desktopBarrier ??= 'program'
+      if (windowsProgram && errorCode === 'BUDINGX_COMPUTER_018') {
+        turn.rejectedRuns = (turn.rejectedRuns ?? 0) + 1
+        if (turn.rejectedRuns === 2) content += '\n' + singleActionGuide
+      }
       if (macDesktop && error instanceof Error && 'diagnosticReason' in error)
         windowUnavailable = error.diagnosticReason === 'not_foreground' || error.diagnosticReason === 'window_check_unavailable'
       if (monitored && /^BUDINGX_[A-Z_]+_[0-9]{3}$|^BROWSER_[A-Z_]+$/.test(errorCode))
@@ -3400,6 +3468,11 @@ export class Session {
       }
     }
     if (desktopClosed()) return {}
+    if (handler.desktopTool && !macDesktop) {
+      if (images.length || desktopObserved || interruptedStep || errorCode === 'BUDINGX_COMPUTER_005')
+        this.retireDesktopFrame(turn)
+      if (images.length) turn.desktopImageCallId = call.id
+    }
     const state = handler.desktopTool && (monitored || macDesktop) ? turn.attachments?.diagnostics?.() : undefined
     if (monitored && handler.desktopTool) {
       if (state && (state.attachmentStage !== 'inactive' || state.transferStage)) diagnostic({
@@ -3460,8 +3533,10 @@ export class Session {
       turn.macDesktopFailure = undefined
       traceFailureRun()
       // Other backends retain their action-specific recovery policy.
-      this.repeatedToolFailures.delete(this.failureScope(call.name, call.arguments))
-      this.toolFailureStreaks.delete(call.name)
+      if (!interruptedStep) {
+        this.repeatedToolFailures.delete(this.failureScope(call.name, call.arguments))
+        this.toolFailureStreaks.delete(call.name)
+      }
       // One correction per turn after a verified observation. Never replay input.
       const correction = turn.desktopCorrection
       if (correction && correction !== 'used') {
@@ -3555,6 +3630,21 @@ export class Session {
       return `${name}:${stableStringify(JSON.parse(raw) as unknown)}`
     } catch {
       return `${name}:${raw.trim()}`
+    }
+  }
+
+  private retireDesktopFrame(turn: ActiveTurn): void {
+    const callId = turn.desktopImageCallId
+    if (!callId) return
+    turn.desktopImageCallId = undefined
+    const prior = this.messages.findLast(message => message.role === 'tool' &&
+      message.blocks.some(block => block.type === 'tool_image' && block.callId === callId))
+    if (!prior) return
+    prior.blocks = prior.blocks.filter(block => block.type !== 'tool_image' || block.callId !== callId)
+    for (const block of prior.blocks) {
+      if (block.type !== 'tool_result' || block.callId !== callId) continue
+      delete block.imageCount
+      block.content = block.content.replace(/\n\[\d+ image\(s\) attached\]$/, '')
     }
   }
 
@@ -3753,6 +3843,7 @@ export class Session {
       return
     }
     turn.finalized = true
+    this.retireDesktopFrame(turn)
     if (outcome === 'completed' && turn.transferRecovery === 'waiting' && turn.humanRequest &&
         this.options.resolveComputerCapability?.().platform === 'macOS')
       this.pendingDesktopRequest = { text: turn.humanRequest, after: 'window' }
@@ -3826,6 +3917,7 @@ export class Session {
       const receipts = turn.desktopReceipts ?? { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
       const errors = turn.desktopToolErrors ?? 0
       const execution = errors > 0 ? 'tool_failed'
+        : turn.desktopInterruptions ? 'interrupted'
         : receipts.unconfirmed > 0 ? 'has_unconfirmed'
         : receipts.unknown > 0 ? 'has_unknown'
         : (turn.desktopToolCalls ?? 0) > 0 ? 'returned' : 'none'
@@ -3834,6 +3926,7 @@ export class Session {
         'langfuse.observation.metadata.desktopExecutionOutcome': execution,
         'langfuse.observation.metadata.desktopToolCalls': turn.desktopToolCalls ?? 0,
         'langfuse.observation.metadata.desktopToolErrors': errors,
+        'langfuse.observation.metadata.desktopInterruptions': turn.desktopInterruptions ?? 0,
         'langfuse.observation.metadata.desktopReceiptObserved': receipts.observed,
         'langfuse.observation.metadata.desktopReceiptSent': receipts.sent,
         'langfuse.observation.metadata.desktopReceiptUnconfirmed': receipts.unconfirmed,

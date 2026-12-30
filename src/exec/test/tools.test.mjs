@@ -249,6 +249,91 @@ test('T5-11 自动转后台：回执含 auto_backgrounded 与预算说明', asyn
   runner.dispose()
 })
 
+test('仅宿主标记的免预览 PowerShell 默认调用缩短前台预算', { skip: process.platform !== 'win32' }, async () => {
+  const runs = []
+  const runner = {
+    async run(spec, context) {
+      runs.push([spec.interpreter, context.blockingBudgetMs, spec.timeoutMs, spec.runInBackground])
+      return { outcome: 'completed', exitCode: 0, stdout: 'done', stderr: '', output: 'done', truncated: false, bytes: 4, durationMs: 1 }
+    }
+  }
+  const { byName, bash } = makeTools(runner)
+  const shell = byName.get('PowerShell')
+  const input = { command: 'echo fixture' }
+  const normal = { ...ctx().context, permissionMode: 'full_access', approved: true }
+  const desktop = { ...normal, desktopCommand: true }
+  assert.match(await shell.execute(input, desktop), /exit_code: 0[\s\S]*done/)
+  await shell.execute(input, normal)
+  await shell.execute(input, { ...desktop, desktopCommand: 'true' })
+  await shell.execute(input, { ...desktop, userApproved: true })
+  await shell.execute(input, { ...desktop, permissionMode: 'workspace_edit' })
+  const prepared = shell.prepareApproval(input)
+  assert.match(prepared.preview.join('\n'), /15s/)
+  await prepared.execute(desktop)
+  await shell.execute({ ...input, timeout: 6000 }, desktop)
+  await shell.execute({ ...input, run_in_background: false }, desktop)
+  await shell.execute({ ...input, run_in_background: true }, desktop)
+  await bash.execute(input, desktop)
+  await assert.rejects(shell.execute({ ...input, desktopCommand: true }, normal), /未知参数/)
+  await assert.rejects(shell.execute({ ...input, blockingBudgetMs: 1 }, normal), /未知参数/)
+  assert.deepEqual(runs, [
+    ['PowerShell', 2000, undefined, undefined],
+    ...Array(5).fill(['PowerShell', undefined, undefined, undefined]),
+    ['PowerShell', undefined, 6000, undefined],
+    ['PowerShell', undefined, undefined, false],
+    ['PowerShell', undefined, undefined, true],
+    ['Bash', undefined, undefined, undefined]
+  ])
+})
+
+test('同一回合仅复用仍在运行的相同自动移交任务，回执隔离状态快照', { skip: process.platform !== 'win32' }, async () => {
+  const tasks = new Map()
+  const runner = {
+    async run(spec) {
+      const taskId = 'task-' + (tasks.size + 1)
+      const result = {
+        outcome: 'running', taskId, autoBackgrounded: true, durationMs: 2000,
+        stdout: '', stderr: '', output: '', truncated: false, bytes: 0
+      }
+      tasks.set(taskId, {
+        ...result, command: spec.command, stdout: 'private-out', stderr: 'private-err', output: 'private-data',
+        reason: 'private-note', persistedOutputPath: 'private-path', bytes: 100, exitCode: 0
+      })
+      return result
+    },
+    status: taskId => tasks.get(taskId)
+  }
+  const shell = makeTools(runner).byName.get('PowerShell')
+  const receipts = []
+  const context = {
+    ...ctx().context, sessionId: 'session-a', permissionMode: 'full_access', desktopCommand: true,
+    commandReceipt: result => receipts.push(result),
+    onCommandResult: () => assert.fail('运行中不能上报完成证据')
+  }
+  const input = { command: 'echo private-argument' }
+  await shell.execute(input, context)
+  await shell.execute({ command: 'echo another' }, context)
+  const duplicate = await shell.execute(input, { ...context, callId: 'call-3' })
+  assert.equal(tasks.size, 2)
+  assert.match(duplicate, /background_task_id: task-1/)
+  assert.match(duplicate, /未重复/)
+  assert.match(duplicate, /running/)
+  assert.match(duplicate, /未完成/)
+  assert.match(duplicate, /\/tasks/)
+  assert.match(duplicate, /TaskOutput.*background_task_id/)
+  assert.doesNotMatch(duplicate, /private-|exit_code: 0/)
+  assert.deepEqual(receipts.at(-1), {
+    outcome: 'running', taskId: 'task-1', autoBackgrounded: true, durationMs: 0,
+    stdout: '', stderr: '', output: '', truncated: false, bytes: 0
+  })
+  await shell.execute(input, { ...context, turnId: 'turn-2' })
+  await shell.execute(input, { ...context, sessionId: 'session-b' })
+  assert.equal(tasks.size, 4)
+  tasks.get('task-1').outcome = 'completed'
+  await shell.execute(input, context)
+  assert.equal(tasks.size, 5)
+})
+
 test('T5-12 同一调用只产生一个工具结果，且事件带 callId', async () => {
   const runner = makeRunner()
   const { bash } = makeTools(runner)

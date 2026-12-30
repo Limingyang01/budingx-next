@@ -312,6 +312,48 @@ test('AC-12.3 busy, queued and plan mode reject without cancelling, dropping inp
   assert.equal(session.planMode.active, true)
 })
 
+test('TaskOutput follows the active runtime runner and cannot read a prior session after /new', async context => {
+  const windows = process.platform === 'win32'
+  const command = windows ? "Write-Output 'job-finished'" : "printf 'job-finished'"
+  let query
+  const { runtime, session } = fixture(context, {
+    persistence: false, mode: 'full_access',
+    provider: { async *stream() {
+      if (query) {
+        const { name, args } = query
+        query = undefined
+        yield { type: 'tool_call_delta', index: 0, callId: name + '-' + results.length, nameDelta: name, argsDelta: JSON.stringify(args) }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+      } else yield { type: 'message_completed', finishReason: 'stop' }
+    } }
+  })
+  const results = []
+  session.on(event => { if (event.type === 'tool_result') results.push(event) })
+  const launch = async () => {
+    query = { name: windows ? 'PowerShell' : 'Bash', args: { command, run_in_background: true } }
+    await turn(session, 'launch task')
+    const id = /background_task_id: (task-[\w-]+)/.exec(results.at(-1).content)?.[1]
+    assert.ok(id)
+    const deadline = performance.now() + 8000
+    const status = () => runtime.taskPanel.list().find(row => row.id === id)?.status
+    while (status() === 'running' && performance.now() < deadline) await delay(25)
+    assert.equal(status(), 'completed')
+    return id
+  }
+  const inspect = async id => {
+    query = { name: 'TaskOutput', args: { background_task_id: id } }
+    await turn(session, 'inspect task')
+    return results.at(-1)
+  }
+  const first = await launch()
+  assert.match((await inspect(first)).content, /status: completed[\s\S]*job-finished/)
+  assert.ok(runtime.newSession().ok)
+  const previous = await inspect(first)
+  assert.equal(previous.isError, true)
+  assert.doesNotMatch(previous.content, /job-finished/)
+  assert.match((await inspect(await launch())).content, /status: completed[\s\S]*job-finished/)
+})
+
 test('AC-12.3 a running background shell blocks /new and remains independently stoppable', async context => {
   const windows = process.platform === 'win32'
   const { runtime, session } = fixture(context, {
