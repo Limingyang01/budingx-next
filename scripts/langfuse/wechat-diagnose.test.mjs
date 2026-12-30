@@ -133,11 +133,14 @@ test('desktop efficiency travels from a scripted Session through local OTLP with
     let called = false
     const session = new Session({
       id: 'synthetic', tracer: trace.tracer,
+      resolveSystemContext: () => 'PRIVATE_RULE',
       resolveSnapshot: () => ({ modelId: 'm', model: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
       approval: { request: async () => ({ outcome: 'allow', via: 'user' }) },
       provider: { async *stream() {
         if (!called) {
           called = true
+          yield { type: 'text_delta', text: '' }
+          yield { type: 'thinking_delta', text: 'PRIVATE_THOUGHT' }
           yield { type: 'tool_call_delta', index: 0, callId: 'fixture', nameDelta: 'Computer', argsDelta: JSON.stringify(input) }
           yield { type: 'message_completed', finishReason: 'tool_calls' }
         } else yield { type: 'message_completed', finishReason: 'stop' }
@@ -147,6 +150,7 @@ test('desktop efficiency travels from a scripted Session through local OTLP with
           owner.traceToolInput?.('Computer', args)
           owner.desktopReceipt?.({ status: 'unconfirmed' })
           owner.desktopStage?.('engine')
+          owner.desktopVisual?.({ state: 'unchanged', repeats: 2, privateData: 'PRIVATE_FRAME' })
           owner.desktopReceipt?.({ status: 'observed' })
           owner.desktopEfficiencyResult?.({ mode: 'run', steps: 1, readbacks: 1, outcome: 'stopped', detail: 'PRIVATE_DETAIL',
             stoppedIndex: 0, stoppedReason: 'target_changed', readbackMode: 'compact' })
@@ -170,6 +174,25 @@ test('desktop efficiency travels from a scripted Session through local OTLP with
   assert.equal(event.desktopEfficiencyOutcome, 'stopped')
   assert.equal(event.desktopEfficiencyFields, 'observeAfter,showDiff,steps')
   assert.equal(event.desktopStepKinds, 'type_text')
+  assert.equal(event.desktopFrameChange, 'unchanged')
+  assert.equal(event.desktopRepeatClicks, 2)
+  const [first, last] = report.runs[0].events.filter(entry => entry.event === 'model.request')
+  assert.equal(first.firstDeltaKind, 'thinking')
+  assert.ok(first.firstDeltaMs >= 0 && first.firstToolMs >= first.firstDeltaMs)
+  assert.equal(first.firstDeltaMs + first.afterFirstDeltaMs, first.providerDurationMs)
+  assert.ok(first.modelPrepareMs >= 0)
+  assert.equal(first.thinkingBytes, Buffer.byteLength('PRIVATE_THOUGHT'))
+  assert.equal(first.toolCount, 1)
+  assert.ok(first.desktopToolBytes > 0 && first.toolSpecBytes >= first.desktopToolBytes)
+  assert.equal(first.projectBytes, Buffer.byteLength('PRIVATE_RULE'))
+  assert.ok(first.systemBytes > first.projectBytes)
+  assert.equal(first.imageCount, 0)
+  assert.equal(first.toolResultBytes, 0)
+  assert.equal(last.toolResultBytes, Buffer.byteLength('PRIVATE_OUTPUT'))
+  assert.equal(last.firstDeltaMs, undefined)
+  assert.equal(last.afterFirstDeltaMs, undefined)
+  assert.equal(last.prefixChange, 'none')
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/)
   assert.equal(event.desktopStoppedIndex, 0)
   assert.equal(event.desktopStoppedReason, 'target_changed')
   assert.equal(event.desktopReadbackMode, 'compact')
@@ -179,6 +202,16 @@ test('desktop efficiency travels from a scripted Session through local OTLP with
     assert.equal(metadata[prefix + key], 'action,observeAfter,showDiff,steps')
   assert.equal(metadata[prefix + 'unknownFieldCount'], 1)
   assert.doesNotMatch(JSON.stringify([attributes, report]), /PRIVATE/)
+})
+
+test('model phase counts and desktop progress reject untrusted strings, bad numbers and identifiers', () => {
+  const report = diagnosticReport([
+    { ...row('model.request','test'), metadata: { firstDeltaKind: 'PRIVATE_KIND', thinkingBytes: -4,
+      wireEffort: 'PRIVATE_EFFORT', wireBytes: 'PRIVATE_BYTES', firstDeltaMs: 5.5, prefixChange: 'PRIVATE_CHANGE' } },
+    { ...row('tool.Computer','test'), metadata: { desktopFrameChange: 'PRIVATE_STATE',
+      desktopRepeatClicks: 1.5, desktopFrameReused: 'PRIVATE_FLAG', digest: 'PRIVATE_DIGEST' } }
+  ], 'existing')
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE|firstDelta|thinkingBytes|desktopRepeatClicks/)
 })
 
 test('desktop efficiency export validates enums and counters in stored metadata and OTLP attributes', () => {

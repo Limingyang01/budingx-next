@@ -82,7 +82,7 @@ const instructions = request => request.messages.filter(message => message.role 
   .map(message => message.content).join('\n')
 const windows = {
   resolveComputerCapability: () => ({ ...ready, platform: 'Windows' }),
-  computerActions: ['observe', 'batch', 'run']
+  computerActions: ['windows', 'observe', 'batch', 'run']
 }
 
 test('repeated invalid Windows programs switch to single actions for this turn only', async context => {
@@ -155,6 +155,9 @@ for (const [label, text, options] of [
     assertVisibleTargetGuidance(run.requests[0])
     assert.match(prefix, /batch.*默认回读/)
     assert.match(prefix, /单个动作.*直接.*run/)
+    assert.match(prefix, /窗口内.*不.*windows/)
+    assert.match(prefix, /不变.*不要重复点击/)
+    assert.match(prefix, /窗口.*不明确.*windows/)
     for (const token of ['observe', 'app', 'window', 'thenKeys', '"action":"run"', '"steps":[{"tool":"computer_',
       '"input":{', '回读', '截图', '单步', '发送', '不重放']) assert.ok(prefix.includes(token), token)
     if (label === 'auto') assert.match(prefix, /computer_set_value.*computer_set_value/)
@@ -164,6 +167,23 @@ for (const [label, text, options] of [
   })
 }
 
+test('model phase samples include desktop skills without the coordinator', async context => {
+  const run = fixture(context, [{ calls: ['computer_snapshot'] }, {}], windows)
+  await run.submit('desktop', { allowedSkillTools: ['computer_snapshot'] })
+  assert.deepEqual(toolNames(run.requests[0]), ['computer_snapshot'])
+  assert.equal(run.session.computerUsageSummary().modelPhases?.samples, 2)
+})
+
+test('a restricted desktop task keeps project instructions but does not request an unusable skills list', async context => {
+  const run = fixture(context, [{}, {}], { ...windows, tools: [{ name: 'Skill', describe: () => 'Skill', execute: async () => '' }],
+    resolveSystemContext: (includeSkills = true) => 'project rules' + (includeSkills ? ' catalog' : '') })
+  await run.submit('desktop', { computerMode: 'auto' })
+  await run.submit('general')
+  assert.match(instructions(run.requests[0]), /project rules/)
+  assert.doesNotMatch(instructions(run.requests[0]), /catalog/)
+  assert.match(instructions(run.requests[1]), /project rules catalog/)
+})
+
 test('Windows run examples and key sequences respect a restricted skill tool set', async context => {
   const run = fixture(context, [{ calls: [['Computer', 'observe']] }, {}], windows)
   await run.submit('填写表单', { allowedSkillTools: ['Computer', 'computer_set_value', 'computer_snapshot'] })
@@ -171,6 +191,12 @@ test('Windows run examples and key sequences respect a restricted skill tool set
     assert.match(instructions(request), /"action":"run".*computer_set_value/)
     assert.doesNotMatch(instructions(request), /computer_click|computer_type_text|thenKeys/)
   }
+})
+
+test('window guidance never suggests an unavailable list operation', async context => {
+  const run = fixture(context, [{}], { ...windows, computerActions: ['observe','run'] })
+  await run.submit('identify the window')
+  assert.doesNotMatch(instructions(run.requests[0]), /用 windows 重新定位/)
 })
 
 test('visible targets take priority without a run action on both platforms and in Auto', async context => {
@@ -473,6 +499,41 @@ test('missing, partial and failed requests do not invent zero tokens or partial 
   }
   run.session.adoptIdentity({ id: 'other-session' })
   assert.equal(run.session.computerUsageSummary(), undefined)
+})
+
+test('a cancelled request with no stream content does not fabricate a first delta or lose prior samples', async context => {
+  const observations = []
+  const tracer = {
+    begin(name) { const span = { name, attributes: {} }; observations.push(span); return span },
+    setAttributes(span, values) { Object.assign(span.attributes, values) },
+    end(span, status) { span.status = status },
+    setPayload() {}
+  }
+  let call = 0
+  const run = fixture(context, [], { ...windows, tracer, provider: { async *stream(request) {
+    if (++call === 1) {
+      yield { type: 'tool_call_delta', index: 0, nameDelta: 'computer_snapshot', callId: 'first', argsDelta: '{}' }
+      yield { type: 'message_completed', finishReason: 'tool_calls' }
+    } else {
+      yield { type: 'thinking_delta', text: '' }
+      run.session.interrupt('user')
+      yield { type: 'failed', error: { class: 'aborted', code: 'BUDINGX_PROVIDER_007', message: 'aborted', retryable: false } }
+    }
+  } } })
+  const result = await run.submit('check the current view')
+  assert.equal(result.outcome, 'cancelled')
+  const [first, cancelled] = observations.filter(row => row.name === 'model.request')
+  const prefix = 'langfuse.observation.metadata.'
+  assert.equal(first.attributes[prefix + 'firstDeltaKind'], 'tool')
+  assert.equal(first.attributes[prefix + 'firstToolMs'], first.attributes[prefix + 'firstDeltaMs'])
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal(cancelled.attributes[prefix + 'firstDeltaMs'], undefined)
+  assert.equal(cancelled.attributes[prefix + 'afterFirstDeltaMs'], undefined)
+  assert.ok(cancelled.attributes[prefix + 'providerDurationMs'] >= 0)
+  const summary = run.session.computerUsageSummary()
+  assert.equal(summary.modelPhases.samples, 1)
+  summary.modelPhases.samples = 99
+  assert.equal(run.session.computerUsageSummary().modelPhases.samples, 1)
 })
 
 test('usage includes automatic summary requests within a desktop turn without changing the footer', async context => {

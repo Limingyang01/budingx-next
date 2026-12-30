@@ -62,6 +62,8 @@ type Options = {
   provisioning?: ProvisioningController
 }
 type PendingInput = { digest: string; target?: string }
+type VisualFrame = DesktopFrame & { digest: string; desktopLayout?: string }
+type VisualClick = { frame: VisualFrame; point: string; repeats: number }
 type Task = {
   mode: ComputerMode
   batchLimit: number
@@ -97,7 +99,9 @@ type Task = {
   pendingConversation?: { target: string; contact: string }
   boundTarget?: DesktopWindow
   needsObservation?: boolean
-  nativeFrame?: DesktopFrame & { digest: string }
+  nativeFrame?: VisualFrame
+  pendingClick?: VisualClick
+  unchangedClick?: VisualClick
   observedBounds?: Rectangle
   capture?: { width: number; height: number; bounds: Rectangle }
   journal: Pick<ComputerJournal, 'write'>
@@ -221,6 +225,7 @@ export function createWindowsMcpToolHost(options: Options) {
         if (active && active.turn === ctx.turnId) active.counters.outcome = 'failed'
         throw error
       } finally {
+        if (active) active.pendingClick = undefined
         if (active && active.turn === ctx.turnId) active.counters.toolCalls++
         executing = false
       }
@@ -603,6 +608,7 @@ export function createWindowsMcpToolHost(options: Options) {
   function invalidateObservation(task: Task) {
     task.observation.reset()
     task.verifiedTransition = undefined
+    task.pendingClick = task.unchangedClick = undefined
     task.program = undefined
     task.needsObservation = true
     task.nativeFrame = undefined
@@ -1007,6 +1013,52 @@ export function createWindowsMcpToolHost(options: Options) {
     return makeNativeTool(descriptor, true, internal, batchTarget)
   }
 
+  function comparable(previous: VisualFrame, next: VisualFrame) {
+    return previous.appHandle === next.appHandle && previous.windowId === next.windowId &&
+      previous.desktopLayout === next.desktopLayout && sameBounds(previous.bounds, next.bounds)
+  }
+
+  function sameImage(previous: VisualFrame, next: VisualFrame) {
+    return comparable(previous, next) && previous.digest === next.digest
+  }
+
+  function verifyClickHint(ctx: ToolContext) {
+    const tree = descriptors.has('accessibility_tree') &&
+      (!ctx.allowedToolNames || ctx.allowedToolNames.includes(publicNativeToolName('accessibility_tree')))
+    return '不要重复点击；先核实目标状态。' + (tree ? '必要时只读查看控件树。' : '') + '证据不足时停止并说明。'
+  }
+
+  function checkVisualClick(task: Task, ctx: ToolContext, short: string, input: Record<string, unknown>,
+    frame?: VisualFrame): VisualClick | undefined {
+    if (!ctx.desktopEfficiency || task.native.platform === 'darwin' || platformLabel !== 'Windows' ||
+        !frame || !['click','double_click'].includes(short) || !Number.isInteger(input.x) || !Number.isInteger(input.y)) return
+    const point = [short, input.x, input.y, input.button ?? 'left'].join(':')
+    const previous = task.unchangedClick
+    const repeats = previous && previous.point === point && sameImage(previous.frame, frame) ? previous.repeats : 0
+    if (repeats >= 2) {
+      ctx.desktopVisual?.({ state: 'blocked', repeats })
+      ctx.desktopReceipt?.({ status: 'not_dispatched' })
+      throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
+        '同一点两次点击后画面未变。' + verifyClickHint(ctx), 'unchanged_target')
+    }
+    return { frame, point, repeats }
+  }
+
+  function observeClick(task: Task, ctx: ToolContext, metadata: Record<string, unknown>) {
+    const click = task.pendingClick
+    const next = task.nativeFrame
+    task.pendingClick = undefined
+    if (task.unchangedClick && (!next || !sameImage(task.unchangedClick.frame, next))) task.unchangedClick = undefined
+    if (!click || !next || !comparable(click.frame, next) || task.uncertain) return
+    const unchanged = sameImage(click.frame, next)
+    const repeats = unchanged ? click.repeats + 1 : 0
+    task.unchangedClick = unchanged ? { frame: next, point: click.point, repeats } : undefined
+    const state = unchanged ? 'unchanged' : 'changed'
+    metadata.frameChange = state
+    if (unchanged) metadata.progressHint = '画面与点击前相同，不能据此判断成功或失败。' + verifyClickHint(ctx)
+    ctx.desktopVisual?.({ state, repeats })
+  }
+
   function defaultReadback(ctx: ToolContext, short: string, input: Record<string, unknown>): ObserveAfter {
     const visual = input.coordinateSpace === 'image' || typeof input.x === 'number' ||
       short === 'keypress' || short === 'type_text' || short === 'scroll'
@@ -1091,9 +1143,10 @@ export function createWindowsMcpToolHost(options: Options) {
     const previousReadbacks = task.counters.readbacks
     const previousSteps = task.counters.batchSteps
     let readbackMode: ObserveAfter['mode']
+    let automaticReadback = false
     const report = (outcome: 'completed' | 'stopped', stoppedReason?: string, stoppedIndex?: number) => ctx.desktopEfficiencyResult?.({
       mode: program ? 'run' : 'batch', steps: task.counters.batchSteps - previousSteps,
-      readbacks: task.counters.readbacks - previousReadbacks, outcome, readbackMode, stoppedReason, stoppedIndex
+      readbacks: task.counters.readbacks - previousReadbacks, outcome, readbackMode, automaticReadback, stoppedReason, stoppedIndex
     })
     const batchStart = task.observation.snapshot()
     const prepared = steps.map(({ tool, input }, index) => {
@@ -1113,9 +1166,10 @@ export function createWindowsMcpToolHost(options: Options) {
         if (expected === 'accessibility_tree') args.showDiff = true
         if (expected !== 'screenshot' && finalCheck.maxNodes !== undefined) args.maxNodes = finalCheck.maxNodes
       }
+      const automatic = last && !!program && !read && !!ctx.desktopEfficiency &&
+        observeAfter === undefined && args.observeAfter === undefined
       const options = last && observeAfter !== undefined ? finalCheck :
-        last && program && !read && ctx.desktopEfficiency && args.observeAfter === undefined
-          ? defaultReadback(ctx, short, args) : normalizeObserveAfter(args.observeAfter)
+        automatic ? defaultReadback(ctx, short, args) : normalizeObserveAfter(args.observeAfter)
       const finalRead = index === steps.length - 2 && inspectStep(steps[index + 1])
       const inspect = !read && (last ? (observeAfter ?? args.observeAfter) !== false
         : !finalRead && (!program || short === 'set_value'))
@@ -1132,7 +1186,7 @@ export function createWindowsMcpToolHost(options: Options) {
       if (inspect) nativeHandler(readbackTool(task, ctx, options ?? {}), ctx, true, selected)
       scopedInput(short, args, selected.bounds, ctx.vision, task.nativeFrame)
       if (task.pendingInputs.size) checkInput(task, ctx, selected, short, args, steps[index - 1]?.input)
-      return { tool, short, handler, args, options, inspect }
+      return { tool, short, handler, args, options, inspect, automatic }
     })
     task.counters.batchCalls++
     const results: { tool: string; ok: boolean; verification?: string; error?: string }[] = []
@@ -1197,6 +1251,7 @@ export function createWindowsMcpToolHost(options: Options) {
         if (task.uncertain) return fail(verification === 'unknown' ? 'unknown' : 'unconfirmed')
         if (!transition && (task.needsObservation || !task.selected || identity(task.selected) !== identity(selected))) return fail('target_changed')
         try {
+          automaticReadback = step.automatic
           if (step.inspect) readbackMode = step.options?.mode ?? 'compact'
           else if (nativeReads.has(short)) readbackMode = short === 'screenshot' ? 'screenshot' : 'full'
           observation = step.inspect ? await readback(task, stepCtx, step.options ?? {}, false, transition ?? selected)
@@ -1382,6 +1437,8 @@ export function createWindowsMcpToolHost(options: Options) {
         ctx.desktopStage?.('protection')
         if (!windowWait) await unprotected(task, before)
         live(task)
+        const visualClick = !read && !attachmentConfirmation && !expectDownload
+          ? checkVisualClick(task, ctx, short, input, frame) : undefined
         ctx.emit?.({ type: 'computer_activity', turnId: task.turn, app: cleanDisplayText(window.app), action: name,
           state, step: task.steps, elapsedMs: 0 })
         const key = ctx.callId ?? randomUUID()
@@ -1422,7 +1479,10 @@ export function createWindowsMcpToolHost(options: Options) {
           live(task)
         }
         task.journal.write(task.steps, name, 'pending', { key: actionKey(key) })
-        if (!read) startWrite(task, name, key)
+        if (!read) {
+          startWrite(task, name, key)
+          task.pendingClick = task.unchangedClick = undefined
+        }
         try {
           const dispatch = performance.now()
           if (short === 'type_text') ctx.desktopCheck?.('submitted')
@@ -1681,11 +1741,13 @@ export function createWindowsMcpToolHost(options: Options) {
                   throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED)
                 const digest = createHash('sha256').update(result.images[0].data).digest('hex')
                 const bounds = { left: b.x, top: b.y, width: b.width, height: b.height }
-                task.nativeFrame = { ...bindDesktopFrame(identity(after), after.hwnd, bounds, { width, height }), digest }
+                task.nativeFrame = { ...bindDesktopFrame(identity(after), after.hwnd, bounds, { width, height }),
+                  digest, desktopLayout: after.desktopLayout }
+                observeClick(task, ctx, metadata)
                 Object.assign(shot, { imageWidth: width, imageHeight: height, imageScale: width / b.width,
                   imageScaleY: height / b.height, coordinateHint: 'For this image use coordinateSpace=image with raw image pixels.' })
                 result.text = JSON.stringify(metadata)
-              }
+              } else task.pendingClick = task.unchangedClick = undefined
               if (task.uncertainSheets.has(processKey(after)) && after.windowRole === 'window' &&
                   after.mainWindow && !after.ownerHwnd && !after.filePicker && after.foreground)
                 task.uncertainSheets.delete(processKey(after))
@@ -1728,6 +1790,8 @@ export function createWindowsMcpToolHost(options: Options) {
             return result
           }
           const geometryChanged = !sameBounds(window.bounds, after.bounds)
+          if (visualClick && !unconfirmed && !geometryChanged && !changedSurface && !attachmentNavigation &&
+              window.desktopLayout === after.desktopLayout) task.pendingClick = visualClick
           if (attachmentNavigation || short === 'close_window' || geometryChanged || unconfirmed) task.needsObservation = true
           task.uncertain = unconfirmed
           live(task)

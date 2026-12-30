@@ -80,6 +80,12 @@ export type ReasoningEffort = 'low' | 'medium' | 'high'
 
 export type ChatRequest = {
   model: string
+  diagnostics?: {
+    httpAttempts?: number
+    responseHeadersMs?: number
+    wireBytes?: number
+    wireEffort?: ReasoningEffort | 'omitted'
+  }
   messages: ApiMessage[]
   tools?: ToolSpec[]
   stream?: boolean

@@ -34,6 +34,16 @@ test('desktop wait and find require queries before engine dispatch and click hid
   assert.deepEqual(scopedInput('wait_for', { condition: 'window' }, bounds), { condition: 'window' })
   assert.equal(visibleSchema({ properties: { modifiers: {} } }, 'click').properties.modifiers, undefined)
 })
+test('Windows retains field help for ambiguous targets, filters, budgets and downloads', () => {
+  const properties = Object.fromEntries(['viewMode','detailLevel','maxBytes','includeOffscreen'].map(key =>
+    [key, { type: 'string', description: 'field help: ' + key }]))
+  const schema = visibleSchema({ properties: { ...properties, x: {}, y: {}, elementId: {} } }, 'click', 'Windows')
+  for (const key of Object.keys(properties)) assert.deepEqual(schema.properties[key], properties[key])
+  assert.match(schema.properties.elementId.description, /not a Browser ref/)
+  assert.match(schema.properties.coordinateSpace.description, /左上角 0,0.*屏幕物理像素.*OCR/)
+  assert.match(schema.properties.expectDownload.description, /download\.artifact\.path/)
+})
+
 test('point tool schemas explain the target alternatives and reject incomplete targets before dispatch', () => {
   for (const name of ['click', 'double_click', 'move', 'element_info', 'scroll']) {
     const schema = visibleSchema({ type: 'object', properties: {

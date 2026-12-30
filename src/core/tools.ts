@@ -46,6 +46,7 @@ export type DesktopEfficiencyResult = {
   stoppedReason?: string
   stoppedIndex?: number
   readbackMode?: 'compact' | 'full' | 'screenshot'
+  automaticReadback?: boolean
 }
 
 export type ToolContext = {
@@ -53,6 +54,7 @@ export type ToolContext = {
   desktopEfficiency?: boolean
   desktopCommand?: boolean
   desktopEfficiencyResult?(result: DesktopEfficiencyResult): void
+  desktopVisual?(result: { state: 'changed' | 'unchanged' | 'blocked'; repeats: number }): void
   downloadReceipt?(receipt: {
     source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
     state: 'completed' | 'failed' | 'cancelled' | 'timeout' | 'pending' | 'armed' | 'triggered' | 'waiting' | 'dispatched' | 'downloading' | 'validating' | 'publishing' | 'unconfirmed'

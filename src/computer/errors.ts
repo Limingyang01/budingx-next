@@ -125,6 +125,7 @@ export class ComputerError extends Error {
     if (code === COMPUTER_ERROR.NOT_DISPATCHED) {
       if (diagnosticReason === 'sheet_unconfirmed') summary = '弹窗保护已拦截本次输入'
       if (diagnosticReason === 'invalid_parameters') summary = '参数校验失败，动作未派发'
+      if (diagnosticReason === 'unchanged_target') summary = '重复点击已拦截，本次未派发'
       if (diagnosticReason === 'attachment_unverified') summary = '文件操作未派发'
     }
     super(detail ? `${summary}（${detail}）` : summary)

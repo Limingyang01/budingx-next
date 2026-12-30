@@ -63,7 +63,8 @@ import type {
   ToolSpec
 } from './provider.js'
 import { assembleToolCalls, parseToolArguments } from './tool-calls.js'
-import { engineMetadata, browserMetrics, argumentMetadata, desktopEfficiencyMetadata, failureMetadata, fieldShape, metadata as traceMetadata } from './tool-diagnostics.js'
+import { engineMetadata, browserMetrics, argumentMetadata, desktopEfficiencyMetadata, failureMetadata, fieldShape,
+  metadata as traceMetadata, requestMetrics, transportMetrics } from './tool-diagnostics.js'
 import type { ToolSearchController } from './tool-search.js'
 import { sliceToolOutput } from './tools.js'
 import type {
@@ -160,7 +161,7 @@ export type SessionOptions = {
    * SP006 §7.2：每个模型请求前读取的附加系统上下文（项目指令等）。
    * 每次请求重新读取，因此文件改动在下一回合生效。
    */
-  resolveSystemContext?: () => string | { key: string; text: string } | undefined
+  resolveSystemContext?: (includeSkills?: boolean) => string | { key: string; text: string } | undefined
   hostSystem?: string
   /** Host capability metadata only. Reading it must not enumerate or operate desktop windows. */
   createAttachmentGuard?: (strict: boolean) => {
@@ -242,8 +243,12 @@ type ActiveTurn = {
   desktopToolCalls?: number
   desktopToolErrors?: number
   desktopInterruptions?: number
-  desktopBarrier?: 'window' | 'program' | 'readback'
+  desktopBarrier?: 'window' | 'program' | 'readback' | 'repeat'
   desktopImageCallId?: string
+  unchangedClicks?: number
+  reusedImages?: number
+  blockedClicks?: number
+  modelPhases?: { samples: number; firstMs: number; tailMs: number }
   rejectedRuns?: number
   desktopStopSource?: string
   browserTask?: boolean
@@ -291,6 +296,10 @@ export type ComputerUsageSummary = {
   toolCalls: number
   toolErrors: number
   interruptions?: number
+  unchangedClicks?: number
+  reusedImages?: number
+  blockedClicks?: number
+  modelPhases?: { samples: number; firstMs: number; tailMs: number }
 }
 
 const dryRunTools = new Set([
@@ -337,6 +346,7 @@ function windowsEfficiencyGuide(mode: ComputerMode, actions: readonly string[], 
       ? '{"action":"run","steps":[{"tool":"computer_set_value","input":{"elementId":"<字段一ID>","value":"甲"}},{"tool":"computer_set_value","input":{"elementId":"<字段二ID>","value":"乙"}}]}'
       : undefined
   return 'Windows 桌面优先一次 Computer observe（传 app 或已知 window），不要用 PowerShell 探测或控制界面。' +
+    (actions.includes('windows') ? '已确认窗口内切换条目不必反复列窗；窗口不明确或归属有变化时用 windows 重新定位。' : '') +
     '单个动作直接调用对应的 computer_* 工具，不要包进 run。只有同窗多个确定动作才用 Computer action="run"，' +
     (mode === 'auto' ? 'Auto 仅合并可后台赋值的字段。' : '可合并多字段赋值、点击后输入、连续导航或同点滚动。') +
     '步骤只填 tool、input。复用当前窗口，不传 window、app 或代码。用最新控件 ID 或最新截图像素，末尾可加一次只读观察。' +
@@ -345,6 +355,7 @@ function windowsEfficiencyGuide(mode: ComputerMode, actions: readonly string[], 
     (keys && typeof keys === 'object' && Object.hasOwn(keys, 'thenKeys')
       ? '连续确定的按键单独用 computer_keypress 的 thenKeys 合并。' : '') +
     '先看回执和默认回读，有新图就直接用，不重复截图。需判断、切窗、发送或提交时单步核实。' +
+    '点击后画面不变不代表失败，不要重复点击；先核实目标状态，必要时补充只读观察。' +
     'run 参数被拒绝时不要重复试错，按错误提示改用单步。命令返回 pending 不等于完成，勿重复启动。'
 }
 
@@ -362,12 +373,16 @@ function computerUsage(sessionId: string, turn: ActiveTurn): ComputerUsageSummar
     sessionId, turnId: turn.id, mode: turn.computerMode,
     modelRequests: turn.requestUsage.length,
     modelMs: turn.modelMs, commandMs: turn.commandMs,
+    ...(turn.modelPhases ? { modelPhases: { ...turn.modelPhases } } : {}),
     commandCalls: turn.commandCalls, commandPending: turn.commandPending,
     inputTokens: sum(usage => usage.inputTokens === undefined ? undefined : billedInputTokens(usage)),
     outputTokens: sum(usage => usage.outputTokens),
     cachedTokens: sum(usage => usage.cacheReadTokens),
     toolCalls: turn.desktopToolCalls ?? 0,
     ...(turn.desktopInterruptions ? { interruptions: turn.desktopInterruptions } : {}),
+    ...(turn.unchangedClicks ? { unchangedClicks: turn.unchangedClicks } : {}),
+    ...(turn.reusedImages ? { reusedImages: turn.reusedImages } : {}),
+    ...(turn.blockedClicks ? { blockedClicks: turn.blockedClicks } : {}),
     toolErrors: turn.desktopToolErrors ?? 0
   }
 }
@@ -772,7 +787,8 @@ export class Session {
   }
 
   computerUsageSummary(): ComputerUsageSummary | undefined {
-    return this.lastComputerUsage && { ...this.lastComputerUsage }
+    const usage = this.lastComputerUsage
+    return usage && { ...usage, ...(usage.modelPhases ? { modelPhases: { ...usage.modelPhases } } : {}) }
   }
 
   /** 0.5.4 /cost：累计 token 与会话时长。inputTokens 为账单输入（三桶和）。 */
@@ -2272,7 +2288,9 @@ export class Session {
         '能力说明不能证明某个应用已获授权，也不能把用户的能力询问当作操作授权。'
       })
     }
-    const systemContextRaw = this.options.resolveSystemContext?.()
+    const includeSkills = snapshot.capabilities.tools && scope.computerMode === 'normal' &&
+      (!scope.allowedSkillTools || scope.allowedSkillTools.has('Skill')) && (!scope.frozenToolNames || scope.frozenToolNames.has('Skill'))
+    const systemContextRaw = this.options.resolveSystemContext?.(includeSkills)
     const s2 = typeof systemContextRaw === 'string'
       ? (systemContextRaw ? { key: hashKey(systemContextRaw), text: systemContextRaw } : undefined)
       : systemContextRaw
@@ -2409,9 +2427,15 @@ export class Session {
       // SP007 RD-04：请求计时（含 provider 内部重试），首 token＝首个内容增量。
       const requestStartedAt = Date.now()
       let firstDeltaAt: number | undefined
+      let firstDeltaKind: 'text' | 'thinking' | 'tool' | undefined
+      let firstToolMs: number | undefined
+      let thinkingBytes = 0
+      let desktopOffered = false
+      const diagnostics: ChatRequest['diagnostics'] = modelTrace ? {} : undefined
 
       try {
         const request = this.buildRequest(snapshot, turn)
+        if (diagnostics) request.diagnostics = diagnostics
         // Never capture the provider wire body: it may include system prompts,
         // reasoning, media, private tool arguments and previous conversations.
         if (modelTrace) this.tracePayload(modelTrace, 'input', {
@@ -2421,8 +2445,11 @@ export class Session {
         })
         const computer = request.tools?.find(tool => tool.name === 'Computer')
         turn.computerOffered = !!computer
+        desktopOffered = !!computer || !!request.tools?.some(tool => desktopToolName(tool.name))
         if (modelTrace) {
           this.traceAttributes(modelTrace, traceMetadata({
+            modelPrepareMs: Math.max(0, Date.now() - requestStartedAt),
+            ...requestMetrics(request, this.systemContextCache?.text),
             computerOffered: !!computer, openConversationOffered: computerActions(computer).includes('open_conversation')
           }))
         }
@@ -2431,7 +2458,10 @@ export class Session {
           if (turn.finalized) break
           switch (event.type) {
             case 'text_delta':
-              if (firstDeltaAt === undefined) firstDeltaAt = Date.now()
+              if (firstDeltaAt === undefined && event.text) {
+                firstDeltaAt = Date.now()
+                firstDeltaKind = 'text'
+              }
               appendStreamBlock(assistant.blocks, 'text', event.text)
               this.emit({
                 type: 'text_delta',
@@ -2442,7 +2472,11 @@ export class Session {
               this.setState('streaming')
               break
             case 'thinking_delta':
-              if (firstDeltaAt === undefined) firstDeltaAt = Date.now()
+              if (firstDeltaAt === undefined && event.text) {
+                firstDeltaAt = Date.now()
+                firstDeltaKind = 'thinking'
+              }
+              if (modelTrace) thinkingBytes += Buffer.byteLength(event.text)
               appendStreamBlock(assistant.blocks, 'thinking', event.text)
               this.emit({
                 type: 'thinking_delta',
@@ -2452,7 +2486,14 @@ export class Session {
               })
               break
             case 'tool_call_delta':
-              if (firstDeltaAt === undefined) firstDeltaAt = Date.now()
+              if (firstToolMs === undefined && (event.nameDelta || event.argsDelta)) {
+                const now = Date.now()
+                firstToolMs = Math.max(0, now - requestStartedAt)
+                if (firstDeltaAt === undefined) {
+                  firstDeltaAt = now
+                  firstDeltaKind = 'tool'
+                }
+              }
               fragments.push({
                 index: event.index,
                 callId: event.callId,
@@ -2496,6 +2537,7 @@ export class Session {
                 effort: request.reasoningEffort ?? '',
                 revision: this.cacheRevision
               }, modelUsage)
+              if (modelTrace) this.traceAttributes(modelTrace, traceMetadata({ prefixChange: observation.reason }))
               if (observation.reason !== 'none') {
                 this.emit({
                   type: 'notice', level: 'info', code: 'cache_prefix_changed',
@@ -2544,8 +2586,20 @@ export class Session {
         }
         const requestMs = Math.max(0, Date.now() - requestStartedAt)
         turn.modelMs += requestMs
+        const firstDeltaMs = firstDeltaAt === undefined ? undefined : Math.min(requestMs, Math.max(0, firstDeltaAt - requestStartedAt))
+        if (firstDeltaMs !== undefined && desktopOffered && this.options.resolveComputerCapability?.().platform === 'Windows') {
+          const phases = turn.modelPhases ??= { samples: 0, firstMs: 0, tailMs: 0 }
+          phases.samples++
+          phases.firstMs += firstDeltaMs
+          phases.tailMs += requestMs - firstDeltaMs
+        }
         if (modelTrace) {
-          this.traceAttributes(modelTrace, traceMetadata({ providerDurationMs: requestMs }))
+          this.traceAttributes(modelTrace, traceMetadata({
+            providerDurationMs: requestMs, thinkingBytes, ...transportMetrics(diagnostics),
+            ...(firstDeltaMs !== undefined && firstDeltaKind ? { firstDeltaMs, firstDeltaKind,
+              afterFirstDeltaMs: requestMs - firstDeltaMs } : {}),
+            ...(firstToolMs !== undefined ? { firstToolMs } : {})
+          }))
           const showText = !turn.automation && !turn.browserTask && !turn.desktopToolCalls &&
             !turn.downloadState && !fragments.length && !providerFailure
           const reply = showText ? assistant.blocks.filter(block => block.type === 'text')
@@ -2777,6 +2831,7 @@ export class Session {
       const call = calls[index]
       if (turn.desktopBarrier || unresolved() > initialUnresolved) {
         const reason = turn.desktopBarrier === 'window' ? '目标窗口已变化' :
+          turn.desktopBarrier === 'repeat' ? '重复点击已拦截' :
           turn.desktopBarrier === 'program' ? '批次未完成' :
           turn.desktopBarrier === 'readback' ? '回读失败' : '上一项桌面操作结果未确认'
         this.pushToolResult(turn, call.id, '未派发：' + reason + '。请先核对返回的观察，不要重放已派发动作。', true)
@@ -3188,6 +3243,9 @@ export class Session {
     let publicReason: string | undefined
     let desktopObserved = false
     let interruptedStep = false
+    let unchangedFrame = false
+    let automaticImage = false
+    let reusedImage = false
     let desktopReceipt: keyof NonNullable<ActiveTurn['desktopReceipts']> | undefined
     let windowUnavailable = false
     let pickerPhase: string | undefined
@@ -3199,8 +3257,21 @@ export class Session {
         desktopCommand: call.name === 'PowerShell' && turn.computerMode === 'normal' && !userApproved && !turn.allowedSkillTools &&
           owner.permissionMode === 'full_access' && (turn.desktopToolCalls ?? 0) > (turn.desktopToolErrors ?? 0) &&
           this.options.resolveComputerCapability?.().platform === 'Windows',
+        desktopVisual: handler.desktopTool && !macDesktop ? ({ state, repeats }) => {
+          if (desktopClosed() || !['changed','unchanged','blocked'].includes(state) ||
+              !Number.isSafeInteger(repeats) || repeats < 0) return
+          unchangedFrame = state === 'unchanged'
+          if (unchangedFrame) turn.unchangedClicks = (turn.unchangedClicks ?? 0) + 1
+          if (state === 'blocked') {
+            turn.blockedClicks = (turn.blockedClicks ?? 0) + 1
+            turn.desktopBarrier = 'repeat'
+          }
+          diagnostic({ desktopFrameChange: state, desktopRepeatClicks: repeats })
+        } : undefined,
         desktopEfficiencyResult: handler.desktopTool ? result => {
           if (desktopClosed()) return
+          automaticImage = (result.mode === 'auto_readback' || result.automaticReadback === true) &&
+            result.outcome === 'completed' && result.readbackMode === 'screenshot'
           if (toolTrace) diagnostic(desktopEfficiencyMetadata(result))
           if (!macDesktop && result.mode !== 'find' && result.outcome !== 'completed') {
             interruptedStep = true
@@ -3380,6 +3451,18 @@ export class Session {
         throw Object.assign(new Error(singleActionGuide), { code: 'BUDINGX_COMPUTER_018' })
       const result = await (prepared ? prepared.execute(toolContext) : handler.execute(input, toolContext))
       const normalized = toolResultContent(result, call.id, turn.snapshot?.capabilities.vision)
+      if (unchangedFrame && automaticImage && turn.desktopImageCallId && normalized.images.length === 1 && typeof result !== 'string') {
+        const fresh = normalized.images[0]
+        reusedImage = this.messages.some(message => message.role === 'tool' && message.blocks.some(block =>
+          block.type === 'tool_image' && block.callId === turn.desktopImageCallId &&
+          block.sha256 === fresh.sha256 && block.width === fresh.width && block.height === fresh.height))
+        if (reusedImage) {
+          normalized.images = []
+          normalized.text = result.text
+          turn.reusedImages = (turn.reusedImages ?? 0) + 1
+        }
+        diagnostic({ desktopFrameReused: reusedImage })
+      }
       content = normalized.text
       if (toolTrace && call.name === 'Browser') {
         try {
@@ -3397,7 +3480,7 @@ export class Session {
       images = normalized.images
       // 对齐 wincu 原仓：不对截图交付做硬断言。图片未能附加时保留文本观察并说明，
       // 让模型改用元素 id/文本重试，而不是整轮失败。
-      if (handler.desktopTool && typeof result !== 'string' && result.images?.length &&
+      if (handler.desktopTool && !reusedImage && typeof result !== 'string' && result.images?.length &&
         normalized.images.length !== result.images.length)
         content += '\n[截图未能附加：图片超出通道限制或被拒绝，已省略；请改用文本观察或重新截图]'
       if (remember && permissionRequest) policy?.remember(permissionRequest)
@@ -3469,7 +3552,7 @@ export class Session {
     }
     if (desktopClosed()) return {}
     if (handler.desktopTool && !macDesktop) {
-      if (images.length || desktopObserved || interruptedStep || errorCode === 'BUDINGX_COMPUTER_005')
+      if (!reusedImage && (images.length || desktopObserved || interruptedStep || errorCode === 'BUDINGX_COMPUTER_005'))
         this.retireDesktopFrame(turn)
       if (images.length) turn.desktopImageCallId = call.id
     }
@@ -3927,6 +4010,9 @@ export class Session {
         'langfuse.observation.metadata.desktopToolCalls': turn.desktopToolCalls ?? 0,
         'langfuse.observation.metadata.desktopToolErrors': errors,
         'langfuse.observation.metadata.desktopInterruptions': turn.desktopInterruptions ?? 0,
+        'langfuse.observation.metadata.desktopUnchangedClicks': turn.unchangedClicks ?? 0,
+        'langfuse.observation.metadata.desktopReusedImages': turn.reusedImages ?? 0,
+        'langfuse.observation.metadata.desktopBlockedClicks': turn.blockedClicks ?? 0,
         'langfuse.observation.metadata.desktopReceiptObserved': receipts.observed,
         'langfuse.observation.metadata.desktopReceiptSent': receipts.sent,
         'langfuse.observation.metadata.desktopReceiptUnconfirmed': receipts.unconfirmed,

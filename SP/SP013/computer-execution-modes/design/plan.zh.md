@@ -8,7 +8,7 @@
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
-**Spec**　[design.zh.md](design.zh.md) v0.9；需求 [requirements.md](../requirements.md)
+**Spec**　[design.zh.md](design.zh.md) v0.10；需求 [requirements.md](../requirements.md)
 
 ## 复测修订执行顺序（v0.8）
 
@@ -520,6 +520,13 @@
 - [x] 14.3：以 src/core/test/sp013-computer-mode.test.mjs 和 scripts/langfuse/wechat-diagnose.test.mjs 验证 session.ts 的回合降级、状态分离与脱敏投影。
 - [x] 14.4：用 src/exec/test 和 src/core/test/agent-tools.test.mjs 复现等待及查询断点，复用当前 runner 实现短等待、去重、隔离查询，核对 /doctor computer。
 - [x] 14.5：仓库根目录执行 npm run build、对应 node --test、隔离 Windows 引擎、通用场景多轮、npm test 和安装 smoke；区分脚本、真实进程与真实模型证据。仅提交并推送原功能分支。真实模型仍需配置授权价格上界，详见[验证记录](../evidence/efficiency-baseline.md)。
+
+## 决策成本（v0.10，AC-15）
+
+- [x] 15.1：用户明确以质量为先，恢复全部 Windows 工具声明，比较实际兼容请求中 tools 的完整序列化内容。session.ts 仅补充窗口与回读判断边界；runtime.ts 不向禁止使用 Skill 的任务提供该目录，保留项目指令。
+- [x] 15.2：efficiency-host.test.mjs 覆盖相同/变化帧、重复与改点、跨窗和回合，利用宿主已校验目标和现有会话图片，不额外派发。
+- [x] 15.3：用合成 Session 与 Provider 事件覆盖首段时间、兼容回退和取消；接入 /doctor computer 及 Langfuse 脱敏投影，单测禁止泄露。
+- [x] 15.4：仓库根目录运行 npm test、隔离窗口、通用场景、脚本自检及安装 smoke；仅推送功能分支，真实模型受预算保护。分层结果与局限见[验证记录](../evidence/efficiency-baseline.md)。
 
 ## 实际实施与验证入口
 

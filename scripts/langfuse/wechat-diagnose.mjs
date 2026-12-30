@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { toObservations } from './local-receiver.mjs'
-import { codeOf, metadataOf, millis, projectEfficiency, usageOf } from './observation-fields.mjs'
+import { codeOf, metadataOf, metricKeys, millis, projectEfficiency, usageOf } from './observation-fields.mjs'
 import { ensureLocalStack } from './dev-stack.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -20,7 +20,7 @@ const fields = ('action stage outcome reason originalErrorCode breakerCode dispa
   'attachmentStage filePickerState fileResolveState fileSelectionState transferStage pickerAction attachmentFileReady attachmentBlockedReason inputCheck ' +
   'engineCalled modelRequest visionMode argumentState desktopExecutionOutcome computerOffered openConversationOffered ' +
   'retryCount retryDelayMs retryClass providerDurationMs downloadState downloadCode downloadPublished ' +
-  'desktopInterruptions commandExitCode commandOutcome commandPending commandAutoBackgrounded').split(' ')
+  'desktopInterruptions commandExitCode commandOutcome commandPending commandAutoBackgrounded').split(' ').concat(metricKeys)
 const desktop = event => event.event === 'tool.Computer' || event.event.startsWith('tool.computer_')
 
 function project(row) {

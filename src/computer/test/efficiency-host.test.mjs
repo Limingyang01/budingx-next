@@ -49,7 +49,7 @@ async function fixture(context, mode = 'normal', foreground = true, platform) {
         if (short === 'BudingxActivate') window.foreground = true
         if (short === 'screenshot') return { content: [
           { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', bounds: { x: 20, y: 10, width: 200, height: 100 } } }) },
-          { type: 'image', mimeType: 'image/png', data: encodePng(10, 10, Buffer.alloc(400)).toString('base64') }
+          { type: 'image', mimeType: 'image/png', data: encodePng(10, 10, Buffer.alloc(400, state.color ?? 0)).toString('base64') }
         ] }
         const elements = state.fields.map(id => ({ id, value: '', controlType: 'Edit', isEnabled: true }))
         const data = state.reply?.(short, args) ?? (short === 'element_info' ? {
@@ -203,6 +203,82 @@ test('a visual run supplies the next image before a double click, with no extra 
   assert.equal(state.calls.at(-1).short, 'accessibility_tree')
   await assert.rejects(run('computer_double_click', point, model), { code: COMPUTER_ERROR.STALE_ELEMENT })
   assert.equal(state.calls.filter(call => call.short === 'double_click').length, 1)
+})
+
+test('Windows compares actual click frames and blocks only a repeated unchanged target before dispatch', async context => {
+  const { run, state } = await fixture(context)
+  const reports = []
+  const model = { desktopEfficiency: true, vision: true, desktopVisual: report => reports.push(report) }
+  const point = { coordinateSpace: 'image', x: 3, y: 4 }
+  const click = () => run('computer_click', point, model)
+  await run('computer_screenshot', {}, model)
+  const first = await click()
+  assert.match(first.text, /unchanged/)
+  assert.equal(first.images.length, 1)
+  await run('Computer', { action: 'windows' }, model)
+  const next = await click()
+  assert.match(next.text, /不要重复点击/)
+  await run('computer_screenshot', {}, model)
+  await assert.rejects(click(), { code: COMPUTER_ERROR.NOT_DISPATCHED, diagnosticReason: 'unchanged_target' })
+  const wrapped = { action: 'run', steps: [{ tool: 'computer_click', input: point }] }
+  const stopped = JSON.parse(await run('Computer', wrapped, model))
+  assert.equal(stopped.ok, false)
+  assert.equal(state.calls.filter(item => item.short === 'click').length, 2)
+  await run('computer_click', { ...point, x: 5 }, model)
+  assert.equal(state.calls.filter(item => item.short === 'click').length, 3)
+  state.color = 255
+  await click()
+  assert.deepEqual(reports.map(item => item.state), ['unchanged','unchanged','blocked','blocked','unchanged','changed'])
+  assert.deepEqual(reports.slice(0,2).map(item => item.repeats), [1,2])
+  assert.ok(reports.every(item => Object.keys(item).every(key => ['state','repeats'].includes(key))))
+  assert.equal(state.calls.filter(item => item.short === 'screenshot').length, 6)
+})
+
+test('no-progress feedback does not recommend unavailable tools or wrongly claim that the observation expired', async context => {
+  const { run } = await fixture(context)
+  const owner = { desktopEfficiency: true, vision: true, allowedToolNames: ['computer_click','computer_screenshot'] }
+  const click = () => run('computer_click', { coordinateSpace: 'image', x: 1, y: 4 }, owner)
+  await run('computer_screenshot', {}, owner)
+  const first = await click()
+  assert.doesNotMatch(first.text, /控件树|accessibility_tree/)
+  await click()
+  await assert.rejects(click(), error => {
+    assert.equal(error.diagnosticReason, 'unchanged_target')
+    assert.doesNotMatch(error.message, /旧观察已失效|控件树|accessibility_tree/)
+    assert.match(error.message, /未派发/)
+    return true
+  })
+})
+
+test('a changed desktop layout invalidates click evidence even if the same window and pixels return', async context => {
+  const { run, state } = await fixture(context)
+  const model = { desktopEfficiency: true, vision: true }
+  const click = () => run('computer_click', { coordinateSpace: 'image', x: 2, y: 2 }, model)
+  state.window.desktopLayout = 'first'
+  await run('computer_screenshot', {}, model)
+  await click()
+  await click()
+  state.window.desktopLayout = 'second'
+  await run('Computer', { action: 'observe', app: 'test', observeAfter: 'screenshot' }, model)
+  await click()
+  assert.equal(state.calls.filter(item => item.short === 'click').length, 3)
+})
+
+test('a fresh different image clears the same-point guard, unknown outcomes never count as visual success', async context => {
+  const { run, state } = await fixture(context)
+  const changes = []
+  const owner = { desktopEfficiency: true, vision: true, desktopVisual: event => changes.push(event.state) }
+  const click = () => run('computer_click', { coordinateSpace: 'image', x: 2, y: 2 }, owner)
+  await run('computer_screenshot', {}, owner)
+  await click()
+  await click()
+  state.color = 250
+  await run('computer_screenshot', {}, owner)
+  await click()
+  state.reply = short => short === 'click' ? { verification: 'unconfirmed' } : undefined
+  const unknown = await click()
+  assert.match(unknown.text, /unconfirmed/)
+  assert.deepEqual(changes, ['unchanged','unchanged','unchanged'])
 })
 
 test('run does not infer a double click, admit a submission or escalate a scoped readback', async context => {
@@ -809,10 +885,13 @@ test('efficiency report never pairs a different turn, exposes private data or re
   const summary = host.efficiency('owner')
   const usage = { turnId: 'turn', sessionId: 'owner', modelRequests: 3, inputTokens: 10, outputTokens: 2 }
   assert.match(formatEfficiencyReport(summary, usage), /模型请求 3.*10\/2/)
-  const mixed = { ...usage, modelMs: 76000, commandMs: 46000, commandCalls: 6, commandPending: 3, toolErrors: 8 }
+  const mixed = { ...usage, modelMs: 76000, commandMs: 46000, commandCalls: 6, commandPending: 3, toolErrors: 8,
+    modelPhases: { samples: 2, firstMs: 10500, tailMs: 62000 }, unchangedClicks: 2, reusedImages: 1, blockedClicks: 1 }
   const report = formatEfficiencyReport(summary, mixed)
   assert.match(report, /主模型耗时 76000.*ms/)
   assert.match(report, /桌面报错 8/)
+  assert.match(report, /有响应的请求 2.*首段前累计 10500 ms.*首段后累计 62000 ms/)
+  assert.match(report, /画面不变 2.*复用图片 1.*拦截重复点击 1/)
   assert.match(report, /命令 6.*前台等待 46000.*ms.*未结束 3/)
   assert.doesNotMatch(formatEfficiencyReport(summary, { ...mixed, turnId: 'other' }), /76000|46000|桌面报错 8/)
   assert.match(formatEfficiencyReport(summary, { ...usage, turnId: 'other' }), /模型请求 不可测/)
@@ -898,6 +977,49 @@ test('a desktop frame from a completed turn is absent from the next ordinary mod
     session.submit('next independent turn')
   })
   assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /data:image\/png|image\(s\) attached/)
+})
+
+test('session E2E: unchanged click reuses the existing model frame; an explicit screenshot is still fresh', async context => {
+  const point = { coordinateSpace: 'image', x: 2, y: 3 }
+  const click = { tool: 'computer_click', input: point }
+  const { requests, session, actions } = await runScriptedSession(context, [
+    { tool: 'computer_screenshot', input: {} }, click, { ...click, input: { ...point, observeAfter: 'screenshot' } }
+  ], [])
+  assert.deepEqual(actions, ['screenshot','click','screenshot','click','screenshot'])
+  const frameOwner = request => request.messages.find(message => JSON.stringify(message).includes('data:image/png'))
+  assert.match(JSON.stringify(frameOwner(requests[2])), /step1-0/)
+  assert.match(JSON.stringify(frameOwner(requests[3])), /step3-0/)
+  assert.deepEqual(requests[2].messages.slice(0, requests[1].messages.length), requests[1].messages)
+  assert.equal(session.computerUsageSummary().reusedImages, 1)
+  assert.equal(session.computerUsageSummary().unchangedClicks, 2)
+})
+
+test('session E2E: run reuses identical automatic frames but respects explicit final images', async context => {
+  const click = { tool: 'computer_click', input: { coordinateSpace: 'image', x: 3, y: 3 } }
+  const run = { action: 'run', steps: [click] }
+  const { requests, session } = await runScriptedSession(context, [
+    { tool: 'computer_screenshot', input: {} }, { tool: 'Computer', input: run },
+    { tool: 'Computer', input: { ...run, observeAfter: 'screenshot' } }
+  ], [])
+  assert.equal(session.computerUsageSummary().reusedImages, 1)
+  assert.deepEqual(requests[2].messages.slice(0, requests[1].messages.length), requests[1].messages)
+  assert.match(JSON.stringify(requests[3].messages), /tool_image.*step3-0/)
+})
+
+test('session E2E: two unchanged clicks then a third request cannot send another click or the next key', async context => {
+  const click = { tool: 'computer_click', input: { coordinateSpace: 'image', x: 3, y: 5 } }
+  const submit = { tool: 'computer_keypress', input: { keys: ['enter'] } }
+  const { actions, session, events, requests } = await runScriptedSession(context, [
+    { tool: 'computer_screenshot', input: {} }, click, click, [click, submit]
+  ], [])
+  assert.deepEqual(actions, ['screenshot','click','screenshot','click','screenshot'])
+  const summary = session.computerUsageSummary()
+  assert.equal(summary.unchangedClicks, 2)
+  assert.equal(summary.reusedImages, 2)
+  assert.equal(summary.blockedClicks, 1)
+  assert.equal(events.filter(event => event.type === 'tool_result' && event.isError).length, 2)
+  assert.equal(requests.length, 5)
+  assert.match(JSON.stringify(requests.at(-1).messages), /重复点击已拦截/)
 })
 
 test('session E2E: visual programs return the next frame, compact observations retire the prior pixels', async context => {

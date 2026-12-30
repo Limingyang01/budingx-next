@@ -274,6 +274,33 @@ test('流式请求显式索要用量并在完成事件里带回 usage', async (t
   assert.deepEqual(completed.usage, { inputTokens: 11, outputTokens: 7 })
 })
 
+test('request metrics count compatibility sends, actual effort and body bytes without serializing diagnostics', async context => {
+  const bodies = []
+  const baseUrl = await withServer(context, async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    bodies.push(raw)
+    if (bodies.length <= 2) { res.writeHead(400); res.end(); return }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.end(sse({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }))
+  })
+  const provider = createOpenAiProvider({ baseUrl, limits: { maxAttempts: 1 } })
+  const diagnostics = {}
+  const messages = [{ role: 'user', content: 'PRIVATE_INPUT' }]
+  await collect(provider, { model: 'MiniMax-M3.1-Flash', messages, reasoningEffort: 'high', diagnostics })
+  assert.equal(JSON.parse(bodies[0]).reasoning_effort, 'high')
+  assert.equal(diagnostics.httpAttempts, 3)
+  assert.equal(diagnostics.wireEffort, 'omitted')
+  assert.equal(diagnostics.wireBytes, Buffer.byteLength(bodies[2]))
+  assert.ok(diagnostics.responseHeadersMs >= 0)
+  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE|https?:/)
+  assert.doesNotMatch(bodies.join(''), /diagnostics|wireEffort|httpAttempts/)
+  const defaults = {}
+  await collect(provider, { model: 'MiniMax-M3.1-Flash', messages, diagnostics: defaults })
+  assert.equal(defaults.wireEffort, 'low')
+  assert.equal(defaults.httpAttempts, 1)
+})
+
 test('端点拒绝 stream_options 时去掉该字段重试一次', async (t) => {
   const bodies = []
   const baseUrl = await withServer(t, async (req, res) => {

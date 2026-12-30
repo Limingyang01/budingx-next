@@ -1,5 +1,5 @@
 import type { TraceAttributes } from './observability.js'
-import type { ToolCall } from './provider.js'
+import type { ChatRequest, ToolCall } from './provider.js'
 import type { DesktopEfficiencyResult } from './tools.js'
 
 // OTLP attributes are exported even when content capture is off. No arbitrary
@@ -17,6 +17,7 @@ const known = new Set([
 
 const reasons = [
   'program_key', 'program_sequence', 'program_target', 'program_input', 'program_tool', 'program_shape',
+  'unchanged_target',
   'history_metadata_only', 'invalid_read_option', 'ocr_language', 'ocr_unavailable', 'ocr_capture', 'ocr_failed',
   'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
   'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
@@ -109,6 +110,56 @@ export function argumentMetadata(call: ToolCall, input: unknown, invalid = false
 export function metadata(values: TraceAttributes): TraceAttributes {
   return Object.fromEntries(Object.entries(values).map(([key, value]) =>
     ['langfuse.observation.metadata.' + key, value]))
+}
+
+export function requestMetrics(request: ChatRequest, projectContext?: string): TraceAttributes {
+  let systemBytes = 0
+  let projectBytes = 0
+  let historyBytes = 0
+  let toolResultBytes = 0
+  let imageCount = 0
+  let imageUrlBytes = 0
+  for (const message of request.messages) {
+    if (message.role === 'system') {
+      systemBytes += Buffer.byteLength(message.content)
+      if (message.content === projectContext) projectBytes = Buffer.byteLength(message.content)
+    } else if (message.role === 'tool') toolResultBytes += Buffer.byteLength(message.content)
+    else if (Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (part.type === 'text') historyBytes += Buffer.byteLength(part.text)
+        else {
+          imageCount++
+          imageUrlBytes += Buffer.byteLength(part.image_url.url)
+        }
+      }
+    } else {
+      historyBytes += Buffer.byteLength(message.content ?? '')
+      if (message.role === 'assistant') {
+        historyBytes += Buffer.byteLength(message.reasoning_content ?? '')
+        for (const call of message.tool_calls ?? []) historyBytes += Buffer.byteLength(call.function.arguments)
+      }
+    }
+  }
+  let toolSpecBytes = 0
+  let desktopToolBytes = 0
+  for (const tool of request.tools ?? []) {
+    const size = Buffer.byteLength(JSON.stringify(tool))
+    toolSpecBytes += size
+    if (tool.name === 'Computer' || tool.name.startsWith('computer_')) desktopToolBytes += size
+  }
+  return { systemBytes, projectBytes, historyBytes, toolResultBytes, imageCount, imageUrlBytes,
+    toolCount: request.tools?.length ?? 0, toolSpecBytes, desktopToolBytes }
+}
+
+export function transportMetrics(source: ChatRequest['diagnostics']): TraceAttributes {
+  const output: TraceAttributes = {}
+  if (!source) return output
+  for (const key of ['httpAttempts', 'responseHeadersMs', 'wireBytes'] as const) {
+    const value = source[key]
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) output[key] = value
+  }
+  if (source.wireEffort && ['low','medium','high','omitted'].includes(source.wireEffort)) output.wireEffort = source.wireEffort
+  return output
 }
 
 export function desktopEfficiencyMetadata(result: DesktopEfficiencyResult): TraceAttributes {

@@ -23,10 +23,36 @@ export function codeOf(value) {
 
 // The compatible receiver stores OTLP attributes, including numbers and booleans,
 // as strings. Accept older captures without ever copying the whole attributes bag.
+const metrics = [
+  'modelPrepareMs', 'firstDeltaMs', 'afterFirstDeltaMs', 'firstToolMs', 'thinkingBytes',
+  'systemBytes', 'projectBytes', 'historyBytes', 'toolResultBytes', 'imageCount', 'imageUrlBytes',
+  'toolCount', 'toolSpecBytes', 'desktopToolBytes', 'wireBytes', 'httpAttempts', 'responseHeadersMs',
+  'desktopRepeatClicks', 'desktopUnchangedClicks', 'desktopReusedImages', 'desktopBlockedClicks'
+]
+const categories = {
+  prefixChange: ['none','system','tools','model','effort','compacted'],
+  firstDeltaKind: ['thinking','text','tool'],
+  wireEffort: ['omitted','low','medium','high'],
+  desktopFrameChange: ['unchanged','changed','blocked']
+}
+export const metricKeys = [...metrics, ...Object.keys(categories), 'desktopFrameReused']
+
 export function metadataOf(row) {
   const output = {}
+  const read = key => row.metadata?.[key] ?? row.attributes?.['langfuse.observation.metadata.' + key]
+  for (const key of metrics) {
+    const raw = read(key)
+    const value = typeof raw === 'string' && /^\d{1,16}$/.test(raw) ? Number(raw) : raw
+    if (Number.isSafeInteger(value) && value >= 0) output[key] = value
+  }
+  for (const [key, allowed] of Object.entries(categories)) {
+    const value = read(key)
+    if (allowed.includes(value)) output[key] = value
+  }
+  const reused = read('desktopFrameReused')
+  if ([true,false,'true','false'].includes(reused)) output.desktopFrameReused = reused === true || reused === 'true'
   for (const key of diagnosticKeys) {
-    const value = row.metadata?.[key] ?? row.attributes?.['langfuse.observation.metadata.' + key]
+    const value = read(key)
     if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) output[key] = value
     else if (typeof value === 'string' && value.length <= 1024) {
       if (value === 'true' || value === 'false') output[key] = value === 'true'

@@ -234,8 +234,17 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
 
     let response: Response
     const connectTimer = setTimeout(() => controller.abort(), limits.connectTimeoutMs)
-    const send = (): Promise<Response> =>
-      fetchImpl(`${options.baseUrl}/chat/completions`, {
+    const send = async (): Promise<Response> => {
+      const payload = JSON.stringify(body)
+      const metrics = request.diagnostics
+      if (metrics) {
+        metrics.httpAttempts = (metrics.httpAttempts ?? 0) + 1
+        metrics.wireBytes = Buffer.byteLength(payload)
+        metrics.wireEffort = body.reasoning_effort === undefined ? 'omitted' : effort
+        delete metrics.responseHeadersMs
+      }
+      const started = performance.now()
+      const reply = await fetchImpl(`${options.baseUrl}/chat/completions`, {
         method: 'POST',
         redirect: 'error',
         signal: combined,
@@ -244,8 +253,11 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
           Accept: 'text/event-stream',
           ...(options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {})
         },
-        body: JSON.stringify(body)
+        body: payload
       })
+      if (metrics) metrics.responseHeadersMs = Math.round(performance.now() - started)
+      return reply
+    }
     try {
       response = await send()
       // 少数端点在见到 stream_options 时直接 400；去掉该字段重试一次。
