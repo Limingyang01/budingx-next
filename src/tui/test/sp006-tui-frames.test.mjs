@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { mountTty } from './helpers/mount-tty.mjs'
+import { createProfile } from '../dist/storage/profiles.js'
 import { createWorkspace } from '../dist/workspace/paths.js'
 import { createPermissionPolicy } from '../dist/workspace/policy.js'
 import { freezeCacheStats, resetFreezeCacheStats } from '../dist/tui/render/history-window.js'
@@ -60,6 +61,7 @@ test('TU-10 外部状态栏命令：stdin 收到 JSON，stdout 显示在页脚',
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const { workspace, policy } = policyFor(root)
   const seen = join(root, 'payload.json')
+  const next = createProfile({ label: 'second', model: 'second-model', baseUrl: 'https://fixture.invalid/v1' })
   const provider = { async *stream() { yield { type: 'message_completed', finishReason: 'stop' } } }
   const script = [
     "let d='';process.stdin.on('data',(c)=>d+=c).on('end',()=>{",
@@ -77,7 +79,7 @@ test('TU-10 外部状态栏命令：stdin 收到 JSON，stdout 显示在页脚',
         path: join(root, 'config.json'),
         load: () => ({
           version: 1,
-          models: [],
+          models: [next],
           statusLine: { type: 'command', command: process.execPath, args: ['-e', script] }
         })
       },
@@ -93,6 +95,9 @@ test('TU-10 外部状态栏命令：stdin 收到 JSON，stdout 显示在页脚',
   const frame = ui.last()
   assert.match(frame, /SL fixture/)
   assert.match(frame, /全自动/)
+  await ui.send('/model second\r')
+  await ui.waitFor(output => output.includes('SL second-model'), 3000)
+  assert.equal(JSON.parse(readFileSync(seen, 'utf8')).model.id, 'second-model')
 })
 
 test('TU-10 外部命令失败静默回落，不中断会话', async (t) => {

@@ -228,6 +228,7 @@ type ActiveTurn = {
   lastDesktopTarget?: Pick<AttachmentTarget, 'pid' | 'processStartedAt' | 'hwnd' | 'windowRole'>
   downloadState?: string
   computerOffered?: boolean
+  desktopPreparationFailed?: boolean
   browserHandoff?: 'awaiting_observation' | 'observed'
   desktopCorrection?: { scope: string; signature: string; needsObservation: boolean } | 'used'
   macDesktopFailure?: { name: string; signature: string; code?: string; count: number; streak: number }
@@ -265,7 +266,7 @@ type ActiveTurn = {
 }
 
 type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'automation' | 'tools' | 'allowedSkillTools' |
-  'restrictDesktopExpansion' | 'frozenToolNames' | 'computerMode'>
+  'desktopPreparationFailed' | 'frozenToolNames' | 'computerMode'>
 
 export type ComputerUsageSummary = {
   sessionId: string
@@ -285,6 +286,16 @@ const dryRunTools = new Set([
 ])
 const dryRunActions = new Set(['observe', 'windows', 'list_windows', 'select', 'status', 'stop'])
 
+function desktopToolName(name: string): boolean {
+  return name === 'Computer' || name.startsWith('computer_') || name.startsWith('windows_computer_use_')
+}
+
+function publicToolInput(name: string, handler: ToolHandler | undefined, input: unknown) {
+  if (handler?.redactInput) return handler.redactInput(input)
+  if (handler?.desktopTool || (!handler && desktopToolName(name))) return {}
+  return input
+}
+
 function computerToolAllowed(mode: ComputerMode, tool: ToolHandler): boolean {
   return mode === 'normal' || ((tool.name === 'Computer' || !!tool.desktopTool) &&
     (mode !== 'dry-run' || dryRunTools.has(tool.name)))
@@ -296,21 +307,27 @@ function computerActions(tool?: ToolSpec): readonly string[] {
   return Array.isArray(actions) ? actions : []
 }
 
-function windowsEfficiencyGuide(scope: RequestScope, actions: readonly string[]): string {
-  const allows = (name: string) => !scope.restrictDesktopExpansion || scope.allowedSkillTools?.has(name)
-  const example = scope.computerMode === 'normal' && allows('computer_click') && allows('computer_type_text')
+const desktopGuide = '优先复用已授权窗口和最新有效观察。用户指定的目标唯一可见时直接操作并核实结果。' +
+  '目标已选中时直接核实状态，不重复选择或点击。结合已有截图和可访问性树（UIA 等），证据不足时才搜索，歧义未消除先澄清。' +
+  '输入前核对目标和焦点。输入、点击或提交结果不确定时只观察查证，绝不重放。'
+
+function windowsEfficiencyGuide(mode: ComputerMode, actions: readonly string[], tools: readonly ToolSpec[]): string {
+  const allows = (name: string) => tools.some(tool => tool.name === name)
+  const keys = tools.find(tool => tool.name === 'computer_keypress')?.parameters?.properties
+  const clickText = mode === 'normal' && allows('computer_click') && allows('computer_type_text') && allows('computer_element_info')
+  const example = clickText
     ? '{"action":"run","steps":[{"tool":"computer_click","input":{"elementId":"<输入框ID>"}},{"tool":"computer_type_text","input":{"text":"示例"}}]}'
     : allows('computer_set_value')
       ? '{"action":"run","steps":[{"tool":"computer_set_value","input":{"elementId":"<字段一ID>","value":"甲"}},{"tool":"computer_set_value","input":{"elementId":"<字段二ID>","value":"乙"}}]}'
       : undefined
-  return 'Windows 桌面：优先一次 Computer observe（传 app 或已知 window），不要依次 list_windows、select、activate、snapshot。复用已观察的授权窗口。' +
-    '同窗确定的多步操作优先一次 Computer action="run"，复用 CUA 窗口对象执行序列，按需在末尾加一次只读观察。' +
-    'steps 数组只用本轮允许的原生工具和最新观察的控件 ID，不传代码。' +
-    (actions.includes('batch') ? 'batch 采用相同结构，需逐步校验时使用。' : '') +
+  return 'Windows 桌面优先一次 Computer observe（传 app 或已知 window）。同窗确定动作优先 Computer action="run"，' +
+    (mode === 'auto' ? 'Auto 仅合并可后台赋值的字段。' : '可合并多字段赋值、点击后输入、连续导航或同点滚动。') +
+    'steps 仅用本轮允许的工具和最新观察的控件 ID，末尾可加一次只读观察，不传代码。' +
+    (actions.includes('batch') ? '逐步校验用同结构的 batch，批量写入需要稳定控件 ID。' : '') +
     (example ? '例如 Computer ' + example + '。' : '') +
-    (allows('computer_keypress') ? '连续确定的按键可单独用 computer_keypress 的 thenKeys 合并。' : '') +
-    '先看动作回执和默认回读，证据足够不重复截图或快照。' +
-    '需判断、切窗、发送或提交时必须单步核实；结果不明或回读失败只观察，不重放。'
+    (keys && typeof keys === 'object' && Object.hasOwn(keys, 'thenKeys')
+      ? '连续确定的按键单独用 computer_keypress 的 thenKeys 合并。' : '') +
+    '先看回执和默认回读，证据足够不重复截图。需判断、切窗、发送或提交时单步核实。'
 }
 
 function computerUsage(sessionId: string, turn: ActiveTurn): ComputerUsageSummary {
@@ -489,7 +506,7 @@ export class Session {
   /** SP005 §4：压缩熔断计数，连续失败达到上限后停止压缩并明确报错。 */
   private compactionFailures = 0
   /** SP005 §5：本回合已派发但结果未知的工具调用（不自动重放）。 */
-  private readonly pendingToolCalls = new Map<string, { turnId: string; name: string }>()
+  private readonly pendingToolCalls = new Map<string, { turnId: string; name: string; privateResult?: boolean }>()
   /** SP005 FR-07：本轮转录写入失败的位置，随 turn_finalized 一起报出。 */
   private persistenceError?: { code: string; message: string }
   /**
@@ -1687,8 +1704,8 @@ export class Session {
       ...(queued?.notification ? { notification: true } : {}),
       ...(queued?.notice ? { display: queued.notice } : {})
     })
-    const desktopAllowed = automation !== 'browser' && !turn.browserTask && (!options?.allowedSkillTools ||
-      options.allowedSkillTools.some(name => name.startsWith('Computer') || name.startsWith('computer_') || name.startsWith('windows_computer_use_')))
+    const desktopAllowed = automation !== 'browser' && !turn.browserTask &&
+      (!options?.allowedSkillTools || options.allowedSkillTools.some(desktopToolName))
     const computerReady = () => snapshot.capabilities.tools && this.computerReady()
     this.setState('requesting')
     const userMessage = this.userMessage(userText, options)
@@ -1700,18 +1717,18 @@ export class Session {
         if (turn.finalized || turn.controller.signal.aborted) return
         if (!computerReady()) throw new Error('桌面权限或运行状态已变化')
         this.setDesktopTools(turn, prepared)
-      } catch (cause) {
+      } catch {
         if (turn.finalized) return
         if (turn.controller.signal.aborted) {
           this.finalize(turn, 'cancelled')
           return
         }
+        turn.desktopPreparationFailed = true
         this.emit({
           type: 'notice',
           level: 'warning',
           code: 'computer_provisioning',
-          text: 'Computer Use 工具准备失败，本轮暂不可用：' +
-            (cause instanceof Error ? cause.message : '未知错误')
+          text: 'Computer Use 工具准备失败，本轮暂不可用。'
         })
       }
     }
@@ -2266,10 +2283,14 @@ export class Session {
             description
           }
         })
-      if (computerCapability?.platform === 'Windows' && scope.computerMode !== 'dry-run' && this.computerReady(computerCapability)) {
+      if (scope.desktopPreparationFailed) {
+        request.messages.push({ role: 'system', content: '本轮桌面工具准备失败，禁止改用其他工具操作桌面。' })
+      } else if (scope.computerMode !== 'dry-run' && this.computerReady(computerCapability) &&
+          tools.some(handler => handler.desktopTool && request.tools?.some(tool => tool.name === handler.name))) {
         const actions = computerActions(request.tools.find(tool => tool.name === 'Computer'))
-        if (actions.includes('observe') && actions.includes('run'))
-          request.messages.push({ role: 'system', content: windowsEfficiencyGuide(scope, actions) })
+        const efficient = computerCapability?.platform === 'Windows' && actions.includes('observe') && actions.includes('run')
+        const guide = efficient ? windowsEfficiencyGuide(scope.computerMode, actions, request.tools) : ''
+        request.messages.push({ role: 'system', content: guide + desktopGuide })
       }
     }
     return request
@@ -2590,7 +2611,7 @@ export class Session {
             type: 'tool_use',
             id: call.id,
             name: call.name,
-            input: handler?.redactInput ? handler.redactInput(parsed) : parsed
+            input: publicToolInput(call.name, handler, parsed)
           }
           assistant.blocks.push(block)
           if (handler?.desktopTool) {
@@ -2784,6 +2805,10 @@ export class Session {
       else this.pushToolResult(turn, call.id, content, isError, code, trace, images)
     }
     if (turn.controller.signal.aborted) return { cancelled: true }
+    if (turn.desktopPreparationFailed && (handler?.desktopTool || desktopToolName(call.name))) {
+      pushResult('本轮桌面工具准备失败，未派发操作。', true, ERROR_CODES.permissionDenied)
+      return {}
+    }
     if (turn.computerMode !== 'normal' && (!turn.snapshot?.capabilities.tools || !handler || !turn.frozenToolNames?.has(call.name))) {
       pushResult('This tool is unavailable in the current Computer mode.', true, ERROR_CODES.permissionDenied)
       return {}
@@ -2833,7 +2858,7 @@ export class Session {
       pushResult('This request uses task-scoped Agent tools for parallel work.', true, ERROR_CODES.permissionDenied)
       return {}
     }
-    let visibleInput = handler?.redactInput ? handler.redactInput(input) : input
+    let visibleInput = publicToolInput(call.name, handler, input)
     this.tracePayload(toolTrace, 'input', visibleInput)
     this.emit({
       type: 'tool_call_completed',
@@ -2907,7 +2932,7 @@ export class Session {
         diagnostic({ hookRewritten: true, effectiveFields: shape.fields, effectiveTypes: shape.types, effectiveUnknownCount: shape.unknown,
           effectiveState: shape.state })
       }
-      visibleInput = handler.redactInput ? handler.redactInput(input) : input
+      visibleInput = publicToolInput(call.name, handler, input)
       const blocked = preflight(input)
       if (blocked) {
         return rejectPreflight(blocked)
@@ -3278,7 +3303,11 @@ export class Session {
         pushResult('Permission changed before execution', true, ERROR_CODES.permissionDenied)
         return {}
       }
-      if (handler.desktopTool) turn.desktopToolCalls = (turn.desktopToolCalls ?? 0) + 1
+      if (handler.desktopTool) {
+        turn.desktopToolCalls = (turn.desktopToolCalls ?? 0) + 1
+        const pending = this.pendingToolCalls.get(call.id)
+        if (pending && (this.options.resolveComputerCapability || handler.redactInput)) pending.privateResult = true
+      }
       // Only a pre-dispatch window setup failure can carry an instruction forward.
       if (turn.transferRecovery !== 'ineligible') {
         turn.transferRecovery = handler.desktopTool && call.name === 'Computer' &&
@@ -3560,7 +3589,10 @@ export class Session {
     }
     turn.messageIds.push(message.id)
     this.messages.push(message)
-    this.recordMessage(message)
+    const pending = this.pendingToolCalls.get(callId)
+    this.recordMessage(pending?.privateResult ? {
+      ...message, blocks: [{ type: 'tool_result', callId, content: '[private desktop result]', isError }]
+    } : message)
     // SP005 §5 SR-06：工具步骤落盘，成功与失败分别记录；
     // 未完成的调用保持 needs_review，恢复时只提示核对，绝不重放。
     this.writeTranscript({
@@ -3568,7 +3600,7 @@ export class Session {
       ts: new Date().toISOString(),
       turnId: turn.id,
       callId,
-      name: this.pendingToolCalls.get(callId)?.name ?? 'unknown',
+      name: pending?.name ?? 'unknown',
       status: isError ? 'failed' : 'completed',
       ...(code ? { detail: code } : {})
     })
@@ -3660,6 +3692,7 @@ export class Session {
     for (const item of items) {
       if ((turn.browserTask || turn.automation) && !item.options?.steer) continue
       if (!this.deliverQueuedInput(item)) continue
+      if (item.options?.allowedSkillTools) turn.restrictDesktopExpansion = true
       this.limitSkillTools(turn, item.options?.allowedSkillTools)
       if (!item.notification) {
         turn.humanRequest = item.text

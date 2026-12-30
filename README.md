@@ -46,7 +46,7 @@ budingx
 | 命令 | 作用 |
 | --- | --- |
 | `/help` | 查看会话命令与已发现技能 |
-| `/models` | 管理模型档案与凭据 |
+| `/model`、`/models` | 查看模型、管理档案与凭据。0.13.6 功能分支的底栏在推理强度左侧显示当前模型，面板区分当前模型和启动默认档案。 |
 | `/permission` | 查看或切换权限模式（`read` / `workspace` / `full`） |
 | `/plan` | 进入/退出只读规划模式 |
 | `/context`、`/compact` | 查看上下文占用、手动压缩历史 |
@@ -56,7 +56,7 @@ budingx
 | `/branch`、`/rename`、`/export` | 派生独立会话、命名、导出 |
 | `/rules`、`/undo`、`/diff`、`/rewind` | 权限规则、撤销改动、工作区差异、检查点回滚 |
 | `/computer-permissions`、`/computer <任务>` | 管理 Computer Use 应用授权、执行桌面任务或急停 |
-| 普通聊天、`/computer <任务>` | Windows 默认合并动作和回读，可用同窗连续动作减少模型往返（0.13.6 功能分支） |
+| 普通聊天、`/computer <任务>` | Windows 默认合并动作和回读，优先使用已可见的唯一目标，拦截未确认的同目标重复输入。开源代码随包提供，不需安装或运行 DeepSeek Harness（0.13.6 功能分支） |
 | `/computer --auto <任务>`、`/computer --dry-run <任务>` | 优先后台操作或只读预演（0.13.6 功能分支） |
 | `/computer --quick screenshot`、`/computer --quick scroll up` 或 `down`、`/doctor computer` | 本地窗口截图摘要、单步滚动和效率统计，不调用模型（0.13.6 功能分支） |
 | `/browser`、`/team`、`/tasks` | 浏览器任务、团队协作、后台任务/子代理 |

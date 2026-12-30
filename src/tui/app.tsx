@@ -55,7 +55,7 @@ import {
 } from './render/completion.js'
 import { collapseReadSearch, HistoryWindow } from './render/history-window.js'
 import { TranscriptMessage } from './render/transcript.js'
-import { cacheHitLabel } from './render/footer.js'
+import { cacheHitLabel, footerMeta } from './render/footer.js'
 import { workspacePromptOptions } from './runtime.js'
 import { ModelManager } from './model-manager.js'
 import { ComputerPermissionsPanel } from './computer-permissions-panel.js'
@@ -325,6 +325,7 @@ export function App({
     return off
   }, [session])
   const cacheLabel = cacheHitLabel(cacheUsage, zh)
+  const config = commandContext.getConfig()
   // SP006 §4.4：外部状态栏命令（可选）。触发源只有「最后一条消息 / 权限模式 /
   // 模型」变化，300ms 去抖；失败静默回落到内置状态栏。
   const [statusConfig] = useState(() => {
@@ -342,8 +343,8 @@ export function App({
       : last.kind === 'tool'
         ? 'tool:' + last.callId + ':' + last.status
         : last.kind + ':' + last.text.length
-    return [lastKey, frame.permissionMode, frame.transcript.length].join('|')
-  }, [frame.transcript, frame.permissionMode])
+    return [lastKey, frame.permissionMode, frame.transcript.length, config.model].join('|')
+  }, [frame.transcript, frame.permissionMode, config.model])
   const statusView = useStatusLine({
     spec: statusConfig === undefined
       ? undefined
@@ -354,7 +355,7 @@ export function App({
       transcriptPath: join(sessionDirectory(session.id), TRANSCRIPT_FILE),
       cwd: cwd ?? process.cwd(),
       permissionMode: frame.permissionMode,
-      model: { id: commandContext.getConfig().model, displayName: commandContext.getConfig().model },
+      model: { id: config.model, displayName: config.model },
       workspace: { currentDir: cwd ?? process.cwd(), projectDir: cwd ?? process.cwd() },
       version,
       contextWindow: {
@@ -603,7 +604,7 @@ export function App({
   // 0.5.2：推理强度指示，参考实现把 effort 常驻在底部状态栏。
   const effortLabel = effort === undefined
     ? undefined
-    : `${pick('⊙', '*')} ${effortDisplayLabel(effort.current(), zh)} · /effort`
+    : `${pick('⊙', '*')} ${effortDisplayLabel(effort.current(), zh)}`
   // SP006 波次 G：建议文本由模型按当前对话生成，不再用固定话术；
   // 生成未完成、被清空或用户已开始输入时不显示。
   const suggestion = !working && !input && frame.suggestFollowUp ? suggestionText : ''
@@ -1936,8 +1937,25 @@ export function App({
   }, event => {
     if (!managerDone.current && !sideEntry && !dialog && !mcpPrompt && !frame.approval) selection.pointer(event)
   })
-  const config = commandContext.getConfig()
   const footerHint = setupHint(config, strategy)
+  const inlineHint = !fullScreen && hint && !hint.includes('\n') ? ' — ' + hint : ''
+  const interruptHint = working && !frame.approval
+    ? (permissionHandles ? ' · ' : '') + pick('Esc 打断', 'Esc interrupt')
+    : ''
+  const meta = footerMeta({
+    columns: width - (permissionHandles ? stringWidth(modeLabel) : 0) - 1,
+    model: config.model,
+    effort: effortLabel,
+    cache: cacheLabel,
+    context: contextLabel
+  })
+  const metaWidth = stringWidth(meta.text) + stringWidth(meta.context ?? '')
+  const shortcut = ' · Shift+Tab'
+  const cycle = shortcut + pick(' 切换', ' cycle')
+  const noPrompt = frame.permissionMode === 'full_access' ? pick(' · 免审批', ' · no prompt') : ''
+  const helpWidth = width - metaWidth - 1 - stringWidth(modeLabel + interruptHint + inlineHint)
+  const modeHelp = [cycle + noPrompt, cycle, shortcut].find(label => stringWidth(label) <= helpWidth)
+  const showMeta = permissionHandles || metaWidth > 0 || inlineHint
   if (resumeOpen) {
     return <ResumePicker context={{ ...context, session }} input={managerInput} onPick={(id) => {
       const done = managerDone.current; setResumeOpen(false); managerDone.current = undefined; done?.()
@@ -2485,7 +2503,7 @@ export function App({
             )}
           </Box>
         )}
-        {(showStatusLine || permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || footerHint || frame.computerActivity || (!fullScreen && hint && !hint.includes('\n'))) && (
+        {(showStatusLine || showMeta || footerHint || frame.computerActivity) && (
           // SP006 §4.1：页脚是独立区域（固定行数 = 元信息行 + 可选状态栏行），
           // 与输入区、消息区分离；外部状态栏输出不挤占输入框。
           <Box flexDirection="column" flexShrink={0} height={footerHeight + (footerHint ? 1 : 0) + (frame.computerActivity ? 1 : 0)}>
@@ -2500,36 +2518,26 @@ export function App({
             {showStatusLine && (
               <Text dimColor wrap="truncate-end">{statusView.text}</Text>
             )}
-            {(permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || (!fullScreen && hint && !hint.includes('\n'))) && (
+            {showMeta && (
               // 0.5.4：底部元信息合并为一行（模式 · 上下文 · 推理强度 · 快捷键），
               // 不再让上下文/免审批各自占一行（用户反馈占据行数过多）。
-              <Box justifyContent="space-between">
-            <Text wrap={fullScreen ? 'truncate-end' : 'wrap'}>
-              {permissionHandles && (
-                <>
-                  <Text color={modeColor}>{modeLabel}</Text>
-                  <Text dimColor>{' · Shift+Tab '}{pick('切换', 'cycle')}</Text>
-                  {frame.permissionMode === 'full_access' && <Text dimColor>{pick(' · 免审批', ' · no prompt')}</Text>}
-                </>
-              )}
-              {working && !frame.approval && (
-                <Text dimColor>{permissionHandles ? ' · ' : ''}{pick('Esc 打断', 'Esc interrupt')}</Text>
-              )}
-              {!fullScreen && hint && !hint.includes('\n') ? ` — ${hint}` : ''}
-            </Text>
-            {(effortLabel !== undefined || contextLabel !== undefined || cacheLabel !== undefined) && (
-              <Text wrap="truncate-end">
-                <Text dimColor>{effortLabel}{effortLabel && (cacheLabel || contextLabel) ? ' · ' : ''}</Text>
-                {cacheLabel !== undefined && (
-                  <Text dimColor>{cacheLabel}{contextLabel !== undefined ? ' · ' : ''}</Text>
+              <Box justifyContent="space-between" columnGap={1} height={1}>
+                <Text wrap="truncate-end">
+                  {permissionHandles && <Text color={modeColor}>{modeLabel}</Text>}
+                  {permissionHandles && modeHelp && <Text dimColor>{modeHelp}</Text>}
+                  {interruptHint && <Text dimColor>{interruptHint}</Text>}
+                  {inlineHint}
+                </Text>
+                {metaWidth > 0 && (
+                  <Box flexShrink={0}>
+                    <Text wrap="truncate-end">
+                      <Text dimColor>{meta.text}</Text>
+                      {meta.context && (
+                        <Text color={contextTone} dimColor={contextTone === undefined}>{meta.context}</Text>
+                      )}
+                    </Text>
+                  </Box>
                 )}
-                {contextLabel !== undefined && (
-                  <Text color={contextTone} dimColor={contextTone === undefined}>
-                    {contextLabel}
-                  </Text>
-                )}
-              </Text>
-            )}
               </Box>
             )}
             {footerHint && (

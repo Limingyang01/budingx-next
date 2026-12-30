@@ -7,6 +7,27 @@ import { budgetTree } from '../engine/mcp/observation-budget.mjs'
 import { McpClient } from '../../tui/dist/tui/mcp/client.js'
 
 const bounds = { left: -100, top: 20, width: 100, height: 50 }
+test('do not mix element and pixel targets or coerce malformed image space into screen coordinates', () => {
+  for (const input of [
+    { elementId: 'uia:rt:1-2', x: -10, y: 24 },
+    { coordinateSpace: ['image'], x: -10, y: 24 },
+    { coordinateSpace: null, x: -10, y: 24 }
+  ]) assert.throws(() => scopedInput('click', input, bounds), { code: 'BUDINGX_COMPUTER_018' })
+})
+
+test('the standalone CUA mapping invalidates a resized or closed surface without affecting its peer', async () => {
+  const { CuaCoordinates } = await import('../../tui/dist/computer/dsh/coordinates.js')
+  const frames = new CuaCoordinates()
+  for (const windowId of ['1', '2']) frames.screenshot('fixture', windowId, bounds, { width: 80, height: 40 })
+  const point = windowId => frames.parameters({ params: { appHandle: 'fixture', windowId, x: 4, y: 8 } })
+  assert.deepEqual(point('1'), { appHandle: 'fixture', windowId: '1', x: 5, y: 10 })
+  frames.observe('fixture', [{ windowId: '1', bounds: { ...bounds, width: 50 } }], '1')
+  assert.throws(() => point('1'), { code: 'BUDINGX_COMPUTER_005' })
+  assert.equal(point('2').x, 5)
+  frames.observe('fixture', [])
+  assert.throws(() => point('2'), { code: 'BUDINGX_COMPUTER_005' })
+})
+
 test('desktop wait and find require queries before engine dispatch and click hides browser-only modifiers', () => {
   assert.throws(() => scopedInput('find', { query: ' ' }, bounds), { code: 'BUDINGX_COMPUTER_018' })
   assert.throws(() => scopedInput('wait_for', { condition: 'text' }, bounds), { code: 'BUDINGX_COMPUTER_018' })

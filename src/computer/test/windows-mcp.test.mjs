@@ -307,6 +307,7 @@ test('unknown input releases ownership and a fresh observation allows the next a
   assert.equal(calls.filter(([name]) => name === 'overlay').at(-1)[1], 'paused')
   await invoke('ComputerScreenshot')
   state.fail = false
+  await assert.rejects(invoke('ComputerType', { text: 'uncertain fixture', loc: [130, 110] }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
   await invoke('ComputerType', { text: 'recovered after observation', loc: [130, 110] })
   assert.equal(calls.filter(([name]) => name === 'Type').length, 2)
   await invoke('Computer', { action: 'stop' })

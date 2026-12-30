@@ -8,6 +8,7 @@ import { engineFiles, macComputerHelperFiles } from '../computer-engine-files.mj
 
 export const computerHelperFiles = Object.freeze([
   'dist/computer/dsh/api.js',
+  'dist/computer/dsh/coordinates.js',
   'dist/computer/dsh/LICENSE',
   'dist/computer/dsh/PROVENANCE.md',
   ...engineFiles.map(file => 'dist/computer/engine/' + file),

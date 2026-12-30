@@ -73,6 +73,7 @@ import type { ConnectedMcp } from './mcp/index.js'
 import type { SessionHooks } from '../core/hooks.js'
 import type { ReasoningEffort } from '../core/provider.js'
 import type { ResolvedConfig } from '../storage/profiles.js'
+import { activeProfile } from './model-management.js'
 import {
   createPermissionPolicy,
   isCredentialLike,
@@ -663,20 +664,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     }
   })
   // SP007：快照解析器供主会话与子代理 registry 复用（协议/能力一致）。
-  const resolveSnapshot = (): TurnSnapshot => {
-    const config = options.getConfig()
-    const profile = options.configStore.load().models.find((p) => p.id === config.profileId)
-    return {
-      modelId: config.profileId ?? 'session',
-      model: config.model,
-      baseUrlHost: new URL(config.baseUrl).host,
-      capabilities: {
-        tools: profile?.capabilities.tools ?? false,
-        // SP007 MM-08：vision 缺省 undefined＝未知（错误驱动降级）；false＝前置拒绝。
-        ...(profile?.capabilities.vision !== undefined ? { vision: profile.capabilities.vision } : {})
-      }
-    }
-  }
+  const resolveSnapshot = () => modelSnapshot(options.configStore, options.getConfig())
   const disposers: (() => void)[] = [() => { for (const item of runners.values()) item.dispose?.() }]
   disposers.push(() => { void browserHost.dispose() })
   disposers.push(() => { void computerHost.close().catch(() => undefined) })
@@ -701,7 +689,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     get maxTokens(): number {
       if (options.contextBudget?.maxTokens !== undefined) return options.contextBudget.maxTokens
       const config = options.getConfig()
-      const profile = options.configStore.load().models.find((p) => p.id === config.profileId)
+      const profile = activeProfile(options.configStore.load(), config)
       return resolveContextWindow({
         envWindow: Number(process.env.BUDINGX_CONTEXT_WINDOW),
         profileWindow: typeof profile?.contextWindow === 'number' ? profile.contextWindow : undefined
@@ -1472,6 +1460,19 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
 }
 
+function modelSnapshot(configStore: ConfigStore, config: ResolvedConfig): TurnSnapshot {
+  const profile = activeProfile(configStore.load(), config)
+  return {
+    modelId: profile?.id ?? 'session',
+    model: config.model,
+    baseUrlHost: new URL(config.baseUrl).host,
+    capabilities: {
+      tools: profile?.capabilities.tools ?? false,
+      ...(profile?.capabilities.vision !== undefined ? { vision: profile.capabilities.vision } : {})
+    }
+  }
+}
+
 export function createConfiguredSession(
   getConfig: () => ResolvedConfig,
   approval: ApprovalGateway,
@@ -1493,19 +1494,6 @@ export function createConfiguredSession(
     provider: provider(),
     resolveProvider: provider,
     approval,
-    resolveSnapshot: () => {
-      const config = getConfig()
-      const profile = configStore.load().models.find((p) => p.id === config.profileId)
-      return {
-        modelId: config.profileId ?? 'session',
-        model: config.model,
-        baseUrlHost: new URL(config.baseUrl).host,
-        capabilities: {
-          tools: profile?.capabilities.tools ?? false,
-          // SP007 MM-08：vision 缺省 undefined＝未知（错误驱动降级）；false＝前置拒绝。
-          ...(profile?.capabilities.vision !== undefined ? { vision: profile.capabilities.vision } : {})
-        }
-      }
-    }
+    resolveSnapshot: () => modelSnapshot(configStore, getConfig())
   })
 }

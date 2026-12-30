@@ -8,7 +8,14 @@
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
-**Spec**　[design.zh.md](design.zh.md) v0.7；需求 [requirements.md](../requirements.md)
+**Spec**　[design.zh.md](design.zh.md) v0.8；需求 [requirements.md](../requirements.md)
+
+## 复测修订执行顺序（v0.8）
+
+- [x] TC-06-R1：以一轮脱敏计数锁定参数报错；在 `efficiency-host.test.mjs` 覆盖顶层模式、只读、末步观察复用和写前能力拒绝。由 `windows-mcp.ts` 统一解析和校验。
+- [x] TC-07-R1/R2：对照 MIT 源码与本仓快照生命周期，复用截图映射，验证坐标边界、增量归属和未确认输入跨工具防重。检查连续任务、独立目标、主动重复、撤权与急停。补充普通、Auto、复合、受限工具的可见目标优先指导。
+- [x] TC-13-01/02：伪 TTY 复现启动覆盖、当前项和默认项错位；修复页脚布局与有效档案解析。用 CLI 回环服务检查请求模型、能力和切换，验证覆盖密钥不会写回。
+- [x] TC-11-R1：使用 `node scripts/release/pack-smoke.mjs` 验证制品在没有 Harness 的条件下运行。复跑隔离原生桌面及三类脚本场景，记录失败与未验证项；完整命令和最终门禁见[验证记录](../evidence/efficiency-baseline.md)。
 
 ## Global Constraints
 

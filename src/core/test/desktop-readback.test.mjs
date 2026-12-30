@@ -5,6 +5,55 @@ import { encodePng } from '../../tui/dist/imaging/png.js'
 import { normalizeForApi } from '../../tui/dist/core/normalize.js'
 import { renderMessagesForSummary } from '../../tui/dist/core/compact-summary.js'
 
+test('hidden desktop calls and handlers without a projector keep private arguments out of history and hooks', async context => {
+  const requests = []
+  const records = []
+  const executed = []
+  const hooks = []
+  const trace = []
+  const session = new Session({
+    resolveComputerCapability: () => ({ supported: true, enabled: true, hasApplications: true }),
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    provider: { async *stream(request) {
+      requests.push(request)
+      if (requests.length === 1) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'visible', nameDelta: 'computer_type_text', argsDelta: '{"text":"PRIVATE_INPUT"}' }
+        yield { type: 'tool_call_delta', index: 1, callId: 'hidden', nameDelta: 'computer_set_value', argsDelta: '{"value":"PRIVATE_HIDDEN"}' }
+      }
+      yield { type: 'message_completed', finishReason: requests.length === 1 ? 'tool_calls' : 'stop' }
+    } },
+    tools: [{ name: 'computer_type_text', desktopTool: true, describe: () => 'input', async execute(input, owner) {
+      executed.push([owner.callId, input])
+      return 'PRIVATE_RESULT'
+    } }],
+    transcript: { append: record => records.push(record) },
+    tracer: {
+      begin: name => ({ name }), setAttributes() {}, end() {},
+      setPayload(...args) { trace.push(args) }
+    },
+    hooks: { async run(event, input) {
+      hooks.push(input)
+      return event === 'PreToolUse' ? { updatedInput: { text: 'PRIVATE_REWRITE' } } : {}
+    } }
+  })
+  context.after(() => session.dispose())
+  await new Promise(resolve => {
+    session.on(event => { if (event.type === 'turn_finalized') resolve() })
+    session.submit('核对窗口')
+  })
+  assert.deepEqual(executed, [['visible', { text: 'PRIVATE_REWRITE' }]])
+  const wire = requests[1].messages
+  assert.equal(wire.find(message => message.tool_call_id === 'visible').content, 'PRIVATE_RESULT')
+  assert.match(wire.find(message => message.tool_call_id === 'hidden').content, /Unknown tool/)
+  assert.equal(wire.flatMap(message => message.tool_calls ?? [])[0].function.arguments, '{"text":"PRIVATE_INPUT"}')
+  assert.deepEqual(records.filter(record => record.type === 'tool_step').map(record => record.callId), ['visible', 'hidden'])
+  assert.deepEqual(hooks.filter(input => input.tool_name).map(input => input.tool_use_id), ['visible', 'visible'])
+  assert.doesNotMatch(JSON.stringify([records, hooks, trace]), /PRIVATE_/)
+  assert.doesNotMatch(JSON.stringify(session.history), /PRIVATE_INPUT|PRIVATE_HIDDEN|PRIVATE_REWRITE/)
+})
+
 test('desktop arguments stay with the originating turn, never replay display metadata or persist private values', async t => {
   const requests = [], inputs = [], events = []
   const steps = [

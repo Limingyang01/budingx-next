@@ -4,7 +4,7 @@ import type { ModelProfile } from '../storage/config-store.js'
 import { profileCredentialBinding, profileCredentialRef, startupProfile } from '../storage/profiles.js'
 import type { CommandContext } from './commands.js'
 import {
-  loadModelIds, providerTemplates, removeModel, saveModel, selectProfile, testProfile,
+  activeProfile, loadModelIds, providerTemplates, removeModel, saveModel, selectProfile, testProfile,
   type ModelDraft
 } from './model-management.js'
 
@@ -35,7 +35,6 @@ export function ModelManager({
   readClipboard: () => string | undefined
 }) {
   const [view, setView] = useState<View>('list')
-  const [index, setIndex] = useState(0)
   const [fieldIndex, setField] = useState(0)
   const [caret, setCaret] = useState(0)
   const [draft, setDraft] = useState<ModelDraft | undefined>()
@@ -57,6 +56,7 @@ export function ModelManager({
     setIndex((value) => Math.min(value, Math.max(0, next.models.length - 1)))
   }
   const config = context.getConfig()
+  const active = activeProfile(file, config)
   const effectiveDefault = startupProfile(file)?.id
   const grouped = new Map<string, ModelProfile[]>()
   for (const item of file.models) {
@@ -66,6 +66,7 @@ export function ModelManager({
     else grouped.set(ref, [item])
   }
   const profiles = Array.from(grouped.values()).flat()
+  const [index, setIndex] = useState(() => Math.max(0, profiles.findIndex(item => item.id === active?.id)))
   const profile = profiles[Math.min(index, profiles.length - 1)]
   const editedProfile = file.models.find((item) => item.id === (draft?.id ?? draft?.attachTo))
   const sharedCount = editedProfile ? grouped.get(profileCredentialRef(editedProfile))?.length ?? 0 : 0
@@ -409,7 +410,10 @@ export function ModelManager({
 
   return (
     <Box borderStyle="round" flexDirection="column" paddingX={1}>
-      <Text bold>{pick('模型管理', 'Model management')}</Text>
+      <Text bold wrap="truncate-end">
+        {pick('模型管理', 'Model management')}
+        {view === 'list' && !active && config.model.trim() && pick(' · 当前模型：', ' · Current model: ') + config.model}
+      </Text>
       {view === 'list' && <>
         {file.models.length === 0 && <Text dimColor>{pick('暂无模型档案', 'No profiles yet')}</Text>}
         {choices(profiles.map((model) => {
@@ -418,7 +422,7 @@ export function ModelManager({
             ? pick(' [共享 · ', ' [shared · ') + members[0].label + ']'
             : ''
           return model.label + ' · ' + model.model + shared
-            + (config.profileId === model.id ? pick(' [当前]', ' [current]') : '')
+            + (active?.id === model.id ? pick(' [当前]', ' [current]') : '')
             + (effectiveDefault === model.id ? pick(' [默认]', ' [default]') : '')
         }))}
         <Text wrap="wrap" dimColor>{pick(
@@ -465,7 +469,7 @@ export function ModelManager({
         <Text wrap="truncate-end">{sharedCount > 1
           ? pick('删除模型，共享密钥继续供其他模型使用', 'Delete model; the shared key remains')
           : pick('删除档案和密钥', 'Delete profile and key')}: {draft.label}</Text>
-        {(config.profileId === draft.id || effectiveDefault === draft.id)
+        {(active?.id === draft.id || effectiveDefault === draft.id)
           ? choices([pick('不使用替代', 'No replacement'), ...alternatives.map((item) => item.label)])
           : choices([pick('确认删除', 'Confirm deletion')])}
         <Text dimColor>{pick('Enter 确认删除  Esc 取消', 'Enter Confirm deletion  Esc Cancel')}</Text>

@@ -1,6 +1,6 @@
 import { applicationPath, launchRegisteredApplication, matchesApplication, type ComputerApplication } from './application-inventory.js'
 import { actionKey } from './action-state.js'
-import { type DesktopFrame, desktopSummary, scopedInput, visibleSchema, nativeReads, observesWindow, normalizeWindowsKeys } from './native-policy.js'
+import { bindDesktopFrame, type DesktopFrame, desktopSummary, scopedInput, visibleSchema, nativeReads, observesWindow, normalizeWindowsKeys } from './native-policy.js'
 import { invalidMacInput, macCoordinator, validateMacArguments, validateMacCoordinator } from './macos-tool-policy.js'
 import { fileEntryHint, macFileReference, openFileEntry, pickerFacts } from './macos-file-transfer.js'
 import { validateObservation } from './observation-policy.js'
@@ -61,6 +61,7 @@ type Options = {
   /** 0.13.3：供给门控；未注入视为已就绪（headless/serve 兼容）。 */
   provisioning?: ProvisioningController
 }
+type PendingInput = { digest: string; target?: string }
 type Task = {
   mode: ComputerMode
   batchLimit: number
@@ -100,6 +101,7 @@ type Task = {
   capture?: { width: number; height: number; bounds: Rectangle }
   journal: Pick<ComputerJournal, 'write'>
   dispatched: Set<string>
+  pendingInputs: Set<PendingInput>
   closing?: Promise<void>
 }
 const upstreamNames = ['Snapshot', 'Screenshot', 'Click', 'Type', 'Shortcut', 'Scroll', 'Move', 'WaitFor'] as const
@@ -118,7 +120,7 @@ function folderShortcut(keys: unknown) {
 }
 const sameBounds = (left: Rectangle, right: Rectangle) => left.left === right.left && left.top === right.top &&
   left.width === right.width && left.height === right.height
-const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, detail, 'invalid_parameters') }
+const invalid = (detail: string): never => { throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, detail, 'invalid_parameters') }
 const protectedTitle = /password|credential|sign[ -]?in|log[ -]?in|windows security|keychain|system settings|密码|凭据|登录|支付|付款|钥匙串|系统设置/i
 
 /** Shared desktop tool adapter. The host owns application authorization. */
@@ -134,7 +136,7 @@ export function createWindowsMcpToolHost(options: Options) {
   let active: Task | undefined
   const stoppedTurns = new Map<string, string>()
   const requests = new Map<string, WindowsMcpPreparationContext>()
-  const previous = new Map<string, { taskId: string; target: DesktopWindow; dispatched: Set<string> }>()
+  const previous = new Map<string, Pick<Task, 'taskId' | 'dispatched' | 'pendingInputs'> & { target?: DesktopWindow }>()
   const tools: ToolHandler[] = []
   const descriptors = new Map<string, WindowsMcpToolDescriptor>()
   const readActions = ['observe', 'windows', 'list_windows', 'select', 'status', 'stop']
@@ -157,7 +159,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (mode === 'dry-run') {
       properties.action = { type: 'string', enum: readActions }
       delete properties.steps
-      delete properties.observeAfter
+      properties.observeAfter = { ...observeAfterSchema, description: '仅用于 observe，指定单次只读观察的内容。' }
     }
     return [{ ...coordinator, parameters: { ...parameters, properties },
       summary: mode === 'dry-run' ? '只读预演。只观察已授权运行窗口，不启动、激活、输入或提交。将已确认事实、拟执行步骤、可合并批次、前台需求与未验证项分开。'
@@ -195,11 +197,12 @@ export function createWindowsMcpToolHost(options: Options) {
           const readback = automatic ? { mode: useImage ? 'screenshot' as const : 'compact' as const }
             : normalizeObserveAfter(input.observeAfter)
           delete input.observeAfter
+          if (readback && !automatic) nativeHandler(readbackTool(active, ctx, readback), ctx, true)
           const window = active?.selected
           const receipt = await handler.execute(input, ctx)
           if (!readback || !active) return receipt
           if (automatic) {
-            const tool = readbackTool(active, readback)
+            const tool = readbackTool(active, ctx, readback)
             if (!descriptors.has(tool) || ctx.allowedToolNames && !ctx.allowedToolNames.includes(publicNativeToolName(tool)))
               return receipt
           }
@@ -356,9 +359,11 @@ export function createWindowsMcpToolHost(options: Options) {
       if (task.signal.aborted) task.counters.outcome = 'cancelled'
       else if (task.counters.outcome === 'running') task.counters.outcome = 'completed'
     }
-    if (task?.selected && task.mode === 'normal' && task.counters.mode !== 'quick' && (!latest || latest.turnId === task.turn || latest.continuation)) {
-      previous.set(task.owner, { taskId: task.taskId, target: { ...task.selected, bounds: { ...task.selected.bounds } },
-        dispatched: new Set(task.dispatched) })
+    const selected = task?.mode === 'normal' ? task.selected ?? task.boundTarget : undefined
+    if (task && (selected || task.pendingInputs.size) && task.counters.mode !== 'quick' &&
+        (!latest || latest.turnId === task.turn || latest.continuation)) {
+      previous.set(task.owner, { taskId: task.taskId, target: selected && { ...selected, bounds: { ...selected.bounds } },
+        dispatched: new Set(task.dispatched), pendingInputs: new Set(task.pendingInputs) })
       if (previous.size > 32) previous.delete(previous.keys().next().value!)
     }
     if (task) stoppedTurns.set(task.owner, task.turn)
@@ -442,7 +447,8 @@ export function createWindowsMcpToolHost(options: Options) {
         remainingMs: DESKTOP_TURN_MS, runningSince: 0,
         once: new Set(), denied: new Set(), launched: new Set(), uncertainSheets: new Map(),
         macActivations: native.platform === 'darwin' ? new Map() : undefined,
-        steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set()
+        steps: 0, uncertain: false, needsObservation: true, dispatched: carried?.dispatched ?? new Set(),
+        pendingInputs: carried?.pendingInputs ?? new Set()
       }
       active = task
       latestCounters = task.counters
@@ -527,7 +533,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (!windows.length) throw new ComputerError(COMPUTER_ERROR.OPEN_MANUALLY, undefined,
       task.native.platform === 'darwin' ? 'mac_launch_unconfirmed' : undefined)
     const visible = (await discover(task, false)).filter(window => pathKey(window.path) === pathKey(path))
-    if (!visible.length) return invalid('窗口受保护或已关闭，无法操作')
+    if (!visible.length) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '窗口受保护或已关闭，无法操作')
     return visible
   }
 
@@ -726,7 +732,7 @@ export function createWindowsMcpToolHost(options: Options) {
     if (name === 'Shortcut' && (typeof input.shortcut !== 'string' ||
         /^ctrl\+(?:shift\+)?escape$/i.test(input.shortcut) ||
         !/^(?:ctrl\+)?(?:shift\+)?(?:[a-z0-9]|tab|enter|escape|backspace|delete|home|end|left|right|up|down|pageup|pagedown)$/i.test(input.shortcut)))
-      invalid('仅支持目标应用内按键；不能使用切窗、Win 或系统快捷键')
+      throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '仅支持目标应用内按键；不能使用切窗、Win 或系统快捷键')
     for (const key of ['loc', 'from_loc']) if (input[key] !== undefined && input[key] !== null) {
       let point = input[key]
       if (typeof point === 'string') { try { point = JSON.parse(point) } catch { invalid(key + ' 必须为坐标数组') } }
@@ -812,6 +818,7 @@ export function createWindowsMcpToolHost(options: Options) {
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '窗口位置或大小已变化，请重新截图/快照')
         }
         validate(name, input, descriptor, window, task.capture)
+        const edit = checkInput(task, ctx, window, name, input)
         // 无视觉模型不请求截图，仍可拿到 UI 树。
         if (name === 'Snapshot' && ctx.vision === false) input.use_vision = false
         if (captures.has(name) && ctx.vision === false && (name === 'Screenshot' || input.use_vision === true))
@@ -834,6 +841,7 @@ export function createWindowsMcpToolHost(options: Options) {
         if (!reads.has(name)) startWrite(task, name, key)
         try {
           ctx.desktopStage?.('engine')
+          if (edit) task.pendingInputs.add(edit)
           const result = await peer!.callTool(name, { ...input, _budingx_target: {
             ...window, configPath: computerConfigPath(options.home), parentPid: process.pid
           } }, task.signal)
@@ -852,6 +860,7 @@ export function createWindowsMcpToolHost(options: Options) {
             task.observedBounds = { ...window.bounds }
           }
           const normalized = windowsMcpResult(result)
+          if (edit) task.pendingInputs.delete(edit)
           const captured = typeof normalized === 'string' ? undefined : normalized.images
           if (captures.has(name) && captured?.length) {
             task.capture = { width: captured[0].width, height: captured[0].height, bounds: { ...window.bounds } }
@@ -865,6 +874,8 @@ export function createWindowsMcpToolHost(options: Options) {
           live(task)
           return normalized
         } catch (error) {
+          if (edit && error instanceof ComputerError && error.code === COMPUTER_ERROR.NOT_DISPATCHED)
+            task.pendingInputs.delete(edit)
           task.needsObservation = true
           if (!reads.has(name)) task.uncertain = true
           try {
@@ -883,9 +894,27 @@ export function createWindowsMcpToolHost(options: Options) {
       }
     }
   }
-  // Only serialize in-flight work and deduplicate the same tool-call id. An
-  // unconfirmed receipt is reported to the model for the next observation; it
-  // is not a durable lock shared by later sessions or tasks.
+  function checkInput(task: Task, ctx: ToolContext, window: DesktopWindow, short: string,
+    input: Record<string, unknown>, precedingClick?: Record<string, unknown>): PendingInput | undefined {
+    if (short !== 'type_text' && short !== 'set_value' && short !== 'Type') return
+    const text = short === 'set_value' ? input.value : input.text
+    if (typeof text !== 'string') return
+    const digest = actionKey(JSON.stringify([identity(window), text]))
+    let target = input.elementId
+    if (short === 'Type') target = JSON.stringify(input.loc ?? input.label ?? input.elementId)
+    if (short === 'type_text') {
+      const focus = window.foreground && !task.needsObservation ? task.observation.focusedId : undefined
+      target = precedingClick ? precedingClick.elementId : focus
+    }
+    for (const pending of task.pendingInputs) {
+      if (pending.digest !== digest || pending.target && target && pending.target !== target) continue
+      ctx.desktopReceipt?.({ status: 'not_dispatched' })
+      throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED,
+        '同一目标的相同输入已派发但结果未确认。本次已拦截，请核对已有内容，勿换方式重复输入。')
+    }
+    return { digest, target: typeof target === 'string' ? target : undefined }
+  }
+
   function startWrite(task: Task, operation: string, key: string) {
     live(task)
     if (task.dispatched.has(key)) throw new ComputerError(COMPUTER_ERROR.STOPPED, '动作已经派发，不可重放')
@@ -977,19 +1006,27 @@ export function createWindowsMcpToolHost(options: Options) {
     return makeNativeTool(descriptor, true, internal, batchTarget)
   }
 
-  function readbackTool(task: Task, options: ObserveAfter) {
+  function readbackTool(task: Task | undefined, ctx: ToolContext, options: ObserveAfter) {
     const mode = options.mode ?? 'compact'
+    if (mode === 'screenshot' && ctx.vision === false)
+      throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED, '当前模型不支持截图')
     return mode === 'screenshot' ? 'screenshot' : mode === 'compact' &&
-      descriptors.has('accessibility_tree') && task.native.platform !== 'darwin' ? 'accessibility_tree' : 'snapshot'
+      descriptors.has('accessibility_tree') && task?.native.platform !== 'darwin' && platformLabel !== 'macOS'
+      ? 'accessibility_tree' : 'snapshot'
   }
 
-  async function readback(task: Task, ctx: ToolContext, options: ObserveAfter, preflight = false, batchTarget?: DesktopWindow) {
-    const mode = options.mode ?? 'compact'
-    const short = readbackTool(task, options)
+  function observationInput(task: Task, short: string, options: ObserveAfter) {
     const input: Record<string, unknown> = {}
     if (short === 'snapshot') input.includeScreenshot = false
     if (short !== 'screenshot' && task.native.platform !== 'darwin') input.maxNodes = options.maxNodes ?? 250
     if (short === 'accessibility_tree') input.showDiff = true
+    return input
+  }
+
+  async function readback(task: Task, ctx: ToolContext, options: ObserveAfter, preflight = false, batchTarget?: DesktopWindow) {
+    const mode = options.mode ?? 'compact'
+    const short = readbackTool(task, ctx, options)
+    const input = observationInput(task, short, options)
     const started = performance.now()
     if (!preflight) task.counters.observeAfterCalls++
     try {
@@ -1023,8 +1060,11 @@ export function createWindowsMcpToolHost(options: Options) {
     }
   }
 
-  async function batch(task: Task, ctx: ToolContext, raw: unknown, programMode = false): Promise<ToolResult> {
+  async function batch(task: Task, ctx: ToolContext, raw: unknown, programMode: boolean, observeAfter: unknown): Promise<ToolResult> {
+    const finalCheck = normalizeObserveAfter(observeAfter)
     const steps = normalizeBatchSteps(raw, task.batchLimit)
+    if (Array.isArray(raw) && raw.some(step => Object.keys(step).some(key => key !== 'tool' && key !== 'input')))
+      return invalid('每一步只接受 tool 和 input。observeAfter 请放在顶层或动作的 input 内。')
     if (!task.selected || task.needsObservation || task.uncertain || !task.observedBounds || task.observation.incomplete)
       throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请先观察当前窗口')
     const selected = task.selected
@@ -1045,10 +1085,15 @@ export function createWindowsMcpToolHost(options: Options) {
       const short = nativeToolShortName(tool)!
       const handler = nativeHandler(short, ctx, false, selected)
       const args = record(input)
-      const options = normalizeObserveAfter(args.observeAfter)
+      const last = index === steps.length - 1
+      const read = nativeReads.has(short)
+      if (read && 'observeAfter' in args) return invalid('观察操作不能指定 observeAfter')
+      const options = last && observeAfter !== undefined ? finalCheck : normalizeObserveAfter(args.observeAfter)
+      const finalRead = index === steps.length - 2 && inspectStep(steps[index + 1])
+      const inspect = !read && (last ? (observeAfter ?? args.observeAfter) !== false
+        : !finalRead && (!program || short === 'set_value'))
       delete args.observeAfter
-      if (nativeReads.has(short) && options) return invalid('观察操作不能指定 observeAfter')
-      if (!nativeReads.has(short)) {
+      if (!read) {
         if (!task.observation.permitsFoundTarget(args)) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
         if (program && short === 'type_text' && index > 0) nativeHandler('element_info', ctx, true, selected)
         if (!program && (task.native.platform === 'darwin' || typeof args.elementId !== 'string' ||
@@ -1057,10 +1102,9 @@ export function createWindowsMcpToolHost(options: Options) {
         if (program && typeof args.elementId === 'string' && !batchStart.has(args.elementId))
           throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT)
       }
-      const inspect = !nativeReads.has(short) && (!program || index === steps.length - 1 ||
-        short === 'set_value' && !inspectStep(steps[index + 1]))
-      if (inspect) nativeHandler(readbackTool(task, options ?? {}), ctx, true, selected)
+      if (inspect) nativeHandler(readbackTool(task, ctx, options ?? {}), ctx, true, selected)
       scopedInput(short, args, selected.bounds, ctx.vision, task.nativeFrame)
+      if (task.pendingInputs.size) checkInput(task, ctx, selected, short, args, steps[index - 1]?.input)
       return { tool, short, handler, args, options, inspect }
     })
     task.counters.batchCalls++
@@ -1118,10 +1162,11 @@ export function createWindowsMcpToolHost(options: Options) {
           verification = receipt.verification
           if (receipt.focusChanged || receipt.observationRequired || receipt.geometryChanged) return fail('target_changed')
         }
-        if (task.uncertain) return fail('unconfirmed')
+        if (task.uncertain) return fail(verification === 'unknown' ? 'unknown' : 'unconfirmed')
         if (task.needsObservation || !task.selected || identity(task.selected) !== identity(selected)) return fail('target_changed')
         try {
-          observation = step.inspect ? await readback(task, stepCtx, step.options ?? {}, false, selected) : result
+          observation = step.inspect ? await readback(task, stepCtx, step.options ?? {}, false, selected)
+            : nativeReads.has(short) ? result : undefined
           compact = step.inspect && (!step.options?.mode || step.options.mode === 'compact')
         } catch {
           invalidateObservation(task)
@@ -1218,6 +1263,7 @@ export function createWindowsMcpToolHost(options: Options) {
           ? await observationTarget(task, false) : await target(task, !windowWait)
         if (batchTarget) validateBatchTarget(task, batchTarget, window)
         if (passive && window.minimized) throw new ComputerError(COMPUTER_ERROR.FOCUS_CHANGED)
+        const edit = checkInput(task, ctx, window, short, args)
         const backgroundValue = task.mode === 'auto' && !window.foreground && short === 'set_value' &&
           name.startsWith(WINCU_PREFIX) && typeof args.elementId === 'string' && !!task.observation.element(args.elementId)
         if (!read && task.mode === 'auto' && !window.foreground && !backgroundValue) {
@@ -1350,6 +1396,8 @@ export function createWindowsMcpToolHost(options: Options) {
             live(task)
             if (selectFile) ctx.desktopEvidence?.({ pickerAction: 'native_selection' })
             const started = performance.now()
+            if (!read) task.observation.focusedId = undefined
+            if (edit) task.pendingInputs.add(edit)
             return peer!.callTool(name, { ...input, ...(selectionPath ? {path: selectionPath} : {}), _budingx_target: {
               ...before, ...(backgroundValue ? { backgroundValue: true } : {}),
               ...(attachmentNavigation ? { attachmentNavigation: true } : {}), configPath: computerConfigPath(options.home), parentPid: process.pid } }, task.signal).catch(error => {
@@ -1357,6 +1405,7 @@ export function createWindowsMcpToolHost(options: Options) {
                   (error.code === COMPUTER_ERROR.NOT_DISPATCHED || (task.native.platform === 'darwin' &&
                     (short === 'keypress' || short === 'type_text' || short === 'click') &&
                     (error.code === COMPUTER_ERROR.INVALID_INPUT || error.code === COMPUTER_ERROR.FOCUS_CHANGED)))) {
+                if (edit) task.pendingInputs.delete(edit)
                 ctx.attachmentNotDispatched?.()
               }
               throw error
@@ -1400,20 +1449,23 @@ export function createWindowsMcpToolHost(options: Options) {
               ctx.desktopEvidence(JSON.parse(typeof result === 'string' ? result : result.text))
           }
           let receipt: Record<string, unknown> | undefined
-          let verification: 'observed' | 'sent' | 'unconfirmed' | undefined
+          let verification: 'observed' | 'sent' | 'unconfirmed' | 'unknown' | undefined
+          let unconfirmed = false
           if (!read) {
             if (data.ok !== true) throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, '引擎报告动作未完成')
             if (data.action && data.action !== short)
               throw new ComputerError(COMPUTER_ERROR.HELPER_CRASHED, '引擎返回了不匹配的动作')
             const observed = data.verification === 'observed' || data.verified === true
-            const unconfirmed = backgroundValue && !observed || data.verification === 'unconfirmed' || data.verified === false ||
+            unconfirmed = backgroundValue && !observed || data.verification === 'unconfirmed' ||
+              data.verification === 'unknown' || data.verified === false ||
               data.moved === false || data.posted === false || data.activated === false ||
               (short === 'keypress' && Array.isArray(input.thenKeys) && input.thenKeys.length > 0 &&
                 data.chordsSent !== input.thenKeys.length + 1)
             if (unconfirmed && macSheet) task.uncertainSheets.set(processKey(window), {
               picker: short === 'click' && window.filePicker ? pickerKey(window) : undefined, refreshed: false
             })
-            verification = unconfirmed ? 'unconfirmed' : observed ? 'observed' : 'sent'
+            verification = data.verification === 'unknown' ? 'unknown' : unconfirmed ? 'unconfirmed' : observed ? 'observed' : 'sent'
+            if (edit && !unconfirmed) task.pendingInputs.delete(edit)
             if (selectFile) {
               if (data.fileSelected !== true || unconfirmed || (!observed && data.verification !== 'sent'))
                 throw new ComputerError(COMPUTER_ERROR.EFFECT_UNCONFIRMED)
@@ -1440,7 +1492,7 @@ export function createWindowsMcpToolHost(options: Options) {
                   length: typeof input.text === 'string' ? input.text.length : typeof input.value === 'string' ? input.value.length : undefined,
                   verification,
                   status: verification === 'observed' ? '已核验输入，继续观察目标界面，不要重复输入'
-                    : verification === 'unconfirmed' ? '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复输入'
+                    : unconfirmed ? '输入结果未确认，请核对目标内容，不要重复输入'
                     : '已派发，请观察目标界面核对结果，不要重复输入' }
               : { ...data, verification, ...(download ? { download } : {}) }
           }
@@ -1449,7 +1501,7 @@ export function createWindowsMcpToolHost(options: Options) {
             const recovered = await recoverForeground(task, window, windows).catch(() => undefined)
             live(task)
             if (!recovered) return
-            task.uncertain = verification === 'unconfirmed'
+            task.uncertain = unconfirmed
             task.journal.write(task.steps, name, 'observed')
             finishWrite(task)
             ctx.desktopReceipt?.({ status: verification! })
@@ -1480,7 +1532,7 @@ export function createWindowsMcpToolHost(options: Options) {
               }
             }
             task.needsObservation = true
-            task.uncertain = verification === 'unconfirmed'
+            task.uncertain = unconfirmed
             live(task)
             finishWrite(task)
             ctx.desktopReceipt?.({ status: verification! })
@@ -1499,13 +1551,13 @@ export function createWindowsMcpToolHost(options: Options) {
                 w.processStartedAt === window.processStartedAt && pathKey(w.path) === pathKey(window.path) &&
                 !protectedTitle.test(w.title) && authorized(task, w.path) && options.checkPolicy(w.path))) {
               task.needsObservation = true
-              task.uncertain = verification === 'unconfirmed'
+              task.uncertain = unconfirmed
               finishWrite(task)
               ctx.desktopReceipt?.({ status: verification! })
               return windowTransition(task, name, false, receipt)
             }
             task.needsObservation = true
-            task.uncertain = verification === 'unconfirmed'
+            task.uncertain = unconfirmed
             live(task)
             task.journal.write(task.steps, name, 'observed')
             finishWrite(task)
@@ -1524,6 +1576,10 @@ export function createWindowsMcpToolHost(options: Options) {
               throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '目标窗口位置或大小已变化，请重新观察')
             }
             if (short !== 'wait') validateObservation(result, ctx.vision, after)
+            if (short === 'element_info') {
+              const { element } = JSON.parse(typeof result === 'string' ? result : result.text)
+              task.observation.inspectFocus(element, args.elementId)
+            }
             observationMetrics(task.counters, result, short)
             live(task)
             task.journal.write(task.steps, name, 'observed')
@@ -1588,7 +1644,8 @@ export function createWindowsMcpToolHost(options: Options) {
                 if (!b || ![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0)
                   throw new ComputerError(COMPUTER_ERROR.CAPTURE_FAILED)
                 const digest = createHash('sha256').update(result.images[0].data).digest('hex')
-                task.nativeFrame = { width, height, digest, bounds: { left: b.x, top: b.y, width: b.width, height: b.height } }
+                const bounds = { left: b.x, top: b.y, width: b.width, height: b.height }
+                task.nativeFrame = { ...bindDesktopFrame(identity(after), after.hwnd, bounds, { width, height }), digest }
                 Object.assign(shot, { imageWidth: width, imageHeight: height, imageScale: width / b.width,
                   imageScaleY: height / b.height, coordinateHint: 'For this image use coordinateSpace=image with raw image pixels.' })
                 result.text = JSON.stringify(metadata)
@@ -1635,8 +1692,8 @@ export function createWindowsMcpToolHost(options: Options) {
             return result
           }
           const geometryChanged = !sameBounds(window.bounds, after.bounds)
-          if (attachmentNavigation || short === 'close_window' || geometryChanged || verification === 'unconfirmed') task.needsObservation = true
-          task.uncertain = verification === 'unconfirmed'
+          if (attachmentNavigation || short === 'close_window' || geometryChanged || unconfirmed) task.needsObservation = true
+          task.uncertain = unconfirmed
           live(task)
           task.journal.write(task.steps, name, 'observed')
           finishWrite(task)
@@ -1647,11 +1704,11 @@ export function createWindowsMcpToolHost(options: Options) {
             ...(changedSurface ? { focusChanged: true, observationRequired: true,
               status: '窗口已切换，请先重新观察，不要重复操作' } : {}),
             ...(geometryChanged ? { geometryChanged: true } : {}),
-            ...(verification === 'unconfirmed' || geometryChanged || short === 'close_window'
+            ...(unconfirmed || geometryChanged || short === 'close_window'
               ? { status: geometryChanged
                   ? '动作已派发；窗口位置或大小已变化，下一步请重新观察'
-                  : verification === 'unconfirmed'
-                    ? macSheet ? sheetRecovery : '已派发但结果未确认；先观察目标界面，再决定下一步，不要盲目重复操作'
+                  : unconfirmed
+                    ? macSheet ? sheetRecovery : '动作结果未确认，请核对已有内容，不要重复输入或提交'
                     : '动作已派发；下一步请重新观察目标窗口' }
               : {}) })
         } catch (error) {
@@ -1664,6 +1721,7 @@ export function createWindowsMcpToolHost(options: Options) {
             error.code === COMPUTER_ERROR.POINT_COVERED && error.diagnosticReason?.startsWith('hit_')
           const refused = !read && !task.signal.aborted && error instanceof ComputerError &&
             (error.code === COMPUTER_ERROR.NOT_DISPATCHED || hitRefusal)
+          if (edit && refused) task.pendingInputs.delete(edit)
           if (refused) {
             if (hitRefusal) ctx.attachmentNotDispatched?.()
             if (!hitRefusal && (task.native.platform !== 'darwin' || !frame || !ctx.desktopRecoveryFrame))
@@ -2133,7 +2191,13 @@ export function createWindowsMcpToolHost(options: Options) {
     async execute(raw, ctx) {
       const input = coordinatorInput(raw)
       ctx.traceToolInput?.('Computer', input)
+      const observeAfter = input.observeAfter
+      if (input.action === 'observe' || input.action === 'batch' || input.action === 'run') delete input.observeAfter
+      else if ('observeAfter' in input) return invalid('此动作不支持 observeAfter')
       if (mac) validateMacCoordinator(input, actions)
+      if (['status', 'stop', 'windows', 'activate', 'select'].includes(String(input.action)) &&
+          Object.keys(input).some(key => key !== 'action' && !(input.action === 'select' && key === 'window')))
+        return invalid('此动作包含不支持的参数')
       if (input.action === 'stop') {
         if (!ctx.sessionId || !ctx.turnId) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
         stoppedTurns.set(ctx.sessionId, ctx.turnId)
@@ -2143,8 +2207,8 @@ export function createWindowsMcpToolHost(options: Options) {
       }
       const task = await begin(ctx)
       if (input.action === 'batch' || input.action === 'run') {
-        if (Object.keys(input).some(key => key !== 'action' && key !== 'steps')) return invalid('run 与 batch 只接受 steps')
-        return batch(task, ctx, input.steps, input.action === 'run')
+        if (Object.keys(input).some(key => key !== 'action' && key !== 'steps')) return invalid('run 与 batch 只接受 steps 和 observeAfter')
+        return batch(task, ctx, input.steps, input.action === 'run', observeAfter)
       }
       if (task.native.platform !== 'darwin' &&
           ['prepare_attachment', 'select_attachment', 'open_conversation', 'resolve_file', 'file_dialog_select'].includes(String(input.action)))
@@ -2273,8 +2337,9 @@ export function createWindowsMcpToolHost(options: Options) {
       if (input.action === 'activate') return activate(task, ctx)
       if (input.action === 'observe') {
         ctx.desktopStage?.('validation')
+        const requested = normalizeObserveAfter(observeAfter)
         if (Object.keys(input).some(key => !['action', 'app', 'window'].includes(key)))
-          return invalid('observe 只接受 app 或 window，不允许指定启动参数')
+          return invalid('observe 只接受 app 或 window 及 observeAfter')
         if (input.window !== undefined && input.app !== undefined) return invalid('请选择 window 或 app')
         if (input.window !== undefined) {
           const match = typeof input.window === 'string' && task.windows.get(input.window)
@@ -2324,23 +2389,27 @@ export function createWindowsMcpToolHost(options: Options) {
         await prepare(task.signal)
         live(task)
         ctx.desktopToolsReady?.(toolsFor(task.mode))
-        const snapshot = peer?.tools.find(tool => (isNativeTool(tool.name) && nativeToolShortName(tool.name) === 'snapshot') ||
-          tool.name === 'Snapshot' || tool.name === WINCU_PREFIX + 'snapshot')
+        const short = requested ? readbackTool(task, ctx, requested) : 'snapshot'
+        const legacy = short === 'screenshot' ? 'Screenshot' : 'Snapshot'
+        const snapshot = peer?.tools.find(tool => nativeToolShortName(tool.name) === short || tool.name === legacy)
         if (!snapshot) throw new ComputerError(COMPUTER_ERROR.UNSUPPORTED)
-        if (passive && (selected.minimized || !isNativeTool(snapshot.name)))
+        const native = isNativeTool(snapshot.name)
+        if (passive && (selected.minimized || !native))
           throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, '目标无法在不激活的情况下观察')
+        const observer = native && requested ? nativeHandler(short, ctx) : undefined
         if (!passive && (selected.minimized || !selected.foreground)) await activate(task, ctx, input.window === undefined)
         // Reuse the normal checks under the existing serial lock. Never coalesce user input.
-        return !isNativeTool(snapshot.name)
-          ? makeTool(snapshot).execute({ use_vision: ctx.vision !== false }, ctx)
-          : makeNativeTool(snapshot, input.window !== undefined).execute({ includeScreenshot: !passive && ctx.vision !== false }, ctx)
+        if (observer && requested) return observer.execute(observationInput(task, short, requested), ctx)
+        if (!native) return makeTool(snapshot).execute(short === 'screenshot' ? {} : { use_vision: !requested && ctx.vision !== false }, ctx)
+        return makeNativeTool(snapshot, input.window !== undefined).execute({ includeScreenshot: !passive && ctx.vision !== false }, ctx)
       }
       throw new ComputerError(COMPUTER_ERROR.TARGET_DENIED, 'Computer 只支持 observe/windows/select/activate/status/stop；输入请使用独立工具', 'invalid_action')
     }
   }))
   const coordinatorSchema = tools[0].parameters as { properties: Record<string, unknown> }
   coordinatorSchema.properties.steps = batchSchema
-  coordinatorSchema.properties.observeAfter = observeAfterSchema
+  coordinatorSchema.properties.observeAfter = { ...observeAfterSchema,
+    description: 'observe 只观察一次，省略或 false 使用默认快照。run、batch 指定最终回读，末步已有显式观察时复用，false 关闭末次自动回读。activate 可附带回读。true 为 compact 控件变化，full 为控件快照，screenshot 为图片。' }
   tools[0].summary += mac ? ' 单步写操作可用 observeAfter 合并回读。' :
     ' 优先 observe 指定 app 或 window，避免依次 list、select、activate、snapshot。Windows 同窗确定序列优先一次 run：点击后输入、多字段 set_value、方向键导航或滚动；最后按需附一次观察。不可提交、换窗或执行脚本。单步写入默认回读，已有证据不重复截图。'
   return {

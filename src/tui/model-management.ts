@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { discoverModelMetadata, discoverModels, probe } from '../provider/openai.js'
 import {
-  createProfile, normalizeBaseUrl, profileCredentialBinding, profileCredentialRef,
-  startupProfile, updateProfile
+  createProfile, mergeSources, normalizeBaseUrl, profileCredentialBinding, profileCredentialRef,
+  startupProfile, updateProfile, type ResolvedConfig
 } from '../storage/profiles.js'
 import type { CredentialsFile } from '../storage/credentials.js'
 import type { ConfigFile, ModelProfile } from '../storage/config-store.js'
 import type { CommandContext } from './commands.js'
 
 type Stores = Pick<CommandContext, 'configStore' | 'credentialStore' | 'getConfig' | 'setConfig'>
+type SessionModelConfig = ResolvedConfig & { apiKeyFromEnv?: boolean }
 
 const QWEN_PAY_AS_YOU_GO = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
 const QWEN_TOKEN_PLAN = 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'
@@ -49,16 +50,69 @@ export type ModelDraft = {
   discoveredContextWindows?: Record<string, number>
 }
 
-export function selectProfile(stores: Stores, profile: ModelProfile) {
-  const apiKey = stores.credentialStore.get(profileCredentialRef(profile), profileCredentialBinding(profile)) ?? ''
-  stores.setConfig({
-    ...stores.getConfig(),
+function profileConfig(profile: ModelProfile, credentialStore?: Stores['credentialStore']) {
+  return {
     baseUrl: profile.baseUrl,
     model: profile.model,
-    apiKey,
+    apiKey: credentialStore?.get(profileCredentialRef(profile), profileCredentialBinding(profile)) ?? '',
     profileId: profile.id,
-    source: 'file'
-  })
+    protocol: profile.protocol,
+    vision: profile.capabilities.vision
+  }
+}
+
+function sameEndpoint(saved: string, current: string): boolean {
+  if (saved === current) return true
+  try {
+    return normalizeBaseUrl(saved) === normalizeBaseUrl(current)
+  } catch {
+    return false
+  }
+}
+
+function matchesProfile(profile: ModelProfile, config: ResolvedConfig): boolean {
+  return profile.id === config.profileId && profile.model === config.model && sameEndpoint(profile.baseUrl, config.baseUrl)
+}
+
+export function activeProfile(file: ConfigFile, config: ResolvedConfig): ModelProfile | undefined {
+  return file.models.find(profile => matchesProfile(profile, config))
+}
+
+export function resolveStartupConfig(
+  stored: ConfigFile,
+  credentialStore: Stores['credentialStore'],
+  args: string[],
+  env: NodeJS.ProcessEnv
+): SessionModelConfig {
+  const profile = startupProfile(stored)
+  const file = profile && profileConfig(profile, env.BUDINGX_API_KEY ? undefined : credentialStore)
+  const config: SessionModelConfig = mergeSources({ args, env, file })
+  if (!profile) return config
+  if (matchesProfile(profile, config)) {
+    if (env.BUDINGX_API_KEY) config.apiKeyFromEnv = true
+    return config
+  }
+  delete config.profileId
+  delete config.vision
+  if (!sameEndpoint(profile.baseUrl, config.baseUrl)) {
+    config.apiKey = env.BUDINGX_API_KEY ?? ''
+    delete config.protocol
+  }
+  return config
+}
+
+export function selectProfile(stores: Stores, profile: ModelProfile) {
+  const current: SessionModelConfig = stores.getConfig()
+  const keepEnvKey = current.apiKeyFromEnv && matchesProfile(profile, current)
+  const selected = profileConfig(profile, keepEnvKey ? undefined : stores.credentialStore)
+  const next: SessionModelConfig = {
+    ...current,
+    ...selected,
+    apiKey: keepEnvKey ? current.apiKey : selected.apiKey,
+    apiKeyFromEnv: keepEnvKey,
+    source: keepEnvKey ? current.source : 'file'
+  }
+  stores.setConfig(next)
 }
 
 function checkedKey(key: string): string {
@@ -191,6 +245,7 @@ function persistProfiles(
 export function saveModel(stores: Stores, draft: ModelDraft, use: boolean): ModelProfile {
   const file = stores.configStore.load()
   const priorDefault = startupProfile(file)?.id
+  const activeId = activeProfile(file, stores.getConfig())?.id
   const targetId = draft.id ?? draft.attachTo
   const anchor = targetId ? file.models.find((model) => model.id === targetId) : undefined
   if (targetId && !anchor) throw new Error('Model profile no longer exists')
@@ -280,7 +335,6 @@ export function saveModel(stores: Stores, draft: ModelDraft, use: boolean): Mode
       credentials.hosts = { ...credentials.hosts, [ref]: binding }
     }
   } : undefined)
-  const activeId = stores.getConfig().profileId
   const active = activeId ? updated.get(activeId) : undefined
   if (use) selectProfile(stores, saved)
   else if (active) selectProfile(stores, active)
@@ -294,7 +348,7 @@ export function removeModel(stores: Stores, id: string, replacementId?: string) 
   const remaining = file.models.filter((model) => model.id !== id)
   const replacement = remaining.find((model) => model.id === replacementId)
   if (replacementId && !replacement) throw new Error('Replacement profile no longer exists')
-  const wasActive = stores.getConfig().profileId === id
+  const wasActive = activeProfile(file, stores.getConfig())?.id === id
   if (startupProfile(file)?.id === id) file.defaultModelId = replacement?.id ?? null
   file.models = remaining
   const ref = profileCredentialRef(profile)
@@ -305,6 +359,8 @@ export function removeModel(stores: Stores, id: string, replacementId?: string) 
   })
   if (wasActive) {
     if (replacement) selectProfile(stores, replacement)
-    else stores.setConfig({ ...stores.getConfig(), profileId: undefined, model: '', apiKey: '' })
+    else stores.setConfig({
+      ...stores.getConfig(), profileId: undefined, model: '', apiKey: '', protocol: undefined, vision: undefined
+    })
   }
 }

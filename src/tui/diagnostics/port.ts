@@ -7,6 +7,7 @@ import type { CommandContext } from '../commands/types.js'
 import type { AgentRuntime } from '../runtime.js'
 import type { ConfigStore } from '../../storage/config-store.js'
 import type { ResolvedConfig } from '../../storage/profiles.js'
+import { activeProfile } from '../model-management.js'
 import type { ToolHandler } from '../../core/tools.js'
 import type { McpServerStatus } from '../mcp/types.js'
 import { dataRoot } from '../../storage/paths.js'
@@ -96,7 +97,7 @@ export function buildDiagnosticsPort(options: DiagnosticsPortOptions): Diagnosti
 
   const statusInput = (): StatusReportInput => {
     const current = getConfig()
-    const profile = configStore.load().models.find((model) => model.id === current.profileId)
+    const profile = activeProfile(configStore.load(), current)
     const statuses = options.mcpStatuses ?? []
     const performance = session.performance
     return {

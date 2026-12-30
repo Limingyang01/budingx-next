@@ -6,9 +6,10 @@ import { validSessionId } from '../storage/session-store.js'
 import { createSessionTranscript } from '../storage/session-transcript.js'
 import { createElement } from 'react'
 import { render } from 'ink'
-import { ConfigStore } from '../storage/config-store.js'
+import { ConfigStore, type ConfigFile } from '../storage/config-store.js'
 import { CredentialStore } from '../storage/credentials.js'
-import { mergeSources, profileCredentialBinding, profileCredentialRef, startupProfile, type ResolvedConfig } from '../storage/profiles.js'
+import { profileCredentialRef, type ResolvedConfig } from '../storage/profiles.js'
+import { resolveStartupConfig } from './model-management.js'
 import { MODES_EN, MODES_ZH } from '../workspace/policy.js'
 import type { PermissionMode } from '../core/permissions.js'
 import { App } from './app.js'
@@ -90,12 +91,7 @@ File tools run under the permission modes; full access never overrides deny rule
 type Stores = {
   configStore: ConfigStore
   credentialStore: CredentialStore
-  file: {
-    profileId?: string
-    baseUrl?: string
-    model?: string
-    apiKey?: string
-  }
+  stored: ConfigFile
 }
 
 function loadStores(): Stores {
@@ -107,16 +103,7 @@ function loadStores(): Stores {
     process.stderr.write(
       `Orphan credentials: ${orphanCount}; use O in the interactive /models panel\n`
     )
-  const profile = startupProfile(stored)
-  const file = profile
-    ? {
-        profileId: profile.id,
-        baseUrl: profile.baseUrl,
-        model: profile.model,
-        apiKey: credentialStore.get(profileCredentialRef(profile), profileCredentialBinding(profile))
-      }
-    : {}
-  return { configStore, credentialStore, file }
+  return { configStore, credentialStore, stored }
 }
 
 /** Run one turn and stream the answer as plain text. */
@@ -397,7 +384,7 @@ async function main(): Promise<void> {
 
   let config: ResolvedConfig
   try {
-    config = mergeSources({ args: parsed.passthrough, env: process.env, file: stores.file })
+    config = resolveStartupConfig(stores.stored, stores.credentialStore, parsed.passthrough, process.env)
   } catch (error) {
     process.stderr.write(
       `Error: ${error instanceof Error ? error.message : 'invalid configuration'}\n`

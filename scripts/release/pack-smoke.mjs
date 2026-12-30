@@ -84,6 +84,28 @@ async function main() {
       'const m=await import(process.argv[1]); if(typeof m.validateWorkbook!=="function")process.exit(1)', validator],
       { cwd: installDir })
     assert.equal(loaded.code, 0, loaded.err)
+    const computer = pathToFileURL(join(installed, 'dist/computer/')).href
+    const standalone = await runNode(['--input-type=module', '-e', `
+      import assert from 'node:assert/strict'
+      import { createRequire } from 'node:module'
+      const root = process.argv[1]
+      const resolve = createRequire(new URL('cua-program.js', root)).resolve
+      for (const name of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-cua', '@deepseek-ai/dsh-cua-mcp'])
+        assert.throws(() => resolve(name), { code: 'MODULE_NOT_FOUND' })
+      const { CuaProgram } = await import(root + 'cua-program.js')
+      const { bindDesktopFrame, scopedInput } = await import(root + 'native-policy.js')
+      const bounds = { left: 10, top: 20, width: 100, height: 100 }
+      const frame = bindDesktopFrame('app', 'window', bounds, { width: 50, height: 50 })
+      const result = await new CuaProgram('app', 'window').execute({
+        tool: 'computer_click', input: { coordinateSpace: 'image', x: 4, y: 7 }
+      }, 1, () => [], async (name, input) => JSON.stringify(scopedInput(name, input, bounds, true, frame)))
+      assert.deepEqual(JSON.parse(result), { x: 18, y: 34 })
+    `, computer], {
+      cwd: installDir,
+      env: { HOME: isolatedHome, USERPROFILE: isolatedHome, PATH: '', SystemRoot: process.env.SystemRoot }
+    })
+    assert.equal(standalone.code, 0, standalone.err)
+    console.log('installed standalone CUA without DeepSeek Harness: PASS')
     if (process.platform === 'win32' && process.env.BUDINGX_COMPUTER_E2E === '1') {
       const driverModule = pathToFileURL(join(installed, 'dist/computer/windows-driver.js')).href
       const probe = await runNode(['--input-type=module', '-e', `

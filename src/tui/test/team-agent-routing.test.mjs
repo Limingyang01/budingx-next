@@ -29,7 +29,9 @@ async function fixture(t) {
     mode: 'full_access',
     sessionId: 'test',
     persistence: true,
-    configStore: { load: () => ({ models: [{ id: 'fixture', capabilities: { tools: true } }] }) },
+    configStore: { load: () => ({ models: [
+      { id: 'fixture', model: 'fixture', baseUrl: 'http://127.0.0.1:9', capabilities: { tools: true } }
+    ] }) },
     getConfig: () => ({
       profileId: 'fixture',
       model: 'fixture',

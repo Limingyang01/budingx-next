@@ -19,7 +19,7 @@ test('Windows-MCP scoped bridge and upstream license ship together without openi
   const packed = { files: [...paths].map(path => ({ path })) }
   assert.doesNotThrow(() => assertPackedFiles(packed))
   for (const name of ['mcp/server.mjs', 'wcu-ocr-netfx.dll', 'engine/LICENSE', 'engine/MPL-2.0.txt',
-    'dsh/api.js', 'dsh/LICENSE', 'dsh/PROVENANCE.md']) {
+    'dsh/api.js', 'dsh/coordinates.js', 'dsh/LICENSE', 'dsh/PROVENANCE.md']) {
     assert.throws(() => assertPackedFiles({ files: packed.files.filter(file => !file.path.endsWith(name)) }),
       /Missing Computer Use resource/)
   }

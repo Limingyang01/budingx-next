@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
-import { nativeReads } from '../../tui/dist/computer/native-policy.js'
+import { desktopSummary, nativeReads } from '../../tui/dist/computer/native-policy.js'
+import { ObservationState } from '../../tui/dist/computer/observation-state.js'
+import { taskCounters } from '../../tui/dist/computer/efficiency-report.js'
 import { WINCU_NATIVE_TOOLS } from '../../tui/dist/computer/wincu.js'
 import {
   DEFAULT_BATCH_LIMIT, autoBackgroundAllowsTool, createEfficiencyCounters,
@@ -10,6 +12,41 @@ import {
 
 const invalidInput = error => error instanceof ComputerError && error.code === COMPUTER_ERROR.INVALID_INPUT
 const step = { tool: 'computer_set_value', input: { elementId: 'e1', value: 'fixture' } }
+
+test('未完整读取的窗口不能作为增量基线，摘要控件的禁用和屏外状态也要生效', () => {
+  const view = new ObservationState()
+  const counters = taskCounters('session', 'turn', 'normal')
+  const id = 'uia:rt:1-2'
+  view.base({ hwnd: 'fixture' }, {})
+  view.update({ tree: { id, focused: true }, treeId: 'partial', hasUnreadableElements: true }, true, counters)
+  assert.equal(view.incomplete, true)
+  assert.equal(view.focusedId, undefined)
+  assert.equal(view.base({ hwnd: 'fixture' }, {}), 'start')
+  view.update({ tree: { id, disabled: true, offscreen: true, focused: true }, treeId: 'full' }, true, counters)
+  assert.equal(view.element(id).isEnabled, false)
+  assert.equal(view.element(id).isOffscreen, true)
+  assert.equal(view.focusedId, undefined)
+  view.update({ treeId: 'next', delta: { base: 'full', changed: [{ id, disabled: null, offscreen: null }] } }, true, counters)
+  assert.equal(view.focusedId, id)
+})
+
+test('不匹配的增量不得与旧窗口树拼接', () => {
+  const view = new ObservationState()
+  const counters = taskCounters('session', 'turn', 'normal')
+  const id = 'uia:rt:1-2'
+  view.update({ tree: { id, focused: true }, treeId: 'full' }, true, counters)
+  view.update({ treeId: 'next', delta: { base: 'unrelated', changed: [{ id, value: 'other' }] } }, true, counters)
+  assert.equal(view.incomplete, true)
+  assert.equal(view.size, 0)
+  assert.equal(counters.diffHits, 0)
+})
+
+test('桌面工具说明优先可见目标，不以搜索输入为默认示例', () => {
+  const find = desktopSummary('find', true, 'Windows')
+  assert.doesNotMatch(find, /"query":"搜索"/)
+  assert.match(find, /可见/)
+  assert.match(desktopSummary('type_text', true, 'Windows'), /结果未确认.*不重/)
+})
 
 test('observeAfter: 不传或 false 关闭，默认 compact，支持三种模式和节点上限', () => {
   for (const raw of [undefined, false]) assert.equal(normalizeObserveAfter(raw), undefined)

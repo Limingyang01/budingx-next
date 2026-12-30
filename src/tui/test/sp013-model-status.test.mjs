@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict'
+import { rmSync } from 'node:fs'
+import { test } from 'node:test'
+import stringWidth from 'string-width'
+import { createProfile, mergeSources } from '../dist/storage/profiles.js'
+import { buildDiagnosticsPort } from '../dist/tui/diagnostics/port.js'
+import { removeModel, resolveStartupConfig, saveModel, selectProfile } from '../dist/tui/model-management.js'
+import { createAgentRuntime } from '../dist/tui/runtime.js'
+import { agentFixture, scriptProvider } from './helpers/agent-fixture.mjs'
+import { fixtureStores, frameWidths, mountTty } from './helpers/mount-tty.mjs'
+
+const baseUrl = 'https://fixture.invalid/v1'
+const effort = { current: () => 'medium', choices: ['low', 'medium', 'high'] }
+
+for (const fullScreen of [true, false]) {
+  test('模型、推理强度和用量共用一行，长模型随窗口宽度收缩和恢复 fullScreen=' + fullScreen, async (testContext) => {
+    const workspace = agentFixture({ mode: 'full_access' })
+    testContext.after(() => rmSync(workspace.base, { recursive: true, force: true }))
+    const { provider, calls } = scriptProvider([[
+      { type: 'text_delta', text: 'answer' },
+      { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 100, cacheReadTokens: 900 } }
+    ]])
+    const model = '长模型-' + '测试'.repeat(8)
+    const ui = await mountTty(testContext, {
+      strategy: fullScreen ? 'pixel' : 'ascii', fullScreen, columns: 140, provider,
+      config: { model, apiKey: 'fixture-hidden-key' },
+      commandOverrides: {
+        permission: workspace.permission, effort,
+        contextUsage: { usage: () => ({ source: 'provider', percentUsed: 32.8 }) }
+      }
+    })
+    testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
+    await ui.send('hello\r')
+    await ui.waitFor(frame => !ui.session.isBusy && frame.includes('90.00%'))
+    const mode = fullScreen ? '全自动' : 'Full auto'
+    const indicator = fullScreen ? '⊙ 中' : '* medium'
+    const cache = fullScreen ? '缓存命中' : 'Cache hit'
+    const footer = () => ui.last().trimEnd().split('\n').at(-1)
+    const expected = model + ' · ' + indicator + ' · /effort · ' + cache + ' 90.00% · ◔ 32.8%'
+    assert.equal(calls[0].model, model)
+    assert.ok(footer().startsWith(mode) && footer().endsWith(expected), footer())
+    assert.equal(stringWidth(footer()), 140)
+    for (const columns of [60, 40, 24]) {
+      await ui.resize(columns)
+      assert.ok(frameWidths(ui.last(), stringWidth).every(size => size <= columns), ui.last())
+      assert.ok(footer().startsWith(mode), footer())
+      assert.ok(footer().includes('长') && footer().includes(indicator), footer())
+      assert.equal(ui.last().split('\n').filter(line => line.includes(indicator)).length, 1)
+    }
+    await ui.resize(140)
+    assert.ok(footer().endsWith(expected), footer())
+    assert.doesNotMatch(ui.raw(), /fixture-hidden-key/)
+  })
+}
+
+test('/model 打开后定位当前档案，默认标记、切换和下一次请求相互独立', async (testContext) => {
+  const models = Array.from({ length: 10 }, (_, index) => createProfile({
+    label: 'work-' + index, model: 'model-' + index, baseUrl
+  }))
+  const { provider, calls } = scriptProvider([])
+  const ui = await mountTty(testContext, {
+    fullScreen: true, provider, commandOverrides: { effort }
+  })
+  testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
+  ui.configStore.save({ version: 1, models, defaultModelId: models[8].id })
+  await ui.send('/model work-9\r')
+  await ui.send('/model\r')
+  assert.match(ui.last(), /> work-9 · model-9 \[当前\]/)
+  assert.match(ui.last(), /work-8 · model-8 \[默认\]/)
+  await ui.send('\x1b[A\r')
+  assert.match(ui.last(), /model-8 · ⊙ 中 · \/effort/)
+  await ui.send('hello\r')
+  await ui.waitFor(() => calls.length === 1 && !ui.session.isBusy)
+  assert.equal(calls[0].model, 'model-8')
+  await ui.send('/models\r')
+  assert.match(ui.last(), /> work-8 · model-8 \[当前\] \[默认\]/)
+})
+
+for (const override of [{ BUDINGX_MODEL: 'env-model' }, { BUDINGX_BASE_URL: 'https://fixture.invalid/other' }]) {
+  test('启动覆盖后旧档案不能标为当前，编辑或删除它也不能切走会话 ' + Object.keys(override)[0], async (testContext) => {
+    const saved = createProfile({ label: 'work', model: 'saved-model', baseUrl })
+    const config = mergeSources({
+      args: [], env: override, file: { profileId: saved.id, model: saved.model, baseUrl }
+    })
+    const ui = await mountTty(testContext, { config })
+    testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
+    ui.configStore.save({ version: 1, models: [saved], defaultModelId: saved.id })
+    await ui.send('/models\r')
+    assert.doesNotMatch(ui.last(), /work · saved-model \[当前\]/)
+    assert.match(ui.last(), /work · saved-model \[默认\]/)
+    assert.ok(ui.last().includes('当前模型：' + config.model))
+    let current = config
+    const stores = { ...ui, getConfig: () => current, setConfig: next => { current = next } }
+    saveModel(stores, { ...saved, model: 'edited', apiKey: '', tools: false, startupDefault: true }, false)
+    assert.deepEqual(current, config)
+    removeModel(stores, saved.id)
+    assert.deepEqual(current, config)
+  })
+}
+
+test('切换档案同步协议和视觉能力，切回旧档案清除上一个模型的设置', () => {
+  let config = { model: '', baseUrl, timeoutMs: 1500 }
+  const stores = {
+    getConfig: () => config, setConfig: next => { config = next },
+    credentialStore: { get: () => undefined }
+  }
+  selectProfile(stores, createProfile({ label: 'direct', model: 'alpha', baseUrl, protocol: 'anthropic', vision: false }))
+  assert.equal(config.protocol, 'anthropic')
+  assert.equal(config.vision, false)
+  selectProfile(stores, createProfile({ label: 'legacy', model: 'beta', baseUrl }))
+  assert.equal(config.protocol, undefined)
+  assert.equal(config.vision, undefined)
+  assert.equal(config.timeoutMs, 1500)
+})
+
+test('resolveSnapshot 拒绝残留的默认档案 ID，模型能力和上下文窗口跟随实际配置', async (testContext) => {
+  const { root, configStore, credentialStore } = fixtureStores()
+  const profile = createProfile({ label: 'work', model: 'default-model', baseUrl, tools: true, vision: false, contextWindow: 76543 })
+  configStore.save({ version: 1, models: [profile] })
+  let config = mergeSources({
+    args: ['--model', 'cli-model'], env: {}, file: { profileId: profile.id, model: profile.model, baseUrl }
+  })
+  const { provider } = scriptProvider([])
+  const runtime = createAgentRuntime({
+    cwd: root, home: root, configStore, provider, getConfig: () => config,
+    approval: { request: async () => assert.fail('unexpected approval') }
+  })
+  testContext.after(() => {
+    runtime.session.dispose()
+    rmSync(root, { recursive: true, force: true })
+  })
+  function nextSnapshot() {
+    const finished = Promise.withResolvers()
+    let started
+    const unsubscribe = runtime.session.on(event => {
+      if (event.type === 'turn_started') started = event.snapshot
+      if (event.type === 'turn_finalized') {
+        unsubscribe()
+        finished.resolve(started)
+      }
+    })
+    runtime.session.submit('check model')
+    return finished.promise
+  }
+  const snapshot = await nextSnapshot()
+  assert.equal(snapshot.model, 'cli-model')
+  assert.equal(snapshot.modelId, 'session')
+  assert.deepEqual(snapshot.capabilities, { tools: false })
+  assert.notEqual(runtime.contextUsage.usage().maxTokens, profile.contextWindow)
+  const status = buildDiagnosticsPort({
+    runtime, configStore, getConfig: () => config, home: root, cwd: root, version: 'fixture'
+  }).statusInput()
+  assert.equal(status.model, snapshot.model)
+  assert.equal(status.profileLabel, undefined)
+  assert.equal(status.config.tools, false)
+  config = resolveStartupConfig(configStore.load(), credentialStore, [], { BUDINGX_API_KEY: 'fixture-env-key' })
+  const bound = await nextSnapshot()
+  assert.equal(bound.modelId, profile.id)
+  assert.deepEqual(bound.capabilities, { tools: true, vision: false })
+  assert.equal(runtime.contextUsage.usage().maxTokens, profile.contextWindow)
+})
+
+test('启动密钥绑定完整端点，仅覆盖密钥保留原档案，兼容旧档案末尾斜线', () => {
+  const profile = createProfile({ label: 'work', model: 'alpha', baseUrl, protocol: 'anthropic', vision: false })
+  const file = { version: 1, models: [{ ...profile, baseUrl: baseUrl + '/' }] }
+  const credentialStore = { get: () => 'fixture-file-key' }
+  const legacy = resolveStartupConfig(file, credentialStore, [], {})
+  assert.equal(legacy.profileId, profile.id)
+  assert.equal(legacy.apiKey, 'fixture-file-key')
+  assert.equal(legacy.protocol, 'anthropic')
+  const external = resolveStartupConfig(file, credentialStore, [], { BUDINGX_API_KEY: 'fixture-env-key' })
+  assert.equal(external.apiKey, 'fixture-env-key')
+  assert.equal(external.profileId, profile.id)
+  assert.equal(external.protocol, 'anthropic')
+  assert.equal(external.vision, false)
+  const otherModel = resolveStartupConfig(file, credentialStore, ['--model', 'override'], {})
+  assert.equal(otherModel.profileId, undefined)
+  assert.equal(otherModel.vision, undefined)
+  const different = resolveStartupConfig(file, credentialStore, ['--base-url', 'https://fixture.invalid/other'], {})
+  assert.equal(different.apiKey, '')
+  assert.equal(different.profileId, undefined)
+  assert.equal(different.protocol, undefined)
+})
+
+test('环境密钥优先，编辑当前档案和重选均不覆盖或持久化它，换档案使用对应密钥', testContext => {
+  const { root, configStore, credentialStore } = fixtureStores()
+  testContext.after(() => rmSync(root, { recursive: true, force: true }))
+  const profile = createProfile({
+    label: 'work', model: 'alpha', baseUrl, protocol: 'anthropic', tools: true, vision: true, contextWindow: 76543
+  })
+  const other = createProfile({ label: 'other', model: 'alpha', baseUrl })
+  configStore.save({ version: 1, models: [profile, other], defaultModelId: profile.id })
+  credentialStore.set(profile.id, 'fixture.invalid', 'fixture-saved-key')
+  credentialStore.set(other.id, 'fixture.invalid', 'fixture-other-key')
+  const env = { BUDINGX_API_KEY: 'fixture-env-key' }
+  let current = resolveStartupConfig(configStore.load(), credentialStore, ['--model', 'alpha'], env)
+  const stores = { configStore, credentialStore, getConfig: () => current, setConfig: next => { current = next } }
+  const saved = saveModel(stores, {
+    ...profile, label: 'renamed', tools: true, startupDefault: true, apiKey: '', contextWindow: '76543'
+  }, false)
+  assert.equal(current.apiKey, env.BUDINGX_API_KEY)
+  selectProfile(stores, saved)
+  assert.equal(current.apiKey, env.BUDINGX_API_KEY)
+  assert.equal(current.profileId, profile.id)
+  assert.equal(current.protocol, 'anthropic')
+  assert.equal(current.vision, true)
+  assert.equal(saved.capabilities.tools, true)
+  assert.equal(saved.contextWindow, 76543)
+  assert.equal(credentialStore.get(profile.id, 'fixture.invalid'), 'fixture-saved-key')
+  assert.doesNotMatch(JSON.stringify([configStore.load(), credentialStore.load()]), /fixture-env-key/)
+  selectProfile(stores, other)
+  assert.equal(current.apiKey, 'fixture-other-key')
+})

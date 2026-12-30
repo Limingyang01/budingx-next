@@ -13,7 +13,7 @@ export const observeAfterSchema = {
 
 export const batchSchema = {
   type: 'array', minItems: 1, maxItems: 20,
-  description: 'action=run 或 batch。当前窗口内按序执行确定步骤，默认上限 12，不嵌套或换窗。run 示例：[{"tool":"computer_click","input":{"elementId":"当前 ID"}},{"tool":"computer_type_text","input":{"text":"草稿"}}]。可在末尾加一次观察。',
+  description: '仅用于 run 或 batch，按序执行同窗确定步骤，默认上限 12，不嵌套或换窗。目标已可见时直接操作，不额外搜索。可在末尾加一次观察。',
   items: { type: 'object', additionalProperties: false, required: ['tool','input'],
     properties: { tool: { type: 'string' }, input: { type: 'object' } } }
 }
@@ -21,10 +21,14 @@ export const batchSchema = {
 type ElementInfo = {
   elementId?: string; id?: string; value?: string; children?: ElementInfo[]
   controlType?: string; name?: string; isEnabled?: boolean; isOffscreen?: boolean
+  hasKeyboardFocus?: boolean; focused?: boolean; isPassword?: boolean
+  disabled?: boolean | null; offscreen?: boolean | null
 }
+const runtimeId = /^uia:rt:-?\d+(?:--?\d+)+$/
 type TreeResult = {
   elements?: ElementInfo[]; tree?: ElementInfo; treeId?: string; truncated?: boolean; unreadable?: boolean
-  delta?: { fallback?: string; added?: ElementInfo[]; changed?: ElementInfo[]; removed?: string[] }
+  hasUnreadableElements?: boolean
+  delta?: { base?: string; fallback?: string; added?: ElementInfo[]; changed?: ElementInfo[]; removed?: string[] }
 }
 
 export class ObservationState {
@@ -34,6 +38,7 @@ export class ObservationState {
   private lastIds = new Set<string>()
   generation = 0
   incomplete = false
+  focusedId?: string
   private scopedFind?: Set<string>
 
   reset() {
@@ -41,14 +46,22 @@ export class ObservationState {
     this.elements.clear()
     this.lastIds.clear()
     this.incomplete = false
+    this.focusedId = undefined
     this.scopedFind = undefined
   }
 
   element(id: string) { return this.elements.get(id) }
+  inspectFocus(element: ElementInfo | undefined, expected: unknown) {
+    this.focusedId = undefined
+    if (element?.hasKeyboardFocus !== true || element.isEnabled !== true || element.isOffscreen || element.isPassword ||
+        typeof element.id !== 'string' || !runtimeId.test(element.id) || expected !== undefined && expected !== element.id) return
+    this.focusedId = element.id
+  }
   captureImage() {
+    this.focusedId = undefined
     this.scopedFind = undefined
     for (const id of this.elements.keys()) {
-      if (/^uia:rt:-?\d+(?:--?\d+)+$/.test(id)) continue
+      if (runtimeId.test(id)) continue
       this.lastIds.add(id)
       this.elements.delete(id)
     }
@@ -61,7 +74,7 @@ export class ObservationState {
 
   found(rows: ElementInfo[], counters: TaskCounters, scoped: boolean) {
     const targets = rows.filter(row => typeof row?.elementId === 'string' && row.id === row.elementId &&
-      /^uia:rt:-?\d+(?:--?\d+)+$/.test(row.elementId) && row.isEnabled !== false && !row.isOffscreen)
+      runtimeId.test(row.elementId) && row.isEnabled !== false && !row.isOffscreen)
     if (!targets.length) return false
     if (!scoped) {
       this.generation++
@@ -101,9 +114,10 @@ export class ObservationState {
   update(data: TreeResult, diff: boolean, counters: TaskCounters) {
     this.generation++
     this.scopedFind = undefined
-    const partial = data.truncated || data.unreadable
-    this.incomplete = !!partial
-    const delta = diff && !partial && !data.delta?.fallback && data.treeId && this.treeId ? data.delta : undefined
+    const partial = data.truncated || data.unreadable || data.hasUnreadableElements
+    const delta = diff && !partial && !data.delta?.fallback && data.treeId && this.treeId &&
+      data.delta?.base === this.treeId ? data.delta : undefined
+    this.incomplete = !!partial || !!data.delta && !delta && !data.tree && !data.elements
     if (diff) {
       if (delta) counters.diffHits++
       else counters.diffFallbacks++
@@ -118,9 +132,21 @@ export class ObservationState {
       const id = node?.elementId ?? node?.id
       if (typeof id === 'string') {
         const { children, ...fields } = node
+        if ('disabled' in fields && fields.isEnabled === undefined) fields.isEnabled = !fields.disabled
+        if ('offscreen' in fields && fields.isOffscreen === undefined) fields.isOffscreen = !!fields.offscreen
         this.elements.set(id, { ...this.elements.get(id), ...fields })
       }
       if (Array.isArray(node?.children)) pending.push(...node.children)
+    }
+    this.focusedId = undefined
+    if (this.incomplete) return
+    for (const [id, element] of this.elements) {
+      if (element.hasKeyboardFocus !== true && element.focused !== true) continue
+      if (this.focusedId || !runtimeId.test(id) || element.isEnabled === false || element.isOffscreen || element.isPassword) {
+        this.focusedId = undefined
+        break
+      }
+      this.focusedId = id
     }
   }
 }

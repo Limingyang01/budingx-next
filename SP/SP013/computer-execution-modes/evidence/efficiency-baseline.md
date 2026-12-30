@@ -1,5 +1,27 @@
 # 0.13.6 桌面操作验证与配对基线
 
+## 2026-12-30 · v0.8 通用修复与底栏当前模型
+
+Windows x64、Node.js 22.22.0，起点 `a177692`。本轮只交付功能分支。下列回归均使用临时目录、合成值和自有控件，不操作用户真实应用或联系人。
+
+**原故障**：用户复测对应的 2026-12-30 10:30（UTC+8）Langfuse 脱敏统计为 120,998 ms、32 次模型请求（共 97,598 ms）、31 次桌面工具调用，13 次报错中 11 次在派发前，其中 8 次为参数校验错误。观察和程序参数接受范围与工具声明不一致，错误被归到目标禁止；三次输入均未确认，之后截图成功也不能证明文字没有写入。该记录只能说明修复前的行为，不是修复后的实测速度。
+
+**失败先行与复核**：重放未知输入、切换调用 ID 和输入方式、重复截图，确认旧逻辑存在追加风险。修复后同任务同目标只派发一次，另一个有稳定身份的输入框和独立任务仍可使用相同文本。另复现了无权请求的单步回读发生在写入后、增量基线不匹配、摘要控件状态遗漏、图像与控件参数混用、模型启动覆盖后仍标记旧档案等。全量首轮有三项团队工具测试失败，原因是两份模拟档案缺少真实档案必填的模型或端点。只补齐夹具，不放松档案识别或修改原断言，团队与模型复测 22/22 通过。
+
+| 检查 | 结果和边界 |
+| --- | --- |
+| 专项 | `node --test --test-concurrency=3 src/computer/test/efficiency-host.test.mjs src/computer/test/efficiency.test.mjs src/computer/test/native-policy.test.mjs src/computer/test/windows-mcp.test.mjs src/core/test/sp013-computer-mode.test.mjs src/core/test/desktop-readback.test.mjs src/core/test/sp013-new-session.test.mjs src/tui/test/sp013-model-status.test.mjs src/tui/test/sp013-computer-modes.test.mjs src/tui/test/sp013-new-session.test.mjs src/tui/test/cli.test.mjs src/tui/test/runtime.test.mjs src/tui/test/sp006-tui-frames.test.mjs`：190/190 通过，含非交互 CLI 与本地 HTTP、Ink 伪 TTY、工具准备失败、权限、回读、重复输入和新会话。 |
+| 状态栏 | 额外用伪 TTY 和脚本 Provider 检查 120→80→46→32→120 列，缓存命中 99.61%、上下文 3.8%，模型、推理强度在同一行，完整宽度恢复后模型与请求一致。 |
+| Windows 隔离原生桌面 | 设置 `BUDINGX_COMPUTER_E2E=1`，单独运行 `node --test src/computer/test/efficiency-engine.test.mjs`，三轮各 5/5 通过（两项策略测试、三项原生测试）。自动化窗口中以 UIA 全树和夹具独立读值交叉核实两次编辑；不是用户桌面上的前台交互。 |
+| 跨任务 | `node scripts/eval/computer-general-live.mjs --repeat 5`：15/15 终态通过。表单和点击后输入各 3 次模型请求、2 次工具调用，列表读取 2 次请求、1 次调用。真实 Session 和适配器，响应及窗口均为脚本夹具。 |
+| 描述体积 | 用相同的 21 个 `WINCU_NATIVE_TOOLS` 逐项调用 `desktopSummary(name, true, 'Windows')` 并按 UTF-8 计量，10,114 → 6,112 字节。只计工具说明，不等于总体 token 或延时降幅。 |
+| 独立安装 | `node scripts/release/pack-smoke.mjs`：319 个文件，隔离安装与本地 HTTP 回环通过。另在子进程清空 PATH，断言三个 Harness 包均不可解析，直接执行随包 CUA 对象与图像坐标转换，验证交给模拟派发器的坐标。未新增依赖，保留既有 Zod；包版本仍为 0.13.5。 |
+| 全量与门禁 | `npm test`：2,508 通过、0 失败、5 跳过。构建、模块边界、Langfuse 夹具、发布与集成脚本测试均通过。`npm run spec:check`、`npm run skills:check`、`npm run test:checks`、`git diff --check` 通过。没有执行集成合并或发布。 |
+
+**UNVERIFIED**：本轮未使用真实模型执行用户桌面动作，未在真实 macOS、Windows Terminal 或用户账户复现，不保证模型一定选择首屏目标。模型端耗时、真实工具错误率、相对 0.13.5 或官方 Harness 的速度差异需要用户同条件复测。不使用一轮历史追踪或脚本场景代替速度结论。
+
+**手工复测**：在功能分支重启 `npm run dev`，核对底栏和 `/models` 的实际模型。检查启动覆盖、切换档案和 `/new`。在已授权测试窗口使用一个首屏可见的唯一条目，要求选中并核实，不发送消息；再用空白测试字段输入一次，检查内容只出现一次。用 `/doctor computer` 记录回合耗时和工具次数，以实际终态为准。
+
 ## 2026-12-30 · v0.7 通用效率复测
 
 在 `673117f` 基础上迭代，Windows x64、Node.js 22.22.0。官方 DeepSeek Harness 的独立 CUA 模块和 MIT 许可与 npm 发行文件逐字节一致，详见 [复用台账](../../../../src/computer/dsh/PROVENANCE.md)。本轮未改变 master、包版本及发布配置。

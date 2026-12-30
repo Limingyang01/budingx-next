@@ -9,7 +9,7 @@ import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js
 import { formatEfficiencyReport } from '../../tui/dist/computer/efficiency-report.js'
 import { Session } from '../../tui/dist/core/session.js'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 
 const prefix = 'windows_computer_use_'
@@ -38,8 +38,8 @@ async function fixture(context, mode = 'normal', foreground = true, platform = '
       get revision() { return state.revision }, list: () => [], onRevoke: () => () => {} },
     getMode: () => 'full_access', checkPolicy: () => true,
     confirmForeground: async () => { state.confirms++; return state.decision ?? 'skip-step' },
-    nativeDriver: () => ({ platform, windows: async () => { state.lists++; return [window] },
-      inspectWindow: async () => state.inspect?.() ?? { ...window }, hasProtectedContent: async () => false, stop() {}, close() {} }),
+    nativeDriver: () => ({ platform, windows: async () => { state.lists++; return state.windows ?? [window] },
+      inspectWindow: async expected => state.inspect?.(expected) ?? { ...window }, hasProtectedContent: async () => false, stop() {}, close() {} }),
     overlay: () => ({ show() {}, close() {} }),
     connect: async () => ({ platformLabel: 'Windows', tools: ['snapshot','screenshot','set_value','click','type_text',
       'invoke','accessibility_tree','activate_window','find','keypress','scroll','element_info'].map(short => ({ name: prefix + short, inputSchema: { type: 'object', properties: {} } })),
@@ -65,8 +65,86 @@ async function fixture(context, mode = 'normal', foreground = true, platform = '
   await host.prepare(ctx.signal, { sessionId: 'owner', turnId: 'turn', continuation: false, mode })
   const run = (name, input, extra) => host.tools.find(tool => tool.name === name).execute(input, { ...ctx, ...extra })
   const observe = () => run('Computer', { action: 'observe' })
-  return { host, state, run, observe, ctx }
+  return { host, state, run, observe, ctx, home }
 }
+
+test('Computer observe selects exactly one capture per mode and counts each as one observation', async context => {
+  const { run, state, host } = await fixture(context)
+  for (const observeAfter of [false, true, 'compact', { mode: 'full', maxNodes: 19 }, 'screenshot']) {
+    const result = await run('Computer', { action: 'observe', observeAfter })
+    if (observeAfter === 'screenshot') assert.equal(result.images.length, 1)
+  }
+  assert.deepEqual(state.calls.map(call => call.short),
+    ['snapshot', 'accessibility_tree', 'accessibility_tree', 'snapshot', 'screenshot'])
+  assert.equal(state.calls[3].args.maxNodes, 19)
+  assert.equal(state.calls[3].args.includeScreenshot, false)
+  assert.ok(state.calls.every(call => !('observeAfter' in call.args)))
+  assert.equal(host.efficiency('owner').steps, 5)
+  assert.equal(host.efficiency('owner').readbacks, 0)
+})
+
+test('dry-run advertises read-only observe options and cannot activate to take a screenshot', async context => {
+  const { run, state, host } = await fixture(context, 'dry-run', false)
+  const { properties } = host.toolsFor('dry-run')[0].parameters
+  assert.ok(properties.observeAfter)
+  assert.equal(properties.steps, undefined)
+  await run('Computer', { action: 'observe', observeAfter: { maxNodes: 12 } })
+  await assert.rejects(run('Computer', { action: 'observe', observeAfter: 'screenshot' }, { vision: false }))
+  assert.deepEqual(state.calls.map(call => call.short), ['accessibility_tree'])
+  assert.equal(state.calls[0].args.maxNodes, 12)
+  assert.equal(state.confirms, 0)
+})
+
+for (const action of ['run', 'batch']) {
+  test(action + ' applies observeAfter once at the end and preserves intermediate checks and budgets', async context => {
+    const { run, observe, state, host } = await fixture(context)
+    await observe()
+    const result = await run('Computer', { action, steps: steps.slice(0, 2), observeAfter: 'screenshot' })
+    assert.equal(result.images.length, 1)
+    assert.equal(JSON.parse(result.text).completed, 2)
+    assert.deepEqual(state.calls.map(call => call.short),
+      ['snapshot', 'set_value', 'accessibility_tree', 'set_value', 'screenshot'])
+    assert.equal(host.efficiency('owner').steps, 3)
+    assert.equal(host.efficiency('owner').readbacks, 2)
+    const inspect = { tool: 'computer_snapshot', input: { includeScreenshot: false } }
+    await run('Computer', { action, steps: [steps[0], inspect], observeAfter: 'full' })
+    const explicit = { ...steps[0], input: { ...steps[0].input, observeAfter: 'full' } }
+    await run('Computer', { action, steps: [explicit], observeAfter: { mode: 'full', maxNodes: 28 } })
+    assert.equal(state.calls.at(-1).args.maxNodes, 28)
+    const disabled = JSON.parse(await run('Computer', { action, steps: [steps[0]], observeAfter: false }))
+    assert.equal(disabled.observation, undefined)
+    assert.deepEqual(state.calls.slice(5).map(call => call.short),
+      ['set_value', 'snapshot', 'set_value', 'snapshot', 'set_value'])
+    assert.ok(state.calls.every(call => !('observeAfter' in call.args)))
+  })
+}
+
+test('coordinator rejects unknown fields, invalid modes and unavailable final checks before effects', async context => {
+  const { run, state, observe } = await fixture(context, 'normal', false)
+  await assert.rejects(run('Computer', { action: 'observe', app: 'fixture', window: '5' }),
+    { code: COMPUTER_ERROR.INVALID_INPUT, diagnosticReason: 'invalid_parameters' })
+  for (const input of [
+    { action: 'observe', observeAfter: { maxNodes: 501 } },
+    { action: 'observe', observeAfter: { mode: 'full', extra: true } },
+    { action: 'observe', observeAfter: 'screenshot', steps },
+    { action: 'status', observeAfter: false },
+    { action: 'windows', something: true },
+    { action: 'activate', steps },
+    { action: 'stop', observeAfter: true }
+  ]) await assert.rejects(run('Computer', input))
+  assert.equal(state.calls.length, 0)
+  state.window.foreground = true
+  await observe()
+  for (const action of ['run', 'batch']) {
+    for (const extra of [{ observeAfter: null }, { observeAfter: 'invalid' }, { observeAfter: true, window: '5' }])
+      await assert.rejects(run('Computer', { action, steps, ...extra }))
+    await assert.rejects(run('Computer', { action, steps: [steps[0], { ...steps[1], observeAfter: true }] }))
+    await assert.rejects(run('Computer', { action, steps: [steps[0]], observeAfter: 'screenshot' },
+      { allowedToolNames: ['Computer', 'computer_set_value', 'computer_snapshot'] }))
+    await assert.rejects(run('Computer', { action, steps: [steps[0]], observeAfter: 'screenshot' }, { vision: false }))
+  }
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+})
 
 test('run retains the DSH window object and inspects only the final state for a click and text input', async context => {
   const { run, observe, state, host } = await fixture(context)
@@ -183,6 +261,148 @@ test('ordinary model actions return usable evidence by default; false opts out; 
   assert.deepEqual(state.calls.map(call => call.short), ['snapshot','click','screenshot','keypress','type_text','screenshot'])
 })
 
+test('unconfirmed typing survives automatic and explicit captures, reselection, changed method and call ID', async context => {
+  const { run, state, observe, host, home } = await fixture(context)
+  const text = 'private-input-1'
+  const receipts = []
+  const model = { vision: true, desktopEfficiency: true, desktopReceipt: receipt => receipts.push(receipt.status) }
+  await observe()
+  state.reply = short => short === 'type_text' ? { verified: false, verification: 'unconfirmed', verifyValue: text } : undefined
+  const first = await run('computer_type_text', { text }, { ...model, callId: 'initial' })
+  assert.equal(JSON.parse(JSON.parse(first.text).receipt).verification, 'unconfirmed')
+  assert.equal(first.images.length, 1)
+  for (const method of ['clipboard', 'sendinput']) {
+    await assert.rejects(run('computer_type_text', { text, method }, { ...model, callId: method }),
+      error => error.code === COMPUTER_ERROR.NOT_DISPATCHED && !error.message.includes(text))
+    await run('computer_screenshot', {})
+    await run('Computer', { action: 'select', window: state.window.hwnd })
+    await observe()
+  }
+  assert.deepEqual(receipts, ['unconfirmed', 'not_dispatched', 'not_dispatched'])
+  const same = { tool: 'computer_set_value', input: { elementId: fields[0], value: text } }
+  for (const action of ['run', 'batch']) {
+    await assert.rejects(run('Computer', { action, steps: [steps[1], same] }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  }
+  assert.equal(state.calls.filter(call => call.short === 'type_text').length, 1)
+  assert.equal(host.efficiency('owner').steps, 6)
+  const sessions = join(home, '.budingx', 'computer', 'sessions')
+  const journal = readFileSync(join(sessions, readdirSync(sessions)[0], 'journal.jsonl'), 'utf8')
+  assert.doesNotMatch(first.text + journal + JSON.stringify(host.efficiency('owner')), /private-input-1/)
+  state.reply = undefined
+  await run('computer_type_text', { text: 'different' })
+  await run('computer_type_text', { text: 'different' })
+  assert.equal(state.calls.filter(call => call.short === 'type_text').length, 3)
+})
+
+test('unconfirmed run stops duplicate typing and assignment across tools before any earlier step', async context => {
+  const { run, state, observe } = await fixture(context)
+  const text = steps[0].input.value
+  const clickThenType = { action: 'run', steps: [
+    { tool: 'computer_click', input: { elementId: fields[0] } },
+    { tool: 'computer_type_text', input: { text } }
+  ] }
+  await observe()
+  state.reply = short => short === 'type_text' ? { verification: 'unconfirmed' } : undefined
+  const first = JSON.parse(await run('Computer', clickThenType))
+  assert.equal(first.stoppedReason, 'unconfirmed')
+  assert.equal(first.results[1].verification, 'unconfirmed')
+  state.reply = undefined
+  await observe()
+  const before = state.calls.length
+  await assert.rejects(run('computer_type_text', { text, method: 'clipboard' }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  await assert.rejects(run('computer_set_value', steps[0].input), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  await assert.rejects(run('Computer', clickThenType), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  await assert.rejects(run('Computer', { action: 'batch', steps: [steps[1], steps[0]] }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.equal(state.calls.length, before)
+  const independent = JSON.parse(await run('Computer', { action: 'run', steps: [steps[1]] }))
+  assert.equal(independent.ok, true)
+  await run('computer_element_info', { elementId: fields[1] })
+  await run('computer_type_text', { text })
+  await run('computer_element_info', { elementId: fields[0] })
+  await assert.rejects(run('computer_type_text', { text }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.equal(state.calls.filter(call => call.short === 'type_text').length, 2)
+})
+
+test('an unknown engine receipt cannot be promoted to sent or replayed after a successful read', async context => {
+  const { run, state, observe } = await fixture(context)
+  const receipts = []
+  await observe()
+  state.reply = short => short === 'set_value' ? { verification: 'unknown' } : undefined
+  const result = JSON.parse(await run('Computer', batch, { desktopReceipt: receipt => receipts.push(receipt.status) }))
+  assert.deepEqual(receipts, ['unknown'])
+  assert.equal(result.results[0].verification, 'unknown')
+  assert.equal(result.skipped, 2)
+  await observe()
+  await assert.rejects(run('computer_set_value', steps[0].input), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.equal(state.calls.filter(call => call.short === 'set_value').length, 1)
+})
+
+test('unknown dispatch stays guarded through same-task continuation, unlike refusal or a new task', async context => {
+  const { run, state, observe, host, ctx } = await fixture(context)
+  const input = { text: 'private-draft' }
+  await observe()
+  state.reply = short => { if (short === 'type_text') throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED) }
+  await assert.rejects(run('computer_type_text', input), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  await observe()
+  state.reply = short => { if (short === 'type_text') throw new ComputerError(COMPUTER_ERROR.ACTION_TIMEOUT) }
+  await assert.rejects(run('computer_type_text', input), { code: COMPUTER_ERROR.ACTION_TIMEOUT })
+  state.reply = undefined
+  await host.close()
+  await host.prepare(ctx.signal, { sessionId: ctx.sessionId, turnId: 'next', taskId: ctx.turnId, continuation: true })
+  await run('Computer', { action: 'observe' }, { turnId: 'next' })
+  await assert.rejects(run('computer_type_text', input, { turnId: 'next' }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  await host.close()
+  await host.prepare(ctx.signal, { sessionId: ctx.sessionId, turnId: 'new', taskId: 'other', continuation: false })
+  await run('Computer', { action: 'observe' }, { turnId: 'new' })
+  await run('computer_type_text', input, { turnId: 'new' })
+  assert.equal(state.calls.filter(call => call.short === 'type_text').length, 3)
+})
+
+test('a pending batch field blocks the same focused input before Auto confirmation or activation', async context => {
+  const { run, state, observe, host, ctx } = await fixture(context, 'auto', false)
+  await observe()
+  state.reply = short => short === 'set_value' ? { verification: 'unconfirmed' } : undefined
+  const first = JSON.parse(await run('Computer', batch))
+  assert.equal(first.skipped, 2)
+  state.reply = undefined
+  await observe()
+  state.decision = 'allow-once'
+  await assert.rejects(run('computer_type_text', { text: steps[0].input.value }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.equal(state.confirms, 0)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'set_value', 'snapshot'])
+  await run('computer_set_value', steps[1].input)
+  assert.equal(state.calls.at(-1).args.elementId, fields[1])
+  await host.close()
+  const next = { turnId: 'continued' }
+  await host.prepare(ctx.signal, { ...next, sessionId: ctx.sessionId, taskId: ctx.turnId, continuation: true, mode: 'auto' })
+  await run('Computer', { action: 'observe' }, next)
+  await assert.rejects(run('computer_set_value', steps[0].input, next), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.equal(state.calls.filter(call => call.short === 'set_value').length, 2)
+})
+
+test('fresh focus evidence and other windows distinguish independent inputs without clearing the first guard', async context => {
+  const { run, state, observe } = await fixture(context)
+  const input = { text: 'draft' }
+  let focused = fields[0]
+  state.reply = (short, args) => short === 'snapshot'
+    ? { elements: fields.map(id => ({ id, controlType: 'Edit', hasKeyboardFocus: id === focused })) }
+    : short === 'type_text' && args._budingx_target.hwnd === '5' && focused === fields[0] ? { verified: false } : undefined
+  await observe()
+  await run('computer_type_text', input)
+  focused = fields[1]
+  await observe()
+  await run('computer_type_text', input)
+  focused = fields[0]
+  state.windows = [state.window, { ...state.window, hwnd: '6' }]
+  state.inspect = expected => state.windows.find(item => item.hwnd === expected.hwnd)
+  await run('Computer', { action: 'list_windows' })
+  await run('Computer', { action: 'observe', window: '6' })
+  await run('computer_type_text', input)
+  await run('Computer', { action: 'observe', window: '5' })
+  await assert.rejects(run('computer_type_text', input), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.equal(state.calls.filter(call => call.short === 'type_text').length, 3)
+})
+
 test('find refreshes only verified RuntimeIds after a refused write, not coordinates or unrelated elements', async context => {
   const { run, state, observe } = await fixture(context)
   await observe()
@@ -287,6 +507,17 @@ test('native action joins compact observation without forwarding host fields and
   assert.equal(state.calls[1].args.observeAfter, undefined)
   await assert.rejects(run('computer_set_value', steps[0].input), { code: COMPUTER_ERROR.STALE_ELEMENT })
   assert.deepEqual(state.calls.map(call => call.short), ['snapshot','set_value','accessibility_tree'])
+})
+
+test('an unavailable explicit readback must fail before a single write, unlike an optional automatic check', async context => {
+  const { state, run, observe } = await fixture(context)
+  await observe()
+  const update = { ...steps[0].input, observeAfter: 'screenshot' }
+  await assert.rejects(run('computer_set_value', update, { vision: false }), { code: COMPUTER_ERROR.CAPTURE_FAILED })
+  await assert.rejects(run('computer_set_value', update, { allowedToolNames: ['computer_set_value'] }))
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+  await run('computer_set_value', steps[0].input, { desktopEfficiency: true, allowedToolNames: ['computer_set_value'] })
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'set_value'])
 })
 
 test('failed readback preserves original receipt, invalid input does not dispatch', async context => {

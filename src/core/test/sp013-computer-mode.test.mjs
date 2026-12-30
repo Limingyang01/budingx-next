@@ -84,6 +84,17 @@ const windows = {
   computerActions: ['observe', 'batch', 'run']
 }
 
+function assertVisibleTargetGuidance(request) {
+  const guide = request.messages.find(message => message.role === 'system' && message.content.includes('唯一可见'))
+  assert.ok(guide)
+  assert.match(guide.content, /复用.*窗口.*观察/)
+  assert.match(guide.content, /唯一可见.*直接操作.*核实/)
+  assert.match(guide.content, /已选中.*核实.*不重复/)
+  assert.match(guide.content, /截图.*UIA.*不足.*才搜索/)
+  assert.match(guide.content, /输入.*不确定.*只.*查证.*不重放/)
+  assert.doesNotMatch(guide.content, /微信|WeChat|文件传输助手|open_conversation|prepare_attachment/i)
+}
+
 for (const [label, text, options] of [
   ['chat', '检查表单', {}],
   ['/computer', '填写表单', { computerTask: true }],
@@ -98,6 +109,8 @@ for (const [label, text, options] of [
     assert.deepEqual(run.executed.map(call => call.efficiency), [true, true, true])
     if (label === 'combined') assert.ok(toolNames(run.requests[0]).includes('Browser'))
     const prefix = instructions(run.requests[0])
+    assertVisibleTargetGuidance(run.requests[0])
+    assert.match(prefix, /batch.*默认回读/)
     for (const token of ['observe', 'app', 'window', 'thenKeys', '"action":"run"', '"steps":[{"tool":"computer_',
       '"input":{', '回读', '截图', '单步', '发送', '不重放']) assert.ok(prefix.includes(token), token)
     if (label === 'auto') assert.match(prefix, /computer_set_value.*computer_set_value/)
@@ -114,6 +127,41 @@ test('Windows run examples and key sequences respect a restricted skill tool set
     assert.match(instructions(request), /"action":"run".*computer_set_value/)
     assert.doesNotMatch(instructions(request), /computer_click|computer_type_text|thenKeys/)
   }
+})
+
+test('visible targets take priority without a run action on both platforms and in Auto', async context => {
+  for (const settings of [{}, { ...windows, computerActions: ['observe', 'batch'] }]) {
+    for (const options of [{}, { computerMode: 'auto' }]) {
+      const run = fixture(context, [{}], settings)
+      await run.submit('核实当前目标', options)
+      assertVisibleTargetGuidance(run.requests[0])
+      assert.doesNotMatch(instructions(run.requests[0]), /"action":"run"/)
+    }
+  }
+})
+
+test('run examples require the actual tools for focus verification and key sequences', async context => {
+  const run = fixture(context, [{}], windows)
+  await run.submit('检查表单', { allowedSkillTools: ['Computer', 'computer_click', 'computer_type_text', 'computer_snapshot'] })
+  const prefix = instructions(run.requests[0])
+  assertVisibleTargetGuidance(run.requests[0])
+  assert.doesNotMatch(prefix, /"tool":"computer_click"|thenKeys/)
+})
+
+test('a queued skill cannot re-expand a mixed turn after another observation', async context => {
+  const run = fixture(context, [
+    { calls: [['Computer', 'observe']] }, { calls: [['Computer', 'observe']] }, { calls: ['computer_click'] }, {}
+  ], windows)
+  const off = run.session.on(event => {
+    if (event.type !== 'tool_result') return
+    off()
+    run.session.submit('核对结果', { steer: true, allowedSkillTools: ['Computer'] })
+  })
+  await run.submit('下载报告后在桌面查看')
+  assert.ok(toolNames(run.requests[0]).includes('Browser'))
+  assert.deepEqual(toolNames(run.requests[2]), ['Computer'])
+  assert.deepEqual(run.executed.map(call => call.name), ['Computer', 'Computer'])
+  assert.equal(run.events.find(event => event.type === 'tool_result' && event.callId === '3-0').isError, true)
 })
 
 test('automatic evidence does not authorize pending actions from the same response after uncertain dispatch', async context => {
@@ -154,6 +202,7 @@ test('dry-run cannot opt into efficiency or run a sequence, and ordinary tools g
     ['Computer', false], ['computer_snapshot', false], ['Browser', undefined], ['Shell', undefined]
   ])
   assert.doesNotMatch(instructions(run.requests[0]), /thenKeys|回读|computer_click/)
+  assert.doesNotMatch(instructions(run.requests[0]), /唯一可见.*直接操作/)
 })
 
 for (const mode of ['auto', 'dry-run']) {
@@ -219,6 +268,16 @@ test('computer mode never falls back to unprepared handlers or ordinary tools', 
   await run.submit('inspect', { computerMode: 'auto' })
   assert.deepEqual(run.executed, [])
   assert.ok(run.requests.every(request => !toolNames(request).length))
+})
+
+test('failed preparation blocks fallback desktop execution while ordinary tools still work', async context => {
+  const run = fixture(context, [{ calls: [['Computer', 'observe'], 'Write'] }, {}], {
+    prepareComputerTools: async () => { throw new Error('fixture preparation failed') }
+  })
+  await run.submit('核对当前状态')
+  assert.deepEqual(run.executed.map(call => call.name), ['Write'])
+  assert.equal(run.events.find(event => event.type === 'tool_result' && event.callId === '1-0').isError, true)
+  assert.doesNotMatch(instructions(run.requests[0]), /唯一可见.*直接操作/)
 })
 
 test('an explicit mode cannot use disabled tools or dispatch after the capability is revoked', async context => {
