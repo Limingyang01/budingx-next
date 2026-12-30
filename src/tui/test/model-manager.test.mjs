@@ -3,6 +3,62 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { addCustomModel, openModels } from './helpers/model-keys.mjs'
 import { mountTty } from './helpers/mount-tty.mjs'
+import { createProfile } from '../dist/storage/profiles.js'
+
+test('模型操作按需显示，明确密钥复用和连接测试范围，无闲置密钥时不显示清理', async testContext => {
+  const calls = []
+  const ui = await mountTty(testContext, { columns: 100, commandOverrides: {
+    async probe(connection, options) {
+      calls.push([connection.model, options.tools])
+      return { ok: true, supportsTools: options.tools }
+    }
+  } })
+  await openModels(ui)
+  assert.doesNotMatch(ui.last(), /A 添加|T 测试|O 孤儿|O 清理/)
+  await ui.send('\x1b')
+  const models = [true, false].map(tools => createProfile({
+    label: tools ? 'tools' : 'chat', model: tools ? 'tool-model' : 'chat-model', baseUrl: 'https://fixture.invalid', tools
+  }))
+  ui.configStore.save({ version: 1, models })
+  await openModels(ui)
+  assert.match(ui.last(), /A 添加同组模型（复用密钥）/)
+  assert.match(ui.last(), /T 测试连接与工具/)
+  assert.doesNotMatch(ui.last(), /O 清理|孤儿凭据/)
+  await ui.send('t')
+  await ui.waitFor(frame => frame.includes('连接成功'))
+  assert.match(ui.last(), /tool-model.*连接成功.*工具调用通过/)
+  await ui.send('\x1b[B')
+  assert.match(ui.last(), /T 测试连接/)
+  assert.doesNotMatch(ui.last(), /T 测试连接与工具|连接成功/)
+  await ui.send('t')
+  await ui.waitFor(frame => frame.includes('连接成功'))
+  assert.deepEqual(calls, [['tool-model', true], ['chat-model', false]])
+  assert.equal(ui.config().model, '')
+})
+
+test('仅提示未被档案使用的密钥，确认时不删除新增或重新绑定的密钥', async testContext => {
+  const ui = await mountTty(testContext)
+  const profile = createProfile({ label: 'saved', model: 'one', baseUrl: 'https://fixture.invalid' })
+  ui.credentialStore.set(profile.id, 'fixture.invalid', 'fixture-kept')
+  ui.credentialStore.set('unused', 'fixture.invalid', 'fixture-unused')
+  await openModels(ui)
+  assert.match(ui.last(), /O 清理未关联密钥（2）/)
+  await ui.send('o')
+  assert.match(ui.last(), /Enter 确认清理/)
+  await ui.send('\x1b')
+  assert.equal(ui.credentialStore.list().length, 2)
+  await ui.send('o')
+  ui.configStore.save({ version: 1, models: [profile] })
+  ui.credentialStore.set('new', 'fixture.invalid', 'fixture-new')
+  await ui.send('\r')
+  assert.deepEqual(ui.credentialStore.list().map(entry => entry.id).sort(), ['new', profile.id].sort())
+  assert.match(ui.last(), /O 清理未关联密钥（1）/)
+  await ui.send('o')
+  await ui.send('\r')
+  assert.doesNotMatch(ui.last(), /O 清理/)
+  assert.equal(ui.credentialStore.list().length, 1)
+  assert.doesNotMatch(ui.raw(), /fixture-(?:kept|unused|new)/)
+})
 
 test('opens a model manager with keyboard actions', async (t) => {
   const ui = await mountTty(t, { columns: 60 })

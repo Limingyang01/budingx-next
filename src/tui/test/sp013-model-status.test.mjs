@@ -12,6 +12,59 @@ import { fixtureStores, frameWidths, mountTty } from './helpers/mount-tty.mjs'
 const baseUrl = 'https://fixture.invalid/v1'
 const effort = { current: () => 'medium', choices: ['low', 'medium', 'high'] }
 
+test('开发启动覆盖默认模型时定位唯一同端点同模型，移动光标不切换密钥或档案', async testContext => {
+  const defaultItem = createProfile({ label: 'default', model: 'default', baseUrl: 'https://other.invalid/v1' })
+  const current = createProfile({ label: 'active-model', model: 'active-model', baseUrl })
+  const other = createProfile({ label: 'other', model: current.model, baseUrl: baseUrl + '/other' })
+  const file = { version: 1, models: [defaultItem, other, current], defaultModelId: defaultItem.id }
+  const config = resolveStartupConfig(file, { get: () => assert.fail('不读取已存凭据') }, [], {
+    BUDINGX_MODEL: current.model, BUDINGX_BASE_URL: baseUrl + '/', BUDINGX_API_KEY: 'fixture-env-key'
+  })
+  const ui = await mountTty(testContext, { config, columns: 90 })
+  testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
+  ui.configStore.save(file)
+  await ui.send('/model\r')
+  assert.match(ui.last(), /当前模型：active-model.*环境变量/)
+  assert.match(ui.last(), /> active-model \[当前\]/)
+  assert.match(ui.last(), /default \[默认\]/)
+  assert.doesNotMatch(ui.last(), /active-model · active-model/)
+  await ui.send('\x1b[A')
+  assert.match(ui.last(), /> other · active-model/)
+  assert.match(ui.last(), /  active-model \[当前\]/)
+  await ui.send('\x1b')
+  assert.equal(ui.config().profileId, undefined)
+  assert.equal(ui.config().apiKey, 'fixture-env-key')
+  assert.doesNotMatch(ui.raw(), /fixture-env-key/)
+})
+
+test('同端点同名多档案不得猜测账号，未绑定模型单列，明确选择后只标一个当前项', async testContext => {
+  const models = ['first', 'second'].map(label => createProfile({ label, model: 'same', baseUrl }))
+  const ui = await mountTty(testContext, { config: { baseUrl, model: 'same', source: 'cli' } })
+  testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
+  ui.configStore.save({ version: 1, models, defaultModelId: null })
+  await ui.send('/models\r')
+  assert.match(ui.last(), /当前模型：same.*命令行.*未绑定档案/)
+  assert.doesNotMatch(ui.last(), /· same \[当前\]/)
+  await ui.send('\x1b[B\r')
+  await ui.send('/models\r')
+  assert.match(ui.last(), /> second · same \[当前\]/)
+  assert.equal(ui.last().match(/\[当前\]/g)?.length, 1)
+  assert.doesNotMatch(ui.last(), /未绑定档案/)
+})
+
+test('窄屏里共享组和长名称不挤掉当前、默认标记', async testContext => {
+  const models = ['one', 'two'].map(label => ({
+    ...createProfile({ label, baseUrl, model: label + '-long-model-'.repeat(5) }),
+    apiKeyRef: 'group:12345678-1234-1234-1234-123456789abc'
+  }))
+  const ui = await mountTty(testContext, { columns: 42, config: { model: models[1].model, baseUrl, profileId: models[1].id } })
+  testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
+  ui.configStore.save({ version: 1, models, defaultModelId: models[1].id })
+  await ui.send('/models\r')
+  assert.match(ui.last(), /> two.*\[当前\] \[默认\]/)
+  assert.ok(frameWidths(ui.last(), stringWidth).every(size => size <= 42))
+})
+
 for (const fullScreen of [true, false]) {
   test('模型、推理强度和用量共用一行，长模型随窗口宽度收缩和恢复 fullScreen=' + fullScreen, async (testContext) => {
     const workspace = agentFixture({ mode: 'full_access' })

@@ -1,5 +1,12 @@
 # 0.13.6 桌面操作验证与配对基线
 
+## 2026-12-30 · AC-13.3 开发环境模型面板复测
+
+- 起点 `829d6b4`。合成启动配置复现：环境模型覆盖默认档案时标题显示真实模型，光标却落在首行且无当前标记。另复现窄屏裁掉标记、无关快捷键常驻、清理确认范围变化。新增五例先失败再通过。面板匹配只用于显示，运行时绑定不变。
+- `npm run build` 成功。`node --test --test-concurrency=2 src/tui/test/sp013-model-status.test.mjs src/tui/test/model-manager.test.mjs src/tui/test/cli.test.mjs src/tui/test/app.test.mjs src/tui/test/runtime.test.mjs src/tui/test/sp006-tui-frames.test.mjs` 50/50 通过；`node --test src/storage/test/credentials.test.mjs src/storage/test/profiles.test.mjs` 11/11 通过。
+- 额外伪 TTY 两例通过：按用户截图的五个模型名构造两个虚拟端点，中文全屏、英文普通终端在 98、42、80 列均保留唯一当前、默认标记。另用本地 HTTP 回环通过 T 键检查：开启工具时发送一次聊天和一次模拟工具请求，关闭工具时仅发送聊天请求，不切换当前或默认模型。
+- 测试使用临时配置和模拟密钥，未访问个人档案、真实供应商或用户终端。以下全量成绩为上轮结果，不当作本次全量验证。
+
 ## 2026-12-30 · v0.8 通用修复与底栏当前模型
 
 Windows x64、Node.js 22.22.0，起点 `a177692`。本轮只交付功能分支。下列回归均使用临时目录、合成值和自有控件，不操作用户真实应用或联系人。

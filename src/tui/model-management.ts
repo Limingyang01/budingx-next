@@ -78,6 +78,12 @@ export function activeProfile(file: ConfigFile, config: ResolvedConfig): ModelPr
   return file.models.find(profile => matchesProfile(profile, config))
 }
 
+export function uniqueModelMatch(file: ConfigFile, config: ResolvedConfig): ModelProfile | undefined {
+  const matches = file.models.filter(profile => profile.model === config.model &&
+    (profile.protocol ?? 'openai') === (config.protocol ?? 'openai') && sameEndpoint(profile.baseUrl, config.baseUrl))
+  return matches.length === 1 ? matches[0] : undefined
+}
+
 export function resolveStartupConfig(
   stored: ConfigFile,
   credentialStore: Stores['credentialStore'],

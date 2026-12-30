@@ -1,10 +1,12 @@
-import { Box, Text, type Key } from 'ink'
+import { Box, Text, useWindowSize, type Key } from 'ink'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import stringWidth from 'string-width'
+import { truncateByWidth } from './render/cards.js'
 import type { ModelProfile } from '../storage/config-store.js'
 import { profileCredentialBinding, profileCredentialRef, startupProfile } from '../storage/profiles.js'
 import type { CommandContext } from './commands.js'
 import {
-  activeProfile, loadModelIds, providerTemplates, removeModel, saveModel, selectProfile, testProfile,
+  activeProfile, loadModelIds, providerTemplates, removeModel, saveModel, selectProfile, testProfile, uniqueModelMatch,
   type ModelDraft
 } from './model-management.js'
 
@@ -44,19 +46,31 @@ export function ModelManager({
   const [suggested, setSuggested] = useState(false)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [orphanCount, setOrphanCount] = useState(0)
+  const { columns } = useWindowSize()
   const action = useRef<AbortController | undefined>(undefined)
   const automaticDiscovery = useRef(false)
   const returnIndex = useRef(0)
   const pick = (zh: string, en: string) => context.lang === 'zh' ? zh : en
   const [file, setFile] = useState(() => context.configStore.load())
+  function unusedKeyIds(models?: ModelProfile[]) {
+    try {
+      return context.credentialStore.orphanIds((models ?? context.configStore.load().models).map(profileCredentialRef))
+    } catch {
+      return undefined
+    }
+  }
+  const [orphans, setOrphans] = useState(() => unusedKeyIds(file.models))
   const refresh = () => {
     const next = context.configStore.load()
     setFile(next)
+    setOrphans(unusedKeyIds(next.models))
     setIndex((value) => Math.min(value, Math.max(0, next.models.length - 1)))
   }
   const config = context.getConfig()
   const active = activeProfile(file, config)
+  const currentModel = active ?? uniqueModelMatch(file, config)
+  const source = active ? '' : config.source === 'cli' ? pick('命令行', 'CLI')
+    : config.source === 'env' ? pick('环境变量', 'Environment') : ''
   const effectiveDefault = startupProfile(file)?.id
   const grouped = new Map<string, ModelProfile[]>()
   for (const item of file.models) {
@@ -66,7 +80,7 @@ export function ModelManager({
     else grouped.set(ref, [item])
   }
   const profiles = Array.from(grouped.values()).flat()
-  const [index, setIndex] = useState(() => Math.max(0, profiles.findIndex(item => item.id === active?.id)))
+  const [index, setIndex] = useState(() => Math.max(0, profiles.findIndex(item => item.id === currentModel?.id)))
   const profile = profiles[Math.min(index, profiles.length - 1)]
   const editedProfile = file.models.find((item) => item.id === (draft?.id ?? draft?.attachTo))
   const sharedCount = editedProfile ? grouped.get(profileCredentialRef(editedProfile))?.length ?? 0 : 0
@@ -183,20 +197,22 @@ export function ModelManager({
     run(async (signal) => {
       const result = await testProfile(context, value, signal)
       if (signal.aborted) return
+      const report = (message: string) => setNotice(value.model + ' · ' + message)
       if (result.errorClass === 'auth') {
-        setNotice(pick('鉴权失败，请检查 API Key、端点和套餐', 'Authentication failed; check API key, endpoint and plan'))
+        report(pick('鉴权失败，请检查 API Key、端点和套餐', 'Authentication failed; check API key, endpoint and plan'))
         if (view === 'form') setFocus(3)
       } else if (result.reasoningOnly) {
-        setNotice(pick('已连接，探测仅返回思考内容。可保存后试聊。', 'Connected; probe returned reasoning only. Save and try a chat.'))
+        report(pick('已连接，探测仅返回思考内容。可保存后试聊。', 'Connected; probe returned reasoning only. Save and try a chat.'))
       } else if (result.errorClass === 'tool_unsupported' && result.supportsTools === false) {
-        setNotice(pick('聊天已连接，工具调用未通过', 'Chat connected; tool calls did not pass'))
+        report(pick('聊天已连接，工具调用未通过', 'Chat connected; tool calls did not pass'))
       } else if (result.ok) {
-        const toolsMissing = value.tools && result.supportsTools === false
-        setNotice(toolsMissing
-          ? pick('连接成功，工具调用未通过', 'Connection succeeded; tool calls failed')
-          : pick('连接成功', 'Connection succeeded'))
+        const connection = pick('连接成功', 'Connection succeeded')
+        if (!value.tools || result.supportsTools === undefined) report(connection)
+        else report(connection + (result.supportsTools
+          ? pick('，工具调用通过', '; tool calls passed')
+          : pick('，工具调用未通过', '; tool calls failed')))
       } else {
-        setNotice(pick('连接失败，请检查模型 ID 或端点', 'Connection failed; check model ID or endpoint')
+        report(pick('连接失败，请检查模型 ID 或端点', 'Connection failed; check model ID or endpoint')
           + (result.errorClass ? ' (' + result.errorClass + ')' : ''))
       }
     })
@@ -268,13 +284,14 @@ export function ModelManager({
     }
 
     if (view === 'orphans') {
-      if (key.return) {
+      if (key.return && orphans?.length) {
         try {
-          for (const id of context.credentialStore.orphanIds(context.configStore.load().models.map(profileCredentialRef))) {
-            context.credentialStore.remove(id)
-          }
+          const confirmed = new Set(orphans)
+          const unused = context.credentialStore.orphanIds(context.configStore.load().models.map(profileCredentialRef))
+          for (const id of unused) if (confirmed.has(id)) context.credentialStore.remove(id)
           list()
-          setNotice(pick('孤儿凭据已清理', 'Orphan credentials removed'))
+          refresh()
+          setNotice(pick('已清理未关联密钥', 'Unused keys removed'))
         } catch {
           setNotice(pick('无法清理凭据', 'Could not clean up credentials'))
         }
@@ -284,6 +301,7 @@ export function ModelManager({
 
     if (view === 'list') {
       if (delta) {
+        setNotice('')
         setIndex(Math.max(0, Math.min(file.models.length - 1, index + delta)))
         return
       }
@@ -294,10 +312,13 @@ export function ModelManager({
         setIndex(0)
         setView('templates')
       } else if (command === 'o') {
-        try {
-          setOrphanCount(context.credentialStore.orphanIds(file.models.map(profileCredentialRef)).length)
-          setView('orphans')
-        } catch { setNotice(pick('无法读取凭据', 'Could not read credentials')) }
+        const unused = unusedKeyIds()
+        setOrphans(unused)
+        if (!unused) { setNotice(pick('无法读取凭据', 'Could not read credentials')); return }
+        if (!unused.length) { setNotice(pick('没有未关联的密钥', 'No unused keys')); return }
+        returnIndex.current = index
+        setNotice('')
+        setView('orphans')
       } else if (profile) {
         returnIndex.current = index
         if (key.return) {
@@ -318,6 +339,7 @@ export function ModelManager({
             if (!saved.models.some((item) => item.id === profile.id)) throw new Error('Profile no longer exists')
             context.configStore.save({ ...saved, defaultModelId: profile.id })
             refresh()
+            setNotice(pick('已设为启动默认，不切换当前模型', 'Startup default saved; current model unchanged'))
           } catch { setNotice(pick('无法设置默认模型', 'Could not set startup default')) }
         } else if (command === 'd') {
           setDraft(profileDraft(profile))
@@ -408,31 +430,52 @@ export function ModelManager({
     ))
   }
 
+  function shortcuts(items: (string | undefined)[]) {
+    return <Box flexWrap="wrap" columnGap={2}>
+      {items.map(item => item && <Text key={item} dimColor>{item}</Text>)}
+    </Box>
+  }
+
   return (
     <Box borderStyle="round" flexDirection="column" paddingX={1}>
       <Text bold wrap="truncate-end">
         {pick('模型管理', 'Model management')}
-        {view === 'list' && !active && config.model.trim() && pick(' · 当前模型：', ' · Current model: ') + config.model}
+        {view === 'list' && config.model.trim() && (
+          <Text color="green">{pick(' · 当前模型：', ' · Current model: ')}{config.model}
+            {source && ' · ' + source}
+            {!currentModel && pick(' · 未绑定档案', ' · No matching profile')}
+          </Text>
+        )}
       </Text>
       {view === 'list' && <>
         {file.models.length === 0 && <Text dimColor>{pick('暂无模型档案', 'No profiles yet')}</Text>}
         {choices(profiles.map((model) => {
           const members = grouped.get(profileCredentialRef(model)) ?? []
           const shared = members.length > 1
-            ? pick(' [共享 · ', ' [shared · ') + members[0].label + ']'
+            ? pick(' [共享密钥 · ', ' [shared key · ') + members[0].label + ']'
             : ''
-          return model.label + ' · ' + model.model + shared
-            + (active?.id === model.id ? pick(' [当前]', ' [current]') : '')
+          const name = model.label === model.model ? model.model : model.label + ' · ' + model.model
+          const badges = (currentModel?.id === model.id ? pick(' [当前]', ' [current]') : '')
             + (effectiveDefault === model.id ? pick(' [默认]', ' [default]') : '')
+          const available = columns - 6
+          const row = truncateByWidth(name, available - stringWidth(badges)) + badges
+          return stringWidth(row + shared) <= available ? row + shared : row
         }))}
-        <Text wrap="wrap" dimColor>{pick(
-          '↑↓ 选择  Enter 使用  N 新建  E 编辑  D 删除',
-          '↑↓ Select  Enter Use  N New  E Edit  D Delete'
-        )}</Text>
-        <Text wrap="wrap" dimColor>{pick(
-          'A 添加同组模型  T 测试  S 设为默认  O 孤儿凭据  Esc 返回',
-          'A Add to provider  T Test  S Set default  O Orphan keys  Esc Back'
-        )}</Text>
+        {shortcuts([
+          profile && pick('↑↓ 选择', '↑↓ Select'),
+          profile && pick('Enter 使用档案', 'Enter Use profile'),
+          profile && pick('S 设为启动默认', 'S Set startup default'),
+          pick('N 新建', 'N New'),
+          profile && pick('E 编辑', 'E Edit'),
+          profile && pick('D 删除', 'D Delete'),
+          pick('Esc 返回', 'Esc Back')
+        ])}
+        {(profile || !!orphans?.length) && shortcuts([
+          profile && pick('A 添加同组模型（复用密钥）', 'A Add model with saved key'),
+          profile && (profile.capabilities.tools ? pick('T 测试连接与工具', 'T Test connection and tools') :
+            pick('T 测试连接', 'T Test connection')),
+          orphans?.length ? pick('O 清理未关联密钥（' + orphans.length + '）', 'O Remove unused keys (' + orphans.length + ')') : undefined
+        ])}
       </>}
       {view === 'templates' && <>
         <Text>{pick('选择供应商（End 到 Custom）', 'Choose provider (End for Custom)')}</Text>
@@ -475,7 +518,7 @@ export function ModelManager({
         <Text dimColor>{pick('Enter 确认删除  Esc 取消', 'Enter Confirm deletion  Esc Cancel')}</Text>
       </>}
       {view === 'orphans' && <>
-        <Text>{pick('清理未绑定档案的凭据', 'Remove keys without a profile')}: {orphanCount}</Text>
+        <Text>{pick('清理没有任何模型档案使用的密钥', 'Remove keys not used by any profile')}: {orphans?.length}</Text>
         <Text dimColor>{pick('Enter 确认清理  Esc 取消', 'Enter Confirm cleanup  Esc Cancel')}</Text>
       </>}
       {notice && <Text wrap="wrap">{notice}</Text>}

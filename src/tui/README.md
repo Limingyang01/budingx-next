@@ -55,7 +55,9 @@ Configuration priority is **CLI arguments > BUDINGX\_\* environment > stored pro
 
 ## Model profiles
 
-Run `/models` in an interactive terminal to open the manager. Use N to add a profile, E to edit it, D to delete it, T to test the connection, and Enter to use the selected profile at the next turn. Use S for startup default and O for explicit orphan-key cleanup.
+Run `/models` to open the manager. The cursor selects a row; Enter switches profiles and S sets the startup default without switching. The header shows the active model and any CLI or environment override. An override marks a saved row only if its model, endpoint and protocol match uniquely. A display match never selects credentials.
+
+Use N for a new profile, E to edit, D to delete, or A to add another model with the selected profile's saved endpoint and key. T sends a real chat probe and, when enabled, a tool-call probe; these may incur usage charges. O appears only for unused keys and requires confirmation before cleanup.
 
 Choose a provider template, paste an API key into the hidden field, and press Enter to load model IDs. Custom accepts a compatible base URL and a manually entered or discovered model ID. Save retains the profile. Save and use also selects it for the conversation. In 0.3.2, use Space to mark several discovered models before pressing Enter. They share one saved endpoint and key. Use A on an existing model to add another under its saved configuration. Editing a shared endpoint or key affects its group; deleting a model keeps the key until the last group member is removed. `/provider` has been removed in 0.3.1.
 
