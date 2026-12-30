@@ -28,7 +28,7 @@ async function state(command = 'read') {
     stable: { foreground, active, focused, activations, focus, clipboard, cursor } }
 }
 
-async function hostScenario(initial) {
+async function hostScenario(initial, action) {
   const permitted = path => path === initial.window.path
   const receipts = []
   const calls = []
@@ -80,7 +80,7 @@ async function hostScenario(initial) {
     const ids = edits(await run('Computer', { action: 'observe' })).map(node => node.id)
     const values = ['host-native', 'host-表单']
     const steps = ids.map((elementId, index) => ({ tool: 'computer_set_value', input: { elementId, value: values[index] } }))
-    const batch = await run('Computer', { action: 'batch', steps })
+    const batch = await run('Computer', { action, steps })
     assert.equal(batch.ok, true, JSON.stringify({ reason: batch.stoppedReason, calls }))
     assert.equal(batch.completed, 2)
     assert.equal(batch.skipped, 0)
@@ -98,7 +98,7 @@ async function hostScenario(initial) {
     assert.deepEqual([actual.value, actual.text], values)
     assert.deepEqual(actual.stable, initial.stable)
     assert.ok(actual.ticks > initial.ticks)
-    console.log('Auto observe -> batch 2/2 observed -> UIA full tree and independent fixture values matched')
+    console.log('Auto observe -> ' + action + ' 2/2 observed -> UIA full tree and independent fixture values matched')
   } finally {
     await host.close()
   }
@@ -189,7 +189,7 @@ try {
   assert.equal(initial.stable.active, 'True')
   assert.equal(initial.stable.focused, 'True')
   const scenario = process.env.BUDINGX_EDIT_SCENARIO
-  if (scenario === 'host') await hostScenario(initial)
+  if (scenario === 'host' || scenario === 'cua') await hostScenario(initial, scenario === 'cua' ? 'run' : 'batch')
   else {
     connection = await createWincuConnector(home, { isolatedDesktop: true })()
     await engineScenario(initial, connection)

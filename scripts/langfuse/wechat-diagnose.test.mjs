@@ -103,6 +103,83 @@ test('an isolated live turn without desktop calls is reported explicitly', () =>
   assert.equal(summary.runs[0].conversationAttempted,false)
 })
 
+test('desktop efficiency travels from a scripted Session through local OTLP without masking the action', async () => {
+  const { Session } = await import('../../src/tui/dist/core/session.js')
+  const { setupTracing } = await import('../../src/tui/dist/tui/runtime.js')
+  const attributes = []
+  const report = await runDiagnostic(async env => {
+    const trace = setupTracing({ sessionId: 'synthetic', env })
+    const setAttributes = trace.tracer.setAttributes.bind(trace.tracer)
+    trace.tracer.setAttributes = (handle, values) => {
+      attributes.push(values)
+      setAttributes(handle, values)
+    }
+    const input = { action: 'run', steps: [{ tool: 'computer_type_text', input: { text: 'PRIVATE_STEP' } }],
+      observeAfter: 'PRIVATE_OPTION', showDiff: true, PRIVATE_FIELD: 1 }
+    let called = false
+    const session = new Session({
+      id: 'synthetic', tracer: trace.tracer,
+      resolveSnapshot: () => ({ modelId: 'm', model: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+      approval: { request: async () => ({ outcome: 'allow', via: 'user' }) },
+      provider: { async *stream() {
+        if (!called) {
+          called = true
+          yield { type: 'tool_call_delta', index: 0, callId: 'fixture', nameDelta: 'Computer', argsDelta: JSON.stringify(input) }
+          yield { type: 'message_completed', finishReason: 'tool_calls' }
+        } else yield { type: 'message_completed', finishReason: 'stop' }
+      } },
+      tools: [{ name: 'Computer', desktopTool: true, traceActions: ['run'], describe: () => 'fixture',
+        async execute(args, owner) {
+          owner.traceToolInput?.('Computer', args)
+          owner.desktopReceipt?.({ status: 'unconfirmed' })
+          owner.desktopStage?.('engine')
+          owner.desktopReceipt?.({ status: 'observed' })
+          owner.desktopEfficiencyResult?.({ mode: 'run', steps: 1, readbacks: 1, outcome: 'stopped', detail: 'PRIVATE_DETAIL' })
+          return 'PRIVATE_OUTPUT'
+        } }]
+    })
+    try {
+      await new Promise(resolve => {
+        session.on(event => { if (event.type === 'turn_finalized') resolve() })
+        session.submit('synthetic')
+      })
+    } finally { session.dispose(); await trace.shutdown() }
+  })
+  const event = report.runs[0].events.find(entry => entry.event === 'tool.Computer')
+  assert.equal(event.desktopReceipt, 'unconfirmed')
+  assert.equal(event.dispatchState, 'unconfirmed')
+  assert.equal(event.outcome, 'success')
+  assert.equal(event.desktopEfficiencyMode, 'run')
+  assert.equal(event.desktopEfficiencySteps, 1)
+  assert.equal(event.desktopEfficiencyReadbacks, 1)
+  assert.equal(event.desktopEfficiencyOutcome, 'stopped')
+  assert.equal(event.desktopEfficiencyFields, 'observeAfter,showDiff,steps')
+  const metadata = Object.assign({}, ...attributes)
+  for (const key of ['parsedFields', 'effectiveFields', 'toolFields'])
+    assert.equal(metadata[prefix + key], 'action,observeAfter,showDiff,steps')
+  assert.equal(metadata[prefix + 'unknownFieldCount'], 1)
+  assert.doesNotMatch(JSON.stringify([attributes, report]), /PRIVATE/)
+})
+
+test('desktop efficiency export validates enums and counters in stored metadata and OTLP attributes', () => {
+  const report = diagnosticReport([
+    row('tool.computer_find', 'same', {
+      [prefix + 'desktopEfficiencyMode']: 'find', [prefix + 'desktopEfficiencyOutcome']: 'completed',
+      [prefix + 'desktopEfficiencySteps']: '1', [prefix + 'desktopEfficiencyReadbacks']: '0'
+    }),
+    { ...row('tool.Computer', 'same'), metadata: {
+      desktopEfficiencyMode: 'PRIVATE_MODE', desktopEfficiencyOutcome: 'PRIVATE_OUTCOME',
+      desktopEfficiencySteps: -1, desktopEfficiencyReadbacks: 2.5, parsedFields: 'PRIVATE_FIELD,action'
+    } }
+  ], 'existing')
+  const [valid, invalid] = report.runs[0].events
+  assert.equal(valid.desktopEfficiencyMode, 'find')
+  assert.equal(valid.desktopEfficiencyReadbacks, 0)
+  assert.equal(valid.desktopEfficiencySteps, 1)
+  assert.equal(valid.desktopEfficiencyOutcome, 'completed')
+  assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE|desktopEfficiency/)
+})
+
 test('isolated ingestion rejects unauthenticated requests, never opens UI and forces capture off', async () => {
   const result=await runDiagnostic(async env=>{
     assert.equal(env.BUDINGX_LANGFUSE_CAPTURE_CONTENT,'0')

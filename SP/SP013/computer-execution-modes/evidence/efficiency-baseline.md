@@ -1,5 +1,32 @@
 # 0.13.6 桌面操作验证与配对基线
 
+## 2026-12-30 · v0.7 通用效率复测
+
+在 `673117f` 基础上迭代，Windows x64、Node.js 22.22.0。官方 DeepSeek Harness 的独立 CUA 模块和 MIT 许可与 npm 发行文件逐字节一致，详见 [复用台账](../../../../src/computer/dsh/PROVENANCE.md)。本轮未改变 master、包版本及发布配置。
+
+**复现与修正**：此前开发入口一轮的脱敏观测为 33 次模型请求和 7 次独立截图，反映可选优化未自动采用，不能作为任何其他场景的基线。新增回归先复现普通回合没有合并结果、宿主不认识 run、查找后仍拒绝有效 ID；再覆盖截图误清元素、同窗焦点未交接、查询范围不一致、Auto 置前后回读失败与未确认派发后同组继续写入。全量中另发现 `/new` 后台任务测试在实际进程退出前清理临时目录引发 EBUSY；测试现在等待并断言任务已取消，不弱化产品断言。
+
+| 验证 | 命令与实测结果 |
+| --- | --- |
+| 全量回归 | `npm test` 退出码 0，总计 2481 项，2476 通过、0 失败、5 跳过。产品回归 2261/2266，技能 11、规格 11、Langfuse 105、发布脚本 78、合并脚本 10 全通过。与专项结果存在重叠，不相加。 |
+| 构建及专项 | `npm run build` 成功。PowerShell 本次子进程设 `$env:BUDINGX_COMPUTER_E2E='1'`，执行 `node --test --test-concurrency=1 src/computer/test/efficiency-engine.test.mjs src/computer/test/efficiency-host.test.mjs src/core/test/sp013-computer-mode.test.mjs src/computer/test/computer-general-live.test.mjs src/tui/test/sp013-new-session.test.mjs scripts/langfuse/wechat-diagnose.test.mjs src/tui/test/sp007-failure-boundaries.test.mjs src/tui/test/package.test.mjs scripts/release/computer-assets.test.mjs`：119/119 通过，无跳过。 |
+| 隔离原生窗口 | 额外两轮单跑 `efficiency-engine.test.mjs`，每轮 5/5 全过。含原生安全拒绝、Auto 批次、官方 CUA 窗口对象 run。后两者各操作真实 Win32 Edit、WinForms TextBox，用 UIA 全树和夹具独立读值交叉检查。隔离桌面无系统前台，无法证明实体用户输入下的切换与并发干扰。 |
+| 跨场景 | `node scripts/eval/computer-general-live.mjs --repeat 5`：15/15 独立终态正确。使用真实 Session、OpenAI 适配器与宿主，模型响应和窗口 peer 是脚本夹具。 |
+| 安装 | `node scripts/release/pack-smoke.mjs`：318 个文件，隔离安装与 CLI 回环 smoke 通过，安装版本仍为 0.13.5，未做 npm 发布。 |
+| 门禁与诊断 | `npm run skills:check`、`npm run spec:check`、`npm run test:checks`、`node scripts/langfuse/wechat-diagnose.mjs --self-test` 通过。诊断自测用合成数据，不是外部 Langfuse 回执。 |
+
+| 脚本夹具场景 | 完成 | 每轮模型请求 / 对外工具 | 独立结果 |
+| --- | --- | --- | --- |
+| 三字段填写 | 5/5 | 3 / 2 | 控件顺序交替，3 个新值一致，未改其余字段 |
+| 点击后输入 | 5/5 | 3 / 2 | 点击后内部核对编辑框焦点，文本一次写入，末尾一次回读 |
+| 只读列表 | 5/5 | 2 / 1 | 从实际观察抽取第二项，零写入 |
+
+**复测入口**：关闭旧进程后在功能分支执行 `npm run dev`。其他工作区应先按锁文件安装依赖。普通语言发起任务即可，结束后先用 `/doctor computer` 查看这轮数据，再发下一项。正常 `/exit` 后才落本地诊断。报告中的 `desktopEfficiencyMode` 区分 run / batch、默认或显式回读及查找恢复；步骤、合并回读和停止状态分开记录。不要把批次外层调用数当原生派发次数。
+
+**UNVERIFIED**：未配置本次真实模型的计费单价上界，未发起付费调用。补齐授权的隔离模型配置和 `BUDINGX_E2E_PRICE_PER_1K_TOKENS` 等预算参数后可运行 `node --env-file=.env.e2e.local scripts/eval/computer-general-live.mjs --live --repeat 2`，仍为真实模型加隔离 peer。脚本路径不能证明自主选择、真实用户任务耗时、macOS、完整 PTC 或超越官方 Harness；相对性能仍需同机同任务配对测试。
+
+## 2026-12-29 · v0.6 历史证据
+
 基线为发布标签 `v0.13.5` 指向 `2ac8683c12c17df80f36e5c6479a87c047731a9f`。以下为 Windows x64（系统构建 26100、Node.js 26.13.0）上功能分支的验证，不是 npm 回执，也不是旧制品对照。命令均从仓库根目录执行。
 
 | 证据 | 执行与结果 | 能证明什么 |

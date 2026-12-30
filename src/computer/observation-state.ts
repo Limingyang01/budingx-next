@@ -13,7 +13,7 @@ export const observeAfterSchema = {
 
 export const batchSchema = {
   type: 'array', minItems: 1, maxItems: 20,
-  description: '仅 action=batch 时传。已观察窗口内确定的连续步骤，默认上限 12，逐步验证；只用 computer_*，不可嵌套或换窗口。',
+  description: 'action=run 或 batch。当前窗口内按序执行确定步骤，默认上限 12，不嵌套或换窗。run 示例：[{"tool":"computer_click","input":{"elementId":"当前 ID"}},{"tool":"computer_type_text","input":{"text":"草稿"}}]。可在末尾加一次观察。',
   items: { type: 'object', additionalProperties: false, required: ['tool','input'],
     properties: { tool: { type: 'string' }, input: { type: 'object' } } }
 }
@@ -34,15 +34,45 @@ export class ObservationState {
   private lastIds = new Set<string>()
   generation = 0
   incomplete = false
+  private scopedFind?: Set<string>
 
   reset() {
     this.view = this.treeId = undefined
     this.elements.clear()
     this.lastIds.clear()
     this.incomplete = false
+    this.scopedFind = undefined
   }
 
   element(id: string) { return this.elements.get(id) }
+  captureImage() {
+    this.scopedFind = undefined
+    for (const id of this.elements.keys()) {
+      if (/^uia:rt:-?\d+(?:--?\d+)+$/.test(id)) continue
+      this.lastIds.add(id)
+      this.elements.delete(id)
+    }
+  }
+  get fromFind() { return this.scopedFind !== undefined }
+  permitsFoundTarget(input: Record<string, unknown>) {
+    return !this.scopedFind || typeof input.elementId === 'string' && this.scopedFind.has(input.elementId) &&
+      !['x','y','path','coordinateSpace'].some(key => key in input)
+  }
+
+  found(rows: ElementInfo[], counters: TaskCounters, scoped: boolean) {
+    const targets = rows.filter(row => typeof row?.elementId === 'string' && row.id === row.elementId &&
+      /^uia:rt:-?\d+(?:--?\d+)+$/.test(row.elementId) && row.isEnabled !== false && !row.isOffscreen)
+    if (!targets.length) return false
+    if (!scoped) {
+      this.generation++
+      this.treeId = undefined
+      for (const row of targets) this.elements.set(row.elementId!, row)
+      return true
+    }
+    this.update({ elements: targets }, false, counters)
+    this.scopedFind = new Set(targets.map(row => row.elementId!))
+    return true
+  }
   expired(id: string) { return this.lastIds.has(id) && !this.elements.has(id) }
 
   compactSince(previous: ReadonlyMap<string, ElementInfo>) {
@@ -70,6 +100,7 @@ export class ObservationState {
 
   update(data: TreeResult, diff: boolean, counters: TaskCounters) {
     this.generation++
+    this.scopedFind = undefined
     const partial = data.truncated || data.unreadable
     this.incomplete = !!partial
     const delta = diff && !partial && !data.delta?.fallback && data.treeId && this.treeId ? data.delta : undefined

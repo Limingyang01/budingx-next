@@ -24,7 +24,7 @@ class EditFixture : Form {
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool SetWindowText(IntPtr handle, string text);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr handle, StringBuilder text, int count);
-    readonly IntPtr[] fields = new IntPtr[Environment.GetEnvironmentVariable("BUDINGX_EDIT_SCENARIO") == "host" ? 1 : 5];
+    readonly IntPtr[] fields = new IntPtr[Environment.GetEnvironmentVariable("BUDINGX_EDIT_SCENARIO") == "engine" ? 5 : 1];
     int activations, changes, focus, ticks;
     bool rewrite;
     protected override bool ShowWithoutActivation { get { return true; } }

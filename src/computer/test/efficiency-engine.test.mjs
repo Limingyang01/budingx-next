@@ -63,6 +63,9 @@ test('Windows isolated desktop: scoped observations and one verified background 
 test('Windows isolated desktop: Auto observe and Computer batch verify two real edits via the host',
   isolated, context => runIsolated(context, 'host'))
 
+test('Windows isolated desktop: DeepSeek CUA window runs two verified edits and retains its current snapshot',
+  isolated, context => runIsolated(context, 'cua'))
+
 async function runIsolated(context, scenario) {
   const home = await mkdtemp(join(tmpdir(), 'budingx-edit-'))
   const fixture = file => fileURLToPath(new URL('fixtures/' + file, import.meta.url))

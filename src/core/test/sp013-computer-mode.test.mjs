@@ -7,7 +7,7 @@ const ordinary = ['Shell', 'Browser', 'Write', 'mcp__fixture', 'Agent', 'ToolSea
 const reads = [...nativeReads].map(name => 'computer_' + name)
 const ready = { supported: true, enabled: true, hasApplications: true, platform: 'macOS' }
 
-function fixture(context, script, options = {}) {
+function fixture(context, script, { computerActions, ...options } = {}) {
   const requests = []
   const prepared = []
   const executed = []
@@ -15,14 +15,24 @@ function fixture(context, script, options = {}) {
   const tool = (name, desktopTool = false) => ({
     name, desktopTool, describe: () => name,
     async execute(input, owner) {
-      executed.push({ name, input, mode: owner.computerMode, request: owner.userRequest, turnId: owner.turnId })
+      executed.push({ name, input, mode: owner.computerMode, efficiency: owner.desktopEfficiency,
+        request: owner.userRequest, turnId: owner.turnId })
       if (name === 'Computer') owner.desktopToolsReady?.(catalog)
+      if (input.action === 'uncertain') {
+        owner.desktopReceipt?.({ status: 'unconfirmed' })
+        owner.desktopObserved?.()
+      }
       if (name === 'computer_find') throw new Error('fixture target not found')
       return 'fixture receipt: ' + name
     }
   })
   const computer = tool('Computer', true)
   const catalog = [computer, ...reads.map(name => tool(name, true)), tool('computer_click', true), tool('Shell')]
+  if (computerActions) {
+    computer.parameters = { type: 'object', properties: { action: { enum: computerActions }, steps: { type: 'array' } } }
+    catalog.splice(-1, 0, tool('computer_type_text', true), tool('computer_set_value', true),
+      { ...tool('computer_keypress', true), parameters: { properties: { thenKeys: { type: 'array' } } } })
+  }
   const session = new Session({
     provider: { async *stream(request) {
       requests.push(request)
@@ -67,6 +77,84 @@ function fixture(context, script, options = {}) {
 }
 
 const toolNames = request => (request.tools ?? []).map(tool => tool.name)
+const instructions = request => request.messages.filter(message => message.role === 'system')
+  .map(message => message.content).join('\n')
+const windows = {
+  resolveComputerCapability: () => ({ ...ready, platform: 'Windows' }),
+  computerActions: ['observe', 'batch', 'run']
+}
+
+for (const [label, text, options] of [
+  ['chat', '检查表单', {}],
+  ['/computer', '填写表单', { computerTask: true }],
+  ['combined', '用浏览器下载报表并发送给微信文件传输助手', {}],
+  ['auto', '填写表单', { computerTask: true, computerMode: 'auto' }]
+]) {
+  test(label + ' uses efficient desktop dispatch and stable Windows run guidance', async context => {
+    const run = fixture(context, [
+      { calls: [['Computer', 'observe']] }, { calls: ['computer_set_value'] }, { calls: [['Computer', 'run']] }, {}
+    ], windows)
+    await run.submit(text, options)
+    assert.deepEqual(run.executed.map(call => call.efficiency), [true, true, true])
+    if (label === 'combined') assert.ok(toolNames(run.requests[0]).includes('Browser'))
+    const prefix = instructions(run.requests[0])
+    for (const token of ['observe', 'app', 'window', 'thenKeys', '"action":"run"', '"steps":[{"tool":"computer_',
+      '"input":{', '回读', '截图', '单步', '发送', '不重放']) assert.ok(prefix.includes(token), token)
+    if (label === 'auto') assert.match(prefix, /computer_set_value.*computer_set_value/)
+    else assert.match(prefix, /computer_click.*computer_type_text/)
+    assert.doesNotMatch(prefix, /用 Computer list_windows 和 observe|cua_run_code/)
+    assert.ok(run.requests.every(request => instructions(request) === prefix))
+  })
+}
+
+test('Windows run examples and key sequences respect a restricted skill tool set', async context => {
+  const run = fixture(context, [{ calls: [['Computer', 'observe']] }, {}], windows)
+  await run.submit('填写表单', { allowedSkillTools: ['Computer', 'computer_set_value', 'computer_snapshot'] })
+  for (const request of run.requests) {
+    assert.match(instructions(request), /"action":"run".*computer_set_value/)
+    assert.doesNotMatch(instructions(request), /computer_click|computer_type_text|thenKeys/)
+  }
+})
+
+test('automatic evidence does not authorize pending actions from the same response after uncertain dispatch', async context => {
+  const run = fixture(context, [
+    { calls: [['computer_click', 'uncertain'], 'computer_set_value', 'computer_click'] },
+    { calls: ['computer_snapshot'] }, {}
+  ], windows)
+  await run.submit('check a field')
+  assert.deepEqual(run.executed.map(call => call.name), ['computer_click', 'computer_snapshot'])
+  const skipped = run.events.filter(event => event.type === 'tool_result' && event.isError)
+  assert.equal(skipped.length, 2)
+  assert.ok(skipped.every(event => event.content.includes('未派发')))
+})
+
+test('Windows run guidance requires an offered run action, desktop permission and an executing turn', async context => {
+  for (const [overrides, options] of [
+    [{ resolveComputerCapability: () => ready }, {}],
+    [{ computerActions: ['observe', 'batch'] }, {}],
+    [{ resolveComputerCapability: () => ({ ...ready, platform: 'Windows', enabled: false }) }, {}],
+    [{ permissionPolicy: { getMode: () => 'default' } }, {}],
+    [{}, { allowedSkillTools: ['Browser'] }],
+    [{}, { computerMode: 'dry-run' }]
+  ]) {
+    const run = fixture(context, [{}], { ...windows, ...overrides })
+    await run.submit('inspect', options)
+    assert.doesNotMatch(instructions(run.requests[0]), /"action":"run"/)
+  }
+})
+
+test('dry-run cannot opt into efficiency or run a sequence, and ordinary tools get no desktop flag', async context => {
+  const run = fixture(context, [
+    { calls: [['Computer', 'observe'], ['Computer', 'run'], 'computer_snapshot'] }, {},
+    { calls: ['Browser', 'Shell'] }, {}
+  ], windows)
+  await run.submit('inspect', { computerMode: 'dry-run' })
+  await run.submit('ordinary')
+  assert.deepEqual(run.executed.map(call => [call.name, call.efficiency]), [
+    ['Computer', false], ['computer_snapshot', false], ['Browser', undefined], ['Shell', undefined]
+  ])
+  assert.doesNotMatch(instructions(run.requests[0]), /thenKeys|回读|computer_click/)
+})
 
 for (const mode of ['auto', 'dry-run']) {
   test(mode + ' limits the provider and dispatch before and after desktop tool expansion', async context => {

@@ -59,10 +59,11 @@ import type {
   ModelProvider,
   ReasoningEffort,
   ToolCall,
-  ToolFragment
+  ToolFragment,
+  ToolSpec
 } from './provider.js'
 import { assembleToolCalls, parseToolArguments } from './tool-calls.js'
-import { engineMetadata, browserMetrics, argumentMetadata, failureMetadata, fieldShape, metadata as traceMetadata } from './tool-diagnostics.js'
+import { engineMetadata, browserMetrics, argumentMetadata, desktopEfficiencyMetadata, failureMetadata, fieldShape, metadata as traceMetadata } from './tool-diagnostics.js'
 import type { ToolSearchController } from './tool-search.js'
 import { sliceToolOutput } from './tools.js'
 import type {
@@ -263,7 +264,8 @@ type ActiveTurn = {
   traceRoot?: TraceHandle
 }
 
-type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'automation' | 'tools' | 'allowedSkillTools' | 'frozenToolNames' | 'computerMode'>
+type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'automation' | 'tools' | 'allowedSkillTools' |
+  'restrictDesktopExpansion' | 'frozenToolNames' | 'computerMode'>
 
 export type ComputerUsageSummary = {
   sessionId: string
@@ -286,6 +288,29 @@ const dryRunActions = new Set(['observe', 'windows', 'list_windows', 'select', '
 function computerToolAllowed(mode: ComputerMode, tool: ToolHandler): boolean {
   return mode === 'normal' || ((tool.name === 'Computer' || !!tool.desktopTool) &&
     (mode !== 'dry-run' || dryRunTools.has(tool.name)))
+}
+
+function computerActions(tool?: ToolSpec): readonly string[] {
+  const properties = tool?.parameters?.properties as { action?: { enum?: unknown } } | undefined
+  const actions = properties?.action?.enum
+  return Array.isArray(actions) ? actions : []
+}
+
+function windowsEfficiencyGuide(scope: RequestScope, actions: readonly string[]): string {
+  const allows = (name: string) => !scope.restrictDesktopExpansion || scope.allowedSkillTools?.has(name)
+  const example = scope.computerMode === 'normal' && allows('computer_click') && allows('computer_type_text')
+    ? '{"action":"run","steps":[{"tool":"computer_click","input":{"elementId":"<输入框ID>"}},{"tool":"computer_type_text","input":{"text":"示例"}}]}'
+    : allows('computer_set_value')
+      ? '{"action":"run","steps":[{"tool":"computer_set_value","input":{"elementId":"<字段一ID>","value":"甲"}},{"tool":"computer_set_value","input":{"elementId":"<字段二ID>","value":"乙"}}]}'
+      : undefined
+  return 'Windows 桌面：优先一次 Computer observe（传 app 或已知 window），不要依次 list_windows、select、activate、snapshot。复用已观察的授权窗口。' +
+    '同窗确定的多步操作优先一次 Computer action="run"，复用 CUA 窗口对象执行序列，按需在末尾加一次只读观察。' +
+    'steps 数组只用本轮允许的原生工具和最新观察的控件 ID，不传代码。' +
+    (actions.includes('batch') ? 'batch 采用相同结构，需逐步校验时使用。' : '') +
+    (example ? '例如 Computer ' + example + '。' : '') +
+    (allows('computer_keypress') ? '连续确定的按键可单独用 computer_keypress 的 thenKeys 合并。' : '') +
+    '先看动作回执和默认回读，证据足够不重复截图或快照。' +
+    '需判断、切窗、发送或提交时必须单步核实；结果不明或回读失败只观察，不重放。'
 }
 
 function computerUsage(sessionId: string, turn: ActiveTurn): ComputerUsageSummary {
@@ -1539,8 +1564,7 @@ export class Session {
       /发给|发送给|传给|发至|发送至|send|share/i.test(request)
   }
 
-  private computerReady(): boolean {
-    const capability = this.options.resolveComputerCapability?.()
+  private computerReady(capability = this.options.resolveComputerCapability?.()): boolean {
     return !!capability?.supported && capability.enabled && capability.hasApplications !== false &&
       this.options.permissionPolicy?.getMode() === 'full_access' && !this.planMode.active
   }
@@ -2192,7 +2216,9 @@ export class Session {
             '执行还要求完全权限、支持工具调用的模型和解锁的交互桌面。' +
             (computerCapability.enabled && (!scope.allowedSkillTools || scope.allowedSkillTools.has('Computer'))
               ? '复合任务可交替使用 Browser 和 Computer。预计需要桌面接管网页时，新开浏览器用 headless=false；已有无头会话不能直接接管，也不要假定其他窗口共享登录态。' +
-                'Browser 无法定位、按键不支持或只有动态下载菜单时，不重复失败调用。搜索优先用 fill 替换，按页面要求提交或点击搜索按钮，核对结果。用 Computer list_windows 和 observe 核对已授权的同一可见窗口与页面，再按用户目标操作。切回 Browser 先 snapshot。' +
+                'Browser 无法定位、按键不支持或只有动态下载菜单时，不重复失败调用。搜索优先用 fill 替换，按页面要求提交或点击搜索按钮，核对结果。用 Computer ' +
+                (computerCapability.platform === 'Windows' ? 'observe' : 'list_windows 和 observe') +
+                ' 核对已授权的同一可见窗口与页面，再按用户目标操作。切回 Browser 先 snapshot。' +
                 '在已授权的隔离浏览器导出文件时，对实际触发导出的点击或按键传 expectDownload=true，支持同源 Blob、登录态和 XLSX。pending 时用 waitDownload，已验证的完成回执直接使用 artifact.path，无需重复查状态。不要搜索浏览器历史数据库或凭据，不要复用旧文件或重复提交。' +
                 '跨应用传文件时只用已确认的实际文件，如下载成功的 artifact.path，核对用户指定的应用、收件人和附件后再发送，分步报告未完成项。'
               : '') +
@@ -2240,6 +2266,11 @@ export class Session {
             description
           }
         })
+      if (computerCapability?.platform === 'Windows' && scope.computerMode !== 'dry-run' && this.computerReady(computerCapability)) {
+        const actions = computerActions(request.tools.find(tool => tool.name === 'Computer'))
+        if (actions.includes('observe') && actions.includes('run'))
+          request.messages.push({ role: 'system', content: windowsEfficiencyGuide(scope, actions) })
+      }
     }
     return request
   }
@@ -2339,10 +2370,8 @@ export class Session {
         const computer = request.tools?.find(tool => tool.name === 'Computer')
         turn.computerOffered = !!computer
         if (modelTrace) {
-          const props = computer?.parameters?.properties as { action?: { enum?: unknown } } | undefined
-          const actions = props?.action?.enum
           this.traceAttributes(modelTrace, traceMetadata({
-            computerOffered: !!computer, openConversationOffered: Array.isArray(actions) && actions.includes('open_conversation')
+            computerOffered: !!computer, openConversationOffered: computerActions(computer).includes('open_conversation')
           }))
         }
         const usageIndex = turn.requestUsage.push(undefined) - 1
@@ -2686,9 +2715,16 @@ export class Session {
     calls: ToolCall[]
   ): Promise<{ cancelled?: boolean; error?: ErrorInfo }> {
     let index = 0
+    const unresolved = () => (turn.desktopReceipts?.unconfirmed ?? 0) + (turn.desktopReceipts?.unknown ?? 0)
+    const initialUnresolved = unresolved()
     while (index < calls.length) {
       if (turn.controller.signal.aborted) return { cancelled: true }
       const call = calls[index]
+      if (unresolved() > initialUnresolved) {
+        this.pushToolResult(turn, call.id, '未派发：上一项桌面操作结果未确认。请先核对返回的观察，不要重放已派发动作。', true)
+        index++
+        continue
+      }
       const handler = this.toolsForTurn(turn).find((tool) => tool.name === call.name)
       // SP007 SA-05/SA-15：连续且全部 concurrencySafe 的调用并行成组（D6 范围限定），
       // 其余工具保持顺序。结果按调用原序回灌；审批由串行队列保证弹窗不竞争。
@@ -3086,12 +3122,16 @@ export class Session {
     let errorCode: string | undefined
     let publicReason: string | undefined
     let desktopObserved = false
+    let desktopReceipt: keyof NonNullable<ActiveTurn['desktopReceipts']> | undefined
     let windowUnavailable = false
     let pickerPhase: string | undefined
     let startedAt: number | undefined
     try {
       const toolContext: ToolContext = {
         computerMode: turn.computerMode,
+        desktopEfficiency: handler.desktopTool ? turn.computerMode !== 'dry-run' : undefined,
+        desktopEfficiencyResult: handler.desktopTool && toolTrace
+          ? result => diagnostic(desktopEfficiencyMetadata(result)) : undefined,
         desktopRecoveryFrame: handler.desktopTool && turn.snapshot?.capabilities.vision !== false &&
           turn.frozenToolNames?.has('computer_screenshot') &&
           (!turn.allowedSkillTools || turn.allowedSkillTools.has('computer_screenshot'))
@@ -3170,7 +3210,8 @@ export class Session {
           diagnostic({ toolFields: shape.fields, toolTypes: shape.types, toolUnknownCount: shape.unknown })
         } : undefined,
         desktopStage: handler.desktopTool && toolTrace ? stage => diagnostic({
-          stage, ...(stage === 'engine' || stage === 'activation' ? { engineCalled: true, dispatchState: 'engine_requested' } : {})
+          stage, ...(stage === 'engine' || stage === 'activation'
+            ? { engineCalled: true, dispatchState: desktopReceipt ?? 'engine_requested' } : {})
         }) : undefined,
         browserTask: turn.browserTask,
         vision: turn.snapshot?.capabilities.vision,
@@ -3190,6 +3231,8 @@ export class Session {
         } : undefined,
         desktopReceipt: receipt => {
           if (!handler.desktopTool) return
+          if (desktopReceipt && receipt.status === 'observed' && desktopReceipt !== 'observed') return
+          desktopReceipt = receipt.status
           turn.desktopReceipts ??= { observed: 0, sent: 0, unconfirmed: 0, not_dispatched: 0, unknown: 0 }
           turn.desktopReceipts[receipt.status]++
           if (macDesktop && (receipt.status === 'sent' || receipt.status === 'observed'))
@@ -3285,7 +3328,8 @@ export class Session {
       if (call.name === 'Browser' && turn.computerOffered && owner.permissionMode === 'full_access' &&
           ['BROWSER_UNSUPPORTED', 'BROWSER_INVALID_SELECTOR', 'BROWSER_ELEMENT_NOT_FOUND'].includes(errorCode)) {
         turn.browserHandoff = 'awaiting_observation'
-        const recovery = '不要重复原调用。若 Browser 无法完成，先用 Computer windows、select 和 observe 确认同一已授权可见页面及焦点。' +
+        const observe = this.options.resolveComputerCapability?.().platform === 'Windows' ? 'observe' : 'windows、select 和 observe'
+        const recovery = '不要重复原调用。若 Browser 无法完成，先用 Computer ' + observe + ' 确认同一已授权可见页面及焦点。' +
           '确认尚未执行后，用可用的 computer_keypress 或 computer_click 完成该步骤，再观察验证。只观察不算完成。禁止绕过权限或重复导出、发送。'
         try {
           const detail = JSON.parse(content)

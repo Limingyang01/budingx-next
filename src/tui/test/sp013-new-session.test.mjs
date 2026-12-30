@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { ConfigStore } from '../dist/storage/config-store.js'
 import { createProfile } from '../dist/storage/profiles.js'
@@ -326,7 +327,11 @@ test('AC-12.3 a running background shell blocks /new and remains independently s
     assert.equal(session.id, 'original')
     assert.equal(runtime.taskPanel.list().find(row => row.id === task.id)?.status, 'running')
   } finally {
-    runtime.taskPanel.stop(task)
+    assert.equal(runtime.taskPanel.stop(task).result, 'requested')
+    const deadline = performance.now() + 8000
+    const status = () => runtime.taskPanel.list().find(row => row.id === task.id)?.status
+    while (status() === 'running' && performance.now() < deadline) await delay(25)
+    assert.equal(status(), 'cancelled')
   }
 })
 

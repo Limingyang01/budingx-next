@@ -38,8 +38,17 @@ export type TransferDiagnostics = {
 
 export type ComputerMode = 'normal' | 'auto' | 'dry-run'
 
+export type DesktopEfficiencyResult = {
+  mode: 'run' | 'auto_readback' | 'explicit_readback' | 'batch' | 'find'
+  steps: number
+  readbacks: number
+  outcome: 'completed' | 'stopped' | 'failed'
+}
+
 export type ToolContext = {
   computerMode?: ComputerMode
+  desktopEfficiency?: boolean
+  desktopEfficiencyResult?(result: DesktopEfficiencyResult): void
   downloadReceipt?(receipt: {
     source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
     state: 'completed' | 'failed' | 'cancelled' | 'timeout' | 'pending' | 'armed' | 'triggered' | 'waiting' | 'dispatched' | 'downloading' | 'validating' | 'publishing' | 'unconfirmed'

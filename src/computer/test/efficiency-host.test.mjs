@@ -4,16 +4,28 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { encodePng } from '../../tui/dist/imaging/png.js'
-import { COMPUTER_ERROR } from '../../tui/dist/computer/errors.js'
+import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js'
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
 import { formatEfficiencyReport } from '../../tui/dist/computer/efficiency-report.js'
 import { Session } from '../../tui/dist/core/session.js'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 
 const prefix = 'windows_computer_use_'
 const fields = ['uia:rt:1-2', 'uia:rt:1-3', 'uia:rt:1-4']
 const steps = fields.map(elementId => ({ tool: 'computer_set_value', input: { elementId, value: 'private-text' } }))
 const batch = { action: 'batch', steps }
+
+test('the shipped DeepSeek Harness facade and MIT notice match the pinned official distribution', () => {
+  for (const [path, sha] of Object.entries({
+    'api.js': 'c95c3c3117464955cccbed8828a8c7e8ccadd3b4fd0cafca6b34dce8d1c68036',
+    LICENSE: 'ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be'
+  })) {
+    const file = readFileSync(new URL('../../tui/dist/computer/dsh/' + path, import.meta.url))
+    assert.equal(createHash('sha256').update(file).digest('hex'), sha)
+  }
+})
 
 async function fixture(context, mode = 'normal', foreground = true, platform = 'win32') {
   const home = await mkdtemp(join(tmpdir(), 'desktop-steps-'))
@@ -30,7 +42,7 @@ async function fixture(context, mode = 'normal', foreground = true, platform = '
       inspectWindow: async () => state.inspect?.() ?? { ...window }, hasProtectedContent: async () => false, stop() {}, close() {} }),
     overlay: () => ({ show() {}, close() {} }),
     connect: async () => ({ platformLabel: 'Windows', tools: ['snapshot','screenshot','set_value','click','type_text',
-      'invoke','accessibility_tree','activate_window'].map(short => ({ name: prefix + short, inputSchema: { type: 'object', properties: {} } })),
+      'invoke','accessibility_tree','activate_window','find','keypress','scroll','element_info'].map(short => ({ name: prefix + short, inputSchema: { type: 'object', properties: {} } })),
       async callTool(name, args) {
         const short = name.replace(prefix, '')
         state.calls.push({ short, args })
@@ -40,7 +52,9 @@ async function fixture(context, mode = 'normal', foreground = true, platform = '
           { type: 'image', mimeType: 'image/png', data: encodePng(10, 10, Buffer.alloc(400)).toString('base64') }
         ] }
         const elements = state.fields.map(id => ({ id, value: '', controlType: 'Edit', isEnabled: true }))
-        const data = state.reply?.(short, args) ?? (short === 'snapshot' ? { elements }
+        const data = state.reply?.(short, args) ?? (short === 'element_info' ? {
+          element: { id: args.elementId ?? fields[0], hasKeyboardFocus: true, controlType: 'Edit', isEnabled: true }
+        } : short === 'snapshot' ? { elements }
           : short === 'accessibility_tree' ? { treeId: 'tree' + state.calls.length, tree: { id: 'root', children: elements } }
           : { verification: 'observed' })
         return { content: [{ type: 'text', text: JSON.stringify({ ok: true, ...data }) }] }
@@ -53,6 +67,186 @@ async function fixture(context, mode = 'normal', foreground = true, platform = '
   const observe = () => run('Computer', { action: 'observe' })
   return { host, state, run, observe, ctx }
 }
+
+test('run retains the DSH window object and inspects only the final state for a click and text input', async context => {
+  const { run, observe, state, host } = await fixture(context)
+  await observe()
+  const diagnostics = []
+  const result = JSON.parse(await run('Computer', { action: 'run', steps: [
+    { tool: 'computer_click', input: { elementId: fields[0] } },
+    { tool: 'computer_type_text', input: { text: 'draft' } }
+  ] }, { desktopEfficiencyResult: value => diagnostics.push(value) }))
+  assert.equal(result.completed, 2)
+  assert.equal(result.ok, true)
+  assert.ok(result.observation)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot','click','element_info','type_text','accessibility_tree'])
+  assert.equal(host.efficiency('owner').steps, 3)
+  assert.equal(host.efficiency('owner').readbacks, 1)
+  assert.equal(diagnostics.at(-1).mode, 'run')
+  assert.doesNotMatch(JSON.stringify(result), /draft/)
+})
+
+test('run supports image click then text and returns one explicit final screenshot', async context => {
+  const { run, state } = await fixture(context)
+  await run('computer_screenshot', {})
+  const result = await run('Computer', { action: 'run', steps: [
+    { tool: 'computer_click', input: { coordinateSpace: 'image', x: 2, y: 3 } },
+    { tool: 'computer_type_text', input: { text: 'abc' } },
+    { tool: 'computer_screenshot', input: {} }
+  ] })
+  assert.equal(result.images.length, 1)
+  assert.equal(JSON.parse(result.text).completed, 3)
+  assert.deepEqual(state.calls.map(call => call.short), ['screenshot','click','element_info','type_text','screenshot'])
+  assert.equal(state.calls[1].args.x, 60)
+  assert.equal(state.calls[1].args.y, 40)
+})
+
+test('a sent click without verified keyboard focus never dispatches text, even within one window', async context => {
+  const { run, state, observe } = await fixture(context)
+  await observe()
+  state.reply = short => short === 'element_info'
+    ? { element: { id: fields[0], hasKeyboardFocus: false, controlType: 'Edit', isEnabled: true } }
+    : { verification: 'sent' }
+  const attempt = { action: 'run', steps: [
+    { tool: 'computer_click', input: { elementId: fields[0] } },
+    { tool: 'computer_type_text', input: { text: 'draft' } }
+  ] }
+  const result = JSON.parse(await run('Computer', attempt))
+  assert.equal(result.ok, false)
+  assert.equal(result.stoppedReason, 'focus_unconfirmed')
+  assert.equal(state.calls.filter(call => call.short === 'type_text').length, 0)
+})
+
+test('Auto reads back against the revalidated foreground target after consent', async context => {
+  const { state, run, observe } = await fixture(context, 'auto', false)
+  await observe()
+  state.decision = 'allow-once'
+  const result = await run('computer_click', { x: 55, y: 40 }, { desktopEfficiency: true, vision: true })
+  assert.equal(result.images?.length, 1)
+  assert.deepEqual(state.calls.slice(-4).map(call => call.short), ['BudingxActivate','snapshot','click','screenshot'])
+})
+
+test('find can supply a fresh target for run but a scoped search cannot arm global typing', async context => {
+  const { state, run, observe } = await fixture(context)
+  const fresh = 'uia:rt:3-2'
+  state.reply = short => short === 'find' ? { results: [{ id: fresh, isEnabled: true }] } : undefined
+  await run('computer_find', { query: 'fresh' })
+  const input = { action: 'run', steps: [{ tool: 'computer_click', input: { elementId: fresh } },
+    { tool: 'computer_type_text', input: { text: 'draft' } }] }
+  await assert.rejects(run('Computer', input))
+  assert.equal(state.calls.length, 1)
+  await observe()
+  await run('computer_find', { query: 'fresh' })
+  const result = JSON.parse(await run('Computer', input))
+  assert.equal(result.ok, true)
+})
+
+test('run refuses hidden targets, code, arbitrary keys and risky follow-ups before any effect', async context => {
+  const { run, observe, state } = await fixture(context)
+  await observe()
+  for (const input of [
+    { code: 'process.exit()' },
+    { steps: [steps[0], { tool: 'computer_type_text', input: { text: 'ok', nativeWindowHandle: 5 } }] },
+    { steps: [steps[0], { tool: 'computer_keypress', input: { keys: ['enter'] } }] },
+    { steps: [{ tool: 'computer_keypress', input: { keys: ['ctrl', 'l'] } }] },
+    { steps: [steps[0], { tool: 'computer_click', input: { x: 24, y: 20 } }] }
+  ]) await assert.rejects(run('Computer', { action: 'run', ...input }))
+  assert.equal(state.calls.length, 1)
+})
+
+test('run stops at the first uncertain input and cannot spill into another window', async context => {
+  const { run, state, observe } = await fixture(context)
+  await observe()
+  state.reply = short => short === 'click' ? { verification: 'unconfirmed' } : undefined
+  const result = JSON.parse(await run('Computer', { action: 'run', steps: [
+    { tool: 'computer_click', input: { elementId: fields[0] } },
+    { tool: 'computer_type_text', input: { text: 'must not dispatch' } }
+  ] }))
+  assert.equal(result.ok, false)
+  assert.equal(result.skipped, 1)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot','click'])
+})
+
+test('ordinary model actions return usable evidence by default; false opts out; unknown writes never replay', async context => {
+  const { run, state, observe } = await fixture(context)
+  const model = { desktopEfficiency: true, vision: true }
+  await observe()
+  const click = await run('computer_click', { x: 45, y: 56 }, model)
+  assert.equal(click.images?.length, 1)
+  assert.equal(JSON.parse(click.text).readback.mode, 'screenshot')
+  await run('computer_keypress', { keys: ['down'], observeAfter: false }, model)
+  assert.equal(state.calls.at(-1).short, 'keypress')
+  state.reply = short => short === 'type_text' ? { verification: 'unconfirmed' } : undefined
+  const entered = await run('computer_type_text', { text: 'value' }, model)
+  assert.match(JSON.parse(entered.text).receipt, /unconfirmed/)
+  assert.equal(entered.images.length, 1)
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot','click','screenshot','keypress','type_text','screenshot'])
+})
+
+test('find refreshes only verified RuntimeIds after a refused write, not coordinates or unrelated elements', async context => {
+  const { run, state, observe } = await fixture(context)
+  await observe()
+  state.reply = short => {
+    if (short === 'set_value') throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED)
+  }
+  await assert.rejects(run('computer_set_value', steps[0].input), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  state.reply = short => short === 'find' ? { results: [{ id: fields[1], isEnabled: true }] } : undefined
+  await run('computer_find', { query: 'Editor' })
+  await assert.rejects(run('computer_click', { x: 44, y: 35 }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await assert.rejects(run('computer_set_value', steps[0].input), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  await run('computer_set_value', steps[1].input)
+  assert.equal(state.calls.at(-1).args.elementId, fields[1])
+  assert.equal(state.calls.filter(call => call.short === 'set_value').length, 2)
+})
+
+test('an image-only capture retains window-scoped RuntimeIds without refreshing expired elements', async context => {
+  const { run, state, observe } = await fixture(context)
+  await observe()
+  await run('computer_screenshot', {})
+  await run('computer_click', { elementId: fields[0] })
+  state.fields = fields.slice(1)
+  await observe()
+  await run('computer_screenshot', {})
+  await assert.rejects(run('computer_click', { elementId: fields[0] }), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  assert.equal(state.calls.filter(call => call.short === 'click').length, 1)
+})
+
+test('evidence after an uncertain input never authorizes unrelated targets via find', async context => {
+  const { run, state, observe } = await fixture(context)
+  await observe()
+  state.reply = short => short === 'type_text' ? { verification: 'unconfirmed' } : { results: [{ id: fields[0] }] }
+  await run('computer_type_text', { text: 'uncertain' })
+  await run('computer_find', { query: 'found' })
+  await assert.rejects(run('computer_set_value', steps[0].input), { code: COMPUTER_ERROR.STALE_ELEMENT })
+  assert.equal(state.calls.length, 3)
+})
+
+test('a later rejected or truncated find cannot keep a previously scoped write alive', async context => {
+  const { run, state } = await fixture(context)
+  state.reply = () => ({ results: [{ id: fields[0] }] })
+  await run('computer_find', { query: 'fresh' })
+  state.reply = () => ({ results: [{ id: fields[0] }], truncated: true })
+  await run('computer_find', { query: 'incomplete' })
+  await assert.rejects(run('computer_set_value', steps[0].input))
+  assert.equal(state.calls.length, 2)
+})
+
+test('run handles navigation and scroll on the pinned image and refuses a mid-sequence surface switch', async context => {
+  const { run, state } = await fixture(context)
+  const press = { tool: 'computer_keypress', input: { keys: ['down'] } }
+  const scroll = { tool: 'computer_scroll', input: { x: 3, y: 4, coordinateSpace: 'image', deltaY: 120 } }
+  await run('computer_screenshot', {})
+  const first = JSON.parse(await run('Computer', { action: 'run', steps: [scroll, scroll] }))
+  assert.equal(first.completed, 2)
+  assert.deepEqual(state.calls.map(call => call.short), ['screenshot','scroll','scroll','accessibility_tree'])
+  state.reply = short => {
+    if (short === 'keypress') state.window = { ...state.window, hwnd: 'another' }
+  }
+  state.inspect = () => state.window
+  const interrupted = JSON.parse(await run('Computer', { action: 'run', steps: [press, press] }))
+  assert.equal(interrupted.ok, false)
+  assert.equal(state.calls.filter(call => call.short === 'keypress').length, 1)
+})
 
 test('dry-run pins mode, filters tools and cannot activate, write, launch or request access', async context => {
   const { host, state, run, observe } = await fixture(context, 'dry-run', false)

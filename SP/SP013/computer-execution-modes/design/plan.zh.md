@@ -8,17 +8,17 @@
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
-**Spec**　[design.zh.md](design.zh.md) v0.6；需求 [requirements.md](../requirements.md)
+**Spec**　[design.zh.md](design.zh.md) v0.7；需求 [requirements.md](../requirements.md)
 
 ## Global Constraints
 
 - 工作分支 `feature/SP013/0.13.6-computer-efficiency`，基线 master `2ac8683`；实施前核对 `git status --short`，保留用户未提交改动；每个任务完成后本地提交（中文提交说明），不自动合入 master、推送、打标签、发布或清理分支/worktree，除非用户明确授权。
 - 不改现有权限模型：不新增系统输入授权、审批类型、子智能体权限规则或确认弹窗；继续使用应用授权、完全权限门禁、Computer Use 总开关、既有单次前台确认、停止/撤权/接管、敏感界面/高影响规则与每轮 120 步/15 分钟上限。
-- 不引入 PTC/任意代码执行、Python、MCP 服务、常驻服务、实时预览、动画或新运行时依赖；不替换引擎。Windows 只在已登记的 MIT 源码快照内适配后台原生写入；保留原许可和来源，macOS helper 不改。
+- 不引入 PTC/任意代码执行、Python、MCP 服务、常驻服务、实时预览或动画；v0.7 加入官方对象模块所需的 Zod，不替换引擎。Windows 后台原生写入继续复用已登记的社区引擎，操作对象直接复用 MIT 授权的 DeepSeek Harness 独立模块；保留原许可和来源，macOS helper 不改。
 - 测试命令以真实 `package.json` 为准：修改 TypeScript 后先 `npm run build`（产物在 `src/tui/dist`），再运行 `node --test …`；不手改 `dist`；不提交依赖、日志、截图、凭据、缓存或构建产物。
 - 测试只用临时 home/临时配置与合成夹具窗口；禁止读取或操作用户真实 API Key、会话、微信/邮件/终端/密码管理器；不得把历史成绩当作本次通过证明。
 - 用户可见命令新增 `/computer --auto`、`--dry-run`、`--quick …`、`--` 转义与 `/doctor computer`；保持既有 `/computer status|stop|revoke|allow|resolve` 与 `/computer <任务>` 行为。不在输入框上方新增被动提示行。
-- 许可：仅参考官方 DSH CUA 的机制；若实施时直接复用 MIT 代码，按 AGENTS 规则保留版权声明与许可文本，并在 `THIRD-PARTY-NOTICES.md` 与来源台账登记来源/版本/改动范围。本计划不复制官方代码。
+- 许可：直接复用官方 DSH CUA 对象 API，按 AGENTS 规则保留版权声明与许可文本，并在 `THIRD-PARTY-NOTICES.md` 与来源台账登记来源/版本/改动范围。v0.7 的官方代码与原许可按字节校验，禁止替换为本仓许可。
 - 效率数字均为待验证预估，只有实际运行的配对基准才可报告为结果；缺少环境/真实模型时标 `UNVERIFIED` 并记录恢复条件。
 
 ## 执行依赖与验收索引（v0.6）
@@ -38,7 +38,7 @@
 ## Review Focus
 
 1. `batch` 中途失败、超时、取消或结果未知时：后续步骤零派发、已成功步骤保留、永不自动重试或换路径。
-2. 不传 `observeAfter`/`showDiff` 时，旧工具参数与正常返回保持兼容；回读/增量观察失败不能改变已派发动作的语义。
+2. 不传 `observeAfter`/`showDiff` 且未启用模型效率信号时，旧工具参数与正常返回保持兼容；回读/增量观察失败不能改变已派发动作的语义。
 3. `--auto` 下后台语义写入不激活、不占用全局焦点/指针/剪贴板；需要前台时必须先走既有单次确认，任何拒绝/跳过/超时路径零激活零输入；不新增任何权限类型。
 4. `showDiff` 与观察复用失效后旧元素 ID/旧坐标零误派发，截断/不可读/回退完整树时不得把「缺失」当「不存在」。
 5. 快捷操作与 `/doctor computer` 不创建模型回合、不增加模型请求/Token；截图不落盘、不进模型附件；摘要、日志与工具结果不含输入内容、标题、路径、控件值、截图内容或凭据。
@@ -211,7 +211,7 @@
   - 返回文本统一为 JSON 字符串：`{ receipt: <原工具结果文本>, observation: <回读文本>, readback: { mode: 'compact' | 'full' | 'screenshot', error?: string } }`（若原结果非字符串则包装为字符串；回读图片附在 ToolResult.images）。回读更新 `task.needsObservation`/`observedBounds`/截图帧与观察代次，旧观察 ID 失效。
 - [ ] **Step 1: 写失败测试** `efficiency-observe-after.test.mjs`
   - 一次 `computer_set_value`（带 `observeAfter: true`）的 fake peer 调用序列为 `set_value` 后恰好一次 `accessibility_tree`（或声明的回退快照），返回 JSON 含 `receipt`、`observation`、`readback.mode==='compact'`，`task.steps` 只加一次；随后可直接用新观察继续动作。
-  - 不传 `observeAfter` 时 peer 调用与结果与旧用例一致（旧用例全部继续通过）。
+  - 低层无效率标志且不传 `observeAfter` 时 peer 调用与结果与旧用例一致（旧用例全部继续通过）。
   - 非法 `observeAfter` 在派发前被拒（引擎调用 0）；`screenshot` 模式返回图片且模型不支持视觉时不强行请求图片；`full` 使用 snapshot；回读抛错时原动作结果仍在、`readback.error` 存在且不重复派发。
   - 回读后旧元素 ID/旧截图失效（用另一个动作验证 `STALE_ELEMENT` 且零派发）。
 - [ ] **Step 2: 运行确认失败**
@@ -484,7 +484,7 @@
   - `node --test src/computer/test/efficiency*.test.mjs src/computer/test/task-args.test.mjs src/computer/test/quick*.test.mjs src/computer/test/windows-mcp.test.mjs src/computer/test/config.test.mjs src/computer/test/native-recovery.test.mjs src/computer/test/macos-engine.test.mjs src/core/test/sp013*.test.mjs src/tui/test/sp013*.test.mjs`
   - 按环境执行 `npm test`（或届时配置的合并门禁）与 `npm run spec:check`、`npm run skills:check`；记录真实数量/退出码。环境不允许的真机/live 层单列 UNVERIFIED（恢复条件：具备隔离桌面/授权模型后按 Task 10 运行）。
 - [ ] **Step 2: 对照设计检查**
-  - 逐条核对 AC-06.1–AC-12.3 与 TC-06-01–TC-12-03：每条至少有实现/测试或明确 UNVERIFIED；确认未新增权限/审批类型、未改默认关闭与预算、未引入新依赖/外部服务、未把被动提示塞进输入区上方；确认 `/new` 与 `/clear`/`/reset` 语义分界、旧会话恢复、忙时拒绝与失败回滚有测试证据。
+  - 逐条核对 AC-06.1–AC-12.3 与 TC-06-01–TC-12-03：每条至少有实现/测试或明确 UNVERIFIED；确认未新增权限/审批类型、未改默认关闭与预算、新增依赖仅 Zod，未引入新的外部服务、未把被动提示塞进输入区上方；确认 `/new` 与 `/clear`/`/reset` 语义分界、旧会话恢复、忙时拒绝与失败回滚有测试证据。
   - 核对 Task 1–11 的接口名、参数名、返回形状一致（`normalizeObserveAfter`/`normalizeBatchSteps`/`dryRunAllowsTool`/`autoBackgroundAllowsTool`/`toolsFor`/`confirmForeground`/`efficiency`/`computerUsageSummary`/`formatEfficiencyReport`/`createQuickScrollGate`/`summarizeRuns`/`newSession`/`resetForNewSession`/`SessionStore.create`）。
 - [ ] **Step 3: 更新文档**
   - 同步 `PRODUCT.md` 对应章节（命令表/使用说明/限制/诊断，含 `/new` 新会话语义与 `/clear`、`/reset` 区别）与 `src/tui/README.md`；在 `STATUS.md` 与 `SP/SP013/requirements-summary.md` 记录实现、测试证据、未验证项、分支与提交范围；若任务仅为文档/计划阶段，不填实现 PASS。
@@ -498,6 +498,13 @@
   ```
 
 ---
+
+## 通用效率增量（v0.7）
+
+- [x] G1（06/07）：`src/computer/dsh/` 保留官方 API、许可、来源和哈希，`src/computer/cua-program.ts` 适配 CUA 窗口对象；`scripts/build-assets.mjs` 与制品白名单保证打包。只在 Windows 的已授权宿主 dispatch，不直接使用另一个 Agent 或任意代码执行器。
+- [x] G2（06/07）：`src/computer/windows-mcp.ts`、`observation-state.ts` 增加 run、默认回读、查找恢复与图/树独立失效。先验证旧主机拒绝 run、无合并、有效查找后仍失效；再以 `efficiency-host.test.mjs` 覆盖导航、滚动、表单、按控件和图片坐标输入、撤销与失效。
+- [x] G3（10）：Core 依据本轮真实工具和平台注入稳定指导，`desktopEfficiency` 和 `desktopEfficiencyResult` 对接单步和序列，脱敏元数据在 `scripts/langfuse/wechat-diagnose.mjs` 投影。检验禁用、预演、受限技能、普通及混合任务、输入值不泄漏。
+- [x] G4（11）：`node scripts/eval/computer-general-live.mjs --repeat 5` 验证三类输入和终态。Windows 另用 `BUDINGX_COMPUTER_E2E=1` 单独跑 `efficiency-engine.test.mjs`，不自动开启实体桌面。真实模型需要隔离测试的授权预算和价格上界；没有时保持 UNVERIFIED。
 
 ## 实际实施与验证入口
 

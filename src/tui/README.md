@@ -79,6 +79,7 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /model NAME — switch the model; the conversation is kept and the switch applies from the next turn
 - /clear or /reset — clear the current conversation without changing its identity (input history and pending prompts remain)
 - /new — start an independent session when idle; resume saved sessions with /resume (0.13.6 feature branch, not released)
+- On the 0.13.6 feature branch, ordinary Windows turns use automatic readback and can group scoped window actions through the DeepSeek Harness CUA object API (MIT; Zod 4.6.6). No unrestricted code evaluation or new permission system.
 - /computer --auto <task> or --dry-run <task> — prefer verified Windows background edits or preview existing authorized windows without acting. Use -- before literal flags.
 - /computer --quick screenshot or --quick scroll up/down — local capture summary or one confirmed Windows scroll on the observed window. No model call.
 - /doctor computer — last desktop task metrics. The optional computer.json batchLimit is 2–20 (default 12); each action still counts against the task limit.

@@ -23,10 +23,30 @@ const fields = ('action stage outcome reason originalErrorCode breakerCode dispa
   'commandExitCode commandOutcome commandPending').split(' ')
 const desktop = event => event.event === 'tool.Computer' || event.event.startsWith('tool.computer_')
 
+function projectEfficiency(row, data) {
+  const read = key => row.metadata?.[key] ?? row.attributes?.['langfuse.observation.metadata.' + key]
+  const fields = read('desktopEfficiencyFields') ?? read('parsedFields')
+  if (typeof fields === 'string' && fields.length <= 1024) {
+    const names = fields.split(',')
+    const safe = ['observeAfter', 'showDiff', 'steps'].filter(name => names.includes(name))
+    if (safe.length) data.desktopEfficiencyFields = safe.join(',')
+  }
+  const mode = read('desktopEfficiencyMode')
+  const outcome = read('desktopEfficiencyOutcome')
+  if (['run', 'auto_readback', 'explicit_readback', 'batch', 'find'].includes(mode)) data.desktopEfficiencyMode = mode
+  if (['completed', 'stopped', 'failed'].includes(outcome)) data.desktopEfficiencyOutcome = outcome
+  for (const key of ['desktopEfficiencySteps', 'desktopEfficiencyReadbacks']) {
+    const raw = read(key)
+    const count = typeof raw === 'string' && /^\d{1,16}$/.test(raw) ? Number(raw) : raw
+    if (Number.isSafeInteger(count) && count >= 0) data[key] = count
+  }
+}
+
 function project(row) {
   if (!/^(agent\.run|model\.request|tool\.(Computer|computer_[a-z_]+|Browser|Bash|PowerShell))$/.test(row.name)) return
   const data = { event: row.name, level: ['WARNING','ERROR'].includes(row.level) ? row.level : 'DEFAULT' }
   const meta = metadataOf(row)
+  if (desktop(data)) projectEfficiency(row, data)
   const code = codeOf(row.statusMessage)
   if (code) data.code = code
   for (const key of fields) {

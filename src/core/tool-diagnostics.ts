@@ -1,10 +1,12 @@
 import type { TraceAttributes } from './observability.js'
 import type { ToolCall } from './provider.js'
+import type { DesktopEfficiencyResult } from './tools.js'
 
 // OTLP attributes are exported even when content capture is off. No arbitrary
 // keys, argument values, error messages or window identifiers may cross here.
 const known = new Set([
   'action', 'window', 'app', 'query', 'elementId', 'value', 'text', 'keys', 'thenKeys', 'button',
+  'observeAfter', 'showDiff', 'steps',
   'language', 'region', 'maxWidth', 'maxResults', 'maxBytes', 'controlType', 'ocrFallback', 'resolveControl',
   'x', 'y', 'coordinateSpace', 'deltaX', 'deltaY', 'path', 'condition', 'timeoutMs', 'appear',
   'includeScreenshot', 'dispatch', 'method', 'modifiers', 'windowTitle', 'nativeWindowHandle',
@@ -80,6 +82,19 @@ export function argumentMetadata(call: ToolCall, input: unknown, invalid = false
 export function metadata(values: TraceAttributes): TraceAttributes {
   return Object.fromEntries(Object.entries(values).map(([key, value]) =>
     ['langfuse.observation.metadata.' + key, value]))
+}
+
+export function desktopEfficiencyMetadata(result: DesktopEfficiencyResult): TraceAttributes {
+  if (!result || !['run', 'auto_readback', 'explicit_readback', 'batch', 'find'].includes(result.mode) ||
+      !['completed', 'stopped', 'failed'].includes(result.outcome) ||
+      !Number.isSafeInteger(result.steps) || result.steps < 0 ||
+      !Number.isSafeInteger(result.readbacks) || result.readbacks < 0) return {}
+  return {
+    desktopEfficiencyMode: result.mode,
+    desktopEfficiencySteps: result.steps,
+    desktopEfficiencyReadbacks: result.readbacks,
+    desktopEfficiencyOutcome: result.outcome
+  }
 }
 
 export function browserMetrics(input: unknown): TraceAttributes {

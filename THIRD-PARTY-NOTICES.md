@@ -1,5 +1,9 @@
 # 第三方开发资产声明
 
+## 0.13.6 DeepSeek Harness Computer Use
+
+直接复用官方 `@deepseek-ai/dsh-cua@0.4.0-rc.1` 的独立对象 API 与协议校验模块（MIT，Copyright (c) 2026 DeepSeek）。原文件、[完整许可](src/computer/dsh/LICENSE)及[版本、校验值与处理决定](src/computer/dsh/PROVENANCE.md)一起分发到 `dist/computer/dsh/`，不改按 MITNC-1.0 授权。所需运行时依赖 `zod@4.6.6`（MIT，Copyright Colin McDonnell）经 npm 加载，许可随依赖分发。未复制上游权限、桌面客户端、Agent、任意代码执行器或 SDK 配置。
+
 ## 0.13.5 浏览器 XLSX 校验
 
 通过 npm 依赖加载 [yauzl 3.4.0](https://github.com/thejoshwolfe/yauzl)（MIT，按条目读取 ZIP）和 [saxes 6.0.0](https://github.com/lddubeau/saxes)（ISC，流式解析 XML）。分别引入 pend 1.2.0 与 xmlchars 2.2.0（MIT）。构建使用 @types/yauzl 2.10.3（MIT）。版本及完整性见根锁文件，原许可证随依赖分发。未复制库源码或迁移旧项目实现。
