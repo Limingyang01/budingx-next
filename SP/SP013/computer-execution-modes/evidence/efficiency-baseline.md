@@ -1,5 +1,31 @@
 # 0.13.6 桌面操作验证与配对基线
 
+<a id="ac-22"></a>
+
+## 2026-12-31 · AC-22 模型入口与文档复核
+
+用户指定直接在 `0.13.6_base` 上修改。基线 `1682455`，需求、设计 v0.12 与计划 `4f90733` 先推送。AC-22 取代 AC-21 保留两个旧命令的决定。后续优化继续使用该集成分支。
+
+| 验证 | 结果 |
+| --- | --- |
+| T22.1 失败回归 | 仓库根构建后运行计划中的 3 个测试文件，29 项中 7 项按预期失败。旧注册表有 42 项，伪终端仍展示两行旧入口，管道返回成功。另验证旧配置回显和无头缺模型提示均触发失败。 |
+| T22.2 模型与命令 | `npm run build` 通过。下列 15 个文件共 140 项通过。伪 TTY 按 ↑↓、Enter 切换，Esc 取消。回环 HTTP 验证跨进程恢复、档案分组密钥、覆盖优先级和跨端点对话连续性。 |
+| T22.2 用户路径 | 单独输入前缀 `/model` 时，菜单仅匹配 `/models`，按 Enter 打开模型面板。无同名技能时，直接解析两条旧命令均返回未知命令。伪 TTY 中带档案参数的旧命令和原配置命令发起 0 次模型请求，选中档案未改变。 |
+| T22.3 文档与内置帮助 | 40 个注册名与补全、交互和管道两种场景的中英文帮助完全一致。根和包 README、PRODUCT.md 使用区、命令路线图各覆盖 40 项。独立复核纠正了 `/status` 的整体来源、`/context` 的网格估算和管道限制。启动帮助与双语帮助的权限、规划、工作树、MCP 和导出提示经复查。 |
+| 版本与文档 | 按真实源码、依赖清单和公开记录更新架构、开发指南、[记忆复核](../../../../docs/requirements/memory-engineering-optimization/STATUS.md)和[发布状态](../../../../release-notes/v0.13.5.md#发布状态)。`npm run release:resolve` 确认 0.13.5 已公开，仓库回执待同步。 |
+| 全量回归 | 首轮 `npm test` 中 TU-10 外部状态栏等待更新超时，内置行已显示新模型。保持原断言和时限，单独复跑通过。后续两次完整复跑均为 2,624 项，2,619 通过、0 失败、5 跳过。跳过项为四个隔离 Windows 桌面场景与一项平台文件权限检查。 |
+| 检查与安装 | `npm run test:install` 两次通过，包含最终帮助文本对应的构建。`npm run version:check`、`npm run spec:check`、`npm run skills:check` 和 `git diff --check` 通过。校验了 14 个源码模块、8 个直接运行依赖及 13 个文档引用的 npm 脚本。 |
+
+定向回归命令在仓库根目录执行。
+
+```powershell
+node --test --test-concurrency=4 src/tui/test/sp006-command-registry.test.mjs src/tui/test/sp0054-command-menu.test.mjs src/tui/test/cli.test.mjs src/tui/test/commands.test.mjs src/tui/test/commands-zh.test.mjs src/tui/test/local-start.test.mjs src/tui/test/runtime.test.mjs src/tui/test/sp013-model-status.test.mjs src/tui/test/model-manager.test.mjs src/tui/test/app.test.mjs src/tui/test/screen-e2e.test.mjs src/tui/test/sp006-tui-frames.test.mjs src/tui/test/wire-e2e.test.mjs src/tui/test/completion.test.mjs src/tui/test/sp006-headless.test.mjs
+```
+
+`e2d3c9b32173f137798e457a22a4d22650c8c591` 已提交到 `0.13.6_base`。第一次推送连接中断，复查远端后重试，`git ls-remote` 已核实实现提交。验证日志保存在本地 `artifacts/ac22-*.log`。
+
+真终端人工验收、外部模型效果和 Pi 同语料 A/B 为 UNVERIFIED。隔离安装验证使用本地构建，证据与 npm 官方制品的回执分开记录。
+
 ## 2026-12-31 · AC-21 八项会话复核
 
 | 复核项 | 实际现象与处理 |
@@ -11,7 +37,7 @@
 | 压缩 | 复现原估算忽略真实用量、动态上下文、系统和工具，可能过早或过晚。稳定请求前缀以实测账单输入为锚，只估追加量；首请求、模型/端点/提示/工具变化、历史替换或压缩后重新估算。测试包含视觉分块、文字降级、缓存三桶和 hook 只消费一次。仍是估算，非供应商分词器。 |
 | 命令语义 | `/undo` 仅文件；`/rewind` 仅无参交互，带路径和管道调用实测只提示、不写盘。 |
 | 继续 | 原选择条件会选中有回合的自身。改为按最近排序排除自己；无其他会话时返回明确提示。 |
-| 入口 | 42 个正式内置命令、两种语言 × 交互/管道帮助、补全完全一致，说明书覆盖检查无缺项。保留提供不同操作的 `/config`、`/model`、`/continue` 等，移除内置记忆命令，不删数据。 |
+| 入口 | AC-21 时为 42 个正式内置命令、两种语言 × 交互/管道帮助、补全完全一致，说明书覆盖检查无缺项。当时保留提供不同操作的 `/config`、`/model`、`/continue` 等，移除内置记忆命令，不删数据。AC-22 将模型入口统一到 `/models`，内置命令调整为 40 个。 |
 
 - 先红后绿：隔离回退、统计、压缩、权限/缺失快照、帮助与命令分发等。相邻回归 346/346。首轮全量暴露同身份重载清除了读基线，导致 CAN 重放场景未能实际写入；仅同一会话同一工作区保留读基线，跨会话重新 Read，原 CAN 断言未放宽，专项复测 17/17。
 - 独立临时 home、真实 Windows 终端和回环 HTTP 脚本 Provider：两轮每轮三个进程。首次写入临时文件，重启恢复后确认用量归零，面板回退 4 条消息，文件消失且再次撤销无对象；再次重启后核验磁盘与实际请求，仅含保留前缀及新内容。另测同进程、跨进程清空和新建隔离通过。合成转录做两次回退与后续压缩旧 ID 引用，不复活。
