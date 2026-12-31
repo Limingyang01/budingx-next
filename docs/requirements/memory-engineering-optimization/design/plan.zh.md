@@ -17,7 +17,7 @@
 - AC：MEM-07、MEM-08、MEM-09、MEM-10
 - 文件：`src/tui/memory-tools.ts`、`src/core/tools.ts` 如需最小类型扩展、`src/tui/runtime.ts`、`src/tui/test/memory-tools.test.mjs`
 - Consumes：`ToolHandler`、`PermissionPolicy`、`ProjectMemory`
-- Produces：六个 memory tools、bounded result、强制审批、coordinatorOnly 隔离
+- Produces：七个 memory tools、bounded result、强制审批、coordinatorOnly 隔离
 - 验证：工具 schema、真实 dispatch、审批和子代理工具表测试
 
 ## T3 请求上下文接入

@@ -126,6 +126,7 @@ TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记�
 | `memory_update` | 按稳定 ID更新标题或正文 | write |
 | `memory_forget` | 可恢复删除一条记忆 | write，强制审批 |
 | `memory_restore` | 从恢复归档恢复一条记忆 | write，强制审批 |
+| `memory_status` | 返回当前项目和会话记忆的健康与条目数量 | read |
 
 所有工具都设置 `coordinatorOnly`，普通子代理默认无法直接读写主会话记忆。工具结果只返回变更摘要或有界条目，不返回整个文件。
 

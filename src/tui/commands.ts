@@ -66,8 +66,6 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /compact [指令]       手动压缩历史释放 token
   /cost                 累计 token 与预估费用
   /plan                 进入/退出规划模式（只读，审批后执行；Shift+Tab）
-  /memory               查看项目/会话记忆
-  /memory <范围> add <标题>：<正文>  写入记忆
   /effort [low|medium|high]  选择或直接设置思考强度
   /init                 生成项目指令（AGENTS.md）骨架
   /btw <问题>           旁路提问，不进入主会话上下文
@@ -117,8 +115,6 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /compact [instruction]  manually compact history to free tokens
   /cost                 cumulative tokens and estimated cost
   /plan                 enter/exit plan mode (read-only until approved; Shift+Tab)
-  /memory               show project/session memory
-  /memory <scope> add <title>: <body>   store a memory entry
   /effort [low|medium|high]  choose or set the reasoning effort
   /init                 generate project instructions (AGENTS.md) skeleton
   /btw <question>       side question without polluting the main context
@@ -471,88 +467,6 @@ export function contextCommand(
     lines.push(`- ${part.kind}: ${formatTokens(part.tokens)}`)
   }
   return { handled: true, message: lines.join('\n') }
-}
-
-/** SP005: project and session memory. */
-export function memoryCommand(
-  argument: string,
-  context: CommandContext,
-  pick: (zh: string, en: string) => string
-): CommandOutcome {
-  const memory = context.memory
-  if (!memory) {
-    return {
-      handled: true,
-      error: pick(
-        '项目记忆尚未接入；请重新以支持记忆的方式启动 budingx',
-        'Project memory is not wired; start budingx in a mode that supports memory'
-      )
-    }
-  }
-  const text = argument.trim()
-  if (!text) {
-    const lines: string[] = []
-    for (const scope of ['project', 'session'] as const) {
-      const read = memory.read(scope)
-      lines.push(
-        pick(
-          `【${scope === 'project' ? '项目' : '会话'}记忆】${read.entries.length} 条`,
-          `[${scope} memory] ${read.entries.length} entries`
-        )
-      )
-      for (const entry of read.entries) {
-        lines.push(`- ${entry.title}`)
-      }
-      if (read.message) lines.push(pick(`提示：${read.message}`, `Warning: ${read.message}`))
-    }
-    return { handled: true, message: lines.join('\n') }
-  }
-  const match = /^(project|session)\s+add\s+(.+)$/i.exec(text)
-  if (!match) {
-    return {
-      handled: true,
-      error: pick(
-        '用法：/memory 或 /memory <project|session> add <标题>：<正文>',
-        'Usage: /memory or /memory <project|session> add <title>: <body>'
-      )
-    }
-  }
-  const scope = match[1].toLowerCase() as 'project' | 'session'
-  const rest = match[2]
-  // Accept the ASCII colon and the full-width colon used by Chinese input.
-  // Math.min() of an empty list is Infinity, so a missing colon has to be
-  // checked explicitly or the title silently swallows the whole text
-  // (SP005 review M7).
-  const colonIndexes = [rest.indexOf(':'), rest.indexOf('：')].filter((index) => index >= 0)
-  if (colonIndexes.length === 0) {
-    return {
-      handled: true,
-      error: pick(
-        '用法：/memory <project|session> add <标题>：<正文>',
-        'Usage: /memory <project|session> add <title>: <body>'
-      )
-    }
-  }
-  const separator = Math.min(...colonIndexes)
-  const title = rest.slice(0, separator).trim()
-  const body = rest.slice(separator + 1).trim()
-  const written = memory.write(scope, title, body)
-  if (!written.ok) {
-    return {
-      handled: true,
-      error: pick(
-        `记忆写入失败：${written.message ?? '未知错误'}`,
-        `Memory write failed: ${written.message ?? 'unknown error'}`
-      )
-    }
-  }
-  return {
-    handled: true,
-    message: pick(
-      `已写入${scope === 'project' ? '项目' : '会话'}记忆：${title}`,
-      `Stored in ${scope} memory: ${title}`
-    )
-  }
 }
 
 function nextRuleId(rules: PermissionRule[]): string {

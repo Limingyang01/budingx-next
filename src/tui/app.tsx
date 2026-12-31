@@ -137,7 +137,6 @@ export const COMMAND_NAMES = [
   'compact',
   'cost',
   'plan',
-  'memory',
   'effort',
   'exit',
   // SP006 扩展命令（补全注册表全名）＋SP007 新命令。

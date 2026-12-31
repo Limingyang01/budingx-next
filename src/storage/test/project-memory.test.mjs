@@ -179,3 +179,37 @@ test('PM-01 项目键对路径大小写与尾斜杠稳定', () => {
   assert.equal(a, b)
   assert.notEqual(a, projectKeyOf('/home/dev/other'))
 })
+
+test('MEM-01 大小写敏感平台隔离 Foo 与 foo', () => {
+  const upper = projectKeyOf('/tmp/Foo')
+  const lower = projectKeyOf('/tmp/foo')
+  if (process.platform === 'win32') assert.equal(upper, lower)
+  else assert.notEqual(upper, lower)
+})
+
+test('MEM-03 记忆可以检索、更新、删除并恢复', () => {
+  const home = tempHome()
+  const root = join(home, 'workspace', 'lifecycle')
+  const memory = createProjectMemory({ home, projectRoot: root })
+  const created = memory.write('build convention', 'run npm test before release')
+  assert.equal(created.ok, true)
+  if (!created.ok) return
+
+  const found = memory.search('release')
+  assert.deepEqual(found.map(entry => entry.id), [created.entry.id])
+
+  const updated = memory.update(created.entry.id, 'updated convention', 'run npm test and npm run build')
+  assert.equal(updated.ok, true)
+  assert.equal(memory.search('release').length, 0)
+  assert.equal(memory.search('build').length, 1)
+
+  const removed = memory.remove(created.entry.id)
+  assert.equal(removed.ok, true)
+  assert.equal(memory.read().entries.length, 0)
+  assert.equal(memory.search('build').length, 0)
+
+  const restored = memory.restore(created.entry.id)
+  assert.equal(restored.ok, true)
+  assert.equal(memory.read().entries[0].id, created.entry.id)
+  assert.equal(memory.read().entries[0].body, 'run npm test and npm run build')
+})

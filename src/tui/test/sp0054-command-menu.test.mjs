@@ -76,7 +76,7 @@ test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 al
   assert.doesNotMatch(frame, /\/(?:reset|continue|usage|permissions|quit|bashes)\b/)
   // 向下导航可到达更多命令（超过旧的 5 条上限）
   for (let i = 0; i < 12; i++) await ui.send('\x1b[B')
-  await ui.waitFor((f) => /\/cost|\/plan|\/exit|\/memory/.test(f), 3000)
+  await ui.waitFor((f) => /\/cost|\/plan|\/exit/.test(f), 3000)
   await ui.send('\x1b')
 })
 

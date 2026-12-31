@@ -96,7 +96,6 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   compact: { zh: '手动压缩历史', en: 'compact history' },
   cost: { zh: '累计 token 与费用', en: 'tokens & cost' },
   plan: { zh: '规划模式（只读）', en: 'plan mode (read-only)' },
-  memory: { zh: '项目/会话记忆', en: 'project/session memory' },
   effort: { zh: '思考强度', en: 'reasoning effort' },
   exit: { zh: '退出', en: 'exit' },
   config: { zh: '端点/模型/密钥掩码', en: 'endpoint, model & key mask' },

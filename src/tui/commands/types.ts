@@ -151,10 +151,6 @@ export type CommandContext = {
     choices: readonly ReasoningEffort[]
     supported?: boolean
   }
-  memory?: {
-    read: (scope: 'project' | 'session') => { entries: { title: string; text: string }[]; message?: string }
-    write: (scope: 'project' | 'session', title: string, text: string) => { ok: boolean; message?: string }
-  }
   /** SP006 CMD-08：后台/未完成任务登记表；缺省视为没有任务。 */
   tasks?: {
     list: () => import('../tasks.js').TaskRecord[]

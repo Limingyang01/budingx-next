@@ -15,10 +15,11 @@
 //   - scope: project
 //   <body>
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { writeTextAtomic } from './atomic.js'
 import { backupPath, dataRoot } from './paths.js'
+import { MemoryFileLock } from './memory-lock.js'
 import {
   ensurePrivateDirectory,
   isRegularFile,
@@ -42,6 +43,8 @@ export type MemoryEntry = {
   body: string
   scope: MemoryScope
   createdAt: string
+  updatedAt?: string
+  source?: string
 }
 
 export type MemoryRead = {
@@ -52,6 +55,10 @@ export type MemoryRead = {
 }
 
 export type MemoryWriteResult =
+  | { ok: true; entry: MemoryEntry; file: string }
+  | { ok: false; code: string; message: string }
+
+export type MemoryMutationResult =
   | { ok: true; entry: MemoryEntry; file: string }
   | { ok: false; code: string; message: string }
 
@@ -74,15 +81,28 @@ function defaultNow(): string {
   return new Date().toISOString()
 }
 
+function canonicalProjectPath(projectRoot: string): string {
+  const absolute = resolve(projectRoot)
+  let canonical = absolute
+  try {
+    canonical = realpathSync.native(absolute)
+  } catch {
+    // A project directory may not exist yet. The absolute path is still a
+    // stable identity for the current process and can be canonicalized later.
+  }
+  const normalized = canonical.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
 /**
  * Stable, path safe key of a project directory: the sanitized directory name
  * plus a short hash of the normalized absolute path. Two different roots
  * never share a key; the same root always maps to the same key.
  */
 export function projectKeyOf(projectRoot: string): string {
-  const normalized = projectRoot.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  const normalized = canonicalProjectPath(projectRoot)
   const hash = createHash('sha256').update(normalized).digest('hex').slice(0, 16)
-  const name = projectRoot.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? 'project'
+  const name = normalized.replace(/[\\/]+$/, '').split('/').pop() ?? 'project'
   const safeName = name.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 40) || 'project'
   return `${safeName}-${hash}`
 }
@@ -173,10 +193,10 @@ export function containsCredential(text: string): boolean {
  * a Markdown H2 truncated the entry and invented a phantom one on read.
  */
 const ESCAPED_BODY_LINE = /^\\##\s/
-const ESCAPED_META_LINE = /^\\-\s+(created|scope):/
+const ESCAPED_META_LINE = /^\\-\s+(created|updated|scope|source):/
 
 function escapeBodyLine(line: string): string {
-  return /^##\s/.test(line) || /^-\s+(created|scope):/.test(line) ? `\\${line}` : line
+  return /^##\s/.test(line) || /^-\s+(created|updated|scope|source):/.test(line) ? `\\${line}` : line
 }
 
 function unescapeBodyLine(line: string): string {
@@ -222,6 +242,16 @@ export function parseEntries(raw: string): { entries: MemoryEntry[]; corrupt: bo
       current.scope = scopeMeta[1].trim() === 'session' ? 'session' : 'project'
       continue
     }
+    const updatedMeta = line.match(/^-\s+updated:\s*(.+)$/)
+    if (updatedMeta && current) {
+      current.updatedAt = updatedMeta[1].trim()
+      continue
+    }
+    const sourceMeta = line.match(/^-\s+source:\s*(.+)$/)
+    if (sourceMeta && current) {
+      current.source = sourceMeta[1].trim()
+      continue
+    }
     if (current) body.push(unescapeBodyLine(line))
   }
   flush()
@@ -250,10 +280,18 @@ function serializeEntry(entry: MemoryEntry): string {
     `## ${entry.id} · ${entry.title}`,
     `- created: ${entry.createdAt}`,
     `- scope: ${entry.scope}`,
+    ...(entry.updatedAt ? [`- updated: ${entry.updatedAt}`] : []),
+    ...(entry.source ? [`- source: ${entry.source}`] : []),
     '',
     body,
     ''
   ].join('\n')
+}
+
+function serializeEntries(entries: readonly MemoryEntry[]): string {
+  return ['# Memory', '', ...entries.flatMap((entry) => serializeEntry(entry).split('\n'))]
+    .join('\n')
+    .replace(/\n+$/, '\n')
 }
 
 /**
@@ -262,6 +300,7 @@ function serializeEntry(entry: MemoryEntry): string {
  */
 export class ProjectMemory {
   private readonly file: string
+  private readonly archive: string
   private readonly scope: MemoryScope
   private readonly now: () => string
   private readonly writeFile: (file: string, content: string) => void
@@ -269,6 +308,7 @@ export class ProjectMemory {
   constructor(options: ProjectMemoryOptions, scope: MemoryScope = 'project') {
     this.scope = scope
     this.file = memoryFilePath(scope, options)
+    this.archive = `${this.file}.deleted.json`
     this.now = options.now ?? defaultNow
     this.writeFile = options.writeFile ?? writeTextAtomic
   }
@@ -303,90 +343,173 @@ export class ProjectMemory {
     }
   }
 
-  /** Append one entry. */
+  /** Append one entry under the memory-file lock. */
   write(title: string, body: string): MemoryWriteResult {
     const trimmedBody = body.trim()
-    if (!trimmedBody) {
-      return { ok: false, code: 'memoryEmpty', message: 'memory entry body must not be empty' }
-    }
-    if (trimmedBody.length > MAX_ENTRY_CHARS) {
-      return {
-        ok: false,
-        code: 'memoryEntryTooLong',
-        message: `memory entry is ${trimmedBody.length} characters; the limit is ${MAX_ENTRY_CHARS}`
-      }
-    }
     const entryTitle = sanitizeEntryTitle(title)
-    if (containsCredential(trimmedBody) || containsCredential(entryTitle)) {
-      return {
-        ok: false,
-        code: 'memorySecretRejected',
-        message: 'memory entry looks like it contains a credential and was refused'
-      }
-    }
-    const current = this.read()
-    if (current.corrupt) {
-      return {
-        ok: false,
-        code: 'memoryCorrupt',
-        message: current.corruptReason ?? 'memory file is corrupt'
-      }
-    }
-    if (current.entries.length >= MAX_ENTRIES) {
-      return {
-        ok: false,
-        code: 'memoryTooManyEntries',
-        message: `memory file already holds ${current.entries.length} entries; the limit is ${MAX_ENTRIES}`
-      }
-    }
-    const entry: MemoryEntry = {
-      id: createHash('sha256')
-        .update(`${this.now()}|${entryTitle}|${trimmedBody}`)
-        .digest('hex')
-        .slice(0, 12),
-      title: entryTitle,
-      body: trimmedBody,
-      scope: this.scope,
-      createdAt: this.now()
-    }
-    const previous = existsSync(this.file) ? (readPrivateFile(this.file) ?? '') : ''
-    const content = previous + (previous.endsWith('\n') || previous === '' ? '' : '\n') + serializeEntry(entry)
+    const invalid = this.validateContent(entryTitle, trimmedBody)
+    if (invalid) return invalid
+    const lock = new MemoryFileLock(this.file)
+    const acquired = lock.acquire()
+    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
     try {
-      ensurePrivateDirectory(join(this.file, '..'))
-      // The write is atomic: a failure leaves the previous content in place.
-      this.writeFile(this.file, content)
-      // The private ACL pass runs after the atomic rename so the file is
-      // never briefly readable by other principals.
-      restrictToOwner(this.file)
+      const current = this.read()
+      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
+      if (current.entries.length >= MAX_ENTRIES) {
+        return {
+          ok: false,
+          code: 'memoryTooManyEntries',
+          message: `memory file already holds ${current.entries.length} entries; the limit is ${MAX_ENTRIES}`
+        }
+      }
+      const createdAt = this.now()
+      const entry: MemoryEntry = {
+        id: createHash('sha256').update(`${createdAt}|${entryTitle}|${trimmedBody}`).digest('hex').slice(0, 12),
+        title: entryTitle,
+        body: trimmedBody,
+        scope: this.scope,
+        createdAt,
+        updatedAt: createdAt
+      }
+      this.writeEntries([...current.entries, entry])
+      return { ok: true, entry, file: this.file }
     } catch (error) {
       return {
         ok: false,
         code: 'memoryWriteFailed',
         message: error instanceof Error ? error.message : String(error)
       }
+    } finally {
+      lock.release()
     }
-    return { ok: true, entry, file: this.file }
   }
 
-  /** Remove one entry by id. */
-  remove(id: string): boolean {
-    const current = this.read()
-    const kept = current.entries.filter((entry) => entry.id !== id)
-    if (kept.length === current.entries.length) return false
-    const content = ['# Memory', '']
-      .concat(kept.flatMap((entry) => serializeEntry(entry).split('\n')))
-      .join('\n')
-    const payload = content.endsWith('\n') ? content : content + '\n'
+  update(id: string, title: string, body: string): MemoryMutationResult {
+    const trimmedBody = body.trim()
+    const entryTitle = sanitizeEntryTitle(title)
+    const invalid = this.validateContent(entryTitle, trimmedBody)
+    if (invalid) return invalid
+    const lock = new MemoryFileLock(this.file)
+    const acquired = lock.acquire()
+    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
     try {
-      ensurePrivateDirectory(join(this.file, '..'))
-      // Use the injected writer so the "failed write keeps the old content"
-      // guarantee also holds for removals.
-      this.writeFile(this.file, payload)
-      restrictToOwner(this.file)
-    } catch {
-      return false
+      const current = this.read()
+      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
+      const previous = current.entries.find((entry) => entry.id === id)
+      if (!previous) return { ok: false, code: 'memoryNotFound', message: `memory entry ${id} was not found` }
+      const entry: MemoryEntry = { ...previous, title: entryTitle, body: trimmedBody, updatedAt: this.now() }
+      this.writeEntries(current.entries.map((item) => item.id === id ? entry : item))
+      return { ok: true, entry, file: this.file }
+    } catch (error) {
+      return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
+    } finally {
+      lock.release()
     }
-    return true
+  }
+
+  search(query: string, limit = 5): MemoryEntry[] {
+    const normalized = query.trim().toLowerCase()
+    if (!normalized) return []
+    const terms = normalized.split(/\s+/).filter(Boolean)
+    return this.read().entries
+      .map((entry) => {
+        const title = entry.title.toLowerCase()
+        const body = entry.body.toLowerCase()
+        const titleHits = terms.filter((term) => title.includes(term)).length
+        const bodyHits = terms.filter((term) => body.includes(term)).length
+        return { entry, score: titleHits * 3 + bodyHits }
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || (b.entry.updatedAt ?? b.entry.createdAt).localeCompare(a.entry.updatedAt ?? a.entry.createdAt) || a.entry.id.localeCompare(b.entry.id))
+      .slice(0, Math.max(0, limit))
+      .map((item) => item.entry)
+  }
+
+  remove(id: string): MemoryMutationResult {
+    const lock = new MemoryFileLock(this.file)
+    const acquired = lock.acquire()
+    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
+    try {
+      const current = this.read()
+      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
+      const entry = current.entries.find((item) => item.id === id)
+      if (!entry) return { ok: false, code: 'memoryNotFound', message: `memory entry ${id} was not found` }
+      const archive = this.readArchive()
+      this.writeEntries(current.entries.filter((item) => item.id !== id))
+      try {
+        this.writeArchive([...archive.filter((item) => item.id !== id), { ...entry, updatedAt: this.now() }])
+      } catch (error) {
+        try { this.writeEntries(current.entries) } catch { /* Preserve the primary error. */ }
+        return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, entry, file: this.file }
+    } catch (error) {
+      return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
+    } finally {
+      lock.release()
+    }
+  }
+
+  restore(id: string): MemoryMutationResult {
+    const lock = new MemoryFileLock(this.file)
+    const acquired = lock.acquire()
+    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
+    try {
+      const current = this.read()
+      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
+      if (current.entries.some((item) => item.id === id)) {
+        return { ok: false, code: 'memoryConflict', message: `memory entry ${id} already exists` }
+      }
+      const archive = this.readArchive()
+      const entry = archive.find((item) => item.id === id)
+      if (!entry) return { ok: false, code: 'memoryNotFound', message: `deleted memory entry ${id} was not found` }
+      this.writeEntries([...current.entries, { ...entry, updatedAt: this.now() }])
+      try {
+        this.writeArchive(archive.filter((item) => item.id !== id))
+      } catch (error) {
+        try { this.writeEntries(current.entries) } catch { /* Preserve the primary error. */ }
+        return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, entry, file: this.file }
+    } catch (error) {
+      return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
+    } finally {
+      lock.release()
+    }
+  }
+
+  private validateContent(title: string, body: string): { ok: false; code: string; message: string } | undefined {
+    if (!body) return { ok: false, code: 'memoryEmpty', message: 'memory entry body must not be empty' }
+    if (body.length > MAX_ENTRY_CHARS) {
+      return { ok: false, code: 'memoryEntryTooLong', message: `memory entry is ${body.length} characters; the limit is ${MAX_ENTRY_CHARS}` }
+    }
+    if (containsCredential(body) || containsCredential(title)) {
+      return { ok: false, code: 'memorySecretRejected', message: 'memory entry looks like it contains a credential and was refused' }
+    }
+    return undefined
+  }
+
+  private writeEntries(entries: readonly MemoryEntry[]): void {
+    ensurePrivateDirectory(join(this.file, '..'))
+    this.writeFile(this.file, serializeEntries(entries))
+    restrictToOwner(this.file)
+  }
+
+  private readArchive(): MemoryEntry[] {
+    const raw = readPrivateFile(this.archive)
+    if (!raw) return []
+    try {
+      const parsed = JSON.parse(raw)
+      return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.id === 'string') : []
+    } catch {
+      try { writePrivateFile(backupPath(this.archive), raw) } catch { /* Keep the archive untouched. */ }
+      return []
+    }
+  }
+
+  private writeArchive(entries: readonly MemoryEntry[]): void {
+    writeTextAtomic(this.archive, JSON.stringify(entries, null, 2) + '\n')
+    restrictToOwner(this.archive)
   }
 
   private backup(): void {
@@ -418,6 +541,13 @@ export function memoryContextText(scope: MemoryScope, options: ProjectMemoryOpti
   const memory = new ProjectMemory(options, scope)
   const read = memory.read()
   if (read.entries.length === 0) return ''
-  const lines = read.entries.map((entry) => `- [${entry.title}] ${entry.body.replace(/\n+/g, ' ')}`)
+  const lines = read.entries.map((entry) => {
+    const metadata = [
+      `id=${entry.id}`,
+      `updated=${entry.updatedAt ?? entry.createdAt}`,
+      ...(entry.source ? [`source=${entry.source}`] : [])
+    ].join(' ')
+    return `- [${entry.title}] (${metadata}) ${entry.body.replace(/\n+/g, ' ')}`
+  })
   return [`<${scope}_memory source="${memory.path}">`, ...lines, `</${scope}_memory>`].join('\n')
 }

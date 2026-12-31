@@ -8,7 +8,7 @@ import { runCommand } from '../dist/tui/commands.js'
 const ALL = [
   'help', 'exit', 'clear', 'config', 'models', 'model', 'permission', 'rules',
   'diff', 'undo', 'rewind', 'denials', 'sessions', 'resume', 'continue',
-  'context', 'compact', 'cost', 'plan', 'allowed-tools', 'memory', 'effort'
+  'context', 'compact', 'cost', 'plan', 'allowed-tools', 'effort'
 ]
 
 function baseCtx(extra = {}) {

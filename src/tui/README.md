@@ -91,7 +91,7 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /resume SESSION_ID — restore a saved session from this workspace. Records without a saved workspace identity remain on disk. Unknown tool results are marked for review.
 - /effort [low|medium|high] — show or set the reasoning level for the next turn. Set `BUDINGX_CONTEXT_WINDOW` to show usage against the window next to the active level.
 - /context — show context usage and budget: used tokens, limit, reserved output, compaction threshold and per-message cost
-- /memory — show project and session memory entries; /memory PROJECT|SESSION add TITLE:BODY writes one entry
+- Long-term memory is managed by Agent memory tools. Existing memory files remain available for migration and ordinary file management.
 - /exit — exit
 
 Version 0.3.4 displays user turns, elapsed time and completion time. After a successful reply, press Tab at an empty prompt to fill the suggested follow-up, then edit and press Enter.

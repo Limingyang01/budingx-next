@@ -32,7 +32,7 @@
 | /export | 会话与代码修改记录导出 Markdown | export 为 local-jsx，可选文件名 | 已实现：JSONL/文本导出、可选会话、独占创建防覆盖、路径沙箱；Markdown 与可归属改动记录未实现 | SP009 0.9.2 补 Markdown 与改动记录 |
 | /models | 模型档案管理面板 | model 为 local-jsx 面板 | 已实现（SP002），面板可用 | 维持；SP006 模态槽统一 |
 
-既有命令归属：/effort（0.5.2）、/memory、/sessions、/context 文本版（SP005）、/permission、/rules、/undo、/diff（SP003）、/clear、/exit、/models（SP002）。0.5.4 起 /config 与 /model 移出 /help 与补全展示（保留可用），不计入用户清单分母。
+既有命令归属：/effort（0.5.2）、/sessions、/context 文本版（SP005）、/permission、/rules、/undo、/diff（SP003）、/clear、/exit、/models（SP002）。长期记忆由 Agent memory tools 管理，旧记忆文件继续作为迁移来源。0.5.4 起 /config 与 /model 移出 /help 与补全展示（保留可用），不计入用户清单分母。
 
 ## 3. 迭代归属与依赖
 
