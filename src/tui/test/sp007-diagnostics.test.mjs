@@ -1,7 +1,7 @@
 // SP007 T10 — 诊断纯逻辑（聚合/缓存/热力图/折线/status 字段/doctor 警告/清理/零网络）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyStats, ingestRecord, computeOverview, computeStreaks, computeModels, modelDailySeries, scanStats, STATS_CACHE_VERSION } from '../dist/tui/diagnostics/stats.js'
@@ -46,6 +46,68 @@ test('RD-04 聚合：assistant usage 按模型按日；subagent 计 token 不计
   assert.equal(stats.subagentTokens.output, 500)
   assert.equal(stats.sessionMessages.s1, 2)
   assert.equal(stats.sessionMessages.s2, 2)
+})
+
+test('AC-25 inherited branch history is billed once, subsequent requests count for the child', t => {
+  const root = mkdtempSync(join(tmpdir(), 'sp013-branch-stats-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const today = '2026-12-31'
+  const source = [msg(today, 'main', 20, 6), {
+    type: 'compaction', summaryModel: 'summary', ts: today, usage: { inputTokens: 8, outputTokens: 3 }
+  }]
+  const child = [
+    { type: 'session_started', forkedFrom: { sessionId: 's1' }, inheritedRecords: source.length },
+    ...source, msg(today, 'main', 5, 2)
+  ]
+  for (const [id, rows] of [['s1', source], ['s2', child]]) {
+    mkdirSync(join(root, id))
+    writeFileSync(join(root, id, 'transcript.jsonl'), rows.map(row => JSON.stringify(row)).join('\n'))
+  }
+  const { stats } = scanStats({ sessionsDir: root, today, range: 'all' })
+  assert.equal(stats.days[today].main.input, 25)
+  assert.equal(stats.days[today].summary.input, 8)
+  assert.equal(stats.sessionMessages.s2, 1)
+})
+
+test('AC-25 legacy forks carry the last copied message ID only in meta.json', t => {
+  const root = mkdtempSync(join(tmpdir(), 'legacy-stats-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const today = '2026-12-31'
+  const dir = join(root, 'child')
+  mkdirSync(dir)
+  const records = [
+    { type: 'session_started', sessionId: 'child' }, msg(today, 'main', 20, 6),
+    { type: 'turn', outcome: 'completed' }, { ...msg(today, 'main', 8, 2), id: 'local' }
+  ]
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify({ sessionId: 'child', forkedFrom: { sessionId: 'parent', messageId: 'm' } }))
+  writeFileSync(join(dir, 'transcript.jsonl'), records.map(row => JSON.stringify(row)).join('\n'))
+  const { stats } = scanStats({ sessionsDir: root, today, range: 'all' })
+  assert.equal(stats.days[today].main.input, 8)
+  assert.equal(stats.sessionMessages.child, 1)
+})
+
+test('AC-28 summary and interrupted request usage count once on repeated stats views', t => {
+  const root = mkdtempSync(join(tmpdir(), 'sp013-memory-stats-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const sessionsDir = join(root, 'sessions')
+  const cachePath = join(root, 'stats.json')
+  mkdirSync(join(sessionsDir, 's1'), { recursive: true })
+  const today = '2026-12-31'
+  const ts = today + 'T15:00:00Z'
+  const records = [
+    msg(today, 'main', 90, 10),
+    { type: 'compaction', summaryModel: 'summary', ts, usage: { inputTokens: 27, outputTokens: 9 } },
+    { type: 'model_attempt', model: 'main', ts, outcome: 'length', usage: { inputTokens: 20, outputTokens: 8 } },
+    { type: 'turn', ts, usage: { inputTokens: 90, outputTokens: 10 } }
+  ]
+  writeFileSync(join(sessionsDir, 's1', 'transcript.jsonl'), records.map(row => JSON.stringify(row)).join('\n') + '\n')
+  for (const date of [today, today, '2027-01-01', '2027-01-01']) {
+    const { stats } = scanStats({ sessionsDir, today: date, range: 'all', cachePath })
+    assert.equal(stats.days[today].summary?.input, 27)
+    assert.equal(stats.days[today].main.input, 110)
+    assert.equal(stats.days[today].main.output, 18)
+    assert.equal(stats.sessionMessages.s1, 1)
+  }
 })
 
 test('RD-04 tool_use 块计数', () => {

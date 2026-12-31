@@ -16,8 +16,9 @@ import type {
   TranscriptRead,
   TranscriptRecord
 } from '../core/transcript.js'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { projectSession } from './session-tree.js'
 import {
   appendPrivateLine,
   ensurePrivateDirectory,
@@ -25,6 +26,8 @@ import {
   readPrivateFile,
   sessionDirectory
 } from './private-file.js'
+
+export { conversationStart } from './session-tree.js'
 
 /** Current transcript schema version. */
 export const TRANSCRIPT_VERSION = 1
@@ -101,12 +104,25 @@ function isReplayableCompaction(record: Extract<TranscriptRecord, { type: 'compa
  * first append, so creating a session never creates a file on disk.
  */
 function makeTranscript(directory: string, file: string, now: () => string): SessionTranscript {
+  // Older callers omit parentId. Initialise their cursor on the first append
+  // and advance it only once the line has been written successfully.
+  let cursor: { id: string; size: number } | undefined
   return {
     directory: () => directory,
 
     append(record: TranscriptRecord): void {
       const stamped = { ...record, ts: record.ts ?? now() } as TranscriptRecord
-      appendPrivateLine(file, JSON.stringify(stamped) + '\n', stamped.type === 'compaction' && !!stamped.reason)
+      const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0
+      if (cursor?.size !== size) cursor = undefined
+      if (stamped.type === 'message' && stamped.parentId === undefined) {
+        const parent = cursor?.id ?? messagesFromRecords(this.read().records).at(-1)?.id
+        if (parent && parent !== stamped.id) stamped.parentId = parent
+      }
+      const line = JSON.stringify(stamped) + '\n'
+      appendPrivateLine(file, line, !cursor || stamped.type === 'compaction')
+      const id = stamped.type === 'message' ? stamped.id : cursor?.id
+      const resetsLeaf = stamped.type === 'compaction' || (stamped.type === 'turn' && stamped.discardTurn)
+      cursor = id && !resetsLeaf ? { id, size: size + Buffer.byteLength(line) } : undefined
     },
 
     read(): TranscriptRead {
@@ -183,10 +199,6 @@ export function createSubagentTranscript(options: {
   return Object.assign(makeTranscript(directory, file, options.now ?? defaultNow), { outputFile: file })
 }
 
-export function conversationStart(records: readonly TranscriptRecord[]): number {
-  return records.findLastIndex(record => record.type === 'compaction' && record.reason === 'clear') + 1
-}
-
 /**
  * Rebuild the message list of a session from transcript records. Tool
  * results are restored as-is, so a recovered conversation shows exactly what
@@ -196,49 +208,7 @@ export function conversationStart(records: readonly TranscriptRecord[]): number 
  * restart instead of being silently undone (SP005 review H5).
  */
 export function messagesFromRecords(records: TranscriptRecord[]): Message[] {
-  const byId = new Map<string, Message>()
-  let order: string[] = []
-  for (let index = conversationStart(records); index < records.length; index++) {
-    const record = records[index]
-    if (record.type === 'message') {
-      if (!Array.isArray(record.blocks)) continue
-      if (!byId.has(record.id)) order.push(record.id)
-      byId.set(record.id, {
-        id: record.id,
-        ...(record.role === 'user' && typeof record.checkpointTurnId === 'string' ? { checkpointTurnId: record.checkpointTurnId } : {}),
-        role: record.role,
-        blocks: record.blocks,
-        ...(typeof record.notificationDisplay === 'string' ? { notificationDisplay: record.notificationDisplay } : {})
-      })
-      continue
-    }
-    if (record.type === 'compaction') {
-      for (const synthetic of record.synthetic ?? []) {
-        byId.set(synthetic.id, {
-          id: synthetic.id,
-          role: synthetic.role,
-          blocks: synthetic.blocks
-        })
-      }
-      const next: string[] = []
-      const seen = new Set<string>()
-      for (const id of record.order ?? []) {
-        if (seen.has(id) || !byId.has(id)) continue
-        seen.add(id)
-        next.push(id)
-      }
-      if (record.reason === 'rewind') {
-        for (const id of byId.keys()) if (!seen.has(id)) byId.delete(id)
-      }
-      order = next
-    }
-  }
-  const messages: Message[] = []
-  for (const id of order) {
-    const message = byId.get(id)
-    if (message) messages.push(message)
-  }
-  return messages
+  return projectSession(records).messages
 }
 
 /**

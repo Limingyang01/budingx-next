@@ -22,7 +22,8 @@ import type { ChangeRecordSummary, Message as CoreMessage } from '../core/events
 import type { PermissionMode } from '../core/permissions.js'
 import { unfinishedToolCalls } from '../core/context-budget.js'
 import type { SessionWorktreeBinding } from '../core/transcript.js'
-import { writeJsonAtomic } from './atomic.js'
+import { writeJsonAtomic, writeTextAtomic } from './atomic.js'
+import { branchSummary, describeNodes, forkRecords, orderSessions, projectSession, type SessionTreeEntry } from './session-tree.js'
 import {
   PRIVATE_DIR_MODE,
   createPrivateFileExclusive,
@@ -42,6 +43,8 @@ import {
   type SessionTranscript,
   type TranscriptRecord
 } from './session-transcript.js'
+
+export type { SessionTreeEntry } from './session-tree.js'
 
 /** Name of the session index file. */
 export const SESSION_INDEX_FILE = 'sessions.json'
@@ -150,12 +153,12 @@ function savedTitle(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() && value.trim() !== UNTITLED_SESSION ? value : undefined
 }
 
-function firstPromptTitle(records: TranscriptRecord[]): string | undefined {
+function firstPromptTitle(records: TranscriptRecord[], discarded: ReadonlySet<string>): string | undefined {
   const dropped = new Set(records.flatMap(record =>
     record.type === 'compaction' && record.reason === 'rewind' && Array.isArray(record.droppedIds) ? record.droppedIds : []))
   for (let index = conversationStart(records); index < records.length; index++) {
     const record = records[index]
-    if (record.type !== 'message' || record.role !== 'user' || dropped.has(record.id) ||
+    if (record.type !== 'message' || record.role !== 'user' || discarded.has(record.id) || dropped.has(record.id) ||
         record.notificationDisplay || !Array.isArray(record.blocks)) continue
     const text = record.blocks
       .flatMap((block) => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
@@ -322,8 +325,7 @@ function processState(pid: number): WriterLockInfo['state'] {
 }
 
 /**
- * Session index and recovery. Every method is read-only with respect to
- * conversation content except the explicit meta updates.
+ * Session index, branch creation and recovery.
  */
 export class SessionStore {
   private readonly root: string
@@ -346,22 +348,53 @@ export class SessionStore {
     return sessionDirectory(sessionId, this.options.home)
   }
 
-  /** List known sessions, newest first. */
-  list(): SessionSummary[] {
-    let entries: string[] = []
+  private sessionIds(): string[] {
     try {
-      entries = readdirSync(this.root, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
+      return readdirSync(this.root, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && validSessionId(entry.name))
         .map((entry) => entry.name)
     } catch {
       return []
     }
+  }
+
+  /** List known sessions, newest first. */
+  list(): SessionSummary[] {
     const summaries: SessionSummary[] = []
-    for (const sessionId of entries) {
+    for (const sessionId of this.sessionIds()) {
       const summary = this.readSummary(sessionId, true)
       if (summary) summaries.push(summary)
     }
     return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  tree(currentId: string): SessionTreeEntry[] {
+    if (!validSessionId(currentId)) return []
+    let workspaceIds = this.sourceWorkspaceIds
+    if (!workspaceIds) {
+      const read = createSessionTranscript({ sessionId: currentId, home: this.options.home }).read()
+      const current = read.records.find(record => record.type === 'session_started')
+      if (current?.sessionId !== currentId) return []
+      workspaceIds = [current.workspaceId ?? '']
+    }
+    const entries: SessionTreeEntry[] = []
+    for (const sessionId of this.sessionIds()) {
+      const { records, unsupported } = createSessionTranscript({ sessionId, home: this.options.home }).read()
+      const started = records.find(record => record.type === 'session_started')
+      if (unsupported || started?.sessionId !== sessionId || !workspaceIds.includes(started.workspaceId ?? '')) continue
+      const projection = projectSession(records)
+      const summary = this.summarize(sessionId, records, {
+        excludeEmpty: sessionId !== currentId, projection
+      })
+      if (!summary) continue
+      const origin = started.forkedFrom ?? this.readMeta(sessionId)?.forkedFrom
+      entries.push({
+        sessionId, title: summary.title, current: sessionId === currentId,
+        ...(origin && projection.start === 0 ? { forkedFrom: origin } : {}),
+        leafId: projection.selected?.message.id, nodes: describeNodes(projection)
+      })
+    }
+    return orderSessions(entries)
   }
 
   /** Summary of one session, or undefined when there is none. */
@@ -410,15 +443,15 @@ export class SessionStore {
   private summarize(
     sessionId: string,
     records: TranscriptRecord[],
-    options: { excludeEmpty?: boolean; messages?: readonly CoreMessage[] } = {}
+    options: { excludeEmpty?: boolean; projection?: ReturnType<typeof projectSession> } = {}
   ): SessionSummary | undefined {
     if (!this.ownsTranscript(records)) return undefined
     const meta = this.readMeta(sessionId)
     if (!meta && records.length === 0) return undefined
     const started = records.find((record) => record.type === 'session_started')
     const userTitle = typeof meta?.userTitle === 'string' && meta.userTitle.trim() ? meta.userTitle : undefined
-    const messages = options.messages ?? messagesFromRecords(records)
-    const title = userTitle ?? savedTitle(meta?.title) ?? savedTitle(started?.title) ?? firstPromptTitle(records)
+    const { messages, discarded } = options.projection ?? projectSession(records)
+    const title = userTitle ?? savedTitle(meta?.title) ?? savedTitle(started?.title) ?? firstPromptTitle(records, discarded)
     const turns = Math.max(meta?.turns ?? 0, records.filter((record) => record.type === 'turn').length)
     // A TUI launch reserves the writer immediately. Its startup/permission records
     // alone do not make a discoverable history; direct read and restore still work.
@@ -548,21 +581,38 @@ export class SessionStore {
     }
   }
 
-  fork(sourceId: string, options: { permissionMode?: PermissionMode; messages?: readonly CoreMessage[] } = {}): SessionChangeResult {
+  fork(sourceId: string, options: {
+    permissionMode?: PermissionMode
+    messages?: readonly CoreMessage[]
+    atMessageId?: string
+  } = {}): SessionChangeResult {
     if (!validSessionId(sourceId)) return { ok: false, message: 'Invalid source session ID' }
     const transcript = createSessionTranscript({ sessionId: sourceId, home: this.options.home })
     const read = transcript.read()
     const started = read.records.find((record) => record.type === 'session_started')
-    const source = this.summarize(sourceId, read.records)
-    if (read.unsupported || read.corruptLines || !started || !source) {
+    const { atMessageId } = options
+    const projection = projectSession(read.records, atMessageId)
+    const source = this.summarize(sourceId, read.records, { projection })
+    if (read.unsupported || read.corruptLines || started?.sessionId !== sourceId || !source) {
       return { ok: false, message: 'Source session is missing, damaged, or belongs to a different workspace' }
+    }
+    if (projection.invalid) return { ok: false, message: 'Source session has a damaged message path' }
+    if (atMessageId !== undefined && (!projection.selected?.forkable || unfinishedToolCalls(projection.messages).length)) {
+      return { ok: false, message: 'Select a completed assistant turn from /sessions --tree' }
     }
     const at = this.now()
     const sessionId = randomUUID()
     const title = sanitizeTitle(`分支 · ${source.title}`)
-    const messages = options.messages ? [...options.messages] : messagesFromRecords(read.records)
-    const messageId = messages.at(-1)?.id
-    const known = new Set(read.records.flatMap((record) => record.type === 'tool_step' ? [record.callId] : []))
+    const history = forkRecords(projection, atMessageId)
+    const messages = atMessageId === undefined && options.messages ? [...options.messages] : projection.messages
+    const extra = messages.slice(projection.messages.length)
+    if (projection.messages.some((message, index) => message.id !== messages[index]?.id) ||
+        extra.some(message => read.records.some(record => record.type === 'message' && record.id === message.id))) {
+      return { ok: false, message: 'Session history changed. Resume the saved session before forking' }
+    }
+    const messageId = projection.selected?.message.id
+    const forkedFrom = { sessionId: sourceId, ...(messageId ? { messageId } : {}) }
+    const known = new Set(history.flatMap((record) => record.type === 'tool_step' ? [record.callId] : []))
     const review: TranscriptRecord[] = unfinishedToolCalls(messages)
       .filter(({ callId }) => !known.has(callId))
       .map(({ callId, name }) => ({
@@ -570,30 +620,26 @@ export class SessionStore {
         status: 'needs_review', detail: 'Copied from a source session with an unfinished tool call'
       }))
     const rank: Record<PermissionMode, number> = { read_only: 0, workspace_edit: 1, full_access: 2 }
-    const permissionMode = source.permissionMode && options.permissionMode &&
-      rank[options.permissionMode] < rank[source.permissionMode] ? options.permissionMode :
-      source.permissionMode ?? options.permissionMode
-    const previousMessages = new Map(read.records.flatMap((record) =>
-      record.type === 'message' ? [[record.id, record] as const] : []
-    ))
+    const historical = history.findLast(record => record.type === 'permission_mode')
+    let permissionMode = source.permissionMode
+    for (const mode of [historical?.mode, options.permissionMode]) {
+      if (mode && (!permissionMode || rank[mode] < rank[permissionMode])) permissionMode = mode
+    }
     const records: TranscriptRecord[] = [
-      { type: 'session_started', ts: at, schemaVersion: TRANSCRIPT_VERSION, sessionId, title, workspaceId: this.sourceWorkspaceIds?.[0] ?? started.workspaceId },
-      ...messages.map((message) => ({
-        ...previousMessages.get(message.id),
-        ...message,
-        ts: previousMessages.get(message.id)?.ts ?? at,
-        type: 'message' as const
+      { type: 'session_started', ts: at, schemaVersion: TRANSCRIPT_VERSION, sessionId, title,
+        workspaceId: this.sourceWorkspaceIds?.[0] ?? started.workspaceId, forkedFrom, inheritedRecords: history.length },
+      ...history,
+      ...extra.map((message, index) => ({
+        ...message, parentId: index ? extra[index - 1].id : messageId, ts: at, type: 'message' as const
       })),
-      ...read.records.filter((record) =>
-        record.type === 'turn' || record.type === 'tool_step' || record.type === 'permission_mode'
-      ),
       ...review,
       ...(permissionMode ? [{ type: 'permission_mode' as const, ts: at, mode: permissionMode }] : [])
     ]
     const meta: SessionMeta = {
-      schemaVersion: TRANSCRIPT_VERSION, sessionId, title, createdAt: at, updatedAt: at, turns: source.turns,
+      schemaVersion: TRANSCRIPT_VERSION, sessionId, title, createdAt: at, updatedAt: at,
+      turns: history.filter(record => record.type === 'turn').length,
       ...(permissionMode ? { permissionMode } : {}),
-      forkedFrom: { sessionId: sourceId, ...(messageId ? { messageId } : {}) }
+      forkedFrom
     }
     let stage: string | undefined
     try {
@@ -611,6 +657,45 @@ export class SessionStore {
       }
       return { ok: false, message: error instanceof Error ? error.message : 'Session fork failed' }
     }
+  }
+
+  /** Read and validate both immutable inputs before committing a single target line. */
+  appendBranchSummary(sourceId: string, targetId: string, sourceWriter: SessionWriterLock, targetWriter: SessionWriterLock): CoreMessage {
+    const owns = (id: string, writer: SessionWriterLock) =>
+      validSessionId(id) && writer.path === join(this.directory(id), WRITER_LOCK_FILE) && writer.isOwned
+    if (sourceId === targetId || !owns(sourceId, sourceWriter) || !owns(targetId, targetWriter)) {
+      throw new Error('Both branch writer locks must be owned')
+    }
+    const readBranch = (sessionId: string) => {
+      const transcript = createSessionTranscript({ sessionId, home: this.options.home })
+      const file = join(transcript.directory(), TRANSCRIPT_FILE)
+      const raw = readPrivateFile(file)
+      const { records, corruptLines, unsupported } = transcript.read()
+      const started = records.find(record => record.type === 'session_started')
+      if (!raw?.endsWith('\n') || corruptLines || unsupported || started?.sessionId !== sessionId) {
+        throw new Error('Incomplete or damaged branch transcript')
+      }
+      if (!this.ownsTranscript(records)) throw new Error('Branch belongs to another workspace')
+      const projection = projectSession(records)
+      if (projection.invalid) throw new Error('Damaged branch path')
+      return { file, raw, projection, workspaceId: started.workspaceId }
+    }
+    const source = readBranch(sourceId)
+    const target = readBranch(targetId)
+    if (!this.sourceWorkspaceIds && source.workspaceId !== target.workspaceId) {
+      throw new Error('Branches belong to different workspaces')
+    }
+    const { content, provenance } = branchSummary(sourceId, source.projection, target.projection)
+    const message: CoreMessage = {
+      id: randomUUID(), role: 'user', blocks: [{ type: 'context', source: 'branch-summary', content }]
+    }
+    const record: TranscriptRecord = {
+      type: 'message', ts: this.now(), ...message, parentId: target.projection.selected?.message.id, branchSummary: provenance
+    }
+    if (!sourceWriter.isOwned || !targetWriter.isOwned) throw new Error('Branch writer lock changed')
+    // Keep even a failed fsync from leaving a partial handoff at the tail.
+    writeTextAtomic(target.file, target.raw + JSON.stringify(record) + '\n')
+    return message
   }
 
   /**
@@ -654,8 +739,9 @@ export class SessionStore {
         message: 'Session belongs to another workspace or has no saved workspace identity'
       }
     }
-    const messages = messagesFromRecords(records)
-    const summary = this.summarize(sessionId, records, { messages })
+    const projection = projectSession(records)
+    const { messages } = projection
+    const summary = this.summarize(sessionId, records, { projection })
     if (!summary) {
       return {
         status: 'not_found',

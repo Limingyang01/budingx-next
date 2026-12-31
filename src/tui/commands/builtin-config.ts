@@ -41,9 +41,10 @@ export function registerConfigCommands(registry: CommandRegistry): void {
   registry.register({
     name: 'context',
     kind: 'local-jsx',
-    summary: '查看上下文占用网格',
+    summary: '查看上下文占用网格，附 memory 查看召回明细',
     supportsNonInteractive: true,
-    async run(_args, context) {
+    async run(args, context) {
+      if (args === 'memory') return outcomeResult(contextCommand(context, pickFor(context), true))
       if (context.interactive) return outcomeResult({ handled: true, openContext: true })
       return outcomeResult(contextCommand(context, pickFor(context)))
     }

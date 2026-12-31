@@ -254,9 +254,8 @@ export function createWindowsMcpToolHost(options: Options) {
         executing = false
         if (active && active.turn === ctx.turnId && active.owner === ctx.sessionId) {
           active.counters.toolCalls++
-          if (active.native.platform !== 'darwin')
-            ctx.desktopObservationState?.(active.needsObservation || !active.selected || !active.observedBounds
-              ? 'invalid' : active.uncertain || active.observation.incomplete ? 'incomplete' : 'ready')
+          ctx.desktopObservationState?.(active.needsObservation || !active.selected || !active.observedBounds
+            ? 'invalid' : active.uncertain || active.observation.incomplete ? 'incomplete' : 'ready')
           const totals = active.counters.resolutionMs
           for (const phase of Object.keys(totals) as (keyof typeof totals)[]) {
             const elapsed = totals[phase] - (previousMs[phase] ?? 0)
@@ -2525,7 +2524,7 @@ export function createWindowsMcpToolHost(options: Options) {
       if (input.action === 'stop') {
         if (!ctx.sessionId || !ctx.turnId) throw new ComputerError(COMPUTER_ERROR.PERMISSION_MODE)
         stoppedTurns.set(ctx.sessionId, ctx.turnId)
-        if (!mac) ctx.desktopObservationState?.('invalid')
+        ctx.desktopObservationState?.('invalid')
         await close(ctx.sessionId, ctx.turnId)
         options.onStop?.(ctx.sessionId)
         return '已停止 Computer Use'

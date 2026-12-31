@@ -1,51 +1,51 @@
-// Project memory (SP005 design §7, AC PM-01..PM-08).
-//
-// Layout:
-//   ~/.budingx/memory/projects/<projectKey>/MEMORY.md   project scoped notes
-//   ~/.budingx/memory/sessions/<sessionId>/MEMORY.md   session scoped notes
-//
-// Project and session memory live in different directories, so one project can
-// never see another project's notes and a sibling session never sees another
-// session's notes. Nothing is ever written into the user's project directory.
-//
-// Entries look like:
-//
-//   ## <entryId> · <title>
-//   - created: 2026-01-01T00:00:00.000Z
-//   - scope: project
-//   <body>
-import { createHash } from 'node:crypto'
+// Project and session directories retain their SP005 identities. A v2 MEMORY.md
+// publishes a bounded snapshot and points to immutable Markdown topics.
+import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { writeTextAtomic } from './atomic.js'
-import { backupPath, dataRoot } from './paths.js'
+import { dataRoot } from './paths.js'
 import { MemoryFileLock } from './memory-lock.js'
-import {
-  ensurePrivateDirectory,
-  isRegularFile,
-  readPrivateFile,
-  restrictToOwner,
-  writePrivateFile
-} from './private-file.js'
+import { gitRoots, isValidDailyDate, localDateStr } from './memory-scope.js'
+import { loadSnapshot, publish, readIndex, readTopic, type StoredNote } from './memory-files.js'
+import { active, containsCredential, hasSecret, MAX_ENTRIES, MAX_ENTRY_CHARS, validMetadata } from './memory-format.js'
+import { searchNotes } from './memory-search.js'
 
 /** Name of the memory file inside a memory directory. */
 export const MEMORY_FILE = 'MEMORY.md'
-/** Maximum size of one entry body in characters. */
-export const MAX_ENTRY_CHARS = 20000
-/** Maximum number of entries in one memory file. */
-export const MAX_ENTRIES = 200
+export { active, MAX_ENTRIES, MAX_ENTRY_CHARS, containsCredential, parseEntries } from './memory-format.js'
 
-export type MemoryScope = 'project' | 'session'
+export type MemoryScope = 'project' | 'session' | 'global' | 'repository' | 'worktree' | 'daily'
 
-export type MemoryEntry = {
+export type MemoryMetadata = {
+  tags?: string[]
+  references?: string[]
+  source?: string
+  sessionId?: string
+  turnId?: string
+  author?: 'user' | 'agent' | 'system'
+  confidence?: number
+  reason?: string
+  supersedes?: string
+  expiresAt?: string
+}
+
+export type MemoryEntry = MemoryMetadata & {
   id: string
   title: string
   body: string
   scope: MemoryScope
   createdAt: string
   updatedAt?: string
-  source?: string
+  status?: 'active' | 'deleted' | 'superseded' | 'purged'
 }
+
+export type MemoryFilters = {
+  tags?: string[]
+  since?: string
+  until?: string
+  onTimeout?: () => void
+}
+export type MemoryMatch = MemoryEntry & { matchReasons?: string[]; score?: number }
 
 export type MemoryRead = {
   entries: MemoryEntry[]
@@ -58,9 +58,7 @@ export type MemoryWriteResult =
   | { ok: true; entry: MemoryEntry; file: string }
   | { ok: false; code: string; message: string }
 
-export type MemoryMutationResult =
-  | { ok: true; entry: MemoryEntry; file: string }
-  | { ok: false; code: string; message: string }
+export type MemoryMutationResult = MemoryWriteResult
 
 export type ProjectMemoryOptions = {
   home?: string
@@ -68,6 +66,10 @@ export type ProjectMemoryOptions = {
   projectRoot?: string
   /** Session id, used for session scoped memory. */
   sessionId?: string
+  /** Select a local daily log by YYYY-MM-DD. The current clock still governs expiry. */
+  date?: string
+  /** Lock contention budget in milliseconds. Defaults to 1500. Zero tries once. */
+  lockTimeoutMs?: number
   now?: () => string
   /**
    * Injectable writer used by the tests to prove that a failed write leaves
@@ -114,411 +116,277 @@ export function projectMemoryDirectory(projectRoot: string, home?: string): stri
 
 /** Directory of the session scoped memory. */
 export function sessionMemoryDirectory(sessionId: string, home?: string): string {
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(sessionId) || sessionId.endsWith('.')) {
+    throw new Error('invalid memory session ID')
+  }
   return join(dataRoot(home), 'memory', 'sessions', sessionId)
 }
 
-/** Path of the memory file of one scope. */
 export function memoryFilePath(scope: MemoryScope, options: ProjectMemoryOptions): string {
-  const directory =
-    scope === 'project'
-      ? options.projectRoot
-        ? projectMemoryDirectory(options.projectRoot, options.home)
-        : join(dataRoot(options.home), 'memory', 'projects')
-      : options.sessionId
-        ? sessionMemoryDirectory(options.sessionId, options.home)
-        : join(dataRoot(options.home), 'memory', 'sessions')
-  return join(directory, MEMORY_FILE)
-}
-
-/**
- * Credential style content is refused instead of being written (PM-05).
- *
- * Only patterns with a real secret shape are matched here. The old catch-all
- * `key: value` rule rejected ordinary engineering notes such as
- * "password: none" or "token: not configured" (SP005 review M1), so generic
- * `name: value` pairs are handled by looksLikeSecretValue below.
- */
-const CREDENTIAL_PATTERNS: RegExp[] = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/i,
-  /\bsk-[A-Za-z0-9_-]{16,}\b/,
-  /\bgh[posru]_[A-Za-z0-9]{16,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
-  /\bAIza[0-9A-Za-z_-]{35}\b/,
-  /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/
-]
-
-/** `name: value` pairs whose value might be a secret. */
-const GENERIC_SECRET_PATTERN =
-  /\b(?:api[_-]?key|secret(?:[_-]?key)?|password|passwd|client[_-]?secret|(?:access|refresh|id|auth)[_-]?token)\s*[:=]\s*(["']?)([^\s"']{6,})\1/gi
-
-/** Values that describe a credential instead of carrying one. */
-const PLACEHOLDER_VALUES = new Set([
-  'none', 'nil', 'null', 'true', 'false', 'variable', 'variables', 'unset',
-  'missing', 'required', 'redacted', 'changeme', 'change-me', 'example',
-  'placeholder', 'todo', 'configured', 'needed', 'see', 'readme', 'env',
-  'environment', 'secret', 'token', 'password', 'undefined', 'empty', 'blank',
-  'encrypted', 'optional'
-])
-
-/**
- * True when a `name: value` pair carries an actual secret rather than prose.
- * Placeholders, references, prose words and sentences are all allowed.
- */
-function looksLikeSecretValue(raw: string): boolean {
-  const value = raw.replace(/^["']|["',;.)]+$/g, '')
-  if (!value) return false
-  if (value.startsWith('<') || value.startsWith('$') || value.startsWith('{')) return false
-  if (PLACEHOLDER_VALUES.has(value.toLowerCase())) return false
-  // A single lowercase dictionary word is prose ("secret: rotated monthly").
-  if (/^[a-z]{6,}$/.test(value)) return false
-  // A real secret has mixed case, digits or symbols.
-  return /[A-Z0-9]/.test(value) || /[-_.~+/=@!#%^*]/.test(value)
-}
-
-/** True when the text carries credential style content. */
-export function containsCredential(text: string): boolean {
-  if (CREDENTIAL_PATTERNS.some((pattern) => pattern.test(text))) return true
-  for (const match of text.matchAll(GENERIC_SECRET_PATTERN)) {
-    if (looksLikeSecretValue(match[2])) return true
+  if (options.date !== undefined && scope !== 'daily') throw new Error('date requires daily memory scope')
+  const root = join(dataRoot(options.home), 'memory')
+  if (scope === 'global') return join(root, 'global', MEMORY_FILE)
+  if (scope === 'session') {
+    return join(sessionMemoryDirectory(options.sessionId ?? '', options.home), MEMORY_FILE)
   }
-  return false
-}
-
-/**
- * Lines inside a body that would otherwise be read as structure are escaped
- * with a leading backslash (SP005 review H3). Without this, a body containing
- * a Markdown H2 truncated the entry and invented a phantom one on read.
- */
-const ESCAPED_BODY_LINE = /^\\##\s/
-const ESCAPED_META_LINE = /^\\-\s+(created|updated|scope|source):/
-
-function escapeBodyLine(line: string): string {
-  return /^##\s/.test(line) || /^-\s+(created|updated|scope|source):/.test(line) ? `\\${line}` : line
-}
-
-function unescapeBodyLine(line: string): string {
-  return ESCAPED_BODY_LINE.test(line) || ESCAPED_META_LINE.test(line) ? line.slice(1) : line
+  const project = options.projectRoot
+  if (!project) throw new Error('memory scope requires a project root')
+  if (scope === 'project') return join(projectMemoryDirectory(project, options.home), MEMORY_FILE)
+  if (scope === 'daily') {
+    const today = localDateStr(new Date((options.now ?? defaultNow)()))
+    if (options.date !== undefined && (!isValidDailyDate(options.date) || options.date > today)) {
+      throw new Error('invalid daily memory date: expected YYYY-MM-DD through today')
+    }
+    return join(root, 'daily', projectKeyOf(project), options.date ?? today, MEMORY_FILE)
+  }
+  const roots = gitRoots(project, options.home)
+  if (scope === 'repository') return join(root, 'repositories', projectKeyOf(roots.common), MEMORY_FILE)
+  if (scope === 'worktree') return join(root, 'worktrees', projectKeyOf(roots.tree), MEMORY_FILE)
+  throw new Error('unknown memory scope')
 }
 
 /** One line titles only: a newline in a title could forge a whole entry. */
 function sanitizeEntryTitle(title: string): string {
-  const single = title.replace(/\r?\n/g, ' ').trim()
-  return (single || 'Untitled note').slice(0, 120)
+  const single = title.replace(/[\r\n]+/g, ' ').trim()
+  return Array.from(single || 'Untitled note').slice(0, 120).join('')
 }
 
-export function parseEntries(raw: string): { entries: MemoryEntry[]; corrupt: boolean; corruptReason?: string } {
-  const lines = raw.split('\n')
-  const entries: MemoryEntry[] = []
-  let current: MemoryEntry | undefined
-  let body: string[] = []
-  const flush = () => {
-    if (current) {
-      entries.push({ ...current, body: body.join('\n').trim() })
-    }
-    current = undefined
-    body = []
+type Failure = Extract<MemoryMutationResult, { ok: false }>
+type Change = (notes: StoredNote[], now: string, file: string, recoveredPurge?: string) => MemoryEntry | Failure
+
+function fail(code: string, message: string): Failure {
+  return { ok: false, code, message }
+}
+
+const missing = () => fail('memoryNotFound', 'memory entry was not found')
+const conflict = () => fail('memoryConflict', 'memory entry conflicts with a later fact')
+const retentionMs = 30 * 86400000
+
+function expired(note: StoredNote, now: string): boolean {
+  const time = Date.parse(now)
+  if (note.entry.expiresAt && Date.parse(note.entry.expiresAt) <= time) return true
+  return !!note.deletedAt && time - Date.parse(note.deletedAt) >= retentionMs
+}
+
+function validate(title: string, body: string, meta: MemoryMetadata): Failure | undefined {
+  if (!body) return fail('memoryEmpty', 'memory entry body must not be empty')
+  if (body.length > MAX_ENTRY_CHARS) return fail('memoryEntryTooLong', 'memory entry exceeds the size limit')
+  if (!validMetadata(meta) || Buffer.byteLength(JSON.stringify(meta)) > 4096) {
+    return fail('memoryInvalidMetadata', 'invalid or oversized memory metadata')
   }
-  for (const line of lines) {
-    const heading = line.match(/^##\s+(.+)$/)
-    if (heading) {
-      flush()
-      const headingText = heading[1]
-      const separator = headingText.indexOf('·')
-      const id = separator >= 0 ? headingText.slice(0, separator).trim() : headingText.trim()
-      const title = separator >= 0 ? headingText.slice(separator + 1).trim() : ''
-      current = { id, title, body: '', scope: 'project', createdAt: '' }
-      continue
-    }
-    const meta = line.match(/^-\s+created:\s*(.+)$/)
-    if (meta && current) {
-      current.createdAt = meta[1].trim()
-      continue
-    }
-    const scopeMeta = line.match(/^-\s+scope:\s*(.+)$/)
-    if (scopeMeta && current) {
-      current.scope = scopeMeta[1].trim() === 'session' ? 'session' : 'project'
-      continue
-    }
-    const updatedMeta = line.match(/^-\s+updated:\s*(.+)$/)
-    if (updatedMeta && current) {
-      current.updatedAt = updatedMeta[1].trim()
-      continue
-    }
-    const sourceMeta = line.match(/^-\s+source:\s*(.+)$/)
-    if (sourceMeta && current) {
-      current.source = sourceMeta[1].trim()
-      continue
-    }
-    if (current) body.push(unescapeBodyLine(line))
+  if (containsCredential(title) || containsCredential(body) || hasSecret(meta)) {
+    return fail('memorySecretRejected', 'memory entry looks like it contains a credential and was refused')
   }
-  flush()
-  // Integrity: a file with real content but no readable entry cannot be
-  // understood. Report it instead of pretending it is empty (PM-06).
-  const meaningful = lines
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !/^#[^#]/.test(line))
-  if (entries.length === 0 && meaningful.length > 0) {
-    return {
-      entries: [],
-      corrupt: true,
-      corruptReason: 'memory file has content but no readable entries'
-    }
-  }
-  return { entries, corrupt: false }
 }
 
-function serializeEntry(entry: MemoryEntry): string {
-  const body = entry.body
-    .trim()
-    .split('\n')
-    .map(escapeBodyLine)
-    .join('\n')
-  return [
-    `## ${entry.id} · ${entry.title}`,
-    `- created: ${entry.createdAt}`,
-    `- scope: ${entry.scope}`,
-    ...(entry.updatedAt ? [`- updated: ${entry.updatedAt}`] : []),
-    ...(entry.source ? [`- source: ${entry.source}`] : []),
-    '',
-    body,
-    ''
-  ].join('\n')
-}
-
-function serializeEntries(entries: readonly MemoryEntry[]): string {
-  return ['# Memory', '', ...entries.flatMap((entry) => serializeEntry(entry).split('\n'))]
-    .join('\n')
-    .replace(/\n+$/, '\n')
-}
-
-/**
- * Memory store for one scope. Writes are atomic and never destroy the
- * original file: a failed write leaves the previous content in place.
- */
 export class ProjectMemory {
   private readonly file: string
-  private readonly archive: string
-  private readonly scope: MemoryScope
   private readonly now: () => string
-  private readonly writeFile: (file: string, content: string) => void
 
-  constructor(options: ProjectMemoryOptions, scope: MemoryScope = 'project') {
-    this.scope = scope
-    this.file = memoryFilePath(scope, options)
-    this.archive = `${this.file}.deleted.json`
+  constructor(private readonly options: ProjectMemoryOptions, private readonly scope: MemoryScope = 'project') {
     this.now = options.now ?? defaultNow
-    this.writeFile = options.writeFile ?? writeTextAtomic
+    this.file = memoryFilePath(scope, options)
   }
 
   get path(): string {
-    return this.file
+    return this.scope === 'daily' && this.options.date === undefined ? memoryFilePath(this.scope, this.options) : this.file
   }
 
   get scopeName(): MemoryScope {
     return this.scope
   }
 
-  /** Read all entries. A corrupt file is kept and backed up. */
-  read(): MemoryRead {
-    if (!isRegularFile(this.file)) return { entries: [], corrupt: false }
-    const raw = readPrivateFile(this.file)
-    if (raw === undefined) return { entries: [], corrupt: false }
+  index(): MemoryRead {
+    return readIndex(this.path, this.scope, this.now(), this.options.lockTimeoutMs)
+  }
+
+  private readSnapshot<T>(file: string, consume: (notes: StoredNote[]) => T): T {
+    return loadSnapshot(file, this.scope, consume, undefined, this.options.lockTimeoutMs)
+  }
+
+  /** Count every live record, including those outside the startup budget. */
+  count(): number {
+    const now = this.now()
     try {
-      const parsed = parseEntries(raw)
-      // Keep a copy of the original next to it before anything may rewrite it.
-      if (parsed.corrupt) this.backup()
-      return parsed
-    } catch (error) {
-      this.backup()
-      return {
-        entries: [],
-        corrupt: true,
-        corruptReason: `memory file is corrupt; a backup was kept and the original was not erased (${
-          error instanceof Error ? error.message : String(error)
-        })`
-      }
-    }
-  }
-
-  /** Append one entry under the memory-file lock. */
-  write(title: string, body: string): MemoryWriteResult {
-    const trimmedBody = body.trim()
-    const entryTitle = sanitizeEntryTitle(title)
-    const invalid = this.validateContent(entryTitle, trimmedBody)
-    if (invalid) return invalid
-    const lock = new MemoryFileLock(this.file)
-    const acquired = lock.acquire()
-    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
-    try {
-      const current = this.read()
-      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
-      if (current.entries.length >= MAX_ENTRIES) {
-        return {
-          ok: false,
-          code: 'memoryTooManyEntries',
-          message: `memory file already holds ${current.entries.length} entries; the limit is ${MAX_ENTRIES}`
-        }
-      }
-      const createdAt = this.now()
-      const entry: MemoryEntry = {
-        id: createHash('sha256').update(`${createdAt}|${entryTitle}|${trimmedBody}`).digest('hex').slice(0, 12),
-        title: entryTitle,
-        body: trimmedBody,
-        scope: this.scope,
-        createdAt,
-        updatedAt: createdAt
-      }
-      this.writeEntries([...current.entries, entry])
-      return { ok: true, entry, file: this.file }
-    } catch (error) {
-      return {
-        ok: false,
-        code: 'memoryWriteFailed',
-        message: error instanceof Error ? error.message : String(error)
-      }
-    } finally {
-      lock.release()
-    }
-  }
-
-  update(id: string, title: string, body: string): MemoryMutationResult {
-    const trimmedBody = body.trim()
-    const entryTitle = sanitizeEntryTitle(title)
-    const invalid = this.validateContent(entryTitle, trimmedBody)
-    if (invalid) return invalid
-    const lock = new MemoryFileLock(this.file)
-    const acquired = lock.acquire()
-    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
-    try {
-      const current = this.read()
-      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
-      const previous = current.entries.find((entry) => entry.id === id)
-      if (!previous) return { ok: false, code: 'memoryNotFound', message: `memory entry ${id} was not found` }
-      const entry: MemoryEntry = { ...previous, title: entryTitle, body: trimmedBody, updatedAt: this.now() }
-      this.writeEntries(current.entries.map((item) => item.id === id ? entry : item))
-      return { ok: true, entry, file: this.file }
-    } catch (error) {
-      return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
-    } finally {
-      lock.release()
-    }
-  }
-
-  search(query: string, limit = 5): MemoryEntry[] {
-    const normalized = query.trim().toLowerCase()
-    if (!normalized) return []
-    const terms = normalized.split(/\s+/).filter(Boolean)
-    return this.read().entries
-      .map((entry) => {
-        const title = entry.title.toLowerCase()
-        const body = entry.body.toLowerCase()
-        const titleHits = terms.filter((term) => title.includes(term)).length
-        const bodyHits = terms.filter((term) => body.includes(term)).length
-        return { entry, score: titleHits * 3 + bodyHits }
-      })
-      .filter((item) => item.score > 0)
-      .sort((a, b) => b.score - a.score || (b.entry.updatedAt ?? b.entry.createdAt).localeCompare(a.entry.updatedAt ?? a.entry.createdAt) || a.entry.id.localeCompare(b.entry.id))
-      .slice(0, Math.max(0, limit))
-      .map((item) => item.entry)
-  }
-
-  remove(id: string): MemoryMutationResult {
-    const lock = new MemoryFileLock(this.file)
-    const acquired = lock.acquire()
-    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
-    try {
-      const current = this.read()
-      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
-      const entry = current.entries.find((item) => item.id === id)
-      if (!entry) return { ok: false, code: 'memoryNotFound', message: `memory entry ${id} was not found` }
-      const archive = this.readArchive()
-      this.writeEntries(current.entries.filter((item) => item.id !== id))
-      try {
-        this.writeArchive([...archive.filter((item) => item.id !== id), { ...entry, updatedAt: this.now() }])
-      } catch (error) {
-        try { this.writeEntries(current.entries) } catch { /* Preserve the primary error. */ }
-        return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
-      }
-      return { ok: true, entry, file: this.file }
-    } catch (error) {
-      return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
-    } finally {
-      lock.release()
-    }
-  }
-
-  restore(id: string): MemoryMutationResult {
-    const lock = new MemoryFileLock(this.file)
-    const acquired = lock.acquire()
-    if (!acquired.acquired) return { ok: false, code: acquired.code, message: acquired.message }
-    try {
-      const current = this.read()
-      if (current.corrupt) return { ok: false, code: 'memoryCorrupt', message: current.corruptReason ?? 'memory file is corrupt' }
-      if (current.entries.some((item) => item.id === id)) {
-        return { ok: false, code: 'memoryConflict', message: `memory entry ${id} already exists` }
-      }
-      const archive = this.readArchive()
-      const entry = archive.find((item) => item.id === id)
-      if (!entry) return { ok: false, code: 'memoryNotFound', message: `deleted memory entry ${id} was not found` }
-      this.writeEntries([...current.entries, { ...entry, updatedAt: this.now() }])
-      try {
-        this.writeArchive(archive.filter((item) => item.id !== id))
-      } catch (error) {
-        try { this.writeEntries(current.entries) } catch { /* Preserve the primary error. */ }
-        return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
-      }
-      return { ok: true, entry, file: this.file }
-    } catch (error) {
-      return { ok: false, code: 'memoryWriteFailed', message: error instanceof Error ? error.message : String(error) }
-    } finally {
-      lock.release()
-    }
-  }
-
-  private validateContent(title: string, body: string): { ok: false; code: string; message: string } | undefined {
-    if (!body) return { ok: false, code: 'memoryEmpty', message: 'memory entry body must not be empty' }
-    if (body.length > MAX_ENTRY_CHARS) {
-      return { ok: false, code: 'memoryEntryTooLong', message: `memory entry is ${body.length} characters; the limit is ${MAX_ENTRY_CHARS}` }
-    }
-    if (containsCredential(body) || containsCredential(title)) {
-      return { ok: false, code: 'memorySecretRejected', message: 'memory entry looks like it contains a credential and was refused' }
-    }
-    return undefined
-  }
-
-  private writeEntries(entries: readonly MemoryEntry[]): void {
-    ensurePrivateDirectory(join(this.file, '..'))
-    this.writeFile(this.file, serializeEntries(entries))
-    restrictToOwner(this.file)
-  }
-
-  private readArchive(): MemoryEntry[] {
-    const raw = readPrivateFile(this.archive)
-    if (!raw) return []
-    try {
-      const parsed = JSON.parse(raw)
-      return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.id === 'string') : []
+      return this.readSnapshot(this.path, notes => notes.filter(note => active(note.entry, now)).length)
     } catch {
-      try { writePrivateFile(backupPath(this.archive), raw) } catch { /* Keep the archive untouched. */ }
+      throw new Error('memoryCorrupt')
+    }
+  }
+
+  get(id: string): MemoryEntry | undefined {
+    const file = this.path
+    const now = this.now()
+    try {
+      return this.readSnapshot(file, notes => {
+        const note = notes.find(item => item.entry.id === id)
+        return note && active(note.entry, now) ? readTopic(file, note) : undefined
+      })
+    } catch {
+      throw new Error('memoryCorrupt')
+    }
+  }
+
+  read(): MemoryRead {
+    const now = this.now()
+    const file = this.path
+    try {
+      return this.readSnapshot(file, notes => ({
+        entries: notes.filter(note => active(note.entry, now)).map(note => readTopic(file, note)),
+        corrupt: false
+      }))
+    } catch {
+      return { entries: [], corrupt: true, corruptReason: 'memory file has no readable entries or failed integrity checks' }
+    }
+  }
+
+  search(query: string, limit = 5, filters: MemoryFilters = {}): MemoryMatch[] {
+    const file = this.path
+    const now = this.now()
+    try {
+      return this.readSnapshot(file, notes => searchNotes(file, notes, now, query, limit, filters))
+    } catch {
       return []
     }
   }
 
-  private writeArchive(entries: readonly MemoryEntry[]): void {
-    writeTextAtomic(this.archive, JSON.stringify(entries, null, 2) + '\n')
-    restrictToOwner(this.archive)
+  write(title: string, body: string, meta: MemoryMetadata = {}): MemoryWriteResult {
+    return this.save(undefined, title, body, meta)
   }
 
-  private backup(): void {
+  findTitle(title: string): MemoryEntry | undefined {
+    const file = this.path
+    const now = this.now()
+    return this.readSnapshot(file, notes => {
+      const note = notes.findLast(item => item.entry.title === sanitizeEntryTitle(title) && active(item.entry, now))
+      return note && readTopic(file, note)
+    })
+  }
+
+  /** Revalidate the proposed correction under the same lock as the replacement. */
+  writeChoice(title: string, body: string, meta: MemoryMetadata, expected?: MemoryEntry): MemoryWriteResult {
+    return this.save(undefined, title, body, meta, { expected })
+  }
+
+  update(id: string, title: string, body: string, meta: MemoryMetadata = {}): MemoryMutationResult {
+    if (this.scope === 'daily') return fail('memoryAppendOnly', 'daily notes are append-only')
+    return this.save(id, title, body, meta)
+  }
+
+  private save(id: string | undefined, title: string, body: string, meta: MemoryMetadata,
+    choice?: { expected?: MemoryEntry }): MemoryMutationResult {
+    const metadata: MemoryMetadata = {}
+    for (const key of ['tags', 'references', 'source', 'sessionId', 'turnId', 'author', 'confidence', 'reason', 'supersedes', 'expiresAt'] as const) {
+      if (meta[key] !== undefined) Object.assign(metadata, { [key]: meta[key] })
+    }
+    if (this.options.sessionId) metadata.sessionId ??= this.options.sessionId
+    const invalid = validate(title, body.trim(), metadata)
+    if (invalid) return invalid
+    return this.mutate((notes, now, file) => {
+      if (choice) {
+        const existing = notes.findLast(note => note.entry.title === sanitizeEntryTitle(title) && active(note.entry, now))
+        const expected = choice.expected
+        if (existing?.entry.id !== expected?.id || existing?.entry.updatedAt !== expected?.updatedAt ||
+            existing && readTopic(file, existing).body !== expected?.body) return conflict()
+      }
+      const previous = notes.find(note => note.entry.id === id)
+      if (id !== undefined && (!previous || !active(previous.entry, now))) return missing()
+      if ((previous || metadata.supersedes) && metadata.expiresAt && Date.parse(metadata.expiresAt) <= Date.parse(now)) {
+        return fail('memoryExpired', 'a memory correction must expire in the future')
+      }
+      if (metadata.supersedes && metadata.supersedes !== previous?.entry.supersedes) {
+        if (this.scope === 'daily' || metadata.supersedes === id) return conflict()
+        const old = notes.find(note => note.entry.id === metadata.supersedes)
+        if (!old || !active(old.entry, now)) return conflict()
+        old.entry.status = 'superseded'
+        old.deletedAt = now
+      }
+      const entry: MemoryEntry = {
+        ...previous?.entry,
+        ...metadata,
+        id: id ?? randomUUID(),
+        title: sanitizeEntryTitle(title),
+        body: body.trim(),
+        scope: this.scope,
+        status: 'active',
+        createdAt: previous?.entry.createdAt ?? now,
+        updatedAt: now
+      }
+      if (previous) {
+        notes[notes.indexOf(previous)] = { entry, previousHash: previous.topic }
+      } else {
+        notes.push({ entry })
+      }
+      return entry
+    })
+  }
+
+  remove(id: string): MemoryMutationResult {
+    return this.mutate((notes, now, file) => {
+      const note = notes.find(item => item.entry.id === id)
+      if (!note || !active(note.entry, now)) return missing()
+      note.deletedAt = now
+      note.entry.status = 'deleted'
+      note.entry.updatedAt = now
+      return readTopic(file, note)
+    })
+  }
+
+  restore(id: string): MemoryMutationResult {
+    return this.mutate((notes, now, file) => {
+      const note = notes.find(item => item.entry.id === id)
+      if (!note) return missing()
+      const entry = note.entry
+      if (entry.status !== 'deleted') return conflict()
+      if (expired(note, now)) {
+        return fail('memoryExpired', 'memory recovery period expired')
+      }
+      if (notes.some(other => other !== note && active(other.entry, now) &&
+          (other.entry.supersedes === id || other.entry.title.toLowerCase() === entry.title.toLowerCase()))) return conflict()
+      delete note.deletedAt
+      entry.status = 'active'
+      entry.updatedAt = now
+      return readTopic(file, note)
+    })
+  }
+
+  purge(id: string): MemoryMutationResult {
+    return this.mutate((notes, now, _file, recoveredPurge) => {
+      const index = notes.findIndex(item => item.entry.id === id)
+      if (index < 0 && recoveredPurge !== createHash('sha256').update(id).digest('hex')) return missing()
+      const createdAt = index < 0 ? now : notes.splice(index, 1)[0].entry.createdAt
+      return { id, scope: this.scope, title: '', body: '', status: 'purged', createdAt, updatedAt: now }
+    })
+  }
+
+  private mutate(change: Change): MemoryMutationResult {
+    const file = this.path
+    const lock = new MemoryFileLock(file)
+    const acquired = lock.acquire(this.options.lockTimeoutMs)
+    if (!acquired.acquired) return fail(acquired.code, acquired.message)
     try {
-      const raw = readPrivateFile(this.file)
-      if (raw === undefined) return
-      writePrivateFile(backupPath(this.file), raw)
+      const now = this.now()
+      return loadSnapshot(file, this.scope, (notes, state) => {
+        const entry = change(notes, now, file, state.recoveredPurge)
+        if (!('id' in entry)) return entry
+        // A new historical record can be imported already expired. Collect
+        // previous expired records only as part of a successful publication.
+        const kept = notes.filter(note => note.entry.id === entry.id || !expired(note, now))
+        if (kept.filter(note => active(note.entry, now)).length > MAX_ENTRIES) {
+          return fail('memoryTooManyEntries', 'memory scope has reached its entry limit')
+        }
+        try {
+          const purgeId = entry.status === 'purged' ? entry.id : kept.length < notes.length ? '' : undefined
+          publish(file, state, kept, now, purgeId, this.options.writeFile)
+          return { ok: true, entry, file } as const
+        } catch {
+          return fail('memoryWriteFailed', 'memory publication or cleanup failed')
+        }
+      }, now)
     } catch {
-      // A failing backup must not destroy the original file.
+      return fail('memoryCorrupt', 'memory data failed integrity checks')
+    } finally {
+      lock.release()
     }
   }
 }
@@ -539,7 +407,7 @@ export function createSessionMemory(options: ProjectMemoryOptions): ProjectMemor
  */
 export function memoryContextText(scope: MemoryScope, options: ProjectMemoryOptions): string {
   const memory = new ProjectMemory(options, scope)
-  const read = memory.read()
+  const read = memory.index()
   if (read.entries.length === 0) return ''
   const lines = read.entries.map((entry) => {
     const metadata = [

@@ -169,31 +169,42 @@ export function ContextGrid({ context, close, input }: {
   const pick = (zh: string, en: string) => (context.lang === 'zh' ? zh : en)
   usePanelInput(input, (_text, key) => { if (key.escape || key.return) close() }, [])
   const usage = context.contextUsage?.usage()
-  const budget = context.context?.budget()
+  const [budget] = useState(() => context.context?.budget())
   const max = usage?.maxTokens ?? budget?.maxTokens ?? 200000
-  const history = budget?.estimatedTokens ?? usage?.usedTokens ?? 0
-  const system = 1200
-  const tools = 800
-  const used = Math.min(max, history + system + tools)
+  const parts = new Map(budget?.breakdown.map(part => [part.kind, part.tokens]))
+  const used = budget?.estimatedTokens ?? usage?.usedTokens ?? 0
+  const system = parts.get('system') ?? 0
+  const tools = parts.get('tools') ?? 0
+  const history = parts.get('history') ?? used
+  const memory = budget?.memory
+  const value = (kind: string) => formatTokens(parts.get(kind) ?? 0)
+  const reported = budget?.lastRequest?.inputTokens ?? usage?.usedTokens
   const cells = GRID_COLS * GRID_ROWS
-  const sysCells = Math.round((system / max) * cells)
-  const toolCells = Math.round((tools / max) * cells)
-  const histCells = Math.round((history / max) * cells)
+  const cell = (tokens: number) => Math.round((tokens / Math.max(1, max)) * cells)
   const grid: string[] = []
   for (let i = 0; i < cells; i++) {
-    grid.push(i < sysCells ? 'sys' : i < sysCells + toolCells ? 'tool' : i < sysCells + toolCells + histCells ? 'hist' : 'free')
+    if (i < cell(system)) grid.push('sys')
+    else if (i < cell(system + tools)) grid.push('tool')
+    else if (i < cell(system + tools + history)) grid.push('hist')
+    else if (i < cell(used)) grid.push('context')
+    else grid.push('free')
   }
-  const color = (kind: string) => kind === 'sys' ? 'gray' : kind === 'tool' ? 'blue' : kind === 'hist' ? 'green' : undefined
+  const colors: Record<string, string> = { sys: 'gray', tool: 'blue', hist: 'green', context: 'magenta' }
   const rows: string[][] = []
   for (let r = 0; r < GRID_ROWS; r++) rows.push(grid.slice(r * GRID_COLS, (r + 1) * GRID_COLS))
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="gray">
       <Text bold>{pick('上下文窗口占用', 'Context window usage')}</Text>
       {rows.map((row, r) => (
-        <Text key={r}>{row.map((kind, c) => <Text key={c} color={color(kind)} dimColor={kind === 'free'}>■ </Text>)}</Text>
+        <Text key={r}>{row.map((kind, c) => <Text key={c} color={colors[kind]} dimColor={kind === 'free'}>■ </Text>)}</Text>
       ))}
       <Text><Text color="gray">■</Text> System {formatTokens(system)}  <Text color="blue">■</Text> Tools {formatTokens(tools)}  <Text color="green">■</Text> History {formatTokens(history)}</Text>
-      <Text dimColor>{pick(`已用 ${formatTokens(used)} / ${formatTokens(max)} token`, `Used ${formatTokens(used)} / ${formatTokens(max)} tokens`)}</Text>
+      <Text><Text color="magenta">■ </Text>{pick('记忆', 'Memory')} {value('memory.snapshot')}  {pick('工作集', 'Working set')} {value('working')}  {pick('摘要', 'Summary')} {value('summary')}</Text>
+      <Text>  {pick('规则与技能', 'Rules & skills')} {value('rules.skills')}  {pick('动态上下文', 'Dynamic')} {value('dynamic')}</Text>
+      <Text>{pick('预计输入', 'Estimated input')} {formatTokens(used)} / {formatTokens(max)}  {pick('预留输出', 'Reserved')} {formatTokens(budget?.reservedOutputTokens ?? 0)}</Text>
+      {reported !== undefined && <Text>{pick('上次模型上报输入', 'Last reported input')} {formatTokens(reported)}</Text>}
+      {memory && <Text>{pick('记忆条目', 'Memory entries')} {memory.count}{memory.truncated ? pick(' · 已按预算裁剪', ' · truncated') : ''}</Text>}
+      {!!memory?.degraded.length && <Text color="yellow">{pick('记忆读取受限', 'Memory unavailable')} {memory.degraded.join(', ')}</Text>}
       <Text dimColor>{pick('Esc/Enter 关闭', 'Esc/Enter close')}</Text>
     </Box>
   )

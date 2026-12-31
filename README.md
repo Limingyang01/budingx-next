@@ -35,10 +35,12 @@ budingx
 - **终端优先的交互体验**：四区终端布局、帧级差分渲染、多行输入、`@` 引用文件、图片粘贴与 `/image`、`/plan` 规划模式、`/btw` 旁路提问、`/rewind` 检查点、`/context` 上下文占用、`/compact` 手动压缩。
 - **完整编码闭环**：工作区文件读取/搜索/编辑（改动预览与 `/undo`）、受控命令执行、Git 工作树管理、三档权限（仅可查看 / 工作区内修改 / 完全权限）、审批、规则 `/rules` 与拒绝记录；支持无头 `--prompt` 与 `--output-format text|json|stream-json`。
 - **会话与多任务**：会话持久化、`/resume`/`/continue` 恢复、`/fork` 派生、`/rename`、`/sessions`、`/export`；`/tasks` 管理后台命令与子代理；`/agents` 面板；`/team` 团队任务与工作树协作。功能分支中，`/new` 开启独立会话，`/clear` 只清空当前会话。
-- **记忆（0.13.6）**。可让 Agent 在项目或会话内查找、记录、更新和恢复条目。删除会移入可恢复归档，删除与恢复均需审批。
+- **记忆（0.13.6 开发分支）**。会话待办、分支摘要和长期记忆配合使用。可直接说“以后用中文回复”或“下次继续：检查迁移”，用 `/context memory` 核对召回明细。`budingx memory --help` 列出本地查看、编辑、导出、恢复、清除和开关用法。
 - **桌面与浏览器操作**：全自动模式下可用 `/browser` 驱动本机 Chromium；`/computer-permissions` 授权应用后，模型可通过 `Computer` 与 `computer_*` 工具在已授权窗口操作，也支持用 `/computer <任务>` 发起任务。支持 Windows 与 macOS 15+，内置按 MIT 来源维护的引擎/组件，运行时无需另装 Python、Swift 或编译器。
 - **扩展能力**：项目/用户/内置技能与 `/skills`、`/reload-skills`；MCP 客户端（`/mcp`，含 stdio 与远程连接）；受控 hooks；状态栏外部命令；`budingx serve` 的进程内/stdio/WebSocket 宿主契约。
 - **多模型与多模态**：模型档案管理、流式工具调用、OpenAI 兼容与 Anthropic 协议适配、图片输入与终端图片缩放、用量与缓存指标展示。
+
+发送或提交后，助手会依据当前观察和动作回执说明哪些结果已核实。追问“查看发送成功了吗”会触发只读核对。
 
 > Computer Use 需要当前交互桌面会话与完全权限；锁屏、UAC 或更高权限运行的应用会阻止操作。macOS 需为运行 budingx 的终端/编辑器授予“屏幕录制”“辅助功能”（部分输入路径还需要事件合成/输入监控）权限。完整功能、限制与数据说明见 [产品说明书](PRODUCT.md)。
 
@@ -53,13 +55,13 @@ budingx
 | `/effort` | 查看或设置低、中、高推理强度 |
 | `/permission`、`/denials` | 打开权限规则面板、查看拒绝记录。用 `/permission edit` 或 `/permission full` 切换，Shift+Tab 可循环选择三档权限。 |
 | `/plan` | 进入/退出只读规划模式 |
-| `/context`、`/compact` | 查看上下文占用、手动压缩历史 |
+| `/context [memory]`、`/compact`、`/cost` | 查看实际请求选中的记忆、上下文预算和本次激活用量，手动压缩历史 |
 | `/init`、`/worktree` | 生成项目指令骨架，管理当前会话的 Git 工作树 |
 | `/agents`、`/agent <类型> <任务>` | 管理或派发子代理 |
 | `/new` | 开启新会话，已保存的旧会话可用 `/resume` 恢复（0.13.6 功能分支） |
 | `/clear` | 清空当前对话上下文（ID 不变，恢复时只读取清空后的对话，原始记录仍在） |
-| `/resume`、`/continue`、`/sessions` | 恢复或列出工作区会话；`/continue` 选最近的其他会话。`/cost` 统计本次激活用量 |
-| `/fork`、`/rename`、`/export` | 派生独立会话、命名、导出 |
+| `/resume 会话ID [--summary]`、`/continue`、`/sessions [--tree]` | 查看会话树，恢复目标会话，可选带入离开分支的摘要。`/continue` 选最近的其他会话 |
+| `/fork [会话ID] [--at 消息ID]`、`/rename`、`/export` | 从可用节点派生独立会话、命名、导出 |
 | `/allowed-tools`、`/rules` | 打开工具权限面板、查看或修改权限规则 |
 | `/undo`、`/diff`、`/rewind` | 仅撤销文件、查看改动、交互式回退对话和关联文件。新建及派生不继承文件检查点，恢复按原会话和工作树核验 |
 | `/computer-permissions`、`/computer <任务>` | 管理 Computer Use 应用授权、执行桌面任务或急停 |

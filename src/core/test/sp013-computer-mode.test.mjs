@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
+import { summaryFor } from './compaction-fixture.mjs'
+import { desktopFeedback } from '../../tui/dist/core/desktop-result.js'
+import { encodePng } from '../../tui/dist/imaging/png.js'
 import { nativeReads } from '../../tui/dist/computer/native-policy.js'
 
 const ordinary = ['Shell', 'Browser', 'Write', 'mcp__fixture', 'Agent', 'ToolSearch', 'computer_fake']
@@ -18,7 +21,8 @@ function fixture(context, script, { computerActions, onDesktop, ...options } = {
       executed.push({ name, input, mode: owner.computerMode, efficiency: owner.desktopEfficiency,
         request: owner.userRequest, turnId: owner.turnId })
       if (name === 'Computer') owner.desktopToolsReady?.(catalog)
-      if (desktopTool) onDesktop?.(name, input, owner)
+      const result = desktopTool && onDesktop?.(name, input, owner)
+      if (result) return result
       if (input.action === 'uncertain') {
         owner.desktopReceipt?.({ status: 'unconfirmed' })
         owner.desktopObserved?.()
@@ -38,6 +42,7 @@ function fixture(context, script, { computerActions, onDesktop, ...options } = {
     provider: { async *stream(request) {
       requests.push(request)
       const step = script.shift() ?? {}
+      if (step.thinking) yield { type: 'thinking_delta', text: step.thinking }
       for (const [index, entry] of (step.calls ?? []).entries()) {
         const [name, action, extra] = Array.isArray(entry) ? entry : [entry]
         yield { type: 'tool_call_delta', index, callId: requests.length + '-' + index,
@@ -210,6 +215,426 @@ test('AC20 keep truthful progress, failure and clarification, but filter unsuppo
     await run.submit('上传这份文件')
     assert.equal(run.events.filter(item => item.type === 'text_delta').map(item => item.text).join(''), reply)
   }
+})
+
+const publicAnswer = run => run.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
+
+for (const question of ['帮我看看发出去没', '查看有没有发出去', 'Can you check if it went through?']) {
+  test('AC23 passive follow-up after a send: ' + question, async context => {
+    const run = fixture(context, [
+      { calls: ['computer_click'] }, { reply: '未核实。' },
+      { calls: ['computer_click', ['Computer', 'run'], 'Shell'] }, { reply: 'Sent.' }
+    ], { ...windows, onDesktop(name, input, owner) {
+      owner.desktopProgress?.('attempted')
+      owner.desktopReceipt({ status: 'sent' })
+    } })
+    await run.submit('把文件发给收件人')
+    run.events.length = 0
+    await run.submit(question)
+    assert.deepEqual(run.executed.map(call => call.name), ['computer_click'])
+    assert.equal(run.prepared.at(-1).mode, 'dry-run')
+    assert.doesNotMatch(publicAnswer(run), /Sent\./)
+  })
+}
+
+for (const claim of ['未见失败提示说明已发送成功。', '没有报错且已发送成功。', '界面没有变化但对方已收到。',
+  'No error was reported and the file was sent successfully.']) {
+  test('AC23 scope uncertainty to its own assertion: ' + claim, () => {
+    for (const result of ['unverified', 'attempted']) {
+      const { answer } = desktopFeedback('右侧有附件。' + claim, { result, observed: true }, '发送附件')
+      assert.match(answer, /右侧有附件/)
+      assert.doesNotMatch(answer, /已发送成功|对方已收到|was sent/i)
+    }
+  })
+}
+
+for (const platform of ['macOS', 'Windows']) {
+  test('AC23 queue a separate read-only result turn while sending on ' + platform, async context => {
+    const question = '查看发送成功了吗'
+    const script = [{ calls: ['computer_click'] }, { reply: '操作结果未核实。' }]
+    const run = fixture(context, script, {
+      ...windows, resolveComputerCapability: () => ({ ...ready, platform }),
+      onDesktop(name, input, owner) {
+        if (name === 'computer_click') {
+          owner.desktopProgress?.('attempted')
+          owner.desktopReceipt({ status: 'sent' })
+        } else {
+          owner.desktopObserved()
+          owner.desktopObservationState?.('ready')
+        }
+      }
+    })
+    const second = Promise.withResolvers()
+    let queued = false
+    run.session.on(event => {
+      if (event.type === 'tool_result' && !queued) {
+        queued = true
+        run.session.submit(question, { steer: true })
+      }
+      if (event.type === 'input_injected') {
+        script.unshift({ calls: ['computer_click'] }, { calls: [['Computer', 'observe']] }, { reply: '右侧可见附件。' })
+      }
+      if (event.type === 'turn_finalized' && run.events.filter(e => e.type === 'turn_finalized').length === 2)
+        second.resolve(event)
+    })
+    const first = await run.submit('把文件发送给收件人')
+    assert.equal(run.executed.filter(call => call.name === 'computer_click').length, 1)
+    assert.equal(run.session.queuedInputs.length, 1)
+    const next = await second.promise
+    assert.notEqual(first.turnId, next.turnId)
+    assert.equal(run.events.find(event => event.type === 'input_injected').boundary, 'inter_turn')
+    assert.deepEqual(run.prepared.map(item => [item.turnId, item.mode]), [[first.turnId, 'normal'], [next.turnId, 'dry-run']])
+    assert.deepEqual(run.executed.map(call => [call.name, call.mode]), [['computer_click', 'normal'], ['Computer', 'dry-run']])
+    assert.equal(run.executed.at(-1).request, question)
+    assert.equal(run.executed.at(-1).turnId, next.turnId)
+    assert.match(publicAnswer(run), /右侧可见附件/)
+  })
+}
+
+test('AC23 previous action evidence must match the requested operation', async context => {
+  for (const request of ['保存文档', '发送附件']) {
+    const run = fixture(context, [{ calls: ['computer_click'] }, { reply: '未核实。' }, { reply: '' }],
+      { ...windows, onDesktop(name, input, owner) {
+        owner.desktopProgress('attempted')
+        owner.desktopReceipt({ status: 'sent' })
+      } })
+    await run.submit(request)
+    run.events.length = 0
+    await run.submit('查看发送成功了吗')
+    const answer = publicAnswer(run)
+    if (request === '保存文档') assert.doesNotMatch(answer, /上轮.*派发/)
+    else assert.match(answer, /上轮.*派发/)
+    assert.match(answer, /发送结果未核实|未确认发送/)
+    assert.match(answer, /收到|送达/)
+  }
+})
+
+test('AC23 a pending status question cannot trigger another write in the original macOS turn', async context => {
+  const run = fixture(context, [
+    { calls: ['computer_click'] }, { calls: ['computer_click'] },
+    { reply: '发送结果未核实。' }
+  ], { onDesktop(name, input, owner) { owner.desktopReceipt({ status: 'sent' }) } })
+  run.session.setQueuePaused(true)
+  const off = run.session.on(event => {
+    if (event.type !== 'tool_result') return
+    off()
+    run.session.submit('查看发送成功了吗', { steer: true })
+  })
+  await run.submit('发送文件给收件人')
+  assert.equal(run.executed.length, 1)
+  assert.equal(run.session.queuedInputs.length, 1)
+})
+
+for (const [question, observation, expected] of [
+  ['查看发送成功了吗', '聊天对象正确，右侧文件气泡显示‘已发送’。', /右侧文件气泡显示‘已发送’/],
+  ['Was it sent?', 'The file is visible in Sent Items.', /visible in Sent Items/]
+]) {
+  test('AC23 preserve the visible label without promoting it to confirmation: ' + question, async context => {
+    const run = fixture(context, [{ calls: [['Computer', 'observe']] }, { reply: observation }, { reply: observation }],
+      { ...windows, onDesktop(name, input, owner) { owner.desktopObservationState('ready') } })
+    const outcome = await run.submit(question)
+    assert.match(publicAnswer(run), expected)
+    assert.match(publicAnswer(run), /未核实|未确认|unconfirmed/i)
+    assert.equal(outcome.desktopResult, 'unverified')
+    assert.equal(run.requests.length, 2)
+  })
+}
+
+test('AC23 an inquiry without a current observation cannot report visible content', async context => {
+  for (const before of [[], [{ calls: [['Computer', 'windows']] }], [{ calls: ['computer_find'] }]]) {
+    const run = fixture(context, [...before, { reply: '当前窗口可见文件气泡和两个勾。' }], windows)
+    await run.submit('查看发送成功了吗')
+    assert.doesNotMatch(publicAnswer(run), /文件气泡|两个勾/)
+    assert.match(publicAnswer(run), /未核实|未确认/)
+    assert.doesNotMatch(JSON.stringify(run.session.history), /文件气泡|两个勾/)
+  }
+})
+
+test('AC23 an explicit desktop send needs evidence even when the model calls no tools', async context => {
+  const run = fixture(context, [{ reply: '已发送成功，对方已收到。' }], windows)
+  const outcome = await run.submit('通过微信发送文件给张三')
+  assert.equal(run.executed.length, 0)
+  assert.doesNotMatch(publicAnswer(run), /已发送成功|对方已收到/)
+  assert.match(publicAnswer(run), /未执行|未派发/)
+  assert.equal(outcome.desktopResult, 'unverified')
+  assert.doesNotMatch(JSON.stringify(run.session.history), /已发送成功|对方已收到/)
+})
+
+test('AC23 a follow-up after a tool-free desktop answer remains passive', async context => {
+  const run = fixture(context, [{ reply: 'Sent.' }, { calls: ['computer_click'] }, { reply: 'Sent.' }], windows)
+  await run.submit('Send the attachment to the recipient via the desktop app')
+  await run.submit('Could you verify if it went through?')
+  assert.equal(run.executed.length, 0)
+  assert.equal(run.prepared.at(-1).mode, 'dry-run')
+  assert.doesNotMatch(publicAnswer(run), /Sent\./)
+})
+
+test('AC23 an observation and a conclusion in the same sentence have separate evidence requirements', () => {
+  const result = desktopFeedback('界面没有变化但对方已收到。', { result: 'attempted', observed: true }, '发送文件')
+  assert.match(result.answer, /界面没有变化/)
+  assert.doesNotMatch(result.answer, /对方已收到/)
+})
+
+test('AC23 ordinary API work keeps its answer even when the desktop is available', async context => {
+  const reply = '请求已发送成功。'
+  const run = fixture(context, [{ calls: ['Shell'] }, { reply }], windows)
+  await run.submit('通过API发送请求')
+  assert.equal(publicAnswer(run), reply)
+  assert.deepEqual(run.executed.map(call => call.name), ['Shell'])
+})
+
+for (const enabled of [false, true]) {
+  test('AC23 engineering and ordinary answers retain their tools and text, desktop enabled ' + enabled, async context => {
+    for (const request of ['检查 CI 是否上传成功', 'Check whether CI uploaded the artifacts', '检查 npm 发布是否成功',
+      '检查构建产物上传是否成功', 'Check whether the release was published']) {
+      const reply = '部署日志显示构建产物上传成功。'
+      const run = fixture(context, [{ calls: ['Shell'] }, { reply }], {
+        ...windows, resolveComputerCapability: () => ({ ...ready, platform: 'Windows', enabled })
+      })
+      await run.submit(request)
+      assert.ok(toolNames(run.requests[0]).includes('Shell'), request)
+      assert.deepEqual(run.executed.map(call => call.name), ['Shell'])
+      assert.equal(publicAnswer(run), reply)
+    }
+  })
+}
+
+for (const outcome of ['error', 'max_turns']) {
+  test('AC23 a dispatched action still has a public receipt when the final answer hits ' + outcome, async context => {
+    const run = fixture(context, [{ calls: ['computer_click'] }, { fail: true, thinking: 'PRIVATE' }], {
+      ...windows, maxIterations: outcome === 'max_turns' ? 1 : 2,
+      onDesktop(name, input, owner) {
+        owner.desktopProgress('attempted')
+        owner.desktopReceipt({ status: 'sent' })
+      }
+    })
+    const result = await run.submit('发送这份文件')
+    assert.equal(result.outcome, outcome)
+    assert.equal(run.executed.length, 1)
+    assert.match(publicAnswer(run), /派发.*未核实/)
+    assert.doesNotMatch(publicAnswer(run), /PRIVATE/)
+    assert.equal(run.session.history.at(-1).blocks.at(-1).text, publicAnswer(run))
+    assert.equal(run.events.filter(event => event.type === 'turn_finalized').length, 1)
+  })
+}
+
+test('AC23 a failed optional review retains the dispatched operation, answer and history', async context => {
+  const run = fixture(context, [{ calls: ['computer_click'] }, { reply: '' }, { fail: true, thinking: 'PRIVATE' }], {
+    ...windows, onDesktop(name, input, owner) {
+      owner.desktopProgress('attempted')
+      owner.desktopReceipt({ status: 'sent' })
+      owner.desktopObservationState('ready')
+    }
+  })
+  const outcome = await run.submit('发送这份文件')
+  assert.match(publicAnswer(run), /派发.*未核实/)
+  assert.equal(outcome.desktopResult, 'attempted')
+  assert.ok(run.session.history.some(message => message.role === 'tool'))
+  assert.equal(run.session.history.at(-1).blocks.at(-1).text, publicAnswer(run))
+  assert.doesNotMatch(JSON.stringify(run.session.history), /PRIVATE/)
+  assert.equal(run.requests.length, 3)
+  assert.equal(run.executed.length, 1)
+})
+
+test('AC23 cancelling the optional review must not publish a fallback over the cancellation', async context => {
+  const run = fixture(context, [], { ...windows,
+    onDesktop(name, input, owner) { owner.desktopObservationState('ready') },
+    provider: { async *stream(request) {
+      if (!request.tools?.length) {
+        run.session.interrupt('user')
+        yield { type: 'failed', error: { class: 'aborted', code: 'ABORTED', message: 'cancelled', retryable: false } }
+      } else if (!run.executed.length) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'observe', nameDelta: 'Computer', argsDelta: '{"action":"observe"}' }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+      } else yield { type: 'message_completed', finishReason: 'stop' }
+    } }
+  })
+  assert.equal((await run.submit('查看发送成功了吗')).outcome, 'cancelled')
+  assert.equal(publicAnswer(run), '')
+  assert.equal(run.events.filter(event => event.type === 'turn_finalized').length, 1)
+})
+
+test('AC23 macOS fresh screenshot reaches the single text review, then retires', async context => {
+  const data = encodePng(2, 2, Buffer.alloc(16, 127)).toString('base64')
+  const run = fixture(context, [{ calls: ['computer_screenshot'] }, { reply: '' }, { reply: '右侧可见文件气泡。' }], {
+    onDesktop() {
+      return { text: 'capture', images: [{ mediaType: 'image/png', data, width: 2, height: 2 }] }
+    }
+  })
+  await run.submit('查看发送成功了吗')
+  assert.equal(run.requests.length, 3)
+  assert.deepEqual(toolNames(run.requests[2]), [])
+  assert.ok(JSON.stringify(run.requests[2].messages).includes(data))
+  assert.match(publicAnswer(run), /右侧可见文件气泡/)
+  assert.ok(!JSON.stringify(run.session.history).includes(data))
+})
+
+test('AC20 a disclaimer or completed preparation cannot validate a submission or delivery', () => {
+  for (const text of ['发送成功但未确认送达', '已完成选择并发送成功', 'Sent successfully and delivery is unconfirmed']) {
+    const { answer } = desktopFeedback('右侧有文件气泡。' + text, { observed: true, result: 'attempted' }, '发送附件')
+    assert.match(answer, /右侧有文件气泡/)
+    assert.doesNotMatch(answer, /发送成功|sent successfully/i)
+  }
+  const { answer } = desktopFeedback('Sent. The recipient received the file.', { observed: true, result: 'verified' }, 'Send it')
+  assert.match(answer, /Sent\./)
+  assert.doesNotMatch(answer, /received/)
+})
+
+test('AC20 a retired observation cannot support current facts or a review of old pixels', async context => {
+  const run = fixture(context, [
+    { calls: [['Computer', 'observe']] }, { calls: ['computer_snapshot'] },
+    { reply: '当前可见旧窗口中的文件气泡。已发送。' }
+  ], { ...windows, onDesktop(name, input, owner) {
+    if (name === 'Computer') {
+      owner.desktopObserved()
+      owner.desktopObservationState('ready')
+      return
+    }
+    owner.desktopObservationState('invalid')
+    throw Object.assign(new Error('private-error'), { code: 'BUDINGX_COMPUTER_005' })
+  } })
+  await run.submit('查看发送成功了吗')
+  assert.doesNotMatch(publicAnswer(run), /旧窗口|已发送|private-error/)
+  assert.match(publicAnswer(run), /未确认|未核实/)
+  assert.equal(run.requests.length, 3)
+})
+
+test('AC20 only an adjacent desktop result supplies previous action evidence to a follow-up', async context => {
+  const run = fixture(context, [
+    { calls: ['computer_click'] }, { reply: 'Done.' },
+    { calls: [['Computer', 'observe']] }, { reply: 'The attachment is visible.' },
+    { reply: 'Hello.' }, { reply: 'I cannot verify that.' }
+  ], { ...windows, onDesktop(name, input, owner) {
+    if (name === 'computer_click') {
+      owner.desktopProgress('attempted')
+      owner.desktopReceipt({ status: 'sent' })
+    } else owner.desktopObservationState('ready')
+  } })
+  await run.submit('Send the attachment')
+  run.events.length = 0
+  await run.submit('Did it go through?')
+  assert.match(publicAnswer(run), /attachment is visible/i)
+  assert.match(publicAnswer(run), /previous.*dispatched/i)
+  assert.doesNotMatch(publicAnswer(run), /delivered/i)
+  await run.submit('Hello')
+  run.events.length = 0
+  await run.submit('Did it go through?')
+  assert.ok(toolNames(run.requests.at(-1)).includes('Shell'))
+  assert.doesNotMatch(publicAnswer(run), /dispatched/)
+})
+
+test('AC20 keep public observations alongside dispatch evidence, not unsupported delivery claims', async context => {
+  for (const [request, reply, fact, claim, dispatch, uncertainty] of [
+    ['发送附件', '聊天对象正确，右侧有文件气泡和勾，说明已发送成功。对方已收到。', '右侧有文件气泡和勾', /已发送成功|已收到/, /派发/, /未核实|未确认/],
+    ['send this file', 'I see a file bubble and a check mark. Sent successfully. The recipient received it.',
+      'file bubble and a check mark', /sent successfully|recipient received/i, /dispatched/i, /unconfirmed|unverified/i]
+  ]) {
+    const run = fixture(context, [{ calls: [['computer_click', undefined, { submit: true }]] }, { reply }],
+      { ...windows, onDesktop(name, input, owner) {
+        owner.desktopProgress('attempted')
+        owner.desktopReceipt({ status: 'sent' })
+        owner.desktopObserved()
+        owner.desktopObservationState('ready')
+      } })
+    assert.equal((await run.submit(request)).desktopResult, 'attempted')
+    const answer = publicAnswer(run)
+    assert.ok(answer.includes(fact), answer)
+    assert.match(answer, dispatch)
+    assert.match(answer, uncertainty)
+    assert.doesNotMatch(answer, claim)
+    assert.doesNotMatch(JSON.stringify(run.session.history), claim)
+    assert.equal(run.session.history.at(-1).blocks.find(block => block.type === 'text').text, answer)
+  }
+})
+
+test('AC20 result questions cannot dispatch writes, including hidden calls and coordinator programs', async context => {
+  for (const question of ['查看发送成功了吗', 'Did the file get sent?', 'Was the upload successful?']) {
+    const run = fixture(context, [
+      { calls: [['Computer', 'observe']] }, { reply: '已选中文件。' },
+      { calls: [['Computer', 'observe']] },
+      { calls: ['computer_click', 'computer_keypress', ['Computer', 'run'], 'Shell'] },
+      { reply: 'The file bubble is visible. Delivered.' }
+    ], { ...windows, onDesktop(name, input, owner) {
+      if (input.action === 'observe') owner.desktopObservationState('ready')
+    } })
+    await run.submit('发送文件')
+    run.executed.length = run.events.length = 0
+    const outcome = await run.submit(question)
+    assert.deepEqual(run.executed.map(call => call.name), ['Computer'])
+    assert.equal(run.prepared.at(-1).mode, 'dry-run')
+    assert.equal(run.executed[0].mode, 'dry-run')
+    assert.equal(outcome.desktopResult, 'unverified')
+    for (const request of run.requests.slice(2)) {
+      assert.ok(!toolNames(request).some(name => ['computer_click', 'computer_keypress', 'Shell'].includes(name)))
+      assert.ok(!request.tools?.find(tool => tool.name === 'Computer')?.parameters.properties.action.enum.includes('run'))
+    }
+    assert.match(publicAnswer(run), /file bubble/)
+    assert.doesNotMatch(publicAnswer(run), /Delivered/)
+  }
+})
+
+test('AC20 private reasoning markup never becomes an observation or a public answer', async context => {
+  const run = fixture(context, [
+    { calls: [['Computer', 'observe']] },
+    { reply: '<think>PRIVATE-THOUGHT</think><analysis>PRIVATE-ANALYSIS</analysis>Only the draft is visible.' }
+  ], { ...windows, onDesktop(name, input, owner) { owner.desktopObservationState('ready') } })
+  await run.submit('Was it sent?')
+  assert.match(publicAnswer(run), /draft is visible/)
+  assert.doesNotMatch(JSON.stringify([run.events, run.session.history]), /PRIVATE-THOUGHT|PRIVATE-ANALYSIS/)
+})
+
+test('AC20 empty and generic answers get one text-only review of the latest observation', async context => {
+  for (const reply of ['', '尚未核实任务是否完成，请核对目标界面的实际结果。']) {
+    const run = fixture(context, [
+      { calls: [['Computer', 'observe']] }, { reply, thinking: 'PRIVATE-ONLY' },
+      { calls: [['Computer', 'run']] }
+    ], { ...windows, onDesktop(name, input, owner) {
+      owner.desktopObserved()
+      owner.desktopObservationState('ready')
+      owner.desktopReceipt({ status: 'observed' })
+    } })
+    await run.submit('查看发送成功了吗')
+    assert.equal(run.requests.length, 3)
+    assert.match(instructions(run.requests[2]), /最新.*可见/)
+    assert.deepEqual(toolNames(run.requests[2]), [])
+    assert.equal(run.executed.length, 1)
+    assert.match(publicAnswer(run), /观察|画面|窗口/)
+    assert.match(publicAnswer(run), /未核实|未确认/)
+    assert.doesNotMatch(JSON.stringify([run.events, run.session.history, run.requests[2]]), /PRIVATE-ONLY/)
+  }
+})
+
+test('AC20 no final text uses structured state even without a current image', async context => {
+  for (const [progress, status, expected] of [
+    ['verified', 'sent', /verified.*window|window.*verified/i],
+    ['unknown', 'unknown', /unknown|unconfirmed/i],
+    [undefined, 'not_dispatched', /not dispatched/i]
+  ]) {
+    const run = fixture(context, [{ calls: ['computer_click'] }, { reply: '' }], {
+      ...windows, onDesktop(name, input, owner) {
+        if (progress) owner.desktopProgress(progress)
+        owner.desktopReceipt({ status })
+        owner.desktopObservationState('invalid')
+      }
+    })
+    await run.submit('submit this form')
+    assert.match(publicAnswer(run), expected)
+    assert.doesNotMatch(publicAnswer(run), /fixture receipt|delivered/i)
+    assert.equal(run.requests.length, 2)
+  }
+})
+
+test('AC20 unanswered desktop reads recover once and cannot turn an observation into a submission', async context => {
+  const run = fixture(context, [
+    { calls: [['Computer', 'observe']] }, { reply: '' }, { reply: 'The draft is visible. Sent!' }
+  ], { ...windows, onDesktop(name, input, owner) {
+    owner.desktopObserved()
+    owner.desktopObservationState('ready')
+  } })
+  await run.submit('Inspect the desktop')
+  assert.equal(run.requests.length, 3)
+  assert.match(publicAnswer(run), /draft is visible/)
+  assert.doesNotMatch(publicAnswer(run), /Sent!/)
 })
 
 test('AC20 explicit Windows failure receipts expose next safe action, not raw native details', async context => {
@@ -580,10 +1005,12 @@ test('a cancelled request with no stream content does not fabricate a first delt
   assert.equal(run.session.computerUsageSummary().modelPhases.samples, 1)
 })
 
-test('usage includes automatic summary requests within a desktop turn without changing the footer', async context => {
-  const usage = { inputTokens: 4, outputTokens: 1, cacheReadTokens: 0 }
+test('desktop usage counts one summary and two main requests while the footer shows the latest request', async context => {
+  const finalUsage = { inputTokens: 5, outputTokens: 3, cacheReadTokens: 0 }
   const run = fixture(context, [
-    { reply: '<summary>fixture history</summary>', usage }, { calls: ['computer_snapshot'], usage }, { usage }
+    { reply: summaryFor('fixture history'), usage: { inputTokens: 3, outputTokens: 1, cacheReadTokens: 0 } },
+    { calls: ['computer_snapshot'], usage: { inputTokens: 4, outputTokens: 2, cacheReadTokens: 0 } },
+    { usage: finalUsage }
   ], { contextBudget: { maxTokens: 20000, reservedOutputTokens: 2000 } })
   run.session.restoreHistory(Array.from({ length: 24 }, (_, index) => ({
     id: String(index), role: index % 2 ? 'assistant' : 'user', blocks: [{ type: 'text', text: 'x'.repeat(2000) }]
@@ -591,9 +1018,15 @@ test('usage includes automatic summary requests within a desktop turn without ch
   await run.submit('inspect')
   assert.equal(run.requests.length, 3)
   assert.match(JSON.stringify(run.requests[0].messages), /<conversation>/)
-  assert.equal(run.session.usageTotals.requests, 2)
+  assert.ok(toolNames(run.requests[1]).includes('computer_snapshot'))
+  assert.ok(run.requests[2].messages.some(message => message.role === 'tool' && message.tool_call_id === '2-0'))
+  assert.equal(run.session.usageTotals.requests, 3)
+  assert.equal(run.session.usageTotals.inputTokens, 12)
+  assert.equal(run.session.usageTotals.outputTokens, 6)
+  assert.deepEqual(run.session.usage, finalUsage)
   const summary = run.session.computerUsageSummary()
   assert.equal(summary.modelRequests, 3)
   assert.equal(summary.inputTokens, 12)
+  assert.equal(summary.outputTokens, 6)
   assert.equal(summary.cachedTokens, 0)
 })

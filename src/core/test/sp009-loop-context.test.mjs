@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Session } from '../../tui/dist/core/session.js'
+import { summaryFor } from './compaction-fixture.mjs'
 import { createWorkspace } from '../../tui/dist/workspace/paths.js'
 import { createPermissionPolicy } from '../../tui/dist/workspace/policy.js'
 import { resolveContextWindow, DEFAULT_CONTEXT_WINDOW } from '../../tui/dist/core/context-window.js'
@@ -146,7 +147,7 @@ test('LC-06 自动压缩用模型摘要：被裁剪回合以摘要保留在压�
       const isSummary = JSON.stringify(request.messages ?? []).includes('<conversation>')
       calls.push({ isSummary, request })
       if (isSummary) {
-        yield { type: 'text_delta', text: '<analysis>thinking</analysis><summary>早期历史摘要：修好了 add()</summary>' }
+        yield { type: 'text_delta', text: '<analysis>thinking</analysis>' + summaryFor('早期历史摘要：修好了 add()') }
         yield { type: 'message_completed', finishReason: 'stop' }
         return
       }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
-import { createPrivateFileExclusive, ensurePrivateDirectory, readPrivateFile } from './private-file.js'
+import { exclusive, readBounded, secureDirectory } from './memory-io.js'
 import { dirname } from 'node:path'
 
 export type MemoryLockResult =
@@ -14,7 +14,7 @@ function parseLock(raw: string | undefined): LockRecord | undefined {
   const [pidText, createdAt, nonce] = raw.trim().split('\n')
   const pid = Number(pidText)
   if (!Number.isSafeInteger(pid) || pid <= 0 || !createdAt || !nonce) return undefined
-  if (new Date(createdAt).toISOString() !== createdAt) return undefined
+  if (!Number.isFinite(Date.parse(createdAt)) || new Date(createdAt).toISOString() !== createdAt) return undefined
   return { pid, createdAt, nonce }
 }
 
@@ -23,7 +23,7 @@ function processIsAlive(pid: number): boolean {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === 'EPERM'
+    return (error as NodeJS.ErrnoException)?.code !== 'ESRCH'
   }
 }
 
@@ -36,69 +36,63 @@ export class MemoryFileLock {
     this.file = `${targetFile}.lock`
   }
 
-  acquire(): MemoryLockResult {
-    ensurePrivateDirectory(dirname(this.file))
+  /** A zero timeout performs one exclusive create, without waiting or taking over a stale lock. */
+  acquire(timeoutMs = 1500): MemoryLockResult {
     const nonce = randomUUID()
     const content = `${process.pid}\n${new Date().toISOString()}\n${nonce}\n`
+    const busy = { acquired: false, code: 'memoryBusy', message: 'memory is being updated' } as const
+    const unknown = { acquired: false, code: 'memoryLockUnknown', message: 'cannot verify memory lock' } as const
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) return unknown
     try {
-      createPrivateFileExclusive(this.file, content)
-      this.owned = nonce
-      return { acquired: true }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') {
-        return {
-          acquired: false,
-          code: 'memoryLockUnknown',
-          message: error instanceof Error ? error.message : String(error)
+      secureDirectory(dirname(this.file))
+      const deadline = performance.now() + timeoutMs
+      const wait = new Int32Array(new SharedArrayBuffer(4))
+      for (;;) {
+        try {
+          exclusive(this.file, content)
+          this.owned = nonce
+          return { acquired: true }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return unknown
+          if (timeoutMs === 0) return busy
         }
+        const raw = readBounded(this.file, 1024)
+        const owner = parseLock(raw)
+        if (raw && !owner) return unknown
+        if (owner?.pid === process.pid) return busy
+        if (owner && !processIsAlive(owner.pid)) this.recover(owner)
+        const remaining = deadline - performance.now()
+        if (remaining <= 0) return owner ? busy : unknown
+        Atomics.wait(wait, 0, 0, Math.min(15, remaining))
+        if (performance.now() >= deadline) return owner ? busy : unknown
       }
+    } catch {
+      return unknown
     }
+  }
 
-    const raw = readPrivateFile(this.file)
-    const record = parseLock(raw)
-    if (!record) {
-      return {
-        acquired: false,
-        code: 'memoryLockUnknown',
-        message: 'memory lock exists but its owner record is unreadable'
-      }
-    }
-    if (processIsAlive(record.pid)) {
-      return {
-        acquired: false,
-        code: 'memoryBusy',
-        message: `memory is being updated by process ${record.pid}`
-      }
-    }
-
-    // A dead owner can be taken over only when the record has not changed.
-    if (readPrivateFile(this.file) !== raw) {
-      return {
-        acquired: false,
-        code: 'memoryBusy',
-        message: 'memory lock changed while recovering a stale owner'
-      }
+  // Two observers of a dead owner must not unlink the winner's fresh lock.
+  private recover(owner: LockRecord): void {
+    const guard = this.file + '.recover'
+    try {
+      exclusive(guard, owner.nonce)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
+      throw error
     }
     try {
-      rmSync(this.file)
-      createPrivateFileExclusive(this.file, content)
-      this.owned = nonce
-      return { acquired: true }
-    } catch {
-      return {
-        acquired: false,
-        code: 'memoryBusy',
-        message: 'memory lock changed while recovering a stale owner'
-      }
+      if (parseLock(readBounded(this.file, 1024))?.nonce === owner.nonce) rmSync(this.file)
+    } finally {
+      rmSync(guard)
     }
   }
 
   release(): void {
     if (!this.owned) return
-    const raw = readPrivateFile(this.file)
-    const record = parseLock(raw)
-    if (record?.nonce === this.owned) {
-      try { rmSync(this.file) } catch { /* Releasing a lock must not throw. */ }
+    try {
+      if (parseLock(readBounded(this.file, 1024))?.nonce === this.owned) rmSync(this.file)
+    } catch {
+      // Never release an unverifiable owner or mask the mutation result.
     }
     this.owned = undefined
   }

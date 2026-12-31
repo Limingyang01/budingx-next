@@ -19,7 +19,8 @@ export const computerHelperFiles = Object.freeze([
   'dist/computer/helper/windows-mcp-shim.py',
   'dist/computer/helper/WINDOWS-MCP-LICENSE.md'
 ])
-const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', ...computerHelperFiles, ...macComputerHelperFiles])
+const memoryNotice = 'dist/memory/THIRD-PARTY-NOTICES.md'
+const allowedFiles = new Set(['package.json', 'README.md', 'LICENSE', memoryNotice, ...computerHelperFiles, ...macComputerHelperFiles])
 const credentialPattern =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|npm_[A-Za-z0-9]{30,}|sk-proj-[A-Za-z0-9_-]{25,}/
 
@@ -38,6 +39,9 @@ export function assertPackedFiles(packed, { requireMac = false } = {}) {
     )
   if (!packed.files.some((file) => file.path === 'dist/tui/cli.js'))
     throw new Error('Product tarball is missing dist/tui/cli.js')
+  if (packed.files.some(file => file.path === 'dist/core/compaction.js' || file.path === 'dist/tui/scratchpad.js') &&
+      !packed.files.some(file => file.path === memoryNotice))
+    throw new Error('Missing memory engine license and provenance notices')
   if (requireMac || packed.files.some(file => file.path === 'dist/computer/macos/budingx-computer-helper')) {
     for (const file of macComputerHelperFiles) {
       if (!packed.files.some(entry => entry.path === file)) throw new Error('Missing macOS resource: ' + file)

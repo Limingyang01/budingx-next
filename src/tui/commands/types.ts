@@ -8,7 +8,7 @@ import type { ConfigStore } from '../../storage/config-store.js'
 import type { CredentialStore } from '../../storage/credentials.js'
 import type { ResolvedConfig } from '../../storage/profiles.js'
 import type { PermissionsStore } from '../../storage/permissions.js'
-import type { SessionSearchEntry } from '../../storage/session-store.js'
+import type { SessionSearchEntry, SessionTreeEntry } from '../../storage/session-store.js'
 import type { discoverModelMetadata, discoverModels } from '../../provider/openai.js'
 import type { BudingPermissionPolicy, PermissionRule } from '../../workspace/policy.js'
 import type { ChangeRecord, UndoOutcome } from '../../workspace/checkpoint.js'
@@ -97,7 +97,8 @@ export type CommandContext = {
   sessions?: {
     list: () => { sessionId: string; title: string; updatedAt: string; turns: number; messageCount?: number }[]
     inspectLock?: (id: string) => { state: string; identity?: string; pid?: number }
-    resume: (sessionId: string, expected?: string) => {
+    tree?: () => SessionTreeEntry[]
+    resume: (sessionId: string, expected?: string, withSummary?: boolean) => {
       ok: boolean
       message?: string
       messages?: unknown[]
@@ -106,7 +107,9 @@ export type CommandContext = {
       /** SP006：恢复后当前生效的会话 id（恢复会切换身份）。 */
       sessionId?: string
     }
-    fork?: (sessionId?: string, exchange?: { question: string; answer: string }) => { ok: boolean; sessionId?: string; message?: string; warnings?: string[] }
+    fork?: (sessionId?: string, exchange?: { question: string; answer: string }, atMessageId?: string) => {
+      ok: boolean; sessionId?: string; message?: string; warnings?: string[]
+    }
     rename?: (title: string) => { ok: boolean; message?: string }
     searchIndex?: () => SessionSearchEntry[]
     /** SP009：只读读取某个会话的历史，不切换身份、不写盘（/export 选择会话用）。 */
@@ -143,6 +146,15 @@ export type CommandContext = {
       triggerTokens: number
       messages: number
       breakdown: { kind: string; tokens: number }[]
+      memory?: {
+        count: number
+        reason: string
+        truncated: boolean
+        degraded: string[]
+        entries: { scope: string; id: string; reason: string }[]
+        events: { action: string; reason?: string; scope?: string; id?: string }[]
+      }
+      lastRequest?: import('../../core/memory-context.js').RequestCheckpoint
     }
   }
   effort?: {

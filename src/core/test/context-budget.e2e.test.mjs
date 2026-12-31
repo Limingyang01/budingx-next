@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Session } from '../../tui/dist/core/session.js'
+import { summaryReply } from './compaction-fixture.mjs'
 import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 import { createProjectMemory } from '../../tui/dist/storage/project-memory.js'
 import { createSessionStore, startSession } from '../../tui/dist/storage/session-store.js'
@@ -30,7 +31,8 @@ function createRecordingProvider(reply = '收到。') {
     }
     requests.push(JSON.parse(body))
     res.writeHead(200, { 'content-type': 'text/event-stream' })
-    res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: reply } }] }) + '\n\n')
+    const content = body.includes('<conversation>') ? summaryReply : reply
+    res.write('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n')
     res.write('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\n')
     res.write('data: [DONE]\n\n')
     res.end()
@@ -71,7 +73,7 @@ test('CB-01/02/03/04 压缩后真实的模型请求仍保留约束、计划与�
         baseUrlHost: '127.0.0.1',
         capabilities: { tools: true }
       }),
-      contextBudget: { maxTokens: 900, reservedOutputTokens: 100 },
+      contextBudget: { maxTokens: 1400, reservedOutputTokens: 200 },
       resolvePlanText: () => '1. 先改 core/context-budget.ts\n2. 再跑 npm test'
     })
     const events = []

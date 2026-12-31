@@ -27,7 +27,8 @@ export function normalizeForApi(
   messages: Message[],
   preserveToolReasoning?: (message: Message) => boolean,
   vision = true,
-  turnInputs?: WeakMap<MessageBlock, string>
+  turnInputs?: WeakMap<MessageBlock, string>,
+  privateResults?: WeakMap<MessageBlock, string>
 ): ApiMessage[] {
   const result: ApiMessage[] = []
   type ImageBlock = Extract<MessageBlock, { type: 'tool_image' }>
@@ -102,7 +103,7 @@ export function normalizeForApi(
         const content = block.isError && !block.content.startsWith('<tool_use_error>')
           ? '<tool_use_error>' + block.content + '</tool_use_error>'
           : block.content
-        result.push({ role: 'tool', tool_call_id: block.callId, content })
+        result.push({ role: 'tool', tool_call_id: block.callId, content: privateResults?.get(block) ?? content })
       }
       continue
     }

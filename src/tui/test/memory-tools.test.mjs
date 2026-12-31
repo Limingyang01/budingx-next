@@ -17,7 +17,8 @@ function fixture() {
 test('memory tools provide bounded read/search/write/update/delete/restore behavior', async () => {
   const { tools, byName, context } = fixture()
   assert.deepEqual(tools.map((tool) => tool.name), [
-    'memory_read', 'memory_search', 'memory_write', 'memory_update', 'memory_forget', 'memory_restore', 'memory_status'
+    'memory_read', 'memory_search', 'memory_write', 'memory_update', 'memory_forget', 'memory_restore', 'memory_status',
+    'memory_purge', 'scratchpad'
   ])
   assert.ok(tools.every((tool) => tool.coordinatorOnly === true))
 
@@ -34,14 +35,15 @@ test('memory tools provide bounded read/search/write/update/delete/restore behav
   const read = await byName('memory_read').execute({ scope: 'project', id }, context)
   assert.equal(JSON.parse(read).entry.body, 'run npm test before release')
 
-  await byName('memory_update').execute({ scope: 'project', id, title: 'updated', body: 'run npm test and npm run build' }, context)
+  const approved = { ...context, userApproved: true }
+  await byName('memory_update').execute({ scope: 'project', id, title: 'updated', body: 'run npm test and npm run build' }, approved)
   assert.match(await byName('memory_read').execute({ scope: 'project', id }, context), /npm run build/)
 
   assert.equal(byName('memory_forget').mandatoryApproval({}, { sessionId: 's' }), true)
-  await byName('memory_forget').execute({ scope: 'project', id }, context)
+  await byName('memory_forget').execute({ scope: 'project', id }, approved)
   await assert.rejects(() => byName('memory_read').execute({ scope: 'project', id }, context), /not found/)
 
-  await byName('memory_restore').execute({ scope: 'project', id }, context)
+  await byName('memory_restore').execute({ scope: 'project', id }, approved)
   assert.match(await byName('memory_read').execute({ scope: 'project', id }, context), /npm run build/)
 })
 

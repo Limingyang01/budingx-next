@@ -8,11 +8,13 @@ Set `BUDINGX_BROWSER_EXECUTABLE` for a nonstandard browser installation. Screens
 
 On Windows, Computer Use can follow a verified foreground dialog and return to its owner in the same authorized process. A window change invalidates previous coordinates. If a window changes during capture, the tool can retry the observation once. Clicks and keystrokes are never replayed automatically.
 
+After a desktop action, budingx reports what was visible, which inputs were dispatched, and what remains unconfirmed. A follow-up such as “Did it send?” only checks the current state. With a fresh observation and an empty final reply, budingx may request one additional tool-free answer. If that request fails, it reports the available receipts.
+
 With Computer Use enabled in full auto mode, a single chat or `/browser` request can combine browser work with authorized desktop applications. Request a visible browser for desktop interaction. Use `expectDownload: true` on the export click or keypress. Only the authorized isolated browser can return a matching download receipt. Check `/browser downloads` for the current tab and use the verified path from this call. Dynamic Blob exports and ordinary XLSX workbooks are supported. Direct HTTP downloads omit cookies by default. Use `useSession: true` for a same-origin link that requires the isolated session's login.
 
 Teams are discovered from the user-wide `~/.budingx/teams` directory, including from another workspace. The agent can list existing teams and reuse a matching team by ID. Deleting a team previews member and review worktrees before confirmation. If the team is open, confirm closing it first. A local team whose owner process has exited can be closed without restarting its members.
 
-`/team` manages background team members, shared tasks with leases, worktrees, and reviews. Use `/fork [sessionId]` to fork the current or a saved session, `/rename` to title it, and `/resume` to search saved conversations. `/export --format markdown` includes attributable file changes. Ctrl+S stashes the current draft. Ctrl+O opens the transcript and Ctrl+E expands it. `/tasks` manages this session's background processes and subagents, `/worktree` manages its linked checkout, and `/mcp` manages stdio and remote connections. Agent completion summaries scroll with their tool results. Token counts use K/M abbreviations. `/compact` shows progress and clears the old context percentage on success. The next model-reported prompt usage refreshes it. Markdown tables align their columns, wrap long cells and stack fields when the terminal is too narrow.
+`/team` manages background team members, shared tasks with leases, worktrees, and reviews. Use `/fork [sessionId] [--at messageId]` to fork the current or a saved session, `/rename` to title it, and `/resume` to search saved conversations. `/export --format markdown` includes attributable file changes. Ctrl+S stashes the current draft. Ctrl+O opens the transcript and Ctrl+E expands it. `/tasks` manages this session's background processes and subagents, `/worktree` manages its linked checkout, and `/mcp` manages stdio and remote connections. Agent completion summaries scroll with their tool results. Token counts use K/M abbreviations. `/compact` shows progress and clears the old context percentage on success. The next model-reported prompt usage refreshes it. Markdown tables align their columns, wrap long cells and stack fields when the terminal is too narrow.
 
 New original contributions are source-available under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Existing MIT contributions and third-party components retain their own terms.
 
@@ -90,11 +92,11 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /computer --quick screenshot or --quick scroll up/down — local capture summary or one confirmed Windows scroll on the observed window. No model call.
 - /doctor computer — last desktop task metrics. The optional computer.json batchLimit is 2–20 (default 12); each action still counts against the task limit.
 - /sessions — list sessions saved in the current workspace with session ID, title, updated time and turn count
-- /resume SESSION_ID — restore a saved session from this workspace. Records without a saved workspace identity remain on disk. Unknown tool results are marked for review.
+- /resume SESSION_ID [--summary] — restore a saved session in this workspace. Use `--summary` for an extractive handoff from the branch you are leaving. Use `/sessions --tree` to see the active leaf and available fork points. Unknown tool results are marked for review.
 - /continue — resume the most recent other saved session in this workspace
 - /effort [low|medium|high] — select the reasoning level for the next turn. The 0.13.6 default is medium.
-- /context — open the interactive estimate grid. System and Tools use fixed estimates of 1,200 and 800 tokens. History estimates conversation messages. Use `/cost` for reported usage.
-- In 0.13.6, ask the agent to search, read, write or update project and session memories. Deletion archives the entry. Deleting and restoring entries require approval.
+- /context [memory] — inspect estimated input by source and last reported input. `memory` lists entry IDs, scopes, selection reasons and recent changes.
+- The 0.13.6 development branch supports a session checklist, structured compaction, automatic capture of clearly stated preferences, corrections and project decisions, and bounded user-role memory snapshots. Run `budingx memory --help` to inspect, edit, export or manage settings. Use `budingx memory config --auto-write off` or `--recall off` in the project root. Global access is opt-in. Deleted notes can be restored within 30 days. Purge is permanent.
 - /exit — exit
 
 Version 0.3.4 displays user turns, elapsed time and completion time. After a successful reply, press Tab at an empty prompt to fill the suggested follow-up, then edit and press Enter.
@@ -138,7 +140,7 @@ Use `/diff` to browse session changes, individual turns, and Git working tree ch
 
 Workspace tools, command execution, session-local undo, transcript persistence, multi-agent teams, browser automation and Computer Use (Windows and macOS 15+) are available in the TUI. Computer Use requires explicit enablement and application authorization; macOS runtime details and validation limits are documented in SP013. Scheduling remains planned. Desktop, VS Code, remote/H5 access, and IM adapters are outside the current delivery scope.
 
-User data is stored under `~/.budingx` only. Session transcripts live in `~/.budingx/sessions/<session ID>/` and project/session memory in `~/.budingx/memory/`; both are written atomically and only readable and writable by the current user. The program never reads, falls back to or writes `~/.claude`.
+User data is stored under `~/.budingx` only. Session transcripts live in `~/.budingx/sessions/<session ID>/` and session, project, repository, worktree, daily and global memory in `~/.budingx/memory/`; both are written atomically and only readable and writable by the current user. The program never reads, falls back to or writes `~/.claude`.
 
 The release workflow builds the macOS helper from vendored source, verifies Windows and Linux tests plus real tarball installation, and carries the macOS helper artifact into the published package. The distribution lifecycle gate additionally installs the tarball into an isolated prefix, upgrades over a previous release with isolated test data, uninstalls it and rolls back to the previous version. The maintainer verified macOS file sending on a real Mac. The complete permission, display and installation matrices still need testing.
 

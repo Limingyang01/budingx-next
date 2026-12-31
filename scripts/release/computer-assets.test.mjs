@@ -3,6 +3,13 @@ import test from 'node:test'
 import { assertPackedFiles, computerHelperFiles } from './tarball.mjs'
 import { macComputerHelperFiles } from '../computer-engine-files.mjs'
 
+test('memory distribution includes both upstream licenses and the adaptation record', () => {
+  const files = ['dist/tui/cli.js', 'dist/core/compaction.js', 'dist/tui/scratchpad.js'].map(path => ({ path }))
+  assert.throws(() => assertPackedFiles({ files }), /[Mm]emory/)
+  files.push({ path: 'dist/memory/THIRD-PARTY-NOTICES.md' })
+  assert.doesNotThrow(() => assertPackedFiles({ files }))
+})
+
 test('release packaging requires the Mac executable and its license and provenance files', () => {
   const paths = ['dist/tui/cli.js', ...macComputerHelperFiles]
   const files = paths.map(path => ({ path }))

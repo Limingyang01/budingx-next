@@ -2,7 +2,7 @@
 // 扫 ~/.budingx/sessions/*/transcript.jsonl＋<session>/subagents/agent-*.jsonl；
 // message 记录 usage 按模型按日累加；subagent 计 token 不计会话；旧转录无 model→unknown 桶。
 import { readdirSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 export type ModelUsage = { input: number; output: number; cacheRead?: number; cacheWrite?: number }
 
@@ -35,6 +35,10 @@ function addUsage(day: Record<string, ModelUsage>, model: string, usage: { input
 export function ingestRecord(stats: StatsData, record: any, opts: { isSubagent: boolean; sessionId: string }): void {
   if (!record || typeof record !== 'object') return
   const date = typeof record.ts === 'string' ? record.ts.slice(0, 10) : undefined
+  if ((record.type === 'compaction' || record.type === 'model_attempt') && record.usage && date) {
+    const model = record.type === 'compaction' ? record.summaryModel : record.model
+    addUsage((stats.days[date] ??= {}), model || 'unknown', record.usage)
+  }
   if (record.type === 'message') {
     if (!opts.isSubagent) {
       stats.sessionMessages[opts.sessionId] = (stats.sessionMessages[opts.sessionId] ?? 0) + 1
@@ -181,7 +185,7 @@ export function modelDailySeries(stats: StatsData, model: string, fromDate?: str
   return { dates, values }
 }
 
-export const STATS_CACHE_VERSION = 1
+export const STATS_CACHE_VERSION = 3
 export type StatsCache = { version: number; computedThrough: string; stats: StatsData }
 
 function readJsonl(file: string): any[] {
@@ -205,6 +209,28 @@ function readJsonl(file: string): any[] {
 
 export type ScanOptions = { sessionsDir: string; today: string; range: 'all' | '7d' | '30d'; cachePath?: string }
 
+function copiedPrefix(file: string, records: any[]) {
+  const start = records[0]
+  if (start?.type !== 'session_started') return 0
+  if (start.forkedFrom) {
+    const count = start.inheritedRecords
+    return Number.isSafeInteger(count) && count >= 0 && count < records.length ? count : 0
+  }
+  // Earlier /fork put the copied messages first and kept the branch point
+  // only in meta.json. An absent or ambiguous marker cannot justify a skip.
+  try {
+    const meta = JSON.parse(readFileSync(join(dirname(file), 'meta.json'), 'utf8'))
+    const point = meta.forkedFrom?.messageId
+    if (meta.sessionId !== start.sessionId || typeof point !== 'string' || !point) return 0
+    for (let i = 1; i < records.length && records[i]?.type === 'message'; i++) {
+      if (records[i].id === point) return i
+    }
+  } catch {
+    return 0
+  }
+  return 0
+}
+
 /**
  * 扫描会话转录聚合。range 7d/30d 绕过缓存（fromDate=today-(days-1)）；
  * all 用缓存覆盖到昨天，今天恒实时。subagent 转录计 token 不计会话。
@@ -225,9 +251,8 @@ export function scanStats(options: ScanOptions): { stats: StatsData; fromDate?: 
     }
   }
   const stats: StatsData = cache ? cache.stats : emptyStats()
-  const historicalSessions = new Set(cache ? Object.keys(cache.stats.sessionMessages) : [])
-  // 缓存命中只重算今天；7d/30d 绕过缓存按 fromDate；all 无缓存全量。
-  const skipBefore = cache ? options.today : fromDate
+  const skipBefore = cache ? shiftDate(cache.computedThrough, 1) : fromDate
+  const historical = options.cachePath && options.range === 'all' ? structuredClone(stats) : undefined
   const skipMs = skipBefore ? new Date(skipBefore + 'T00:00:00Z').getTime() : undefined
   let sessionDirs: string[] = []
   try {
@@ -237,17 +262,16 @@ export function scanStats(options: ScanOptions): { stats: StatsData; fromDate?: 
   } catch {
     sessionDirs = []
   }
-  const countedSessions = new Set<string>()
-  let newSessions = 0
-  const ingestFile = (file: string, isSubagent: boolean, sessionId: string): boolean => {
-    let hasMessage = false
-    for (const record of readJsonl(file)) {
+  const ingestFile = (file: string, isSubagent: boolean, sessionId: string) => {
+    const records = readJsonl(file)
+    // A fork copies a prefix for playback. Its parent already owns the usage.
+    const inherited = isSubagent ? 0 : copiedPrefix(file, records)
+    for (const record of inherited ? records.slice(inherited + 1) : records) {
       const date = typeof record.ts === 'string' ? record.ts.slice(0, 10) : undefined
       if (skipBefore && date && date < skipBefore) continue
-      if (record?.type === 'message') hasMessage = true
+      if (historical && date && date < options.today) ingestRecord(historical, record, { isSubagent, sessionId })
       ingestRecord(stats, record, { isSubagent, sessionId })
     }
-    return hasMessage
   }
   for (const sessionId of sessionDirs) {
     const dir = join(options.sessionsDir, sessionId)
@@ -261,11 +285,7 @@ export function scanStats(options: ScanOptions): { stats: StatsData; fromDate?: 
       }
     }
     if (mtimeOk && existsSync(transcript)) {
-      const hasMessage = ingestFile(transcript, false, sessionId)
-      if (hasMessage) {
-        countedSessions.add(sessionId)
-        if (cache && !historicalSessions.has(sessionId)) newSessions++
-      }
+      ingestFile(transcript, false, sessionId)
     }
     const subDir = join(dir, 'subagents')
     if (existsSync(subDir)) {
@@ -278,15 +298,16 @@ export function scanStats(options: ScanOptions): { stats: StatsData; fromDate?: 
       for (const name of files) ingestFile(join(subDir, name), true, sessionId)
     }
   }
-  stats.sessions = cache ? cache.stats.sessions + newSessions : countedSessions.size
-  if (options.range === 'all' && options.cachePath) {
+  if (historical && options.cachePath) {
     const yesterday = shiftDate(options.today, -1)
-    const payload: StatsCache = { version: STATS_CACHE_VERSION, computedThrough: yesterday, stats }
+    historical.sessions = Object.keys(historical.sessionMessages).length
+    const payload: StatsCache = { version: STATS_CACHE_VERSION, computedThrough: yesterday, stats: historical }
     try {
       writeFileSync(options.cachePath, JSON.stringify(payload), { mode: 0o600 })
     } catch {
       // 缓存写失败不影响本次结果
     }
   }
+  stats.sessions = Object.keys(stats.sessionMessages).length
   return { stats, fromDate }
 }

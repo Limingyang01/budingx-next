@@ -24,5 +24,6 @@ export interface HookRunResult {
 }
 
 export interface SessionHooks {
+  has?(event: SessionHookEvent): boolean
   run(event: SessionHookEvent, input: Record<string, unknown>): Promise<HookRunResult>
 }

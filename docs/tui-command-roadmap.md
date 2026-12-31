@@ -13,10 +13,10 @@
 | 命令与快捷键 | 用户可见行为 | 参考机制事实（只读对照） | 本仓现状 | 迭代 |
 | --- | --- | --- | --- | --- |
 | /new、/clear | 新开会话、清空当前会话 | clear 为 local 型，aliases 含 new/reset | SP013 0.13.6 功能分支：/new 开启独立会话，/clear 保留身份，不再注册同功能别名 | 维持 |
-| /resume、/continue | 恢复当前工作区的会话 | 参考以 resume 选择器和别名实现 | /resume 支持按标题和正文搜索或指定 ID，/continue 恢复最近的其他会话 | SP005、SP009、SP013 |
+| /resume、/continue | 恢复当前工作区的会话 | 参考以 resume 选择器和别名实现 | /resume 支持搜索或指定 ID，加 --summary 可携带离开分支的摘要，/continue 恢复最近的其他会话 | SP005、SP009、SP013 |
 | /rewind、/undo | 回退对话及文件，或单独撤销文件 | 参考使用消息选择器 | /rewind 或 Esc+Esc 打开交互检查点面板，/undo 可指定文件。恢复时核验会话、工作树和快照 | SP003、SP013 |
 | /plan | 进入或退出只读规划 | 参考用 local-jsx 面板 | 规划审批后执行。Shift+Tab 退出规划并切换权限 | SP004、SP005 |
-| /context | 查看交互式上下文估算网格 | 参考提供网格和文本 | System 和 Tools 使用固定估值，History 估算对话。普通管道未接入该预算接口 | SP005、SP006 |
+| /context [memory] | 按来源查看请求占用 | 参考提供网格和文本 | 网格和管道按请求估算并列出上次模型输入。附 memory 查看上次请求与当前预览的条目、原因和事件 | SP005、SP006、SP013 |
 | /compact [指令] | 手动把冗长历史压缩为摘要释放 Token | compact 为 local 型，可选自定义摘要指令 | 自动压缩已实现（SP005）；/compact 手动命令已注册 | 维持 |
 | /init | 生成项目级 AGENTS.md 骨架 | 参考使用多阶段扫描 | 写入需通过权限检查，已有文件受保护 | SP006 |
 | /diff | 当前工作区所有未提交变更对比 | diff 为 local-jsx，未提交变更 + 逐回合 diff | 已实现（SP003，含 Git 工作区差异，交互开对话框） | 维持 |
@@ -32,11 +32,11 @@
 | /export | 导出当前或已保存的会话 | 参考可选文件名 | JSONL、文本和 Markdown。Markdown 列出可归属的文件改动，说明缺少记录的情况 | SP009 |
 | /models | 查看、切换和管理模型 | 参考有模型选择面板 | ↑↓ 选择，Enter 切换并记住档案，Esc 返回。管道只列出档案，/status 可查看 API 主机和配置来源 | SP002、SP013 |
 
-其余正式命令按用途如下。当前共 40 个内置命令，另有动态发现的技能。项目和会话记忆通过 Agent 工具管理。
+其余正式命令按用途如下。当前共 40 个内置命令，另有动态发现的技能。主 Agent 提供六种记忆作用域和会话待办。独立 CLI `budingx memory --help` 说明管理方式。
 
 | 用途 | 入口 |
 | --- | --- |
-| 会话列表、派生、改名、退出 | `/sessions`、`/fork`、`/rename`、`/exit` |
+| 会话列表、派生、改名、退出 | `/sessions [--tree]`、`/fork [sessionId] [--at messageId]`、`/rename`、`/exit` |
 | 推理强度、图片、拒绝记录 | `/effort`、`/image`、`/denials` |
 | 子代理、团队、浏览器、桌面与应用授权 | `/agent`、`/team`、`/browser`、`/computer`、`/computer-permissions` |
 | 状态、用量与诊断 | `/status`、`/stats`、`/doctor` |

@@ -24,6 +24,7 @@ import { runCommand } from './commands.js'
 import { parseCliArgs, runHeadless, UsageError } from './headless.js'
 import { terminalStrategy } from './render/header.js'
 import { runServeCommand } from './serve.js'
+import { runMemoryManager } from './memory-manager.js'
 
 const MODE_ORDER: PermissionMode[] = ['read_only', 'workspace_edit', 'full_access']
 
@@ -73,13 +74,15 @@ const version = readProductVersion()
 const help = `budingx ${version} — independent terminal coding agent
 Usage: budingx [--model NAME] [--base-url URL] [--timeout MS] [--prompt TEXT]
   budingx --resume ID
+  budingx memory --help
   budingx --prompt TEXT [--output-format text|json|stream-json]
           [--input-format text|stream-json] [--input-file PATH] [--session ID] [--verbose]
 Environment: BUDINGX_API_KEY, BUDINGX_MODEL, BUDINGX_BASE_URL
 Commands: /help /models
   /permission [edit|full] (TUI) or /permission [read|workspace|full] (pipe)
   /allowed-tools /rules [add|rm] /diff [path] /undo [path] /denials
-  /new /clear /resume [ID] /continue /fork [ID] /rewind (interactive) /cost /tasks /exit
+  /new /clear /resume [ID] [--summary] /continue /fork [ID] [--at MESSAGE_ID]
+  /sessions [--tree] /context [memory] /compact /rewind (interactive) /cost /tasks /exit
 Keys: Esc interrupts, Shift+Tab cycles Read-only / Allow edits / Full auto in the TUI,
 Enter submits, Ctrl+C interrupts and exits. @path attaches a workspace file, Tab completes.
 File tools run under the permission modes; full access never overrides deny rules or credential protection.`
@@ -149,6 +152,7 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
         const outcome = await runCommand(text, {
           session,
           newSession: runtime.newSession,
+          context: runtime.context,
           browser: runtime.browser,
           computer: runtime.computer,
           computerQuick: runtime.computerQuick,
@@ -331,6 +335,10 @@ async function main(): Promise<void> {
   }
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
     process.stdout.write(`${help}\n`)
+    return
+  }
+  if (args[0] === 'memory') {
+    process.exitCode = runMemoryManager(args.slice(1))
     return
   }
   if (args[0] === 'serve') {

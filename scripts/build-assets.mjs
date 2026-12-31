@@ -6,6 +6,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const memory = join(root, 'src', 'tui', 'dist', 'memory')
+mkdirSync(memory, { recursive: true })
+copyFileSync(join(root, 'src', 'core', 'memory-notices.md'), join(memory, 'THIRD-PARTY-NOTICES.md'))
 const cua = join(root, 'src', 'tui', 'dist', 'computer', 'dsh')
 mkdirSync(cua, { recursive: true })
 for (const file of ['api.js', 'LICENSE', 'PROVENANCE.md'])

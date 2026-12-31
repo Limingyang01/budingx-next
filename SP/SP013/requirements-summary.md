@@ -4,9 +4,9 @@
 
 0.13.6（`0.13.6_base`，未发布） · 2026-12-31 · [需求 06–22](computer-execution-modes/requirements.md) · [设计 v0.12](computer-execution-modes/design/design.zh.md) · [实施计划](computer-execution-modes/design/plan.zh.md) · [状态](computer-execution-modes/STATUS.md) · [验证](computer-execution-modes/evidence/efficiency-baseline.md) · 桌面优化已合入 `0.13.6_base`（`1682455`）。[x] 独立随包复用官方 CUA 源码、输入防重、桌面效率、当前模型与面板同步、精简模型操作并记住上次选择、桌面连续操作与后台命令修复、模型分段监测与画面防重、默认中档与回退提示、缓存对账、切窗撤图、授权名称匹配与输入核验、`/fork` 入口去重、移除内置同功能别名并统一 `/allowed-tools`、`/clear` 持久化隔离、可见目标与提交核验、会话回退持久化、统计与请求压力、命令面同步、专项及隔离 E2E [x] AC-22 统一 `/models` 入口与文档核对，设计和计划 `4f90733`，实现 `e2d3c9b` 已推送。两次全量复跑各 2,619 通过、5 跳过。 [ ] 用户最终验证。
 
-0.13.6（`0.13.6_base`）· [记忆总需求与来源台账](../../docs/requirements/memory-engineering-optimization/README.md) · [基础闭环状态](../../docs/requirements/memory-engineering-optimization/STATUS.md) · 已合入 `7ecf12a`。项目和会话记忆进入请求，七个工具可用。下一轮先做独立预算和消息角色隔离，三层完整交付与对照评测待完成。
+0.13.6（`0.13.6_base`）· [记忆总需求与来源台账](../../docs/requirements/memory-engineering-optimization/README.md) · [实现与验证](../../docs/requirements/memory-engineering-optimization/STATUS.md) · `7ecf12a` 集成基础实现，v2.0 接入工作集、分支投影、分段压缩、六种范围、有界召回、自动写入与治理。
 
-0.13.6 · 记忆工程 v2.0 · [设计](../../docs/requirements/memory-engineering-optimization/design/design.zh.md) · [计划](../../docs/requirements/memory-engineering-optimization/design/plan.zh.md) · 基线 `91f87bc`，八项缺口的实现与评测进行中。
+0.13.6 · 记忆工程 v2.0 · [设计](../../docs/requirements/memory-engineering-optimization/design/design.zh.md) · [计划](../../docs/requirements/memory-engineering-optimization/design/plan.zh.md) · 基线 `91f87bc`，设计提交 `f588790`。八项优化和 Computer Use 结果反馈在本分支验收。[AC-23 证据](computer-execution-modes/evidence/efficiency-baseline.md)。
 
 0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 已审核，功能分支实现，补充纯浏览器下载结果、点击优化和 macOS 微信前台输入、OCR 与附件恢复，待实机验收。
 

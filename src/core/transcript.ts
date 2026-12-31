@@ -10,6 +10,7 @@
 //   needs_review - the outcome is unknown (interrupted); a human must check
 import type { ChangeRecordSummary, ErrorInfo, Message, MessageBlock, TurnOutcome, Usage } from './events.js'
 import type { PermissionMode } from './permissions.js'
+import type { RequestCheckpoint } from './memory-context.js'
 
 /** Tool step outcome recorded in the transcript. */
 export type ToolStepStatus = 'completed' | 'failed' | 'needs_review'
@@ -23,6 +24,9 @@ export type TranscriptRecord =
       sessionId: string
       title?: string
       workspaceId?: string
+      forkedFrom?: { sessionId: string; messageId?: string }
+      /** Number of copied records immediately after this header, already billed to an ancestor. */
+      inheritedRecords?: number
     }
   | {
       type: 'message'
@@ -30,11 +34,13 @@ export type TranscriptRecord =
       id: string
       checkpointTurnId?: string
       parentId?: string
+      branchSummary?: { fromSessionId: string; fromLeafId: string; commonAncestorId?: string }
       role: Message['role']
       blocks: MessageBlock[]
       notificationDisplay?: string
       /** SP007 RD-16：assistant 消息所属模型（/stats 按模型聚合；旧转录缺省 unknown 桶）。 */
       model?: string
+      effort?: string
       /** SP007 RD-04：assistant 消息本次请求用量（/stats 按模型按日累加；旧转录缺省不计）。 */
       usage?: Usage
     }
@@ -43,6 +49,9 @@ export type TranscriptRecord =
       ts: string
       turnId: string
       outcome: TurnOutcome
+      /** The live session rolled back this turn. Keep its audit and usage records only. */
+      discardTurn?: boolean
+      requestCheckpoints?: RequestCheckpoint[]
       error?: ErrorInfo
       usage?: Usage
     }
@@ -56,8 +65,28 @@ export type TranscriptRecord =
       detail?: string
     }
   | {
+      type: 'model_attempt'
+      ts: string
+      turnId: string
+      model: string
+      outcome: 'context_overflow' | 'length' | 'summary_failed'
+      blocks: MessageBlock[]
+      error?: ErrorInfo
+      usage?: Usage
+    }
+  | {
       type: 'compaction'
       reason?: 'clear' | 'rewind'
+      version?: number
+      /** null when manual compaction consumed the only completed turn. */
+      firstKeptEntryId?: string | null
+      tokensBefore?: number
+      tokensAfter?: number
+      summaryModel?: string
+      usage?: Usage
+      readFiles?: string[]
+      modifiedFiles?: string[]
+      details?: Record<string, unknown>
       ts: string
       turnId: string
       /** Message ids removed by this compaction. */

@@ -52,12 +52,12 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /undo [路径]          撤销最近一组改动或指定文件（外部改动会阻止自动撤销）
   /rewind               仅交互：回退对话和关联文件（Esc+Esc）；只撤销文件用 /undo
   /denials              查看拒绝历史
-  /sessions             列出已保存的会话
-  /resume [会话ID]      恢复会话（交互模式打开选择面板，按当前工作区过滤）
-  /fork [会话ID]        派生独立会话并切换
+  /sessions [--tree]    列出已保存会话或查看会话树与可派生的消息 ID
+  /resume [会话ID]      恢复会话，指定 ID 后可加 --summary 携带当前分支摘要
+  /fork [会话ID]        派生独立会话，可加 --at <消息ID> 指定分叉点
   /rename <标题>         为当前会话保存标题
   /continue             恢复当前工作区最近的其他会话
-  /context              交互式上下文估算网格（System/Tools/History）
+  /context [memory]     查看上下文预算和模型用量，附 memory 列出召回原因和事件
   /compact [指令]       手动压缩历史释放 token
   /cost                 本次会话激活以来的 token 和预估费用
   /plan                 进入/退出规划模式（只读，审批后执行）
@@ -102,12 +102,12 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /undo [path]          undo the latest change group or a file (foreign edits block undo)
   /rewind               interactive conversation and file rewind (Esc+Esc); /undo for files only
   /denials              show the denial history
-  /sessions             list saved sessions
-  /resume [sessionId]   restore a session (picker interactively, filtered to this workspace)
-  /fork [sessionId]     fork a session and switch to the new session
+  /sessions [--tree]    list sessions or show the tree and eligible fork points
+  /resume [sessionId]   restore a workspace session, add --summary after ID for a branch summary
+  /fork [sessionId]     fork and switch, optionally from --at <messageId>
   /rename <title>       save a title for the current session
   /continue             resume the most recent other session in this workspace
-  /context              interactive context estimate grid (System/Tools/History)
+  /context [memory]     inspect context budget and usage, add memory for recall details
   /compact [instruction]  manually compact history to free tokens
   /cost                 tokens and estimated cost since session activation
   /plan                 enter/exit plan mode (read-only until approved)
@@ -410,7 +410,8 @@ export async function resumeCommand(
 /** SP005: context budget composition (the grid view itself belongs to SP006). */
 export function contextCommand(
   context: CommandContext,
-  pick: (zh: string, en: string) => string
+  pick: (zh: string, en: string) => string,
+  showMemory = false
 ): CommandOutcome {
   const budget = context.context?.budget()
   const usage = context.contextUsage?.usage()
@@ -449,6 +450,29 @@ export function contextCommand(
       )
     }
   }
+  if (showMemory) {
+    const last = budget.lastRequest
+    const preview = budget.memory
+    const describe = ({ scope, id, reason }: { scope: string; id: string; reason: string }) =>
+      [scope, id, reason].join(' · ')
+    const lines = [
+      last ? pick('上次请求', 'Last request') + ' · ' + last.memoryCount + ' · ' + last.memoryTokens + ' tokens'
+        : pick('暂无模型请求', 'No model request yet'),
+      ...(last?.memoryVersion ? [['v' + last.memoryVersion, last.memoryReason, last.memoryCreatedAt,
+        last.memoryHash?.slice(0, 12)].filter(Boolean).join(' · ')] : []),
+      ...(last?.memoryEntries ?? []).map(describe),
+      pick('当前预览', 'Current preview') + ' · ' + (preview?.count ?? 0) + ' · ' + (preview?.reason ?? '—'),
+      ...(preview?.entries ?? []).map(describe)
+    ]
+    if (preview?.degraded.length) lines.push(pick('读取受限', 'Unavailable') + ' · ' + preview.degraded.join(', '))
+    if (preview?.truncated) lines.push(pick('已按预算裁剪', 'Truncated to budget'))
+    if (preview?.events.length) {
+      lines.push(pick('最近事件', 'Recent events'))
+      for (const event of preview.events)
+        lines.push([event.action, event.scope, event.id, event.reason].filter(Boolean).join(' · '))
+    }
+    return { handled: true, message: lines.join('\n') }
+  }
   const budgetUsage = formatTokens(budget.estimatedTokens) + ' / ' + formatTokens(budget.maxTokens)
   const reserved = formatTokens(budget.reservedOutputTokens)
   const trigger = formatTokens(budget.triggerTokens)
@@ -462,6 +486,14 @@ export function contextCommand(
   for (const part of budget.breakdown) {
     lines.push(`- ${part.kind}: ${formatTokens(part.tokens)}`)
   }
+  if (budget.memory) {
+    const { count, reason, degraded, truncated } = budget.memory
+    lines.push(pick('记忆条目', 'Memory entries') + ': ' + count + ' · ' + reason +
+      (truncated ? pick(' · 已裁剪', ' · truncated') : ''))
+    if (degraded.length) lines.push(pick('记忆读取受限', 'Memory unavailable') + ': ' + degraded.join(', '))
+  }
+  if (budget.lastRequest?.inputTokens !== undefined)
+    lines.push(pick('上次模型上报输入', 'Last reported input') + ': ' + formatTokens(budget.lastRequest.inputTokens))
   return { handled: true, message: lines.join('\n') }
 }
 

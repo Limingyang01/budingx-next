@@ -1,6 +1,6 @@
 # 当前状态
 
-**开发分支 `0.13.6_base`**（2026-12-31）已集成 Windows 桌面效率、会话恢复和项目与会话记忆工具。模型查看与切换统一用 `/models`，诊断入口为 `/status`。三层记忆的预算、角色隔离、跨分支交接和对照评测仍有缺口。包清单版本为 0.13.5。[SP013 进度](../SP/SP013/requirements-summary.md) · [记忆复核](requirements/memory-engineering-optimization/STATUS.md)
+**开发分支 `0.13.6_base`**（2026-12-31）已接入三层记忆、会话树与分支摘要、独立预算和用户级召回。Computer Use 根据观察与派发回执反馈结果，支持只读核对。模型管理用 `/models`，请求诊断用 `/context memory`。包清单版本为 0.13.5。验证范围与对照结果见[记忆状态](requirements/memory-engineering-optimization/STATUS.md)和[桌面验收](../SP/SP013/computer-execution-modes/STATUS.md)。
 
 **npm `latest` 为 0.13.5（SP013）**。2026-12-28 发布，公开来源记录对应 `b4074ea`。发布作业结论为失败，官方源已确认版本和完整性摘要，仓库台账仍为 `prepared`。下一步是核对并同步回执。[0.13.5 核对记录](../release-notes/v0.13.5.md#发布状态)
 

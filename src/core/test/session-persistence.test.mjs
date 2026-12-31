@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Session } from '../../tui/dist/core/session.js'
+import { summaryReply } from './compaction-fixture.mjs'
 
 const SNAPSHOT = {
   modelId: 'm1',
@@ -222,6 +223,10 @@ test('FR-03 工具输出超限时带显式截断标记且不伪造完整结果',
 test('CB-01 超出预算时压缩历史并发出 context_compacted 事件', async () => {
   const { provider } = scriptProvider([
     [
+      { type: 'text_delta', text: summaryReply },
+      { type: 'message_completed', finishReason: 'stop' }
+    ],
+    [
       { type: 'text_delta', text: 'ok' },
       { type: 'message_completed', finishReason: 'stop' }
     ]
@@ -230,16 +235,15 @@ test('CB-01 超出预算时压缩历史并发出 context_compacted 事件', asyn
     provider,
     approval: approvalGateway(),
     resolveSnapshot: () => SNAPSHOT,
-    contextBudget: { maxTokens: 400, reservedOutputTokens: 100 }
+    contextBudget: { maxTokens: 1160, reservedOutputTokens: 300 }
   })
   const events = collect(session)
-  // Seed a long history so the request is over the trigger threshold
-  // (maxTokens 400 - reserved 100 = 300 target, trigger 255).
+  // Cross the threshold while allowing room for the summary prompt and output.
   session.restoreHistory([
     {
       id: 'm0',
       role: 'user',
-      blocks: [{ type: 'text', text: '不要修改配置文件'.repeat(40) }]
+      blocks: [{ type: 'text', text: '不要修改配置文件。' + '背景说明'.repeat(80) }]
     },
     {
       id: 'm1',
@@ -286,7 +290,7 @@ test('CB-06 压缩无法达标时发出明确的 context_overflow 提示', async
 })
 
 test('FR-08 模型报告上下文溢出时压缩后重试一次', async () => {
-  const { provider, calls } = scriptProvider([
+  const { provider: main, calls } = scriptProvider([
     [
       {
         type: 'failed',
@@ -303,11 +307,18 @@ test('FR-08 模型报告上下文溢出时压缩后重试一次', async () => {
       { type: 'message_completed', finishReason: 'stop' }
     ]
   ])
+  const summaries = []
   const session = new Session({
-    provider,
+    provider: { async *stream(request) {
+      if (!JSON.stringify(request.messages).includes('<conversation>')) return yield* main.stream(request)
+      summaries.push(request)
+      yield { type: 'text_delta', text: summaryReply }
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } },
     approval: approvalGateway(),
     resolveSnapshot: () => SNAPSHOT,
-    contextBudget: { maxTokens: 400, reservedOutputTokens: 100 }
+    // The first main request must reach the provider before threshold compaction.
+    contextBudget: { maxTokens: 2000, reservedOutputTokens: 300 }
   })
   // 历史里有更早的回合可裁剪：模型报告溢出后强制压缩并重试一次。
   session.restoreHistory([
@@ -328,6 +339,8 @@ test('FR-08 模型报告上下文溢出时压缩后重试一次', async () => {
   const event = await compacted
   assert.ok(event.replacedCount >= 1)
   const done = await finalized
+  assert.equal(summaries.length, 1)
+  assert.match(JSON.stringify(calls[1].messages), /<compacted_summary>/)
   assert.equal(calls.length, 2)
   assert.equal(done.outcome, 'completed')
 })

@@ -1,7 +1,7 @@
 # 记忆系统工程优化需求（短期 / 中期 / 长期三层必做）
 
-> 类型为三层记忆总需求，基础闭环的[设计](design/design.zh.md)、[计划](design/plan.zh.md)和[进度](STATUS.md)单独记录。
-> SP013 · 0.13.6 · 项目和会话记忆基础闭环已合入 `0.13.6_base`，三层完整需求仍在实施中。
+> 三层记忆总需求与[设计](design/design.zh.md)、[计划](design/plan.zh.md)、[进度及验证](STATUS.md)配套维护。
+> SP013 · 0.13.6 · `0.13.6_base` 已接入三层优化，按第 8 节分项验收。
 > 日期：2026-12-31  
 > 复用候选为 Pi Coding Agent 核心和 `pi-memory` 扩展，固定提交、许可和适配决定见第 10 节。
 > 参考：DSH 0.4.0-rc.1、Pi 官方文档、Claude Code 官方文档  
@@ -36,12 +36,12 @@
 
 | 层级 | 当前已有 | 当前缺口 |
 |---|---|---|
-| 短期工作记忆 | 普通回合按完整请求估压，前缀匹配时复用 Provider 用量锚点。系统上下文包含项目及可用的会话记忆。 | 缺少记忆独立预算、低权限数据通道、按来源统一计量与优先级、专用 scratchpad。 |
-| 中期会话记忆 | JSONL、独立会话派生、回退和恢复，按整轮裁剪，模型生成九段摘要，压缩记录保留消息顺序和合成条目。 | 缺少活动叶和分支摘要、超长单轮分段、累计文件清单、摘要模型及 usage、压缩前后校验、daily log 和交接。 |
-| 长期持久记忆 | project 和 session 各有 `MEMORY.md`，支持文件锁、关键词查询、更新、归档删除和恢复。项目键取真实路径，Windows 转小写。 | 缺少有界索引与主题文件、用户全局、同仓共享和 worktree 独立作用域、自动写入和召回开关、冲突与失效治理、来源、标签及清除一致性。 |
-| 用户入口 | 主 Agent 提供七个记忆工具。内置记忆斜杠命令已移除，原文件保留。 | `memory_status` 报告条目数、路径和损坏标记，检索缺少命中原因、消耗和降级信息，缺少注入与变更事件。 |
+| 短期工作记忆 | 统一核算系统、规则、工具、历史、摘要、工作集、动态内容和记忆，复用 Provider 锚点，待办与索引按预算作为 user 数据注入。 | 估算与供应商实收存在差异，需在实际长会话跟踪。 |
+| 中期会话记忆 | JSONL 活动路径与分支摘要、结构化分段压缩、累计文件与摘要计费、日记和会话交接。 | 旧转录的缺失字段按可用证据推断。真实模型压缩后的任务完成率待测。 |
+| 长期持久记忆 | 六种范围、有界索引和主题文件、自动候选、开关、标签、来源、取代关系、归档恢复及清除。 | 本地规则依赖明确措辞，独立克隆默认隔离。 |
+| 用户入口 | 九个主 Agent 工具、`/context memory` 明细和 `budingx memory` 管理命令。 | 近期事件为当前会话内的有界记录。 |
 
-### 下一轮优先级
+### v2.0 实施优先级（基线 `91f87bc`）
 
 1. **先限制注入量和权限**。项目、会话和按需主题分别限制条数、字节和 token，合计受请求剩余预算约束。记忆正文经用户级附加数据传入，独立标识来源，禁止解释为授权。验收覆盖两种协议的最终请求、超长记忆、指令性文本和工具审批。`/context` 的来源明细应能与同一次请求对账。
 2. **再做索引、作用域和自动写入**。主题正文按需取用，旧文件可回滚迁移。区分 repository、worktree、session、global 和 daily。同一 Git common directory 下的工作树可按权限共享，独立 clone 需要额外身份依据。偏好、纠正和决策应记录来源与冲突关系，自动写入与召回可分别关闭。删除、恢复和彻底清理要验证归档、索引、缓存及导出副本的处理结果。
@@ -373,7 +373,7 @@ MEMORY.md 有界索引 + topics 主题文件
 
 ### 源码复用台账（2026-12-31）
 
-以下是源码核对和取舍记录。基础闭环 `866b49a` 采用本仓实现，尚未复制这两项上游代码。I-08 仍需在实施时逐项证明复用或说明替换原因。实际引入时登记本地落点、修改内容、依赖、测试、随包许可和第三方声明。
+基础闭环 `866b49a` 使用本仓原有接口。v2.0 已在以下模块适配固定版本的 MIT 算法，原版权和许可见[随包声明](../../../src/core/memory-notices.md)与[第三方声明](../../../THIRD-PARTY-NOTICES.md)。
 
 - **Pi Coding Agent 1.12.0**，`145f6b3a1f9239e82e587ad60a17290227ae1b55`。MIT，Copyright (c) 2026 Earendil Inc. 依赖 Pi Agent Core、Pi AI 等包。只选取可分离算法，替换消息、存储和模型调用接口。[清单](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/package.json) · [许可](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/LICENSE)
 - **pi-memory 0.4.2**，`39e6b998a2279c8fad4a2c6c64e26828c1d6023e`。MIT，Copyright (c) 2026 Jay Zeng。扩展依赖 Pi AI 和 Coding Agent 接口，搜索依赖 qmd。两个上游包均要求 Node ≥22.19，本仓最低版本为 22.18，复制适配时核对运行时 API。[清单](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/package.json) · [许可](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/LICENSE)
@@ -388,7 +388,11 @@ MEMORY.md 有界索引 + topics 主题文件
 | PB-08、09 | 稳定快照失效条件、跨日刷新、压缩前收集未完成事项和当天日志尾部、退出摘要触发条件。[快照与交接](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/index.ts#L1276-L1504) | 上游向系统提示追加正文。本仓目标是低权限数据通道、分范围 token 预算、关闭开关和自动写入门控，需自行接入。 |
 | PB-10 | 复用语料分类、问题与期望结果、召回开关对照方法。[召回评测](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/test/eval-recall.ts) | 上游评测入口依赖 Bun、Pi CLI 与 qmd。本仓使用独立 Node 评测入口，保留相同语料、预算、原始指标与失败样本。 |
 
-`pi-memory` 的长期文件是 `MEMORY.md`，另配每日文件、清单和恢复记录。L-04 的有界主题索引、L-05 的跨工作树作用域、自动决策门控和角色隔离属于本仓追加目标。固定版本的源码核对只验证实现机制。PB-01 至 PB-10 效果等价和 AC-41 至 AC-44 对照评测仍为 UNVERIFIED。
+落点与适配决定如下。
+
+- Pi 会话投影、共同祖先和分支采集在 `src/storage/session-tree.ts` 中适配。本仓每个会话独立锁定，保留历史线性日志和派生来源，摘要使用有界原文摘录。切分点及读写文件归集见 `src/core/compaction.ts`。摘要提示、结构校验、用量、重试和提交顺序适配本仓 Provider 与转录接口。
+- pi-memory 本地日期和校验在 `src/storage/memory-scope.ts`，清单操作在 `src/tui/scratchpad.ts`，分段裁剪和刷新机制在 `src/tui/memory-projection.ts`。用户级角色、索引代际提交、按工作树隔离、关键词检索、审批与取消由本仓实现。独立适配原因包括 Pi 扩展事件、qmd 接口、系统提示注入方式和本仓权限模型差异。
+- `scripts/eval/memory-pi.mjs` 锁定原始源码、许可和 `test/eval-recall.ts` 的 SHA-256。评测仅在隔离环境执行已核对片段和题库。产品包内置必要实现和原许可。运行结果与待验证项见 [STATUS](STATUS.md)。
 
 
 ### 设计参考（不是复制来源）

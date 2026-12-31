@@ -13,6 +13,7 @@ import {
 } from '../../tui/dist/core/context-budget.js'
 import { ERROR_CODES } from '../../tui/dist/core/constants.js'
 import { Session } from '../../tui/dist/core/session.js'
+import { summaryReply } from './compaction-fixture.mjs'
 import { messagesFromRecords } from '../../tui/dist/storage/session-transcript.js'
 
 const SNAPSHOT = {
@@ -144,18 +145,19 @@ test('CB-01 会话压缩把 compaction 记录写入转录（恢复不再撤销�
   }
   const session = new Session({
     provider: {
-      async *stream() {
+      async *stream(request) {
+        if (JSON.stringify(request.messages).includes('<conversation>')) yield { type: 'text_delta', text: summaryReply }
         yield { type: 'message_completed', finishReason: 'stop' }
       }
     },
     approval: { async request() { return { outcome: 'allow', via: 'user' } } },
     resolveSnapshot: () => SNAPSHOT,
     transcript,
-    contextBudget: { maxTokens: 60, reservedOutputTokens: 0 }
+    contextBudget: { maxTokens: 1200, reservedOutputTokens: 200 }
   })
   session.restoreHistory([
-    { id: 'h1', role: 'user', blocks: [{ type: 'text', text: 'x'.repeat(400) }] },
-    { id: 'h2', role: 'assistant', blocks: [{ type: 'text', text: 'y'.repeat(400) }] },
+    { id: 'h1', role: 'user', blocks: [{ type: 'text', text: 'x'.repeat(1200) }] },
+    { id: 'h2', role: 'assistant', blocks: [{ type: 'text', text: 'y'.repeat(1200) }] },
     { id: 'h3', role: 'user', blocks: [{ type: 'text', text: 'ok' }] }
   ])
   const finalized = new Promise((resolve) => {
@@ -174,5 +176,7 @@ test('CB-01 会话压缩把 compaction 记录写入转录（恢复不再撤销�
   assert.ok(compaction.droppedIds.includes('h1'))
   assert.ok(compaction.droppedIds.includes('h2'))
   assert.ok(compaction.order.includes('h3'))
-  assert.equal(compaction.order.length, 2)
+  assert.equal(compaction.synthetic.length, 1)
+  assert.equal(compaction.order.length - compaction.synthetic.length, 2)
+  assert.deepEqual(compaction.order, [compaction.synthetic[0].id, 'h3', records.find(r => r.type === 'message').id])
 })

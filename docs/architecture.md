@@ -6,7 +6,11 @@ SP002 的[模型与会话设计](../SP/SP002/design/design.zh.md)奠定了 Core�
 
 `src/tui/runtime.ts` 装配 `src/computer`，在权限、平台和应用授权允许时提供桌面工具。Windows 使用内置执行引擎，macOS 使用原生 helper。0.13.6 分支增加 Windows 批处理、观察复用和受限后台操作。[桌面设计](../SP/SP013/computer-execution-modes/design/design.zh.md)
 
-会话转录按顺序保存清空和回退边界，文件检查点与所属会话、工作树和回合绑定。新建和派生会话各自持有写锁及撤销状态。`src/storage/project-memory.ts` 管理项目和会话文件，`src/tui/memory-tools.ts` 暴露七个主 Agent 工具。当前 runtime 在 `resolveSystemContext` 中组合记忆全文，Core 将其作为系统消息发送。独立预算和低权限角色通道待完成。[记忆状态](requirements/memory-engineering-optimization/STATUS.md)
+会话转录按顺序保存父节点、清空、回退和压缩边界。派生会话独立持锁，沿活动路径恢复，继承的请求用量只计入原会话。切换时可选择加入离开分支的独有记录摘要。压缩按工具配对边界分段，校验摘要结构和来源，记录累计文件、摘要模型及用量。
+
+`src/storage/project-memory.ts` 管理六种范围、受限索引和按需主题。`src/tui/memory-tools.ts` 暴露九个主 Agent 工具，读写通过可取消的子进程执行。`src/tui/runtime-memory.ts` 根据直接用户输入提取偏好、纠正和决策。`src/tui/memory-projection.ts` 按条数、字节和 token 裁剪。Core 把工作集与索引包装为独立的临时 user 数据，私有工具结果只供后续一次模型请求使用。规则与工具权限仍由宿主维护。[实现与验证](requirements/memory-engineering-optimization/STATUS.md)
+
+桌面最终答复由 `src/core/desktop-result.ts` 对照当轮有效观察、动作回执和操作类型生成。结果追问按只读限制执行。若观察有效而公开答复缺失，Core 可发起一次关闭工具的描述请求，失败时回退到已有回执。
 
 ## SP012 浏览器执行与图片（0.12.0）
 

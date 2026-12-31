@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { runCommand } from '../dist/tui/commands.js'
 import { Session } from '../dist/core/session.js'
+import { summaryFor } from '../../core/test/compaction-fixture.mjs'
 
 function baseCtx(extra = {}) {
   return {
@@ -142,7 +143,7 @@ test('手动 /compact 摘要唯一已结束的回合，并可携摘要继续对�
   const session = new Session({
     provider: { async *stream(request) {
       requests.push(request)
-      const response = requests.length === 1 ? '<summary>保留项目目标</summary>' : '已继续'
+      const response = requests.length === 1 ? summaryFor('保留项目目标') : '已继续'
       yield { type: 'text_delta', text: response }
       yield { type: 'message_completed', finishReason: 'stop' }
     } },

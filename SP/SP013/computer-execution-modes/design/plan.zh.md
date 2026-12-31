@@ -584,3 +584,7 @@
 - [x] T22.1 用 `npm run build` 和 `node --test src/tui/test/sp006-command-registry.test.mjs src/tui/test/sp0054-command-menu.test.mjs src/tui/test/cli.test.mjs` 验证移除前注册表、伪终端、管道及帮助仍能命中旧入口。
 - [x] T22.2 按 T22.1 的断言清理 `src/tui/commands/builtin-config.ts`、`commands.ts`、`app.tsx`、`render/completion.ts`、`cli.ts` 和 `headless.ts`。用面板选择和回环 HTTP 覆盖原有档案、重启、会话与密钥隔离用例，重新构建并复测。
 - [x] T22.3 对照注册表、包脚本、存储和发布证据同步 `PRODUCT.md`、两份 README、项目导航及现行指南。核对命令覆盖与链接，运行 `npm test`，在 STATUS 和迭代索引留证。
+
+## 桌面结果反馈（AC-23）
+
+- [x] 对照截图，先复现模型给出观察但最终缺少反馈。检查 `src/core/desktop-result.ts`、`src/core/session.ts` 的结果校验和输出。用 `node --test src/core/test/sp013-computer-mode.test.mjs src/tui/test/sp013-computer-modes.test.mjs` 验证事实、回执、只读追问和失败路径。

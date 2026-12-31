@@ -7,6 +7,7 @@ import { createCodingTaskTracker } from '../../tui/dist/core/coding.js'
 import { Session } from '../../tui/dist/core/session.js'
 import { createToolSearch } from '../../tui/dist/core/tool-search.js'
 import { createSessionTranscript, TRANSCRIPT_FILE } from '../../tui/dist/storage/session-transcript.js'
+import { summaryReply } from './compaction-fixture.mjs'
 
 function fixture(context, options = {}) {
   const events = []
@@ -62,7 +63,8 @@ function pressureFixture(context, firstUsage, extra = {}) {
     tools: [], toolSearch: undefined, resolveSystemContext: () => '',
     provider: { async *stream(request) {
       requests.push(request)
-      yield { type: 'text_delta', text: 'ok' }
+      const summary = JSON.stringify(request.messages).includes('<conversation>')
+      yield { type: 'text_delta', text: summary ? summaryReply : 'ok' }
       yield { type: 'message_completed', finishReason: 'stop', usage: firstUsage }
     } },
     ...extra

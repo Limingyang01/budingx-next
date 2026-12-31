@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { summaryFor } from '../../core/test/compaction-fixture.mjs'
 
 const cli = fileURLToPath(new URL('../dist/tui/cli.js', import.meta.url))
 
@@ -149,7 +150,7 @@ async function compactFixture(t) {
     const isSummary = content.includes('<conversation>')
     if (isSummary) summaryRequests++
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    const reply = isSummary ? '<summary>早期历史摘要</summary>' : big
+    const reply = isSummary ? summaryFor('早期历史摘要') : big
     res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: reply } }] }) + '\n\n')
     res.write('data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\n')
     res.write('data: [DONE]\n\n')

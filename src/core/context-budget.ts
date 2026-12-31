@@ -1,7 +1,9 @@
 // SP005 §4：上下文预算核算与压缩（纯逻辑，零 IO）。
 // 压缩保留项来自结构化状态（用户约束 / 已批准计划 / 未完成工具调用），
 // 不用文本摘要替代，保证压缩后约束、计划与工具状态不丢。
-import { isRuntimeContextMessage, type Message, type MessageBlock } from './events.js'
+import { randomUUID } from 'node:crypto'
+import type { Message, MessageBlock } from './events.js'
+import { compactionFiles, fileBlock, isPreserved, isSummary, selectCut, startsTurn } from './compaction.js'
 
 /** 触发压缩的比例（SP005 旧公式，0.9.1 起弃用，保留导出避免外部引用断裂）。 */
 export const COMPACT_TRIGGER_RATIO = 0.85
@@ -147,7 +149,7 @@ function messageText(message: Message): string {
 
 /** 是否命中硬约束句式。 */
 export function isConstraintText(text: string): boolean {
-  return CONSTRAINT_HINTS.some((hint) => text.includes(hint))
+  return CONSTRAINT_HINTS.some((hint) => text.includes(hint)) || /\b(?:must|never|do not|don't|only)\b/i.test(text)
 }
 
 /**
@@ -171,7 +173,7 @@ export function collectConstraintItems(
   const limit = maxItemTokens ?? MAX_PRESERVED_ITEM_TOKENS
   const items: PreservedItem[] = []
   for (const message of messages) {
-    if (message.role !== 'user') continue
+    if (message.role !== 'user' || isPreserved(message) || isSummary(message)) continue
     const text = messageText(message).trim()
     if (!text || !isConstraintText(text)) continue
     items.push({
@@ -210,19 +212,28 @@ export function capPreservedText(text: string, maxTokens = MAX_PRESERVED_ITEM_TO
 
 /** 未完成的工具调用（只有 tool_use 没有 tool_result）。 */
 export function unfinishedToolCalls(messages: Message[]): { callId: string; name: string }[] {
-  const answered = new Set<string>()
+  return pendingCalls(messages).map(block => ({ callId: block.id, name: block.name }))
+}
+
+function pendingCalls(messages: Message[]) {
+  type Call = Extract<MessageBlock, { type: 'tool_use' }>
+  const unfinished: Call[] = []
+  const pending = new Map<string, Call>()
   for (const message of messages) {
+    if (startsTurn(message)) {
+      unfinished.push(...pending.values())
+      pending.clear()
+    }
     for (const block of message.blocks) {
-      if (block.type === 'tool_result') answered.add(block.callId)
+      if (message.role === 'assistant' && block.type === 'tool_use') pending.set(block.id, block)
+      if (message.role === 'tool' && block.type === 'tool_result') {
+        const call = pending.get(block.callId)
+        if (call && block.isError && block.content.startsWith(COMPACTED_TOOL_MARKER)) unfinished.push(call)
+        pending.delete(block.callId)
+      }
     }
   }
-  const pending: { callId: string; name: string }[] = []
-  for (const message of messages) {
-    for (const block of message.blocks) {
-      if (block.type === 'tool_use' && !answered.has(block.id)) pending.push({ callId: block.id, name: block.name })
-    }
-  }
-  return pending
+  return [...unfinished, ...pending.values()]
 }
 
 /** 目标预算：扣除预留输出后的可用 token。 */
@@ -295,11 +306,6 @@ export function clampPreservedItems(
   return { items: kept, truncated: true }
 }
 
-/** 消息是否是「可压缩单元」的起点（用户消息视为回合边界）。 */
-function isBoundary(message: Message): boolean {
-  return message.role === 'user' && !isRuntimeContextMessage(message)
-}
-
 /** 生成未完成工具调用的占位失败结果（绝不伪造成功）。 */
 export function compactedToolResult(callId: string): MessageBlock {
   return {
@@ -313,37 +319,44 @@ export function compactedToolResult(callId: string): MessageBlock {
 /** 把保留项渲染为一条 user 消息（压缩边界之后注入）。 */
 function preservedMessage(preserved: PreservedItem[]): Message | undefined {
   if (preserved.length === 0) return undefined
-  const lines = preserved.map((item) => `- [${item.kind}] ${item.text}`)
   return {
-    id: `preserved-${preserved.map((item) => item.id).join('-')}`,
+    id: 'preserved-' + randomUUID(),
     role: 'user',
     blocks: [
-      {
-        type: 'text',
-        text: `${PRESERVED_CONTEXT_MARKER}\n压缩前保留的关键事实（不得忽略）：\n${lines.join('\n')}\n</preserved_context>`
-      }
+      { type: 'text', text: PRESERVED_CONTEXT_MARKER },
+      ...preserved.map(item => ({ type: 'text' as const, text: '\n- [' + item.kind + '] ' + item.text })),
+      { type: 'text', text: '\n</preserved_context>' }
     ]
   }
 }
 
-/** 已被回答的工具调用 ID。 */
-function answeredCallIds(messages: Message[]): Set<string> {
-  const answered = new Set<string>()
+/** Merge restored facts without recursively quoting prior wrappers. */
+export function continuationItems(messages: Message[], current: PreservedItem[]): PreservedItem[] {
+  const facts = new Map<string, PreservedItem>()
   for (const message of messages) {
-    for (const block of message.blocks) {
-      if (block.type === 'tool_result') answered.add(block.callId)
+    if (!isPreserved(message)) {
+      if (message.role === 'user' && !message.notificationDisplay && !isSummary(message)) {
+        const text = messageText(message).trim()
+        if (isConstraintText(text)) facts.set('constraint' + text, {
+          kind: 'constraint', id: message.id, text, reason: '用户显式约束'
+        })
+      }
+      continue
+    }
+    for (const [index, block] of message.blocks.entries()) {
+      if (block.type !== 'text') continue
+      for (const match of block.text.matchAll(/(?:^|\n)- \[(constraint|plan|tool_state)\] ([\s\S]*?)(?=\n- \[(?:constraint|plan|tool_state)\] |\n<\/preserved_context>|$)/g)) {
+        const kind = match[1] as PreservedItem['kind']
+        const text = match[2]
+        facts.set(kind + text, { kind, text, id: message.id + '-' + index, reason: '上一次压缩保留的事实' })
+      }
     }
   }
-  return answered
-}
-
-/** 找出可裁剪的历史回合边界（用户消息所在位置）。 */
-function boundariesOf(messages: Message[]): number[] {
-  const result: number[] = []
-  for (let index = 0; index < messages.length; index++) {
-    if (isBoundary(messages[index])) result.push(index)
+  for (const item of current) {
+    if (item.kind === 'constraint' && item.id !== 'compact-instruction') continue
+    facts.set(item.kind + item.text, item)
   }
-  return result
+  return [...facts.values()]
 }
 
 /**
@@ -403,128 +416,57 @@ export function createContextBudgetManager(): ContextBudgetManager {
       return { ...base, withinBudget: false, overflowReason: 'no_compactable_range' }
     }
 
-    const answered = answeredCallIds(messages)
-    const boundaries = boundariesOf(messages)
-
-    // 自动与溢出恢复保留当前请求。用户手动摘要时会话已空闲，可选中完整历史。
-    const lastUserIndex = input.includeCompletedHistory
-      ? messages.length
-      : (boundaries.at(-1) ?? messages.length - 1)
-    const cuttableBoundaries = input.includeCompletedHistory
-      ? [0]
-      : boundaries.filter((index) => index < lastUserIndex)
-    if (cuttableBoundaries.length === 0) {
-      // 没有历史回合可裁剪：只有当单条消息本身就超预算时才区分原因。
-      const reason = overflowReasonOf(messages, floor, target, effectivePreserved, false)
+    const preservedEntry = preservedMessage(effectivePreserved)
+    const synthetic: Message[] = []
+    const measure = (tail: Message[]) => estimateOf({ ...input, messages: preservedEntry ? [preservedEntry, ...tail] : tail })
+    const cut = selectCut(messages, floor, measure, !!input.includeCompletedHistory, !!input.force)
+    if (!cut || cut > messages.length) {
       return {
         ...base,
         withinBudget: false,
-        ...(reason ? { overflowReason: reason } : {})
+        overflowReason: overflowReasonOf(messages, floor, target, effectivePreserved, false)
       }
     }
 
-    const preservedEntry = preservedMessage(effectivePreserved)
-    // SP009 0.9.1 LC-06：模型摘要作为一条 user 消息保留在压缩边界，
-    // 承载被裁剪回合的关键信息（对齐参考仓模型摘要压缩手段）。
-    const summaryEntry: Message | undefined =
-      input.summaryText && input.summaryText.trim()
-        ? {
-            id: `compaction-summary-${estimateText(input.summaryText)}`,
-            role: 'user',
-            blocks: [
-              {
-                type: 'text',
-                text: `<compacted_summary>\n以下是早期对话的摘要（历史已被压缩，据此继续工作）：\n${input.summaryText.trim()}\n</compacted_summary>`
-              }
-            ]
-          }
-        : undefined
-    const tail = messages.slice(lastUserIndex)
-
-    // 从最旧的回合开始整体丢弃，直到估算长度进入 floor 以内。
-    // 候选长度 = 已保留 + 保留项 + 未丢弃的历史回合 + 当前回合。
-    let droppedFrom = cuttableBoundaries[0]
-    let droppedTo = -1
-    const carriedTools: Message[] = []
-    const fixed = input.estimate?.([]) ?? 0
-    const selectionFloor = fixed >= target ? floor + fixed : floor
-    for (let index = 0; index < cuttableBoundaries.length; index++) {
-      const start = cuttableBoundaries[index]
-      const end = index + 1 < cuttableBoundaries.length ? cuttableBoundaries[index + 1] : lastUserIndex
-      const segment = messages.slice(start, end)
-      const remaining = messages.slice(end, lastUserIndex)
-      const candidate = [
-        ...carriedTools,
-        ...(summaryEntry ? [summaryEntry] : []),
-        ...(preservedEntry ? [preservedEntry] : []),
-        ...segment,
-        ...remaining,
-        ...tail
-      ]
-      if (!input.force && index > 0 && estimateOf({ ...input, messages: candidate }) <= selectionFloor) break
-      // force 模式：模型已报告溢出，本地估算不可信，
-      // 因此即使估算已经在 floor 以内也要继续丢弃最旧回合，
-      // 直到没有可裁剪的回合为止。
-      // 丢弃该回合；其中未完成的工具调用合成为显式失败占位。
-      for (const message of segment) {
-        for (const block of message.blocks) {
-          if (block.type === 'tool_use' && !answered.has(block.id)) {
-            // 必须同时保留 tool_use 与合成结果：只有结果没有调用会被
-            // normalizeForApi 当作孤儿结果丢掉，占位就到不了模型。
-            carriedTools.push({
-              id: `compacted-assistant-${block.id}`,
-              role: 'assistant',
-              blocks: [{ type: 'tool_use', id: block.id, name: block.name, input: block.input }]
-            })
-            carriedTools.push({
-              id: `compacted-${block.id}`,
-              role: 'tool',
-              blocks: [compactedToolResult(block.id)]
-            })
-          }
-        }
-      }
-      droppedTo = end - 1
+    const dropped = messages.slice(0, cut)
+    const survivors = messages.slice(cut)
+    for (const block of pendingCalls(dropped)) {
+      synthetic.push(
+        { id: 'compacted-assistant-' + randomUUID(), role: 'assistant', blocks: [block] },
+        { id: 'compacted-' + randomUUID(), role: 'tool', blocks: [compactedToolResult(block.id)] }
+      )
     }
 
-    if (droppedTo < droppedFrom) {
-      // 一个回合都丢不掉：可能是单条消息本身就超预算（不可压缩），
-      // 也可能保留项本身就把预算占满。
-      const estimated = estimateOf(input)
-      const reason = overflowReasonOf(messages, floor, target, effectivePreserved, true)
-      return {
-        ...base,
-        estimatedTokens: estimated,
-        withinBudget: estimated <= target,
-        ...(estimated > target && reason ? { overflowReason: reason } : {})
-      }
+    if (input.summaryText?.trim()) {
+      const summary = '<compacted_summary>\n' + input.summaryText.trim() + '\n</compacted_summary>'
+      // The branch ledger deduplicates handoffs by source leaf. Keep their original
+      // low-trust blocks even if the summarizer omits an excerpt.
+      const handoffs = dropped.flatMap(message => message.blocks.filter(block =>
+        message.role === 'user' && block.type === 'context' && block.source === 'branch-summary'))
+      synthetic.push({
+        id: 'compaction-summary-' + randomUUID(), role: 'user',
+        blocks: [
+          { type: 'text', text: summary },
+          { type: 'text', text: fileBlock(compactionFiles(dropped)) },
+          ...handoffs
+        ]
+      })
     }
-
-    const droppedMessages = messages.slice(droppedFrom, droppedTo + 1)
-    void droppedMessages
-    const survivors = messages.filter(
-      (_message, index) => index < droppedFrom || index > droppedTo
-    )
-    const result: Message[] = [...carriedTools]
-    if (summaryEntry) result.push(summaryEntry)
-    if (preservedEntry) result.push(preservedEntry)
-    result.push(...survivors)
+    if (preservedEntry) synthetic.push(preservedEntry)
+    const result = [...synthetic, ...survivors]
     const estimatedAfter = estimateOf({ ...input, messages: result })
-
     const compacted: CompactionResult = {
       compacted: true,
       messages: result,
-      replacedCount: droppedTo - droppedFrom + 1,
-      replacedRange: { from: droppedFrom, to: droppedTo },
+      replacedCount: cut,
+      replacedRange: { from: 0, to: cut - 1 },
       preserved: effectivePreserved,
       estimatedTokens: estimatedAfter,
       withinBudget: estimatedAfter <= target,
       artifacts: {
-        order: result.map((message) => message.id),
-        synthetic: [...carriedTools, ...(summaryEntry ? [summaryEntry] : []), ...(preservedEntry ? [preservedEntry] : [])],
-        droppedIds: messages
-          .slice(droppedFrom, droppedTo + 1)
-          .map((message) => message.id)
+        order: result.map(message => message.id),
+        synthetic,
+        droppedIds: dropped.map(message => message.id)
       }
     }
     if (!compacted.withinBudget && !compacted.overflowReason) {

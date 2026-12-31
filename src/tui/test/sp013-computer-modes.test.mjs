@@ -5,6 +5,65 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { commandHelp, runCommand } from '../dist/tui/commands.js'
 import { mountTty } from './helpers/mount-tty.mjs'
+import { Session } from '../dist/core/session.js'
+
+test('AC20 伪 TTY：发送后追问，OCR 失败再观察，显示最新气泡和勾并限定核验范围', async context => {
+  const steps = [
+    ['computer_click', { submit: true }], '已发送。',
+    ['computer_ocr', {}], ['Computer', { action: 'observe' }],
+    '', '当前聊天对象与目标一致。右侧可见文件气泡和勾，所以发送成功，对方已收到。'
+  ]
+  const executed = []
+  let index = 0
+  const tty = await mountTty(context, {
+    columns: 120, rows: 48, config: { model: 'fixture' }, commandOverrides: { lang: 'zh' },
+    sessionFactory: ({ gateway }) => new Session({
+      approval: gateway,
+      permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+      resolveComputerCapability: () => ({ supported: true, enabled: true, hasApplications: true, platform: 'Windows' }),
+      resolveSnapshot: () => ({ modelId: 'fixture', model: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+      tools: ['Computer', 'computer_click', 'computer_ocr'].map(name => ({
+        name, desktopTool: true, describe: () => name,
+        async execute(input, owner) {
+          executed.push(name)
+          if (name === 'computer_ocr') throw new Error('OCR unavailable')
+          if (name === 'computer_click') {
+            owner.desktopProgress('attempted')
+            owner.desktopReceipt({ status: 'sent' })
+          } else {
+            owner.desktopObserved()
+            owner.desktopObservationState('ready')
+            owner.desktopReceipt({ status: 'observed' })
+          }
+          return 'fixture'
+        }
+      })),
+      provider: { async *stream() {
+        const step = steps[index++]
+        if (Array.isArray(step)) {
+          yield { type: 'tool_call_delta', index: 0, callId: 'call-' + index, nameDelta: step[0], argsDelta: JSON.stringify(step[1]) }
+          yield { type: 'message_completed', finishReason: 'tool_calls' }
+          return
+        }
+        if (step === '') yield { type: 'thinking_delta', text: 'PRIVATE-REASONING' }
+        if (step) yield { type: 'text_delta', text: step }
+        yield { type: 'message_completed', finishReason: 'stop' }
+      } }
+    })
+  })
+  context.after(() => rm(tty.root, { recursive: true, force: true }))
+  await tty.send('把附件发送给收件人\r')
+  await tty.waitFor(frame => frame.includes('未核实') || frame.includes('未确认'))
+  await tty.send('查看发送成功了吗\r')
+  await tty.waitFor(frame => frame.includes('右侧可见文件气泡和勾'))
+  assert.match(tty.last(), /当前聊天对象与目标一致/)
+  assert.match(tty.last(), /派发/)
+  assert.match(tty.last(), /未确认送达|无法确认对方是否收到/)
+  assert.match(tty.last(), /未核实|未确认/)
+  assert.doesNotMatch(tty.raw(), /PRIVATE-REASONING|所以发送成功|对方已收到/)
+  assert.deepEqual(executed, ['computer_click', 'computer_ocr', 'Computer'])
+  assert.equal(index, steps.length)
+})
 
 function fixture(overrides = {}) {
   const calls = []

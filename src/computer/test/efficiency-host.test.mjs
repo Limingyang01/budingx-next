@@ -1182,6 +1182,84 @@ test('AC20 a file picker closing and a draft screenshot cannot produce a streame
   assert.match(formatEfficiencyReport(result.summary, result.session.computerUsageSummary()), /待提交|未核实/)
 })
 
+test('AC23 macOS reports observation readiness and invalidates the frame on stop', async context => {
+  const { run } = await fixture(context, 'normal', true, 'darwin')
+  const states = []
+  const owner = { desktopObservationState: state => states.push(state) }
+  await run('Computer', { action: 'observe', observeAfter: 'screenshot' }, owner)
+  assert.equal(states.at(-1), 'ready')
+  await run('Computer', { action: 'stop' }, owner)
+  assert.equal(states.at(-1), 'invalid')
+})
+
+test('AC23 a busy Windows result check prepares a new passive host turn with a fresh frame', async context => {
+  const { host, state } = await fixture(context)
+  const modes = []
+  const events = []
+  const question = '查看发送成功了吗'
+  const checked = Promise.withResolvers()
+  const session = new Session({
+    tools: host.tools, queueAutostartMs: 0,
+    resolveComputerCapability: () => ({ enabled: true, supported: true, platform: 'Windows', hasApplications: true }),
+    prepareComputerTools: async (signal, owner) => {
+      modes.push(owner.mode)
+      await host.prepare(signal, owner)
+      return host.toolsFor(owner.mode)
+    },
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true, vision: true } }),
+    provider: { async *stream(request) {
+      const inquiry = request.messages.some(message => message.role === 'user' && message.content === question)
+      if (!state.calls.length || inquiry && !events.some(event => event.type === 'tool_result' && event.callId === 'check')) {
+        yield { type: 'tool_call_delta', index: 0, callId: inquiry ? 'check' : 'initial', nameDelta: 'Computer',
+          argsDelta: JSON.stringify({ action: 'observe', observeAfter: inquiry ? 'screenshot' : 'full' }) }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+      } else {
+        yield { type: 'text_delta', text: hasImage(request) ? '右侧可见文件气泡。' : '仍需检查。' }
+        yield { type: 'message_completed', finishReason: 'stop' }
+      }
+    } }
+  })
+  context.after(() => session.dispose())
+  session.on(event => {
+    events.push(event)
+    if (event.type === 'tool_result' && event.callId === 'initial') session.submit(question)
+    if (event.type === 'turn_finalized') {
+      void host.close(session.id, event.turnId)
+      if (events.some(item => item.type === 'input_injected')) checked.resolve()
+    }
+  })
+  session.submit('发送文件给收件人')
+  await checked.promise
+  assert.equal(events.find(event => event.type === 'tool_result' && event.callId === 'check').isError, false)
+  assert.deepEqual(modes, ['normal', 'dry-run'])
+  assert.deepEqual(state.calls.map(call => call.short), ['snapshot', 'screenshot'])
+  assert.ok(events.some(event => event.type === 'text_delta' && event.text.includes('右侧可见文件气泡')))
+})
+
+test('AC20 read-only result review uses the fresh screenshot after unavailable OCR and never resends', async context => {
+  const run = await runScriptedSession(context, [
+    { tool: 'computer_ocr', input: {} },
+    coordinator('observe', { observeAfter: 'screenshot' }),
+    'Task completion is unverified. Check the result in the target window.',
+    'The current chat has a file bubble on the right with a check mark. It went through.'
+  ], [], state => {
+    state.window.foreground = false
+    state.instruction = 'Did the file get sent?'
+  })
+  assert.deepEqual(run.actions, ['screenshot'])
+  assert.ok(run.events.some(event => event.type === 'tool_result' && event.callId === 'step1-0' && event.isError))
+  assert.deepEqual(run.requests.map(hasImage), [false, false, true, true])
+  assert.equal(run.requests.at(-1).tools?.length ?? 0, 0)
+  const answer = run.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
+  assert.match(answer, /file bubble on the right with a check mark/)
+  assert.match(answer, /unconfirmed|unverified/)
+  assert.doesNotMatch(answer, /went through|private-title|data:image/)
+  assert.doesNotMatch(JSON.stringify(run.session.history), /went through|data:image/)
+  assert.equal(run.events.at(-1).desktopResult, 'unverified')
+})
+
 test('AC20 the final action requires independent same-window status evidence; no unknown or repeated submit', async context => {
   const submit = { tool: 'computer_click', input: { elementId: fields[1], submit: true, observeAfter: 'compact' } }
   for (const variant of ['fresh','same','foreign','unknown','text','truncated']) {

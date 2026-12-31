@@ -92,7 +92,7 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   sessions: { zh: '列出已保存会话', en: 'list saved sessions' },
   fork: { zh: '派生独立会话', en: 'fork a session' },
   rename: { zh: '保存会话标题', en: 'save a session title' },
-  context: { zh: '上下文占用网格', en: 'context usage grid' },
+  context: { zh: '上下文预算与记忆', en: 'context budget and memory' },
   compact: { zh: '手动压缩历史', en: 'compact history' },
   cost: { zh: '累计 token 与费用', en: 'tokens & cost' },
   plan: { zh: '规划模式（只读）', en: 'plan mode (read-only)' },

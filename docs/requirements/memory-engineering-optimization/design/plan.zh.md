@@ -4,11 +4,11 @@
 
 从仓库根目录执行，按 [v2.0 设计](design.zh.md) 和[需求](../README.md)分工。共用 `src/storage/project-memory.ts` 与 `src/core/transcript.ts` 类型，TUI 负责装配，Core 依赖注入。每项先构造失败回归，构建后重跑并核对实际断言。
 
-- [ ] T6 存储 · AC-13–19、32–38。在 `src/storage/project-memory.ts`、`memory-lock.ts` 及相邻模块完成主题索引、作用域、检索和生命周期。运行 `node --test src/storage/test/*memory*.test.mjs`，覆盖并发、损坏、权限、恢复冲突和旧格式。
-- [ ] T7 记忆操作 · AC-12–15、30–34。用 `src/tui/memory-tools.ts` 和工作集模块实现有来源的工具、scratchpad、自动规则及交接。独立的本地管理入口支持用户控制。运行 `node --test src/tui/test/*memory*.test.mjs`。
-- [ ] T8 请求装配 · AC-01–05、11、33、39–40。在 `src/core/session.ts`、`context-pressure.ts`、`src/tui/runtime.ts` 和 `panels.tsx` 接入低权限投影、预算、刷新和诊断。抓取两种协议的实际请求，覆盖超长、禁用、清空与权限变化。
-- [ ] T9 会话和分支 · AC-06、25–26。在 `src/storage/session-store.ts`、`session-transcript.ts` 和 `src/tui/commands/builtin-session.ts` 支持分支查看、切换与摘要。用临时目录验证跨进程恢复、分支隔离和失败回滚。
-- [ ] T10 压缩 · AC-07–11、27–29。在 `src/core/context-budget.ts`、`compact-summary.ts` 和 `session.ts` 适配分段、摘要校验、用量及恢复元数据。运行 `node --test src/core/test/*compact*.test.mjs`，验证配对、失败、取消和多次压缩。
+- [x] T6 存储 · AC-13–19、32–38。在 `src/storage/project-memory.ts`、`memory-lock.ts` 及相邻模块完成主题索引、作用域、检索和生命周期。运行 `node --test src/storage/test/*memory*.test.mjs`，覆盖并发、损坏、权限、恢复冲突和旧格式。
+- [x] T7 记忆操作 · AC-12–15、30–34。用 `src/tui/memory-tools.ts` 和工作集模块实现有来源的工具、scratchpad、自动规则及交接。独立的本地管理入口支持用户控制。运行 `node --test src/tui/test/*memory*.test.mjs`。
+- [x] T8 请求装配 · AC-01–05、11、33、39–40。在 `src/core/session.ts`、`context-pressure.ts`、`src/tui/runtime.ts` 和 `panels.tsx` 接入低权限投影、预算、刷新和诊断。抓取两种协议的实际请求，覆盖超长、禁用、清空与权限变化。
+- [x] T9 会话和分支 · AC-06、25–26。在 `src/storage/session-store.ts`、`session-transcript.ts` 和 `src/tui/commands/builtin-session.ts` 支持分支查看、切换与摘要。用临时目录验证跨进程恢复、分支隔离和失败回滚。
+- [x] T10 压缩 · AC-07–11、27–29。在 `src/core/context-budget.ts`、`compact-summary.ts` 和 `session.ts` 适配分段、摘要校验、用量及恢复元数据。运行 `node --test src/core/test/*compact*.test.mjs`，验证配对、失败、取消和多次压缩。
 - [ ] T11 来源和评测 · AC-20–24、41–44。核检固定上游许可与制品，使用合成测试数据重复评测。运行 `npm run build`、`npm test`、`npm run test:install` 与文档核对，更新说明书和迭代记录，中文提交推送并验证分支。
 
 ## v1.0 · 基础闭环原计划

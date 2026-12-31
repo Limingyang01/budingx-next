@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Session } from '../../tui/dist/core/session.js'
+import { summaryFor } from './compaction-fixture.mjs'
 
 const SNAPSHOT = { modelId: 'm', model: 'test-model', baseUrlHost: 'h', capabilities: { tools: true } }
 
@@ -145,7 +146,7 @@ test('PC-05: tools serialization stable across turns and registration order pres
 })
 
 test('PC-09: compaction summary request reuses main system prefix and tools', async () => {
-  const summaryDone = [{ type: 'text_delta', text: '<summary>早期摘要</summary>' }, { type: 'message_completed', finishReason: 'stop' }]
+  const summaryDone = [{ type: 'text_delta', text: summaryFor('早期摘要') }, { type: 'message_completed', finishReason: 'stop' }]
   const { provider, requests } = recordingProvider([summaryDone, done, done])
   const tool = { name: 'Read', concurrencySafe: true, summary: 'read', parameters: { type: 'object', properties: {} }, capability: () => 'read', describe: () => 'Read', execute: async () => 'ok' }
   const session = mkSession(provider, {
@@ -164,6 +165,7 @@ test('PC-09: compaction summary request reuses main system prefix and tools', as
   await waitIdle(session)
   const summaryRequest = requests.find((r) => JSON.stringify(r.messages).includes('<conversation>'))
   assert.ok(summaryRequest, 'summary request issued')
+  assert.match(JSON.stringify(requests.at(-1).messages), /早期摘要/)
   const mainRequest = requests.at(-1)
   const system = (r) => r.messages.filter((m) => m.role === 'system')
   assert.deepEqual(system(summaryRequest), system(mainRequest))

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Session } from '../dist/core/session.js'
+import { summaryFor } from '../../core/test/compaction-fixture.mjs'
 import { mountTty } from './helpers/mount-tty.mjs'
 import { createWorkspace } from '../dist/workspace/paths.js'
 import { createPermissionPolicy } from '../dist/workspace/policy.js'
@@ -56,7 +57,7 @@ test('100% 后按 Enter 手动压缩，等待有反馈，成功后清除旧百�
           requests.push(request)
           if (requests.length === 2) {
             await summaryReady.promise
-            yield { type: 'text_delta', text: '<summary>保留已确认的项目目标</summary>' }
+            yield { type: 'text_delta', text: summaryFor('保留已确认的项目目标') }
             yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 23, outputTokens: 9 } }
           } else if (requests.length === 4) {
             yield { type: 'text_delta', text: '不完整摘要' }
@@ -89,6 +90,8 @@ test('100% 后按 Enter 手动压缩，等待有反馈，成功后清除旧百�
   await ui.send('\r')
   await ui.waitFor((frame) => frame.includes('正在压缩上下文') && frame.includes('100.0%'), 1500)
   assert.equal(requests.length, 2)
+  assert.equal(session.usageTotals.inputTokens, 120_000)
+  assert.equal(session.usageTotals.requests, 1)
   summaryReady.resolve()
 
   const compacted = await ui.waitFor((frame) => frame.includes('已压缩'))
@@ -96,17 +99,27 @@ test('100% 后按 Enter 手动压缩，等待有反馈，成功后清除旧百�
   assert.equal(compactions.length, 1)
   assert.ok(compactions[0].estimatedAfter < compactions[0].estimatedBefore)
   assert.match(JSON.stringify(session.history), /保留已确认的项目目标/)
-  assert.equal(session.usageTotals.inputTokens, 120_000)
-  assert.equal(session.usageTotals.requests, 1)
+  assert.equal(session.usage, undefined)
+  assert.equal(session.usageTotals.inputTokens, 120_023)
+  assert.equal(session.usageTotals.outputTokens, 19)
+  assert.equal(session.usageTotals.requests, 2)
 
   await ui.send('按目标继续\r')
   await ui.waitFor((frame) => frame.includes('带着摘要继续') && frame.includes('5.0%'))
+  assert.equal(session.usage.inputTokens, 5_000)
+  assert.equal(session.usageTotals.inputTokens, 125_023)
+  assert.equal(session.usageTotals.outputTokens, 29)
+  assert.equal(session.usageTotals.requests, 3)
   assert.match(JSON.stringify(requests[2].messages), /保留已确认的项目目标/)
 
   await ui.send('/compact\r')
   const failed = await ui.waitFor((frame) => frame.includes('压缩失败'))
   assert.match(failed, /未能生成完整的历史摘要/)
   assert.match(failed, /5\.0%/)
+  assert.equal(session.usage.inputTokens, 5_000)
+  assert.equal(session.usageTotals.inputTokens, 125_023)
+  assert.equal(session.usageTotals.outputTokens, 29)
+  assert.equal(session.usageTotals.requests, 3)
   assert.match(JSON.stringify(session.history), /保留已确认的项目目标.*带着摘要继续/)
   assert.equal(requests.length, 4)
   assert.equal(compactions.length, 1)

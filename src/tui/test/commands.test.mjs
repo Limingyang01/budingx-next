@@ -49,6 +49,22 @@ function context(overrides = {}) {
   }
 }
 
+test('/context memory shows the last wire selection separately from preview, never the entry body', async () => {
+  const { context: ctx } = context()
+  ctx.interactive = true
+  ctx.context = { budget: () => ({
+    memory: { count: 0, reason: 'tool', entries: [], degraded: [], events: [{ action: 'memory_forget', id: 'removed-id' }] },
+    lastRequest: { memoryTokens: 54, memoryCount: 1, memoryEntries: [
+      { scope: 'project', id: 'prior-id', reason: 'keyword', body: 'private-body' }
+    ] }
+  }) }
+  const result = await runCommand('/context memory', ctx)
+  assert.match(result.message, /project.*prior-id.*keyword/)
+  assert.match(result.message, /54/)
+  assert.match(result.message, /memory_forget.*removed-id/)
+  assert.doesNotMatch(result.message, /private-body/)
+})
+
 test('/help 返回命令说明', async () => {
   const { context: ctx } = context()
   const outcome = await runCommand('/help', ctx)

@@ -1,5 +1,9 @@
 # 第三方开发资产声明
 
+## 0.13.6 记忆与会话
+
+本轮适配 Pi Coding Agent 1.12.0（MIT，Copyright (c) 2026 Earendil Inc.）的会话路径投影、分支摘要与压缩算法，以及 pi-memory 0.4.2（MIT，Copyright (c) 2026 Jay Zeng）的日期、清单、分区裁剪与快照机制。两部分保留原 MIT 许可。来源和许可随产品包写入 `dist/memory/THIRD-PARTY-NOTICES.md`。[完整许可与适配记录](src/core/memory-notices.md) · [源码核查台账](docs/requirements/memory-engineering-optimization/README.md#源码复用台账2026-12-31)
+
 ## 0.13.6 DeepSeek Harness Computer Use
 
 另直接复用官方 `dsh-v0.4.0-rc.2` 的窗口截图坐标映射源码（MIT，Copyright (c) 2026 DeepSeek）。按本仓已校验的平面参数、错误码和类型适配，随包提供 `dist/computer/dsh/coordinates.js` 与原 MIT 许可。来源提交、原文件摘要及改动见[来源台账](src/computer/dsh/PROVENANCE.md)。不引入 Harness 包、命令、服务或新的运行时依赖。

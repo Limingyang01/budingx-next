@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Session } from '../dist/core/session.js'
+import { summaryReply } from '../../core/test/compaction-fixture.mjs'
 import { createCodingTaskTracker } from '../dist/core/coding.js'
 import { scriptedProvider, textEvents, toolCallEvents } from '../../../scripts/eval/lib/scenarios.mjs'
 
@@ -61,14 +62,14 @@ async function runTurn(options = {}) {
   return { events, finalized, requests: provider.requests ?? [] }
 }
 
-/**
- * 主请求计数：摘要请求（压缩时的浓缩请求）不计入主循环请求数。
- * 摘要请求只有一条 user 消息且以浓缩指令开头，没有系统提示。
- */
+// 摘要和主请求共享系统前缀。按最后一条用户消息里的摘要输入识别脚本分支。
+function isSummaryRequest(request) {
+  const last = request.messages.at(-1)
+  return last?.role === 'user' && String(last.content).includes('<conversation>')
+}
+
 function mainRequests(requests) {
-  return requests.filter((request) =>
-    (request.messages ?? []).some((message) => message.role === 'system')
-  )
+  return requests.filter(request => !isSummaryRequest(request))
 }
 
 // ── 行 1：无工具正常结束（对照）────────────────────────────────────────
@@ -110,10 +111,8 @@ function overflowProvider(filler, overflowAt) {
     requests,
     async *stream(request) {
       requests.push(request)
-      const isMain = (request.messages ?? []).some((message) => message.role === 'system')
-      if (!isMain) {
-        // 摘要请求：不计入主请求数。
-        yield* textEvents(filler)
+      if (isSummaryRequest(request)) {
+        yield* textEvents(summaryReply)
         return
       }
       mainCount += 1
@@ -124,7 +123,7 @@ function overflowProvider(filler, overflowAt) {
         }
         return
       }
-      yield* textEvents('完成')
+      yield* textEvents(mainCount < 4 ? filler : '完成')
     }
   }
   return provider
@@ -133,8 +132,8 @@ function overflowProvider(filler, overflowAt) {
 // ── 行 3：上下文溢出恢复 ──────────────────────────────────────────────
 
 test('T7 行3 上下文溢出恢复：压缩后重试 1 次并成功，再溢出则 error 且无第三次主请求', async () => {
-  // 历史可压缩：单条消息小于预算上限，多轮合计超过上限。
-  const filler = '历史内容'.repeat(150)
+  // 历史可压缩且低于自动阈值，让第 4 次主请求的溢出成为唯一压缩触发点。
+  const filler = '历史内容'.repeat(100)
   const prompts = ['第一轮', '第二轮', '第三轮', '触发溢出的一轮']
 
   const provider = overflowProvider(filler, [4])
@@ -144,6 +143,8 @@ test('T7 行3 上下文溢出恢复：压缩后重试 1 次并成功，再溢出
     prompts
   })
   assert.equal(mainRequests(requests).length, 5, '溢出后只允许再试一次')
+  assert.equal(requests.filter(isSummaryRequest).length, 1)
+  assert.match(JSON.stringify(mainRequests(requests)[4].messages), /<compacted_summary>/)
   assert.equal(finalized.outcome, 'completed')
 
   const twice = overflowProvider(filler, [4, 5])
@@ -153,6 +154,7 @@ test('T7 行3 上下文溢出恢复：压缩后重试 1 次并成功，再溢出
     prompts
   })
   assert.equal(mainRequests(second.requests).length, 5, '再次溢出不得有第三次主请求')
+  assert.equal(second.requests.filter(isSummaryRequest).length, 1)
   assert.equal(second.finalized.outcome, 'error')
   assert.equal(second.finalized.error?.class, 'context_overflow')
 })

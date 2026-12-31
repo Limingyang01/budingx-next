@@ -1,7 +1,30 @@
 // SP006 §6.4：会话类命令迁移（行为与 0.5.4 一致）。
 import type { CommandRegistry } from './registry.js'
+import type { SessionTreeEntry } from '../../storage/session-store.js'
 import { commandHelp, formatTokens, resumeCommand, sessionsCommand, skillHelpSection } from '../commands.js'
-import { outcomeResult, pickFor } from './util.js'
+import { outcomeResult, pickFor, type Picker } from './util.js'
+
+function formatTree(entries: SessionTreeEntry[], pick: Picker): string {
+  if (!entries.length) return pick('尚无已保存的会话', 'No saved sessions yet')
+  const lines = [pick(
+    '◆ 可派生  /fork [sessionId] --at <message-id>    /resume <sessionId> [--summary]',
+    '◆ Fork point  /fork [sessionId] --at <message-id>    /resume <sessionId> [--summary]'
+  )]
+  for (const entry of entries) {
+    const origin = entry.forkedFrom
+    const parent = origin ? ' ← ' + origin.sessionId + (origin.messageId ? ' @ ' + origin.messageId : '') : ''
+    const current = entry.current ? pick(' [当前]', ' [current]') : ''
+    lines.push(entry.sessionId + current + parent + '  ' + entry.title)
+    for (const node of entry.nodes) {
+      const edge = node.parentId ? ' ← ' + node.parentId : ''
+      const state = node.id === entry.leafId ? pick(' [叶]', ' [leaf]') :
+        node.active === false ? pick(' [历史]', ' [history]') : ''
+      const details = [node.role, node.model, node.effort].filter(Boolean).join(' · ')
+      lines.push('  ' + (node.forkable ? '◆ ' : '  ') + node.id + edge + state + '  ' + details)
+    }
+  }
+  return lines.map(line => line.replace(/\p{Cc}/gu, ' ')).join('\n')
+}
 
 export function registerSessionCommands(registry: CommandRegistry): void {
   registry.register({
@@ -80,8 +103,14 @@ export function registerSessionCommands(registry: CommandRegistry): void {
     kind: 'local',
     summary: '列出已保存的会话',
     supportsNonInteractive: true,
-    async run(_args, context) {
-      return outcomeResult(sessionsCommand(context, pickFor(context)))
+    async run(args, context) {
+      const pick = pickFor(context)
+      if (!args) return outcomeResult(sessionsCommand(context, pick))
+      if (args !== '--tree') return outcomeResult({ handled: true, error: pick('用法：/sessions [--tree]', 'Usage: /sessions [--tree]') })
+      const tree = context.sessions?.tree?.()
+      return outcomeResult(tree
+        ? { handled: true, message: formatTree(tree, pick) }
+        : { handled: true, error: pick('会话树不可用', 'Session tree is unavailable') })
     }
   })
 
@@ -92,7 +121,16 @@ export function registerSessionCommands(registry: CommandRegistry): void {
     supportsNonInteractive: true,
     async run(args, context) {
       if (!args && context.interactive) return outcomeResult({ handled: true, openResume: true })
-      return outcomeResult(await resumeCommand(args, context, pickFor(context)))
+      const pick = pickFor(context)
+      if (!args.split(/\s+/).includes('--summary')) return outcomeResult(await resumeCommand(args, context, pick))
+      const match = /^(?!-)(\S+)\s+--summary$/.exec(args)
+      if (!match) return outcomeResult({ handled: true, error: pick('用法：/resume <sessionId> --summary', 'Usage: /resume <sessionId> --summary') })
+      const sessions = context.sessions
+      // Keep the standard takeover confirmation and needs-review rendering.
+      const withSummary = sessions && {
+        ...sessions, resume: (id: string, expected?: string) => sessions.resume(id, expected, true)
+      }
+      return outcomeResult(await resumeCommand(match[1], { ...context, sessions: withSummary }, pick))
     }
   })
 
@@ -122,7 +160,13 @@ export function registerSessionCommands(registry: CommandRegistry): void {
     supportsNonInteractive: true,
     async run(args, context) {
       const pick = pickFor(context)
-      const result = context.sessions?.fork?.(args.trim() || undefined)
+      const match = /^(?:(?!-)(\S+))?(?:(?:^|\s+)--at\s+(?!-)(\S+))?$/.exec(args)
+      if (!match) return outcomeResult({ handled: true, error: pick(
+        '用法：/fork [sessionId] [--at <message-id>]', 'Usage: /fork [sessionId] [--at <message-id>]'
+      ) })
+      const result = match[2]
+        ? context.sessions?.fork?.(match[1], undefined, match[2])
+        : context.sessions?.fork?.(match[1])
       if (!result?.ok) return outcomeResult({ handled: true, error: result?.message ?? pick('会话分支不可用', 'Session branching is unavailable') })
       const lines = [
         pick(`已切换至会话分支 ${result.sessionId}`, `Switched to session branch ${result.sessionId}`),
