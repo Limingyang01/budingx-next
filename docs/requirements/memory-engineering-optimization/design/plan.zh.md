@@ -4,11 +4,11 @@
 
 目标是补齐 [五项复核条件](../README.md)。工作目录为仓库根目录。设计与计划同版自审通过。对照参考主循环、调用裁剪及工具审批，先复现，再实施，最后由主检出统一构建和验证。
 
-- [ ] T12 · AC-45、I-12。修改 `src/core/agent-runtime.ts`、`src/tui/runtime.ts`、`memory-settings.ts`、`memory-manager.ts`，新增只读适配器。消费父配置、策略和子身份，产出裁剪后的只读工具和审计。验证普通、后台与团队、越权和动态撤销，运行 `node --test src/tui/test/*memory*.test.mjs`。
-- [ ] T13 · AC-46、L-03。修改 `src/tui/runtime-memory.ts`、`src/core/session.ts`、`memory-context.ts` 等，新增候选工具。消费本轮直接输入和可核对来源，经真实写入门控生成带元数据的项目记忆。验证用户自然表达、引用、伪造、拒绝、重复、取消和错误回合。运行 `node --test src/tui/test/*memory*.test.mjs`。
-- [ ] T14 · AC-47、W-03。修改 `src/tui/scratchpad.ts`、`src/tui/memory-tools.ts`，从清单行和审批生成原子更新，运行 `node --test src/tui/test/scratchpad.test.mjs`。
-- [ ] T15 · AC-48。修改 `src/tui/memory-projection.ts`、`src/core/context-pressure.ts` 和 `session.ts` 的装配段，消费召回模式和消息边界，验证两种协议的前缀、计量和配对。运行 `node --test src/tui/test/*memory*.test.mjs src/core/test/*context*.test.mjs`。
-- [ ] T16 · AC-49。完成 T12 至 T15 后从 `npm run build` 产物运行独立的 `scripts/eval/memory-live.mjs` 对照，复核上游及身份隔离。运行 `npm test`、`npm run test:install`、`node --test scripts/eval/memory*.test.mjs` 及可用平台实测。核对说明书、状态、命令、制品、源文件和远端。仅交付指定集成分支。
+- [x] T12 · AC-45、I-12。修改 `src/core/agent-runtime.ts`、`src/tui/runtime.ts`、`memory-settings.ts`、`memory-manager.ts`，新增只读适配器。消费父配置、策略和子身份，产出裁剪后的只读工具和审计。验证普通、后台与团队、越权和动态撤销，运行 `node --test src/tui/test/*memory*.test.mjs`。
+- [x] T13 · AC-46、L-03。修改 `src/tui/runtime-memory.ts`、`src/core/session.ts`、`memory-context.ts` 等，新增候选工具。消费本轮直接输入和可核对来源，经真实写入门控生成带元数据的项目记忆。验证用户自然表达、引用、伪造、拒绝、重复、取消和错误回合。运行 `node --test src/tui/test/*memory*.test.mjs`。
+- [x] T14 · AC-47、W-03。修改 `src/tui/scratchpad.ts`、`src/tui/memory-tools.ts`，从清单行和审批生成原子更新，运行 `node --test src/tui/test/scratchpad.test.mjs`。
+- [x] T15 · AC-48。修改 `src/tui/memory-projection.ts`、`src/core/context-pressure.ts` 和 `session.ts` 的装配段，消费召回模式和消息边界，验证两种协议的前缀、计量和配对。运行 `node --test src/tui/test/*memory*.test.mjs src/core/test/*context*.test.mjs`。
+- [x] T16 · AC-49。完成 T12 至 T15 后从 `npm run build` 产物运行独立的 `scripts/eval/memory-live.mjs` 对照，复核上游及身份隔离。运行 `npm test`、`npm run test:install`、`node --test scripts/eval/memory*.test.mjs` 及可用平台实测。核对说明书、状态、命令、制品、源文件和远端。仅交付指定集成分支。
 
 ## v2.0 实施计划 · 0.13.6_base
 

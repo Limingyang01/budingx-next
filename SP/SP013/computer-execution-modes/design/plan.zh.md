@@ -589,6 +589,6 @@
 
 ### AC-24 追加验收
 
-- [ ] 根目录。先在 `src/core/test/sp013-computer-mode.test.mjs`、`src/computer/test/efficiency-host.test.mjs` 与 TUI 伪终端复现最终派发后误判。调整 `src/core/desktop-result.ts`、`src/core/session.ts` 和 `src/computer/efficiency-report.ts`，消费宿主派发状态与最新观察，输出统一终态及原因。测试成功、失败、过期观察、历史同名文件、只读追问、禁止重复发送。运行 `node --test src/core/test/sp013-computer-mode.test.mjs src/tui/test/sp013-*.test.mjs src/computer/test/efficiency-host.test.mjs` 及全量门禁。
+- [x] 根目录。先在 `src/core/test/sp013-computer-mode.test.mjs`、`src/computer/test/efficiency-host.test.mjs` 与 TUI 伪终端复现最终派发后误判。调整 `src/core/desktop-result.ts`、`src/core/session.ts` 和 `src/computer/efficiency-report.ts`，消费宿主派发状态与最新观察，输出统一终态及原因。测试成功、失败、过期观察、历史同名文件、只读追问、禁止重复发送。运行 `node --test src/core/test/sp013-computer-mode.test.mjs src/tui/test/sp013-*.test.mjs src/computer/test/efficiency-host.test.mjs` 及全量门禁。
 
 - [x] 对照截图，先复现模型给出观察但最终缺少反馈。检查 `src/core/desktop-result.ts`、`src/core/session.ts` 的结果校验和输出。用 `node --test src/core/test/sp013-computer-mode.test.mjs src/tui/test/sp013-computer-modes.test.mjs` 验证事实、回执、只读追问和失败路径。

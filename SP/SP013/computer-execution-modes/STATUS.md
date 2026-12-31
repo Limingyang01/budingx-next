@@ -1,6 +1,6 @@
 # SP013 · 0.13.6 桌面操作 P1 状态
 
-- [ ] AC-24 依据用户补充截图和两态结果要求，设计和计划已自审，发送完成、失败原因和防重的实现与验证进行中。
+- [x] AC-24 · 发送已发出即完成，正常终态统一为已完成或失败。文档 `98e42e8`，代码与测试 `6ddab14`，均已推送到 `0.13.6_base`。9 项 AC24、伪 TTY 双回合和 4 项隔离原生测试通过。[核验规则与证据](evidence/efficiency-baseline.md#ac-24)
 
 2026-12-31 · [需求](requirements.md) · [设计 v0.12](design/design.zh.md) · [实施计划](design/plan.zh.md) · [迭代索引](../requirements-summary.md)
 

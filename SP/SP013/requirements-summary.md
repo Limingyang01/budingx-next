@@ -1,10 +1,10 @@
 # SP013 · Computer Use
 
-0.13.6 · [记忆 v2.1](../../docs/requirements/memory-engineering-optimization/STATUS.md) · 基线 `39946f15`，子代理授权、模型判断、清单清空、动态前缀与真实模型对照。需求、设计自审、计划已完成，T12 至 T16 进行中。
+0.13.6 · [记忆 v2.1](../../docs/requirements/memory-engineering-optimization/STATUS.md) · 基线 `39946f15`。已完成需求、设计自审、计划、T12–T16 本地实施与验证。[桌面 AC-24](computer-execution-modes/evidence/efficiency-baseline.md#ac-24) 同批交付。文档 `928890a`、`98e42e8`，实现 `6ddab14` 已推送并核实远端。Windows 全量 2,851 通过、0 失败、5 跳过，单独运行 4 项隔离桌面通过，Linux 专项 400 项通过。真实本地 Qwen 对照 180 次请求，详细评分与边界见状态记录。
 
 0.13.5 · [macOS 通用文件传输设计](macos-computer-use/design/desktop-file-transfer.zh.md) · [实施计划](macos-computer-use/design/desktop-file-transfer-plan.zh.md) · [状态](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认 macOS 微信文件发送复测通过。npm 已公开 0.13.5，发布作业回执待核对。[发布状态](../../release-notes/v0.13.5.md#发布状态)[集成自审](test-report.md)
 
-0.13.6（`0.13.6_base`，未发布） · 2026-12-31 · [需求 06–23](computer-execution-modes/requirements.md) · [设计 v0.12](computer-execution-modes/design/design.zh.md) · [实施计划](computer-execution-modes/design/plan.zh.md) · [状态](computer-execution-modes/STATUS.md) · [验证](computer-execution-modes/evidence/efficiency-baseline.md) · 桌面优化已合入 `0.13.6_base`（`1682455`）。[x] 独立随包复用官方 CUA 源码、输入防重、桌面效率、当前模型与面板同步、精简模型操作并记住上次选择、桌面连续操作与后台命令修复、模型分段监测与画面防重、默认中档与回退提示、缓存对账、切窗撤图、授权名称匹配与输入核验、`/fork` 入口去重、移除内置同功能别名并统一 `/allowed-tools`、`/clear` 持久化隔离、可见目标与提交核验、会话回退持久化、统计与请求压力、命令面同步、专项及隔离 E2E [x] AC-22 统一 `/models` 入口与文档核对，设计和计划 `4f90733`，实现 `e2d3c9b` 已推送。两次全量复跑各 2,619 通过、5 跳过。 [x] AC-23 桌面结果反馈、只读追问和派发后失败保护见 `c3f771e`。 [ ] 用户最终验证。
+0.13.6（`0.13.6_base`，未发布） · 2026-12-31 · [需求 06–24](computer-execution-modes/requirements.md) · [设计 v0.12](computer-execution-modes/design/design.zh.md) · [实施计划](computer-execution-modes/design/plan.zh.md) · [状态](computer-execution-modes/STATUS.md) · [验证](computer-execution-modes/evidence/efficiency-baseline.md) · 桌面优化已合入 `0.13.6_base`（`1682455`）。[x] 独立随包复用官方 CUA 源码、输入防重、桌面效率、当前模型与面板同步、精简模型操作并记住上次选择、桌面连续操作与后台命令修复、模型分段监测与画面防重、默认中档与回退提示、缓存对账、切窗撤图、授权名称匹配与输入核验、`/fork` 入口去重、移除内置同功能别名并统一 `/allowed-tools`、`/clear` 持久化隔离、可见目标与提交核验、会话回退持久化、统计与请求压力、命令面同步、专项及隔离 E2E [x] AC-22 统一 `/models` 入口与文档核对，设计和计划 `4f90733`，实现 `e2d3c9b` 已推送。两次全量复跑各 2,619 通过、5 跳过。 [x] AC-23 桌面结果反馈、只读追问和派发后失败保护见 `c3f771e`。 [ ] 用户最终验证。
 
 0.13.6（`0.13.6_base`）· [记忆总需求与来源台账](../../docs/requirements/memory-engineering-optimization/README.md) · [实现与验证](../../docs/requirements/memory-engineering-optimization/STATUS.md) · `7ecf12a` 集成基础实现，v2.0 接入工作集、分支投影、分段压缩、六种范围、有界召回、自动写入与治理。
 
