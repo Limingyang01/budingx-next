@@ -8,7 +8,7 @@
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
-**Spec**　[design.zh.md](design.zh.md) v0.11；需求 [requirements.md](../requirements.md)
+**Spec**　[design.zh.md](design.zh.md) v0.12；需求 [requirements.md](../requirements.md)
 
 ## 复测修订执行顺序（v0.8）
 
@@ -578,3 +578,9 @@
 - [x] 用真实临时工作区复现恢复、回退、写失败、外改与统计串账，对照新建和派生隔离。
 - [x] 保存回合映射和私有快照，重放边界，校验权限和整组指纹，再测跨进程和旧记录。
 - [x] 验证请求增量与完整表面压力、命令发现和输出，跑全量与隔离回环，更新说明书。
+
+## 模型入口与文档（AC-22，仓库根目录，0.13.6_base）
+
+- [ ] T22.1 用 `npm run build` 和 `node --test src/tui/test/sp006-command-registry.test.mjs src/tui/test/sp0054-command-menu.test.mjs src/tui/test/cli.test.mjs` 验证移除前注册表、伪终端、管道及帮助仍能命中旧入口。
+- [ ] T22.2 按 T22.1 的断言清理 `src/tui/commands/builtin-config.ts`、`commands.ts`、`app.tsx`、`render/completion.ts`、`cli.ts` 和 `headless.ts`。用面板选择和回环 HTTP 覆盖原有档案、重启、会话与密钥隔离用例，重新构建并复测。
+- [ ] T22.3 对照注册表、包脚本、存储和发布证据同步 `PRODUCT.md`、两份 README、项目导航及现行指南。核对命令覆盖与链接，运行 `npm test`，在 STATUS 和迭代索引留证。
