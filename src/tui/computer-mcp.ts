@@ -75,7 +75,12 @@ export function createWincuConnector(home: string = homedir(), options?: { isola
             : error.message.includes('BUDINGX_SCOPE_DENIED') ? '目标范围检查未通过'
             : backgroundReason ? '后台输入校验未通过（' + backgroundReason + '）'
             : '引擎在派发前拒绝了操作'
-          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, reason + '。先用 Computer observe 重新观察，不要重用旧截图坐标')
+          const category = error.message.includes('INVALID_ARGUMENTS') ? 'invalid_parameters'
+            : error.message.includes('BUDINGX_SCOPE_DENIED') ? 'scope_denied'
+            : backgroundReason === 'NOT_EDITABLE' ? 'background_not_editable'
+            : backgroundReason === 'CHANGED' || backgroundReason === 'NOT_OBSERVED' ? 'background_changed'
+            : backgroundReason ? 'background_refused' : 'engine_refused'
+          throw new ComputerError(COMPUTER_ERROR.NOT_DISPATCHED, reason + '。先用 Computer observe 重新观察，不要重用旧截图坐标', category)
         }
         throw error
       }

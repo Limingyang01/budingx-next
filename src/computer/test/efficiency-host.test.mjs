@@ -990,11 +990,12 @@ async function runScriptedSession(context, program, expectedFields = fields, set
   const requests = []
   const provider = createOpenAiProvider({ baseUrl: 'http://localhost', fetchImpl: async (_, options) => {
     const index = requests.push(JSON.parse(options.body))
-    const call = program[index - 1]
+    const response = program[index - 1]
+    const call = typeof response === 'string' ? undefined : response
     const delta = call ? { tool_calls: [call].flat().map((step, position) => ({
       index: position, id: 'step' + index + '-' + position, function: { name: step.tool, arguments: JSON.stringify(step.input) }
     })) }
-      : { content: 'done' }
+      : { content: response ?? 'done' }
     return new Response([{ delta }, { finish_reason: call ? 'tool_calls' : 'stop' }]
       .map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n').join('') + 'data: [DONE]\n\n',
     { headers: { 'content-type': 'text/event-stream' } })
@@ -1011,7 +1012,7 @@ async function runScriptedSession(context, program, expectedFields = fields, set
       events.push(event)
       if (event.type === 'turn_finalized') resolve()
     })
-    session.submit('fill the three fields')
+    session.submit(state.instruction ?? 'fill the three fields')
   })
   assert.equal(events.at(-1).outcome, 'completed', JSON.stringify(events.slice(-4)))
   assert.deepEqual(state.calls.filter(call => call.short === 'set_value').map(call => call.args.elementId), expectedFields)
@@ -1026,6 +1027,189 @@ function twoWindows(state) {
 
 const coordinator = (action, args = {}) => ({ tool: 'Computer', input: { action, ...args } })
 const hasImage = request => JSON.stringify(request.messages).includes('data:image/png')
+
+test('AC20 explicit compact and screenshot can check an uncertain write once, without changing its receipt', async context => {
+  for (const mode of ['compact', 'screenshot', undefined, false]) {
+    const { state, run, observe } = await fixture(context)
+    await observe()
+    state.reply = short => short === 'type_text' ? { verification: 'unconfirmed' } : undefined
+    const reports = []
+    const result = await run('computer_type_text', { text: 'draft', observeAfter: mode },
+      { desktopEfficiency: true, desktopEfficiencyResult: result => reports.push(result) })
+    const parsed = JSON.parse(typeof result === 'string' ? result : result.text)
+    if (mode === false) {
+      assert.equal(reports.length, 0)
+      assert.equal(state.calls.length, 2)
+    } else {
+      assert.equal(parsed.readback.error, undefined)
+      assert.match(parsed.receipt, /unconfirmed/)
+      assert.equal(reports[0].outcome, 'completed')
+      assert.equal(state.calls[2].short, mode === 'compact' ? 'accessibility_tree' : 'screenshot')
+      assert.equal(state.calls.length, 3)
+    }
+    await assert.rejects(run('computer_type_text', { text: 'draft' }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+    assert.equal(state.calls.filter(call => call.short === 'type_text').length, 1)
+  }
+})
+
+test('AC20 explicit checks fail closed on changed bounds and report only bounded failure reasons', async context => {
+  for (const reason of ['target_changed','readback_failed','incomplete_observation']) {
+    const { run, state, observe } = await fixture(context)
+    await observe()
+    const reports = []
+    state.reply = short => {
+      if (short === 'click' && reason === 'target_changed')
+        state.window.bounds = { ...state.window.bounds, left: 45 }
+      if (short === 'accessibility_tree') {
+        if (reason === 'readback_failed') throw Error('PRIVATE_REASON')
+        return { tree: { id: 'root' }, truncated: true }
+      }
+    }
+    const result = await run('computer_click', { elementId: fields[0], observeAfter: true },
+      { desktopEfficiency: true, desktopEfficiencyResult: value => reports.push(value) })
+    assert.equal(reports[0].outcome, 'failed')
+    assert.equal(reports[0].readbackFailure, reason)
+    assert.match(result, /不要重放|不得重放/)
+    assert.doesNotMatch(JSON.stringify(reports) + result, /PRIVATE_REASON/)
+    assert.equal(state.calls.filter(call => call.short === 'click').length, 1)
+  }
+})
+
+test('AC20 unique visible stable controls take precedence; ambiguity and incomplete observations never pick a target', async context => {
+  for (const variant of ['unique','duplicate','truncated','hidden','unrelated','substring']) {
+    const { run, state } = await fixture(context)
+    const target = { id: fields[0], controlType: 'ListItem', name: 'Quarterly report', isEnabled: true, isOffscreen: variant === 'hidden' }
+    state.reply = () => ({ elements: [target, ...(variant === 'duplicate' ? [{ ...target, id: fields[1] }] : [])],
+      truncated: variant === 'truncated' })
+    const result = JSON.parse(await run('Computer', { action: 'observe' }, {
+      userRequest: variant === 'unrelated' ? 'open a different item' : variant === 'substring' ? 'open Quarterly reports' : 'open Quarterly report', desktopEfficiency: true
+    }))
+    if (variant === 'unique') {
+      assert.equal(result.visibleTarget.elementId, fields[0])
+      assert.match(result.visibleTarget.hint, /不.*搜索/)
+      assert.ok(!JSON.stringify(result.visibleTarget).includes(target.name))
+    } else assert.equal(result.visibleTarget, undefined)
+    assert.deepEqual(state.calls.map(call => call.short), ['snapshot'])
+  }
+})
+
+test('AC20 covered click recovers one authorized owned window only, without calling activation or retrying the click', async context => {
+  for (const variant of ['owned','foreign','denied']) {
+    const { state, run, observe } = await fixture(context)
+    await observe()
+    const frames = [], receipts = []
+    state.reply = short => {
+      if (short !== 'click') return
+      state.window.foreground = false
+      const popup = { ...state.window, hwnd: '8', ownerHwnd: '5', foreground: true,
+        processStartedAt: variant === 'foreign' ? 'changed' : state.window.processStartedAt }
+      state.windows = [state.window, popup]
+      state.inspect = expected => state.windows.find(item => item.hwnd === expected.hwnd)
+      throw new ComputerError(COMPUTER_ERROR.POINT_COVERED)
+    }
+    await assert.rejects(run('computer_click', { elementId: fields[0] }, {
+      desktopEfficiency: true, vision: true, desktopRecoveryFrame: image => !!frames.push(image),
+      desktopReceipt: receipt => receipts.push(receipt.status),
+      ...(variant === 'denied' ? { allowedToolNames: ['computer_click'] } : {})
+    }), { code: COMPUTER_ERROR.POINT_COVERED })
+    assert.equal(frames.length, variant === 'owned' ? 1 : 0)
+    assert.deepEqual(receipts, ['unknown'])
+    assert.deepEqual(state.calls.map(item => item.short), ['snapshot','click',...(variant === 'owned' ? ['screenshot'] : [])])
+  }
+})
+
+test('AC20 target denials preserve a safe subreason without native payloads', async context => {
+  for (const [token, reason] of [['HOST_INPUT_DENIED','host_input_denied'],['INPUT_TARGET_ACCESS_UNCONFIRMED','target_access_unconfirmed']]) {
+    const { state, run, observe } = await fixture(context)
+    await observe()
+    state.reply = () => { throw Object.assign(Error(token + ': PRIVATE'), { code: 'BUDINGX_MCP_TOOL_ERROR' }) }
+    await assert.rejects(run('computer_click', { elementId: fields[0] }), error =>
+      error.code === COMPUTER_ERROR.TARGET_DENIED && error.diagnosticReason === reason && !error.message.includes('PRIVATE'))
+  }
+})
+
+test('AC20 submit flags cannot enter batches, change a read, or bypass the current goal or preflight', async context => {
+  const { state, run, observe } = await fixture(context)
+  await observe()
+  const click = { tool: 'computer_click', input: { elementId: fields[0], submit: true } }
+  await assert.rejects(run(click.tool, click.input), { code: COMPUTER_ERROR.INVALID_INPUT })
+  const goal = { desktopGoal: 'submit' }
+  await assert.rejects(run('computer_screenshot', { submit: true }, goal))
+  for (const action of ['batch','run']) {
+    await assert.rejects(run('Computer', { action, steps: [steps[0],click] }, goal))
+  }
+  assert.deepEqual(state.calls.map(item => item.short), ['snapshot'])
+})
+
+test('AC20 run rejection names the double-click tool but never guesses or dispatches it', async context => {
+  const { run, state, observe } = await fixture(context)
+  await observe()
+  const click = { tool: 'computer_click', input: { elementId: fields[0] } }
+  await assert.rejects(run('Computer', { action: 'run', steps: [click,click] }),
+    { diagnosticReason: 'program_sequence', message: /computer_double_click/ })
+  assert.deepEqual(state.calls.map(item => item.short), ['snapshot'])
+})
+
+function preparedDialog(state) {
+  state.instruction = '把指定文件发送给收件人'
+  const main = state.window
+  const dialog = { ...main, hwnd: '7', title: 'Choose', ownerHwnd: main.hwnd }
+  state.windows = [{ ...main, foreground: false },dialog]
+  state.inspect = target => state.windows.find(item => item.hwnd === target.hwnd)
+  state.reply = short => {
+    if (short === 'click') {
+      state.windows = [main]
+      return { verification: 'sent' }
+    }
+  }
+}
+
+const pickFile = [coordinator('windows'), coordinator('observe', { window: '7' }),
+  { tool: 'computer_click', input: { elementId: fields[0], observeAfter: 'screenshot' } }]
+
+test('AC20 a file picker closing and a draft screenshot cannot produce a streamed or persisted success', async context => {
+  const result = await runScriptedSession(context, [
+    ...pickFile, { tool: 'computer_screenshot', input: {} }, '已完成，附件已发送。', '已发送成功。'
+  ], [], preparedDialog)
+  assert.deepEqual(result.actions, ['snapshot','click','screenshot','screenshot'])
+  const answer = result.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
+  assert.doesNotMatch(answer, /已完成|已发送/)
+  assert.match(answer, /未核实|未确认/)
+  assert.doesNotMatch(JSON.stringify(result.session.history), /已发送成功|已完成，附件/)
+  assert.equal(result.events.at(-1).desktopResult, 'prepared')
+  assert.equal(result.requests.length, 6)
+  assert.match(JSON.stringify(result.requests.at(-1).messages), /待提交.*不.*重/)
+  assert.match(formatEfficiencyReport(result.summary, result.session.computerUsageSummary()), /待提交|未核实/)
+})
+
+test('AC20 the final action requires independent same-window status evidence; no unknown or repeated submit', async context => {
+  const submit = { tool: 'computer_click', input: { elementId: fields[1], submit: true, observeAfter: 'compact' } }
+  for (const variant of ['fresh','same','foreign','unknown','text','truncated']) {
+    const result = await runScriptedSession(context, [coordinator('observe'),submit,submit,'已完成，发送成功。'], [], state => {
+      state.instruction = '发送这封邮件'
+      let clicked = false
+      state.reply = (short, args) => {
+        if (short === 'click') {
+          assert.ok(!Object.hasOwn(args, 'submit'))
+          clicked = true
+          if (variant === 'foreign') state.window.processStartedAt = 'different'
+          return { verification: variant === 'unknown' ? 'unknown' : 'sent' }
+        }
+        const status = { id: fields[2], controlType: variant === 'text' ? 'Text' : 'StatusBar',
+          isEnabled: true, isOffscreen: false, name: clicked || variant === 'same' ? '发送成功' : '就绪' }
+        const elements = [status,{ id: fields[1], controlType: 'Button', name: '发送', isEnabled: true, isOffscreen: false }]
+        if (short === 'snapshot') return { elements }
+        if (short === 'accessibility_tree') return { tree: { id: 'root', children: elements }, truncated: variant === 'truncated' }
+      }
+    })
+    assert.equal(result.actions.filter(action => action === 'click').length, 1, variant)
+    const text = result.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
+    assert.equal(text.includes('发送成功'), variant === 'fresh', variant)
+    assert.equal(result.events.at(-1).desktopResult === 'verified', variant === 'fresh', variant)
+    assert.ok(result.events.filter(event => event.type === 'tool_result').at(-1).isError)
+    assert.equal(result.requests[1].tools.find(tool => tool.function.name === 'computer_click').function.parameters.properties.submit.type, 'boolean')
+  }
+})
 
 test('AC16: stopping desktop work removes prior desktop evidence from follow-up requests', async context => {
   const result = await runScriptedSession(context, [

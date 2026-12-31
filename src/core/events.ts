@@ -167,6 +167,7 @@ export function isRuntimeContextMessage(message: Message): boolean {
 
 export type TurnFinalizedEvent = {
   type: 'turn_finalized'
+  desktopResult?: import('./desktop-result.js').DesktopResult
   turnId: string
   outcome: TurnOutcome
   finishedAt: number

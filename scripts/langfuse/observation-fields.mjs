@@ -28,9 +28,13 @@ const metrics = [
   'systemBytes', 'projectBytes', 'historyBytes', 'toolResultBytes', 'imageCount', 'imageUrlBytes',
   'toolCount', 'toolSpecBytes', 'desktopToolBytes', 'wireBytes', 'httpAttempts', 'responseHeadersMs',
   'windowListMs', 'windowResolveMs', 'appLookupMs', 'appInventoryMs', 'appApprovalMs', 'appLaunchMs', 'appWindowWaitMs', 'inputVerifyMs',
-  'desktopRepeatClicks', 'desktopUnchangedClicks', 'desktopReusedImages', 'desktopBlockedClicks'
+  'desktopRepeatClicks', 'desktopUnchangedClicks', 'desktopReusedImages', 'desktopBlockedClicks', 'desktopReviewCount'
 ]
 const categories = {
+  desktopResult: ['ended','issues','unverified','selected','prepared','attempted','unknown','verified'],
+  desktopReadbackFailure: ['target_changed','observation_required','incomplete_observation','readback_failed','target_denied','capture_failed'],
+  desktopRecoveryAdvice: ['check_frame','correct_input','observe_target'],
+  desktopVisibleMatch: ['unique','ambiguous'],
   prefixChange: ['none','system','tools','model','effort','compacted'],
   firstDeltaKind: ['thinking','text','tool'],
   wireEffort: ['omitted','low','medium','high'],

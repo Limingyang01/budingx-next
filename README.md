@@ -57,7 +57,7 @@ budingx
 | `/allowed-tools`、`/rules` | 打开工具权限面板、查看或修改权限规则 |
 | `/undo`、`/diff`、`/rewind` | 撤销改动、工作区差异、检查点回滚 |
 | `/computer-permissions`、`/computer <任务>` | 管理 Computer Use 应用授权、执行桌面任务或急停 |
-| 普通聊天、`/computer <任务>` | Windows 默认合并动作和回读，优先使用已可见的唯一目标，拦截未确认的同目标重复输入。开源代码随包提供，不需安装或运行 DeepSeek Harness（0.13.6 功能分支） |
+| 普通聊天、`/computer <任务>` | Windows 默认合并动作和回读，优先使用已可见的唯一目标，拦截未确认的同目标重复输入。区分选好附件、已尝试提交和界面核验，不把回合结束当作发送成功。开源代码随包提供，不需安装或运行 DeepSeek Harness（0.13.6 功能分支） |
 | `/computer --auto <任务>`、`/computer --dry-run <任务>` | 优先后台操作或只读预演（0.13.6 功能分支） |
 | `/computer --quick screenshot`、`/computer --quick scroll up` 或 `down`、`/doctor computer` | 本地窗口截图摘要、单步滚动和效率统计，不调用模型（0.13.6 功能分支） |
 | `/browser`、`/team`、`/tasks` | 浏览器任务、团队协作、后台任务/子代理 |

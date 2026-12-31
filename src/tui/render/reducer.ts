@@ -1,6 +1,7 @@
 // Session events to frame model (SP002 design §3.6, AC TC-02).
 // Pure function: the renderer never talks to the session directly.
 import stringWidth from 'string-width'
+import { desktopResultLabel } from '../../core/desktop-result.js'
 import type { SessionEvent } from '../../core/events.js'
 import type { Frame, PlanCard, TodoCard } from './types.js'
 import { initialFrame } from './types.js'
@@ -451,7 +452,9 @@ export function reduceFrame(
           stop_hook_blocking: '停止钩子阻断',
           stop_hook_prevented: '停止钩子拦截'
         }
-        const label = options.english ? event.outcome : labels[event.outcome]
+        const label = event.outcome === 'completed' && event.desktopResult
+          ? desktopResultLabel(event.desktopResult, options.english)
+          : options.english ? event.outcome : labels[event.outcome]
         next.transcript = [...next.transcript, {
           kind: 'meta',
           text: options.english

@@ -26,6 +26,7 @@
 - [x] AC-17：只保留 `/fork` 作为内置会话派生命令，完成注册表、补全、双语帮助、别名和现有技能入口排查；见[专项记录](evidence/efficiency-baseline.md)。
 - [x] AC-18：取消五组同功能别名，工具权限面板统一为 `/allowed-tools`，同步补全、双语帮助、管道和无头入口。此项取代 AC-17 的临时保留决定及早期 `/reset` 兼容约定。见[专项记录](evidence/efficiency-baseline.md)。
 - [x] AC-19：清空边界在当前会话持久化，进程内和重启恢复不再回流旧上下文。10:55 桌面复测仅分析，未更改发送逻辑或执行真实发送。[分层证据与桌面诊断](evidence/efficiency-baseline.md)。
+- [x] AC-20：Windows 通用可见目标建议、统一回读与拒绝原因、提交状态和有限核验；[隔离测试与本机监测](evidence/efficiency-baseline.md)。不代表真实外发验收。
 - [ ] 用户最终验证。只交付功能分支，不合入 master、不准备版本、不打标签、不发布。
 
 基线 `v0.13.5` → `2ac8683`；AC 06–12 以本轮实际证据为准。PRODUCT.md 同步新命令、后台写入范围、批次配置、平台限制和 `/new` 恢复路径；根 README 与包 README 标明功能分支行为。包版本仍为 0.13.5。

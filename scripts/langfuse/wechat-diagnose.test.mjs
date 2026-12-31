@@ -9,6 +9,24 @@ const row = (name, traceId, attributes = {}) => ({
 })
 const prefix = 'langfuse.observation.metadata.'
 
+test('AC20 desktop results, verification corrections and recovery reasons reject untrusted metadata', () => {
+  const report = diagnosticReport([
+    row('agent.run','t',{[prefix+'desktopResult']:'prepared', [prefix+'desktopReviewCount']:'1'}),
+    row('tool.computer_click','t',{[prefix+'desktopReadbackFailure']:'target_changed', [prefix+'desktopRecoveryAdvice']:'observe_target',
+      [prefix+'desktopVisibleMatch']:'unique', [prefix+'desktopResult']:'unknown'}),
+    row('tool.Computer','t',{[prefix+'desktopReadbackFailure']:'PRIVATE_REASON', [prefix+'desktopRecoveryAdvice']:'PRIVATE_ID',
+      [prefix+'desktopVisibleMatch']:'PRIVATE_VALUE', [prefix+'desktopResult']:'PRIVATE_TEXT', [prefix+'desktopReviewCount']:'-1'})
+  ], 'live')
+  const [root, action, invalid] = report.runs[0].events
+  assert.equal(root.desktopResult, 'prepared')
+  assert.equal(root.desktopReviewCount, 1)
+  assert.equal(action.desktopReadbackFailure, 'target_changed')
+  assert.equal(action.desktopRecoveryAdvice, 'observe_target')
+  assert.equal(action.desktopVisibleMatch, 'unique')
+  assert.equal(action.desktopResult, 'unknown')
+  assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE|desktopReviewCount/)
+})
+
 test('dev is the shared development launch command', async () => {
   const { readFile } = await import('node:fs/promises')
   const { scripts } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url)))
