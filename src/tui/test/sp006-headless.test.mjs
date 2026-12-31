@@ -73,6 +73,17 @@ test('用法错误退出码 2：未知选项、非法格式、互斥参数、缺
   assert.match(missing.err, /requires a value/)
 })
 
+test('AC-18 stream-json 只有 /exit 可结束输入，旧退出别名不再是终止符', async () => {
+  const args = ['--input-format', 'stream-json', '--output-format', 'json']
+  const invalid = await run(args, '/quit\n')
+  assert.equal(invalid.code, 1)
+  assert.equal(invalid.out, '')
+  assert.match(invalid.err, /Invalid stream-json input/)
+  const ended = await run(args, '/exit\nnot-json\n')
+  assert.equal(ended.code, 0)
+  assert.equal(JSON.parse(ended.out).num_turns, 0)
+})
+
 test('stream-json：init/user/assistant/result 顺序与字段', async (t) => {
   const fixture = await fixtureServer(t)
   const result = await run(['--prompt', 'hi', '--output-format', 'stream-json'], '', {

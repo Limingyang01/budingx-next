@@ -111,7 +111,6 @@ export function registerConfigCommands(registry: CommandRegistry): void {
 
   registry.register({
     name: 'cost',
-    aliases: ['usage'],
     kind: 'local',
     summary: '累计 token 与预估费用',
     supportsNonInteractive: true,

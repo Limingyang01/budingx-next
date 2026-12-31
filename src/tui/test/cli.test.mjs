@@ -52,6 +52,8 @@ test('help 与 version 不依赖配置，未知选项与缺模型明确报错', 
   const help = await run(['--help'])
   assert.match(help.out, /budingx/)
   assert.match(help.out, /Commands:/)
+  assert.match(help.out, /\/allowed-tools\b/)
+  assert.doesNotMatch(help.out, /\/(?:quit|reset|usage|permissions|bashes)\b/)
   assert.equal(
     (await run(['--version'])).out.trim(),
     JSON.parse(
@@ -65,6 +67,13 @@ test('help 与 version 不依赖配置，未知选项与缺模型明确报错', 
   const noModel = await run(['--prompt', 'hello'])
   assert.equal(noModel.code, 1)
   assert.match(noModel.err, /BUDINGX_MODEL/)
+})
+
+test('AC-18 管道只响应 /exit 退出；旧别名报未知命令，不再截断后续输入', async () => {
+  const result = await run([], '/quit\n/usage\n/reset\n/permissions\n/bashes\n/cost\n/exit\n/invalid\n')
+  assert.equal(result.code, 1)
+  assert.equal((result.err.match(/Unknown command/g) ?? []).length, 5)
+  assert.match(result.out, /Billed input/)
 })
 
 test('管道输入按行发送且输出无 ANSI 污染', async (t) => {

@@ -172,7 +172,7 @@ test('AC-12.1/2 persistent /new isolates model requests, usage and approvals, ke
   assert.equal(lock(original).state, 'active')
 })
 
-test('AC-12.1/3 memory-only /new rotates repeatedly; /reset and /clear keep identity', async context => {
+test('AC-12.1/3 memory-only /new rotates repeatedly; /clear keeps identity and /reset does nothing', async context => {
   const { runtime, session, requests } = fixture(context, { persistence: false })
   await turn(session, 'old-prompt')
   runtime.policy.remember(approval)
@@ -187,12 +187,14 @@ test('AC-12.1/3 memory-only /new rotates repeatedly; /reset and /clear keep iden
   }
   assert.equal(requests.length, 1)
   const current = session.id
-  for (const command of ['/clear', '/reset']) {
-    await turn(session, 'local-message')
-    assert.match((await runCommand(command, { session })).message, /cleared/i)
-    assert.deepEqual(session.history, [])
-    assert.equal(session.id, current)
-  }
+  await turn(session, 'local-message')
+  const before = structuredClone(session.history)
+  assert.match((await runCommand('/reset', { session, skills: [] })).error, /unknown command/i)
+  assert.deepEqual(session.history, before)
+  assert.equal(session.id, current)
+  assert.match((await runCommand('/clear', { session })).message, /cleared/i)
+  assert.deepEqual(session.history, [])
+  assert.equal(session.id, current)
 })
 
 test('AC-12.3 fixed serve identity cannot be replaced even when idle', async context => {

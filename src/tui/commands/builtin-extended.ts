@@ -76,7 +76,6 @@ const worktreeCommand: CommandDefinition = {
 
 const tasksCommand: CommandDefinition = {
   name: 'tasks',
-  aliases: ['bashes'],
   kind: 'local',
   summary: '列出后台或未完成任务（状态、退出码、输出路径）与子代理',
   async run(_args, context) {

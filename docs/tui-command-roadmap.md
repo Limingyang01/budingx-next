@@ -12,7 +12,7 @@
 
 | 命令（别名/快捷键） | 用户可见行为 | 参考机制事实（只读对照） | 本仓现状 | 目标迭代 |
 | --- | --- | --- | --- | --- |
-| /new（/clear） | 全新会话，清空对话历史，保留项目规则 | clear 为 local 型，aliases 含 new/reset | /clear 已实现，别名 /new /reset 已提供（SP002/SP005） | 维持 |
+| /new、/clear | 新开会话、清空当前会话 | clear 为 local 型，aliases 含 new/reset | SP013 0.13.6 功能分支：/new 开启独立会话，/clear 保留身份，不再注册同功能别名 | 维持 |
 | /resume（/continue） | 恢复历史会话，严格按当前 cwd 过滤 | resume 为 local-jsx 选择器，aliases 含 continue，带搜索参数 | /resume 已实现（SP005，0.5.3 起工作区隔离，交互开选择面板）；/continue 已实现为独立命令（取当前工作区最近会话，非别名）；标题/正文搜索未实现 | SP009 0.9.2 补搜索 |
 | /rewind（/undo，Esc+Esc） | 回滚对话与文件修改到指定检查点 | rewind 为 local 型 + 消息选择器对话框（独立键位上下文） | /undo 已实现（SP003）；/rewind 已实现为 local-jsx（交互开检查点选择面板）；Esc+Esc 键位与对话回滚边界待设计期核对 | 维持 |
 | /plan（Shift+Tab） | 只读规划模式，审批通过后再执行修改 | plan 为 local-jsx；shift+tab 为模式轮播键（Windows 非 VT 回退 meta+m） | /plan 已注册（进入或退出规划模式）；Shift+Tab 仍为三档权限轮播（USER_CONFIRMED），规划的键位未定 | SP006 task-planning（决策 D1） |
@@ -21,14 +21,14 @@
 | /init | 扫描代码库自动生成项目级 AGENTS.md | init 为 prompt 型，多阶段扫描与偏好队列 | 已实现：生成 AGENTS.md 骨架，写文件仍需审批 | 维持 |
 | /diff | 当前工作区所有未提交变更对比 | diff 为 local-jsx，未提交变更 + 逐回合 diff | 已实现（SP003，含 Git 工作区差异，交互开对话框） | 维持 |
 | /btw <问题> | 旁路临时提问，不打断主任务、不写入主历史 | btw 为 local-jsx，独立侧会话 | 已实现：旁路提问，不写入主会话上下文 | 维持 |
-| /cost（/usage） | 会话累计 Token 与预估费用 | cost 为 local 型，会话总成本与时长 | 已实现累计 token 与预估费用，别名 /usage 已提供 | 维持（决策 D2） |
+| /cost | 会话累计 Token 与预估费用 | cost 为 local 型，会话总成本与时长 | 已实现累计 token 与预估费用；0.13.6 功能分支只保留 /cost | 维持（决策 D2） |
 | /help | 内置命令 + 已加载自定义 Skill 命令 | help 为 local-jsx，聚合技能/插件命令 | 已实现并列出已发现技能（0.9.1 起） | 维持 |
 | /worktree | 创建/切换/合并/清理隔离 Git Worktree | 参考以 EnterWorktree/ExitWorktree 工具与团队隔离实现，无独立 slash 目录 | 已实现 list/create/remove（删除需确认）；进入/切出/合并与会话绑定未实现 | SP009 0.9.2 补闭环；SP011 团队隔离复用（决策 D3） |
-| /tasks | 后台任务查看/日志/终止 | tasks 为 local-jsx，aliases 含 bashes | 已实现只读列表（后台 Shell 分组 + 子代理分组）；详情、日志读取与终止未实现 | SP009 0.9.2 补详情/日志/终止 |
+| /tasks | 后台任务查看/日志/终止 | tasks 为 local-jsx，aliases 含 bashes | 已实现后台 Shell 和子代理管理，0.13.6 功能分支只保留 /tasks | SP009 0.9.2 补详情/日志/终止 |
 | /agents | 查看/调用 .budingx/agents/*.md 子智能体 | agents 为 local-jsx 管理面板 | 已实现：子代理管理面板（查看、创建、编辑、删除 .budingx/agents/*.md） | 维持 |
 | /mcp | MCP 连接状态/工具数量/重载 | mcp 为 local-jsx，enable/disable 参数 | 已实现只读状态列表（stdio）；资源、交互请求与启停/重连未实现 | SP009 0.9.2 补协议与连接管理 |
 | /skills | 列出 SKILL.md 技能包并快捷触发 | skills 为 local-jsx | 已实现技能发现列表（用户/项目/内置三级，/reload-skills 刷新）；资源引用、禁用、自动调用与 allowed-tools 限制未实现 | SP009 0.9.2 补运行时 |
-| /permissions | 工具与终端命令自动放行白名单 | permissions 为 local-jsx，aliases 含 allowed-tools | /permission、/rules 与别名 /allowed-tools 均已实现（SP003、0.5.4）；/config 仍为回显，统一设置面板未实现 | SP015 统一设置面板 |
+| /allowed-tools | 工具权限白名单与规则面板 | permissions 为 local-jsx，aliases 含 allowed-tools | 0.13.6 功能分支以 /allowed-tools 为主命令，保留模式切换 /permission 与规则操作 /rules；/config 仍为回显，统一设置面板未实现 | SP015 统一设置面板 |
 | /export | 会话与代码修改记录导出 Markdown | export 为 local-jsx，可选文件名 | 已实现：JSONL/文本导出、可选会话、独占创建防覆盖、路径沙箱；Markdown 与可归属改动记录未实现 | SP009 0.9.2 补 Markdown 与改动记录 |
 | /models | 模型档案管理面板 | model 为 local-jsx 面板 | 已实现（SP002），面板可用 | 维持；SP006 模态槽统一 |
 

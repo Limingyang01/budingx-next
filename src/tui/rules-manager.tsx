@@ -11,7 +11,7 @@ export type RulesManagerInput = {
 type TabType = 'recent' | 'allow' | 'ask' | 'deny' | 'workspace'
 const TABS: TabType[] = ['recent', 'allow', 'ask', 'deny', 'workspace']
 
-/** 0.5.4 /permissions：参照参考仓的分页规则面板（最近拒绝/允许/询问/拒绝/工作区 + 搜索 + 增删）。独立实现。 */
+/** /allowed-tools：参照参考仓的分页规则面板（最近拒绝/允许/询问/拒绝/工作区 + 搜索 + 增删）。独立实现。 */
 export function RulesManager({ context, close, input }: {
   context: CommandContext
   close: (notice?: string) => void

@@ -37,8 +37,7 @@ export function registerPermissionCommands(registry: CommandRegistry): void {
   })
 
   registry.register({
-    name: 'permissions',
-    aliases: ['allowed-tools'],
+    name: 'allowed-tools',
     kind: 'local-jsx',
     summary: '权限白名单面板',
     supportsNonInteractive: true,

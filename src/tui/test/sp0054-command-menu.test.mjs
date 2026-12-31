@@ -1,4 +1,3 @@
-// 0.5.4 命令菜单：/ 唤起全部、短描述、单一 permissions。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mountTty } from './helpers/mount-tty.mjs'
@@ -25,9 +24,7 @@ test('discovery covers registered commands while preserving the compact menu and
   assert.equal(new Set(targets).size, COMMAND_NAMES.length)
   for (const lang of ['en', 'zh']) {
     const documented = new Set(Array.from(commandHelp(lang).matchAll(/\/([a-z][a-z-]*)/g), (match) => match[1]))
-    for (const { name, aliases = [] } of publicCommands) {
-      for (const spelling of [name, ...aliases]) assert.ok(documented.has(spelling), `${lang}: /${spelling}`)
-    }
+    for (const { name } of publicCommands) assert.ok(documented.has(name), `${lang}: /${name}`)
     for (const spelling of legacy) assert.ok(!documented.has(spelling), `${lang}: /${spelling}`)
   }
 })
@@ -47,19 +44,36 @@ test('会话派生只显示 /fork；帮助不把检查点面板和直接撤销�
   }
 })
 
+test('AC-18 中英文帮助和补全仅列主命令，没有已删除的别名说明', () => {
+  const removed = ['quit','reset','usage','permissions','bashes']
+  for (const lang of ['zh','en']) {
+    for (const name of removed) {
+      assert.equal(commandDescription(name, lang), '')
+      assert.ok(!COMMAND_NAMES.includes(name))
+    }
+    for (const interactive of [true, false]) {
+      const help = commandHelp(lang, interactive)
+      assert.doesNotMatch(help, /别名|\balias(?:es)?\b|\/(?:quit|reset|usage|permissions|bashes)\b/i)
+      for (const name of ['exit','clear','cost','allowed-tools','tasks','rules','computer-permissions'])
+        assert.ok(help.includes('/' + name), name)
+    }
+  }
+  assert.deepEqual(commandCandidates('allowed', COMMAND_NAMES).map(item => item.value), ['allowed-tools'])
+})
+
 test('0.5.4 commandCandidates 不再截断为 5', () => {
-  const names = ['help','models','permissions','rules','diff','undo','rewind','clear','new','resume','context','compact','cost','plan','exit']
+  const names = ['help','models','allowed-tools','rules','diff','undo','rewind','clear','new','resume','context','compact','cost','plan','exit']
   const all = commandCandidates('', names)
   assert.equal(all.length, names.length)
 })
 
-test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 permissions', async (t) => {
+test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 allowed-tools', async (t) => {
   const ui = await mountTty(t, { fullScreen: true, columns: 90, rows: 40, config: { model: 'fixture' }, provider: { async *stream() { yield { type: 'message_completed', finishReason: 'stop' } } } })
   await ui.send('/')
-  await ui.waitFor((f) => f.includes('/permissions') && f.includes('权限白名单'), 3000)
+  await ui.waitFor((f) => f.includes('/allowed-tools') && f.includes('权限白名单'), 3000)
   const frame = ui.last()
   assert.doesNotMatch(frame, /\[命令\]|\[cmd\]/)
-  assert.doesNotMatch(frame, /\/reset\b|\/continue\b|\/usage\b/)
+  assert.doesNotMatch(frame, /\/(?:reset|continue|usage|permissions|quit|bashes)\b/)
   // 向下导航可到达更多命令（超过旧的 5 条上限）
   for (let i = 0; i < 12; i++) await ui.send('\x1b[B')
   await ui.waitFor((f) => /\/cost|\/plan|\/exit|\/memory/.test(f), 3000)

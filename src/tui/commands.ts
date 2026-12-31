@@ -49,7 +49,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
     ? `命令：
   /help                 显示本帮助
   /models               打开模型管理（管道模式列出档案）
-  /permissions          权限白名单/规则面板（别名 /allowed-tools，Shift+Tab 切换模式）
+  /allowed-tools        权限白名单与规则面板（Shift+Tab 切换权限模式）
   /rules                管理权限规则（交互模式打开面板；管道模式列出）
   /rules add <allow|deny> <tool|*> [path-glob]  新增规则
   /rules rm <id>        删除规则
@@ -64,7 +64,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /continue             恢复当前工作区最近会话
   /context              上下文占用网格（System/Tools/History）
   /compact [指令]       手动压缩历史释放 token
-  /cost                 累计 token 与预估费用（别名 /usage）
+  /cost                 累计 token 与预估费用
   /plan                 进入/退出规划模式（只读，审批后执行；Shift+Tab）
   /memory               查看项目/会话记忆
   /memory <范围> add <标题>：<正文>  写入记忆
@@ -72,7 +72,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /init                 生成项目指令（AGENTS.md）骨架
   /btw <问题>           旁路提问，不进入主会话上下文
   /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
-  /tasks                列出后台或未完成任务（别名 /bashes）
+  /tasks                列出后台或未完成任务
   /browser <任务描述>   让模型操作浏览器（全自动模式）
   /computer <任务描述>  操作已授权的应用窗口
   /computer --auto <任务>  优先后台操作，置前前确认
@@ -95,12 +95,12 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /reload-skills        重新发现技能（新建/修改 SKILL.md 后刷新）
   /export [--format jsonl|text] [--path <路径>]  导出会话
   /new                  在当前工作区开启新会话，已保存的旧会话可通过 /resume 恢复
-  /clear                清空当前会话（别名 /reset，保留项目规则）
-  /exit                 退出 budingx（别名 /quit）`
+  /clear                清空当前会话（保留项目规则）
+  /exit                 退出 budingx`
     : `Commands:
   /help                 show this help
   /models               open model management (list profiles in pipes)
-  /permissions          permission whitelist/rules panel (alias /allowed-tools, Shift+Tab cycles mode)
+  /allowed-tools        tool permissions and rules panel (Shift+Tab cycles mode)
   /rules                manage permission rules (opens a panel interactively; lists in pipes)
   /rules add <allow|deny> <tool|*> [path-glob]  add a rule
   /rules rm <id>        remove a rule
@@ -115,7 +115,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /continue             resume the most recent session in this workspace
   /context              context usage grid (System/Tools/History)
   /compact [instruction]  manually compact history to free tokens
-  /cost                 cumulative tokens and estimated cost (alias /usage)
+  /cost                 cumulative tokens and estimated cost
   /plan                 enter/exit plan mode (read-only until approved; Shift+Tab)
   /memory               show project/session memory
   /memory <scope> add <title>: <body>   store a memory entry
@@ -123,7 +123,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /init                 generate project instructions (AGENTS.md) skeleton
   /btw <question>       side question without polluting the main context
   /worktree [list|create <name>|remove <path>]  manage isolated worktrees
-  /tasks                list background or unfinished tasks (alias /bashes)
+  /tasks                list background or unfinished tasks
   /browser <task>       ask the model to operate the browser in full auto mode
   /computer <task>      operate an authorized application window
   /computer --auto <task>  prefer background actions; confirm foreground use
@@ -146,8 +146,8 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /reload-skills        rediscover skills after adding/editing SKILL.md
   /export [--format jsonl|text] [--path <path>]  export the session
   /new                  start a new session in this workspace; use /resume for saved sessions
-  /clear                clear the current conversation (alias /reset, keeps project rules)
-  /exit                 leave budingx (alias /quit)`
+  /clear                clear the current conversation (keeps project rules)
+  /exit                 leave budingx`
 }
 
 let registryPromise:

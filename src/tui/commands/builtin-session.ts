@@ -21,7 +21,6 @@ export function registerSessionCommands(registry: CommandRegistry): void {
 
   registry.register({
     name: 'exit',
-    aliases: ['quit'],
     kind: 'local',
     summary: '退出 budingx',
     immediate: true,
@@ -56,7 +55,6 @@ export function registerSessionCommands(registry: CommandRegistry): void {
 
   registry.register({
     name: 'clear',
-    aliases: ['reset'],
     kind: 'local',
     summary: '清空会话历史（保留项目规则）',
     immediate: true,

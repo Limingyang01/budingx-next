@@ -73,11 +73,14 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 
 ## Commands
 
-- /help — list commands, including /team. /bashes is an alias for /tasks and /quit is an alias for /exit.
+- /help — list commands and available skills
+- /allowed-tools — open the tool permission rules panel (list rules in a pipe)
+- /tasks — inspect background commands and subagents
+- /cost — show cumulative token usage and estimated cost
 - /config — show endpoint, model, key state (masked) and the configuration source
 - /models — open the model manager (list profiles in a pipe)
 - /model NAME — select and remember a profile without clearing the conversation; applies from the next turn
-- /clear or /reset — clear the current conversation without changing its identity (input history and pending prompts remain)
+- /clear — clear the current conversation without changing its identity (input history and pending prompts remain)
 - /new — start an independent session when idle; resume saved sessions with /resume (0.13.6 feature branch, not released)
 - On the 0.13.6 feature branch, the footer shows the active model before reasoning effort.
 - Windows turns combine actions with observations and guard against replaying unconfirmed text. BudingX ships the MIT-licensed DeepSeek CUA object API (Zod 4.6.6) and screenshot coordinate mapping. No DeepSeek Harness installation, account, CLI or service is required for desktop execution.
@@ -86,11 +89,10 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /doctor computer — last desktop task metrics. The optional computer.json batchLimit is 2–20 (default 12); each action still counts against the task limit.
 - /sessions — list sessions saved in the current workspace with session ID, title, updated time and turn count
 - /resume SESSION_ID — restore a saved session from this workspace. Records without a saved workspace identity remain on disk. Unknown tool results are marked for review.
-- /effort [low|medium|high] — choose a reasoning level or set it directly for the next request. Set `BUDINGX_CONTEXT_WINDOW` to show usage against the window next to the active level.
+- /effort [low|medium|high] — show or set the reasoning level for the next turn. Set `BUDINGX_CONTEXT_WINDOW` to show usage against the window next to the active level.
 - /context — show context usage and budget: used tokens, limit, reserved output, compaction threshold and per-message cost
-- /effort [low|medium|high] — show or set the reasoning effort (also shown in the status bar)
 - /memory — show project and session memory entries; /memory PROJECT|SESSION add TITLE:BODY writes one entry
-- /exit or /quit — exit
+- /exit — exit
 
 Version 0.3.4 displays user turns, elapsed time and completion time. After a successful reply, press Tab at an empty prompt to fill the suggested follow-up, then edit and press Enter.
 

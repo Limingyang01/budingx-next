@@ -210,7 +210,7 @@ function parseTurns(raw: string, format: HeadlessInputFormat): string[] {
   for (const line of raw.split('\n')) {
     const text = line.trim()
     if (!text) continue
-    if (text === '/exit' || text === '/quit') break
+    if (text === '/exit') break
     if (format === 'text') {
       turns.push(text)
       continue

@@ -4,7 +4,7 @@
 
 **Goal**　在保持现有 Computer Use 权限、前台确认、停止/接管与预算不变的前提下，用「动作+回读、有界批处理、观察复用/增量观察、按需读取、本地快捷操作」减少模型往返与界面传输，交付可验证的 0.13.6 效率优化，并补齐 `/new` 开启真正新会话的能力。
 
-**Architecture**　保持现有 `Computer` 协调工具 + `computer_*` 原生工具面。新增纯策略/计数模块 `src/computer/efficiency.ts`；在 `windows-mcp.ts` 宿主内部实现模式门控、`observeAfter` 回读、`Computer batch` 顺序执行、观察复用与 `showDiff`；TUI 命令解析并把模式透传到 Session/ToolContext；`/new` 由 runtime 新开会话身份与写入者/转录（空闲时切换、失败回滚），`/clear`/`/reset` 保持原语义；宿主统计效率计数，`/doctor computer` 读取本会话最近任务摘要；评测脚本与聚合器独立于产品路径。
+**Architecture**　保持现有 `Computer` 协调工具 + `computer_*` 原生工具面。新增纯策略/计数模块 `src/computer/efficiency.ts`；在 `windows-mcp.ts` 宿主内部实现模式门控、`observeAfter` 回读、`Computer batch` 顺序执行、观察复用与 `showDiff`；TUI 命令解析并把模式透传到 Session/ToolContext；`/new` 由 runtime 新开会话身份与写入者/转录（空闲时切换、失败回滚），`/clear` 保持原语义；宿主统计效率计数，`/doctor computer` 读取本会话最近任务摘要；评测脚本与聚合器独立于产品路径。
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
@@ -50,7 +50,7 @@
 3. `--auto` 下后台语义写入不激活、不占用全局焦点/指针/剪贴板；需要前台时必须先走既有单次确认，任何拒绝/跳过/超时路径零激活零输入；不新增任何权限类型。
 4. `showDiff` 与观察复用失效后旧元素 ID/旧坐标零误派发，截断/不可读/回退完整树时不得把「缺失」当「不存在」。
 5. 快捷操作与 `/doctor computer` 不创建模型回合、不增加模型请求/Token；截图不落盘、不进模型附件；摘要、日志与工具结果不含输入内容、标题、路径、控件值、截图内容或凭据。
-6. `/new` 忙碌/排队/计划/运行 Agent/后台任务时拒绝且不改旧会话、不取消任务；持久化创建或加锁失败必须回滚；旧会话保留可恢复；`/clear`/`/reset` 语义不变。
+6. `/new` 忙碌/排队/计划/运行 Agent/后台任务时拒绝且不改旧会话、不取消任务；持久化创建或加锁失败必须回滚；旧会话保留可恢复；`/clear` 语义不变。
 
 ---
 
@@ -450,7 +450,7 @@
 - [ ] **Step 1: 写失败测试**
   - `src/core/test/sp013-new-session.test.mjs`：真实 `Session` + 临时 home + 假 Provider 先产生一轮对话；`resetForNewSession(newId)` 后 `id===newId`、`history` 为空、用量/请求计数归零；再次 `submit` 时假 Provider 请求体只含新系统上下文与新用户消息；`clearHistory()` 仍保持同 ID；非 idle 调用不改变状态。允许用 `clearHistory` 的既有刷新事件断言 TUI 可感知。
   - `src/tui/test/sp013-new-session.test.mjs`：
-    1. 命令注册：`/new` 调 `context.newSession`、返回成功文本、无 `prompt`；`/clear` 仍调 `session.clearHistory()` 且 ID 不变；`/reset` 仍为 `clear` 别名而非 `new`；缺端口时明确错误；中英文文案。
+    1. 命令注册：`/new` 调 `context.newSession`、返回成功文本、无 `prompt`；`/clear` 仍调 `session.clearHistory()` 且 ID 不变；旧别名不再清空或新建会话；缺端口时明确错误；中英文文案。
     2. 真实 runtime + 临时 home 持久化（参考 `sp009-session-branches.test.mjs`）：先产生一轮消息；`runtime.newSession()` 成功后 `session.id` 变化；旧会话 `runtime.sessions.resume(oldId)` 恢复原消息；假 Provider 捕获新会话请求体不含旧用户/助手/工具消息；`/sessions` 列表包含旧会话且新会话在产生内容后可见；旧转录文件内容不变；再次 `/new` 得到另一个独立 ID。
     3. 保留/清除：新会话后工作区/权限模式/模型设置/项目指令/技能/MCP/hooks 引用保留（在 runtime 夹具断言可见部分）；会话级 usage、标题、计划/待办等临时状态清零；会话内临时审批记忆清除、持久规则保留。
     4. 忙时拒绝：构造 `session.isBusy` 或排队/运行中 task/agent/plan，`newSession()` 返回 `ok:false` 且 ID/历史/任务不变；注入 store 创建或锁失败，返回 `ok:false`，当前会话可继续 submit、旧转录仍在；新会话创建失败不产生半切换。
@@ -460,7 +460,7 @@
   Run: `npm run build && node --test src/core/test/sp013-new-session.test.mjs src/tui/test/sp013-new-session.test.mjs`
   Expected: 新断言 FAIL（当前 `new` 仍是 `clear` 别名、无 `newSession`、无新身份）。
 - [ ] **Step 3: 实现**
-  - `builtin-session.ts`：`clear` 保留 `aliases: ['reset']`，移除 `new`；新增 `new` 命令注册；`commands.ts` 帮助分开 `/new` 与 `/clear`、`/reset`；`commands/types.ts` 增 `newSession` 端口；`cli.ts` 注入 `runtime.newSession`。
+  - `builtin-session.ts`：`clear` 不注册别名；新增 `new` 命令注册；`commands.ts` 帮助分开 `/new` 与 `/clear`；`commands/types.ts` 增 `newSession` 端口；`cli.ts` 注入 `runtime.newSession`。
   - `runtime.ts`：实现 `newSession`；抽取/复用 `resumeSession` 的会话切换步骤避免复制；持久化路径先建新会话/锁再切换，失败回滚并释放资源；内存路径走 `Session.resetForNewSession`；不调用模型、不写消息、不取消其它任务（因前置拒绝）。
   - `core/session.ts`：`resetForNewSession(id)` 复用 `clearHistory` 的重置逻辑并换 ID、置空闲保护；保持 `clearHistory()` 兼容；确保 TUI 收到可见刷新事件（已有 `conversation_cleared` 或明确新事件，需同步渲染测试）。
   - `storage/session-store.ts`：实现 `create`（新 UUID、空转录、会话开始/权限记录），复用现有原子写入/锁/摘要规则；不改 `fork`/`resume`/`rename`/列表兼容；失败不污染旧会话。
@@ -492,10 +492,10 @@
   - `node --test src/computer/test/efficiency*.test.mjs src/computer/test/task-args.test.mjs src/computer/test/quick*.test.mjs src/computer/test/windows-mcp.test.mjs src/computer/test/config.test.mjs src/computer/test/native-recovery.test.mjs src/computer/test/macos-engine.test.mjs src/core/test/sp013*.test.mjs src/tui/test/sp013*.test.mjs`
   - 按环境执行 `npm test`（或届时配置的合并门禁）与 `npm run spec:check`、`npm run skills:check`；记录真实数量/退出码。环境不允许的真机/live 层单列 UNVERIFIED（恢复条件：具备隔离桌面/授权模型后按 Task 10 运行）。
 - [ ] **Step 2: 对照设计检查**
-  - 逐条核对 AC-06.1–AC-12.3 与 TC-06-01–TC-12-03：每条至少有实现/测试或明确 UNVERIFIED；确认未新增权限/审批类型、未改默认关闭与预算、新增依赖仅 Zod，未引入新的外部服务、未把被动提示塞进输入区上方；确认 `/new` 与 `/clear`/`/reset` 语义分界、旧会话恢复、忙时拒绝与失败回滚有测试证据。
+  - 逐条核对 AC-06.1–AC-12.3 与 TC-06-01–TC-12-03：每条至少有实现/测试或明确 UNVERIFIED；确认未新增权限/审批类型、未改默认关闭与预算、新增依赖仅 Zod，未引入新的外部服务、未把被动提示塞进输入区上方；确认 `/new` 与 `/clear` 语义分界、旧会话恢复、忙时拒绝与失败回滚有测试证据。
   - 核对 Task 1–11 的接口名、参数名、返回形状一致（`normalizeObserveAfter`/`normalizeBatchSteps`/`dryRunAllowsTool`/`autoBackgroundAllowsTool`/`toolsFor`/`confirmForeground`/`efficiency`/`computerUsageSummary`/`formatEfficiencyReport`/`createQuickScrollGate`/`summarizeRuns`/`newSession`/`resetForNewSession`/`SessionStore.create`）。
 - [ ] **Step 3: 更新文档**
-  - 同步 `PRODUCT.md` 对应章节（命令表/使用说明/限制/诊断，含 `/new` 新会话语义与 `/clear`、`/reset` 区别）与 `src/tui/README.md`；在 `STATUS.md` 与 `SP/SP013/requirements-summary.md` 记录实现、测试证据、未验证项、分支与提交范围；若任务仅为文档/计划阶段，不填实现 PASS。
+  - 同步 `PRODUCT.md` 对应章节（命令表/使用说明/限制/诊断，含 `/new` 新会话语义与 `/clear` 区别）与 `src/tui/README.md`；在 `STATUS.md` 与 `SP/SP013/requirements-summary.md` 记录实现、测试证据、未验证项、分支与提交范围；若任务仅为文档/计划阶段，不填实现 PASS。
   - 不提交 `artifacts/`、临时截图、用户数据；若直接复用任何 MIT 代码，更新 `THIRD-PARTY-NOTICES.md` 与来源台账后再提交。
 - [ ] **Step 4: 收口提交与交接**
   - `git diff --check`、`git status --short` 核对变更范围；按用户授权决定提交/推送/合入（默认不自动合入/推送/发布）。
@@ -541,6 +541,11 @@
 
 - [x] 对照参考仓会话派生语义，先复现菜单重复、旧名仍可执行和帮助冲突，再统一为 `/fork`，保留无参和指定来源的派生行为。
 - [x] 交叉比对注册表全部名称和别名、补全、双语帮助和技能入口，验证非交互、交互及会话隔离。见[验证记录](../evidence/efficiency-baseline.md)。
+
+## 内置命令别名收口（AC-18）
+
+- [x] 以注册表、无副作用、双语帮助、补全菜单、管道和无头输入用例验证旧名退出路径与清空风险。
+- [x] 保留不同语义的命令；移除五个旧拼写并核对 `/allowed-tools` 打开面板和列出规则，结果见[验证记录](../evidence/efficiency-baseline.md)。
 
 ## 实际实施与验证入口
 

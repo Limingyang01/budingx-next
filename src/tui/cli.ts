@@ -77,7 +77,8 @@ Usage: budingx [--model NAME] [--base-url URL] [--timeout MS] [--prompt TEXT]
           [--input-format text|stream-json] [--input-file PATH] [--session ID] [--verbose]
 Environment: BUDINGX_API_KEY, BUDINGX_MODEL, BUDINGX_BASE_URL
 Commands: /help /config /models /model NAME
-  /permission [read|workspace|full] /rules [add|rm] /diff [path] /undo [path] /denials /new /clear /reset /exit
+  /permission [read|workspace|full] /allowed-tools /rules [add|rm] /diff [path] /undo [path] /denials
+  /new /clear /cost /tasks /exit
 Keys: Esc interrupts, Shift+Tab switches Allow edits / Full auto in the TUI,
 Enter submits, Ctrl+C interrupts and exits. @path attaches a workspace file, Tab completes.
 File tools run under the permission modes; full access never overrides deny rules or credential protection.`
@@ -143,7 +144,6 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
     for (const rawLine of input.split('\n')) {
       const text = rawLine.trim()
       if (!text) continue
-      if (text === '/exit' || text === '/quit') break
       if (text.startsWith('/')) {
         const outcome = await runCommand(text, {
           session,
@@ -163,6 +163,7 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
           exit: () => {},
           permission: permissionContext(runtime)
         })
+        if (outcome.exit) break
         if (outcome.error) {
           code = 1
           process.stderr.write(`Error: ${outcome.error}\n`)
