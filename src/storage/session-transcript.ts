@@ -88,6 +88,7 @@ function isToolStepStatus(value: unknown): value is ToolStepStatus {
 function isReplayableCompaction(record: Extract<TranscriptRecord, { type: 'compaction' }>): boolean {
   return Array.isArray(record.order) && record.order.every((id) => typeof id === 'string') &&
     (record.reason !== 'clear' || record.order.length === 0 && record.synthetic?.length === 0) &&
+    (record.reason !== 'rewind' || record.synthetic?.length === 0) &&
     Array.isArray(record.synthetic) && record.synthetic.every((message) =>
       message != null && typeof message.id === 'string' &&
       (message.role === 'user' || message.role === 'assistant' || message.role === 'tool') &&
@@ -105,7 +106,7 @@ function makeTranscript(directory: string, file: string, now: () => string): Ses
 
     append(record: TranscriptRecord): void {
       const stamped = { ...record, ts: record.ts ?? now() } as TranscriptRecord
-      appendPrivateLine(file, JSON.stringify(stamped) + '\n', stamped.type === 'compaction' && stamped.reason === 'clear')
+      appendPrivateLine(file, JSON.stringify(stamped) + '\n', stamped.type === 'compaction' && !!stamped.reason)
     },
 
     read(): TranscriptRead {
@@ -204,6 +205,7 @@ export function messagesFromRecords(records: TranscriptRecord[]): Message[] {
       if (!byId.has(record.id)) order.push(record.id)
       byId.set(record.id, {
         id: record.id,
+        ...(record.role === 'user' && typeof record.checkpointTurnId === 'string' ? { checkpointTurnId: record.checkpointTurnId } : {}),
         role: record.role,
         blocks: record.blocks,
         ...(typeof record.notificationDisplay === 'string' ? { notificationDisplay: record.notificationDisplay } : {})
@@ -224,6 +226,9 @@ export function messagesFromRecords(records: TranscriptRecord[]): Message[] {
         if (seen.has(id) || !byId.has(id)) continue
         seen.add(id)
         next.push(id)
+      }
+      if (record.reason === 'rewind') {
+        for (const id of byId.keys()) if (!seen.has(id)) byId.delete(id)
       }
       order = next
     }

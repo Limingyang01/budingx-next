@@ -47,17 +47,18 @@ budingx
 | --- | --- |
 | `/help` | 查看会话命令与已发现技能 |
 | `/model`、`/models` | 管理档案，查看当前模型。0.13.6 功能分支中按 Enter 或用 `/model <档案名>` 选择后，下次启动自动沿用。 |
+| `/config` | 查看端点、模型、配置来源和密钥掩码 |
 | `/permission` | 查看或切换权限模式（`read` / `workspace` / `full`） |
 | `/plan` | 进入/退出只读规划模式 |
 | `/context`、`/compact` | 查看上下文占用、手动压缩历史 |
 | `/new` | 开启新会话，已保存的旧会话可用 `/resume` 恢复（0.13.6 功能分支） |
 | `/clear` | 清空当前对话上下文（ID 不变，恢复时只读取清空后的对话，原始记录仍在） |
-| `/resume`、`/continue`、`/sessions` | 恢复/列出工作区保存的会话 |
+| `/resume`、`/continue`、`/sessions` | 恢复或列出工作区会话；`/continue` 选最近的其他会话。`/cost` 统计本次激活用量 |
 | `/fork`、`/rename`、`/export` | 派生独立会话、命名、导出 |
 | `/allowed-tools`、`/rules` | 打开工具权限面板、查看或修改权限规则 |
-| `/undo`、`/diff`、`/rewind` | 撤销改动、工作区差异、检查点回滚 |
+| `/undo`、`/diff`、`/rewind` | 仅撤销文件、查看改动、交互式回退对话和关联文件。新建及派生不继承文件检查点，恢复按原会话和工作树核验 |
 | `/computer-permissions`、`/computer <任务>` | 管理 Computer Use 应用授权、执行桌面任务或急停 |
-| 普通聊天、`/computer <任务>` | Windows 默认合并动作和回读，优先使用已可见的唯一目标，拦截未确认的同目标重复输入。开源代码随包提供，不需安装或运行 DeepSeek Harness（0.13.6 功能分支） |
+| 普通聊天、`/computer <任务>` | Windows 默认合并动作和回读，优先使用已可见的唯一目标，拦截未确认的同目标重复输入。区分选好附件、已尝试提交和界面核验，不把回合结束当作发送成功。开源代码随包提供，不需安装或运行 DeepSeek Harness（0.13.6 功能分支） |
 | `/computer --auto <任务>`、`/computer --dry-run <任务>` | 优先后台操作或只读预演（0.13.6 功能分支） |
 | `/computer --quick screenshot`、`/computer --quick scroll up` 或 `down`、`/doctor computer` | 本地窗口截图摘要、单步滚动和效率统计，不调用模型（0.13.6 功能分支） |
 | `/browser`、`/team`、`/tasks` | 浏览器任务、团队协作、后台任务/子代理 |

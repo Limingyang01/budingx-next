@@ -99,16 +99,16 @@ export function registerSessionCommands(registry: CommandRegistry): void {
   registry.register({
     name: 'continue',
     kind: 'local',
-    summary: '恢复当前工作区最近的会话',
+    summary: '恢复当前工作区最近的其他会话',
     supportsNonInteractive: true,
     async run(_args, context) {
       const pick = pickFor(context)
       const choices = context.sessions?.list() ?? []
-      const latest = choices.find((entry) => entry.sessionId !== context.session.id || entry.turns > 0) ?? choices[0]
+      const latest = choices.find(entry => entry.sessionId !== context.session.id)
       if (!latest) {
         return outcomeResult({
           handled: true,
-          error: pick('当前工作区没有可恢复的会话', 'No resumable session in this workspace')
+          error: pick('当前工作区没有可恢复的其他会话', 'No other resumable session in this workspace')
         })
       }
       return outcomeResult(await resumeCommand(latest.sessionId, context, pick))

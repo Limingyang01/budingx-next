@@ -22,6 +22,7 @@ import type {
   Usage
 } from './events.js'
 import { modelToolInput, normalizeForApi } from './normalize.js'
+import { requestPressure, type UsageAnchor } from './context-pressure.js'
 import {
   billedInputTokens,
   cacheHitRate,
@@ -81,6 +82,10 @@ import type {
 import type { CommandResult } from './exec.js'
 import type { CodingTaskTracker } from './coding.js'
 import { automationScope, type AutomationScope } from './automation-scope.js'
+import {
+  desktopFailureAdvice, desktopGoalFor, desktopReviewGuide, desktopSubmissionGuide, lacksDesktopEvidence,
+  unverifiedDesktopAnswer, type DesktopGoal, type DesktopResult
+} from './desktop-result.js'
 import type { TraceAttributes, TraceHandle, Tracer } from './observability.js'
 import type {
   PermissionMode,
@@ -136,6 +141,7 @@ export type SessionOptions = {
    * 都会追加到转录，跨进程恢复只读取，不重放任何副作用。
    */
   transcript?: SessionTranscript
+  prepareRewind?: (turnIds: ReadonlySet<string>) => () => { paths: string[]; reason?: string }
   /**
    * SP005 §4：上下文预算上限（模型上下文窗口的 token 数）。
    * 未注入时不压缩，保持 SP002 起的既有行为。
@@ -247,6 +253,10 @@ type ActiveTurn = {
   desktopObservationReady?: boolean
   desktopOffers?: ComputerUsageSummary['desktopOffers']
   desktopToolErrors?: number
+  desktopGoal?: DesktopGoal
+  desktopResult?: DesktopResult
+  desktopReviewed?: boolean
+  desktopReviewPending?: boolean
   desktopInterruptions?: number
   desktopBarrier?: 'window' | 'program' | 'readback' | 'repeat'
   desktopImageCallId?: string
@@ -284,7 +294,7 @@ type ActiveTurn = {
 }
 
 type RequestScope = Pick<ActiveTurn, 'effort' | 'browserTask' | 'automation' | 'tools' | 'allowedSkillTools' |
-  'desktopPreparationFailed' | 'frozenToolNames' | 'computerMode' | 'rejectedRuns'>
+  'desktopPreparationFailed' | 'frozenToolNames' | 'computerMode' | 'rejectedRuns' | 'desktopGoal'>
 
 export type ComputerUsageSummary = {
   turnOutcome: TurnOutcome
@@ -301,6 +311,8 @@ export type ComputerUsageSummary = {
   cachedTokens?: number
   toolCalls: number
   toolErrors: number
+  desktopResult?: DesktopResult
+  reviewCount?: number
   desktopOffers?: { run: number; batch: number; clickType: number; observed: number }
   unconfirmed?: number
   unknown?: number
@@ -355,6 +367,7 @@ function windowsEfficiencyGuide(mode: ComputerMode, actions: readonly string[], 
       ? '{"action":"run","steps":[{"tool":"computer_set_value","input":{"elementId":"<字段一ID>","value":"甲"}},{"tool":"computer_set_value","input":{"elementId":"<字段二ID>","value":"乙"}}]}'
       : undefined
   return 'Windows 桌面优先一次 Computer observe（传 app 或已知 window），不要用 PowerShell 探测或控制界面。' +
+    '先核对当前标题和选中项，再检查可见列表和控件。visibleTarget 是匹配线索，核对后直达，不要对已可见的目标先搜索；重名或截断时不猜。' +
     (actions.includes('windows') ? '已确认窗口内切换条目不必反复列窗；窗口不明确或归属有变化时用 windows 重新定位。' +
       '确认候选后直接使用该项的 observe 参数，一次选窗、必要时激活并观察，不要串行 select、activate、observe。' : '') +
     '单个动作直接调用对应的 computer_* 工具，不要包进 run。只有同窗多个确定动作才用 Computer action="run"，' +
@@ -366,6 +379,9 @@ function windowsEfficiencyGuide(mode: ComputerMode, actions: readonly string[], 
     (keys && typeof keys === 'object' && Object.hasOwn(keys, 'thenKeys')
       ? '连续确定的按键单独用 computer_keypress 的 thenKeys 合并。' : '') +
     '先看回执和默认回读，有新图就直接用，不重复截图。需判断、切窗、发送或提交时单步核实。' +
+    '坐标点击或输入后需要看图时，省略 observeAfter 使用默认回读，或明确传 "screenshot"；true 只回读控件，不是截图。' +
+    '编辑区、待发区里的卡片不表示已发送。' +
+    (allows('computer_double_click') ? '确需双击时单用 computer_double_click，不用 run 合并两次点击。' : '') +
     '点击后画面不变不代表失败，不要重复点击；先核实目标状态，必要时补充只读观察。' +
     'run 参数被拒绝时不要重复试错，按错误提示改用单步。命令返回 pending 不等于完成，勿重复启动。'
 }
@@ -390,6 +406,8 @@ function computerUsage(sessionId: string, turn: ActiveTurn, turnOutcome: TurnOut
     outputTokens: sum(usage => usage.outputTokens),
     cachedTokens: sum(usage => cacheMeasuredInputTokens(usage) === undefined ? undefined : usage.cacheReadTokens),
     toolCalls: turn.desktopToolCalls ?? 0,
+    ...(turn.desktopResult && turn.desktopResult !== 'ended' && turn.desktopResult !== 'issues'
+      ? { desktopResult: turn.desktopResult, reviewCount: Number(!!turn.desktopReviewed) } : {}),
     ...(turn.desktopOffers ? { desktopOffers: { ...turn.desktopOffers } } : {}),
     ...(turn.desktopReceipts?.unconfirmed ? { unconfirmed: turn.desktopReceipts.unconfirmed } : {}),
     ...(turn.desktopReceipts?.unknown ? { unknown: turn.desktopReceipts.unknown } : {}),
@@ -566,6 +584,7 @@ export class Session {
    * context window is in use (0.5.2 context usage display).
    */
   private lastUsage?: Usage
+  private usageAnchor?: UsageAnchor
   private lastComputerUsage?: ComputerUsageSummary
   private effortReceipt?: { snapshot: TurnSnapshot; context?: string; requested: ReasoningEffort; sent: ReasoningEffort | 'omitted' }
   // 0.5.4 /cost：会话累计用量（跨回合），清空会话时重置。
@@ -579,8 +598,6 @@ export class Session {
   private cacheRevision = 0
   // SP007 RD-04：请求计时样本（首 token / 完整请求），上限 500 条逐旧淘汰。
   private readonly perfSamples: { requestMs: number; firstTokenMs?: number }[] = []
-  // 0.5.4 /rewind：回合顺序日志，用于把文件撤销对齐到对话检查点。
-  private turnLog: { turnId: string }[] = []
   private startedAt = Date.now()
   /**
    * SP005 FR-05：同一工具 + 同一参数的连续失败计数。
@@ -622,7 +639,12 @@ export class Session {
    * SP006 回归修复：同时发出 conversation_restored，让宿主把同一段历史
    * 渲染进可见转录。此前历史只进模型上下文，用户看到的是一片空白。
    */
-  restoreHistory(messages: readonly Message[]): void {
+  restoreHistory(messages: readonly Message[], changes?: import('./events.js').ChangeRecordSummary[]): void {
+    this.resetUsageWindow()
+    this.hookContext = []
+    this.compactionFailures = 0
+    this.systemContextCache = undefined
+    this.cacheRevision++
     this.effortReceipt = undefined
     this.lastComputerUsage = undefined
     this.pendingDesktopRequest = undefined
@@ -632,7 +654,7 @@ export class Session {
       ? { ...message, blocks: restoreImageBlocks(message.blocks) } : message))
     this.lastUsage = undefined
     this.cacheTracker.reset()
-    this.emit({ type: 'conversation_restored', messages: this.publicHistory })
+    this.emit({ type: 'conversation_restored', messages: this.publicHistory, ...(changes ? { changes } : {}) })
   }
 
   /** 会话标识（可被 /resume 切换，见 adoptIdentity）。 */
@@ -662,24 +684,42 @@ export class Session {
   }
 
   /** 0.5.4 /rewind：对话检查点（用户消息）列表，供选择面板使用。 */
-  get rewindCheckpoints(): { id: string; text: string; index: number }[] {
-    const out: { id: string; text: string; index: number }[] = []
+  get rewindCheckpoints() {
+    const out: { id: string; text: string; index: number; conversationOnly: boolean }[] = []
     this.messages.forEach((message, index) => {
-      if (message.role !== 'user') return
+      if (message.role !== 'user' || message.notificationDisplay || isRuntimeContextMessage(message)) return
       const text = message.blocks.map((block) => (block as { text?: string }).text ?? '').join(' ').trim()
-      if (text) out.push({ id: message.id, text, index })
+      if (text) out.push({ id: message.id, text, index, conversationOnly: !message.checkpointTurnId || !this.options.prepareRewind })
     })
     return out
   }
 
-  /**
-   * 0.5.4 /rewind：把对话回滚到指定用户消息之前（不含该消息），
-   * 返回需撤销文件的回合数。只回滚转录与内存历史，不回滚外部副作用（D4）。
-   */
-  rewindTo(messageId: string): { ok: boolean; removedTurns: number; removedMessages: number } {
-    const index = this.messages.findIndex((message) => message.id === messageId)
-    if (index < 0) return { ok: false, removedTurns: 0, removedMessages: 0 }
+  rewindTo(messageId: string) {
+    const failed = (reason: string) => ({ ok: false as const, reason, removedTurns: 0, removedMessages: 0 })
+    if (this.isBusy || this.activeTurn || this.queue.length || this.planMode.active) return failed('busy')
+    const target = this.rewindCheckpoints.find(entry => entry.id === messageId)
+    if (!target) return failed('invalid')
+    const { index, conversationOnly } = target
     const kept = this.messages.slice(0, index)
+    const removed = this.messages.slice(index)
+    const turnIds = new Set(removed.flatMap(message => message.checkpointTurnId ? [message.checkpointTurnId] : []))
+    let undo: ReturnType<NonNullable<SessionOptions['prepareRewind']>> | undefined
+    try {
+      undo = this.options.prepareRewind?.(conversationOnly ? new Set<string>() : turnIds)
+    } catch (error) {
+      return failed(error instanceof Error ? error.message : 'checkpoint')
+    }
+    if (this.options.transcript && !appendTranscript(this.options.transcript, {
+      type: 'compaction', reason: 'rewind', ts: new Date().toISOString(), turnId: 'rewind-' + randomUUID(),
+      droppedIds: removed.map(message => message.id), order: kept.map(message => message.id), synthetic: []
+    }).ok) return failed('storage')
+    const files = undo?.()
+    this.usageAnchor = undefined
+    this.previousAutomation = undefined
+    this.transferToAssistant = false
+    this.lastComputerUsage = undefined
+    this.hookContext = []
+    this.cacheRevision++
     this.pendingDesktopRequest = undefined
     const removedMessages = this.messages.length - kept.length
     this.messages.splice(0, this.messages.length, ...kept)
@@ -693,10 +733,8 @@ export class Session {
       }))
       .filter((entry) => entry.text.trim().length > 0)
     this.emit({ type: 'conversation_rewound', entries, removedCount: removedMessages })
-    const userIndex = kept.filter((message) => message.role === 'user' && !isRuntimeContextMessage(message)).length
-    const removedTurns = Math.max(0, this.turnLog.length - userIndex)
-    this.turnLog.splice(userIndex)
-    return { ok: true, removedTurns, removedMessages }
+    return { ok: true as const, removedTurns: turnIds.size, removedMessages, conversationOnly,
+      paths: [...new Set(files?.paths)], fileError: files?.reason }
   }
 
   /**
@@ -711,15 +749,23 @@ export class Session {
       this.options.contextBudget?.reservedOutputTokens
     )
     const messages = [...this.messages]
-    const before = budget.estimate({ messages, ...shape })
-    if (this.isBusy) return { ok: false, before, after: before, message: '请等待当前回合结束后再压缩' }
+    if (this.isBusy) {
+      const before = budget.estimate({ messages, ...shape })
+      return { ok: false, before, after: before, message: '请等待当前回合结束后再压缩' }
+    }
+    const snapshot = shape.maxTokens > 0 ? this.options.resolveSnapshot?.() : undefined
+    const scope = { effort: this.requestedEffort(), computerMode: 'normal' as const }
+    const prefix = snapshot && this.buildRequestPrefix(snapshot, scope)
+    const normalize = (history: Message[]) => normalizeForApi(history, undefined, snapshot?.capabilities.vision)
+    const estimate = snapshot && prefix ? requestPressure({ ...prefix, messages: [...prefix.messages, ...normalize(messages)] },
+      snapshot, this.options.resolveEffortContext?.(), messages, normalize, this.usageAnchor).estimate : undefined
+    const before = budget.estimate({ messages, ...shape, estimate })
     if (messages.length === 0) return { ok: false, before, after: before, message: '没有可压缩的历史' }
     const preserved = this.preservedItems()
     if (instruction && instruction.trim()) {
       preserved.push({ kind: 'constraint', id: 'compact-instruction', text: instruction.trim(), reason: '用户自定义压缩指令' })
     }
-    const snapshot = shape.maxTokens > 0 ? this.options.resolveSnapshot?.() : undefined
-    const input = { messages, ...shape, force: true, includeCompletedHistory: snapshot !== undefined }
+    const input = { messages, ...shape, estimate, force: true, includeCompletedHistory: snapshot !== undefined }
     const probe = budget.compact(input, preserved)
     if (!probe.compacted || !probe.replacedRange) {
       return { ok: false, before, after: before, message: '没有可压缩的历史' }
@@ -731,7 +777,7 @@ export class Session {
       const summaryText = await this.generateCompactionSummary({
         provider: this.options.resolveProvider?.() ?? this.options.provider,
         snapshot,
-        scope: { effort: this.requestedEffort(), computerMode: 'normal' },
+        scope,
         dropped: messages.slice(probe.replacedRange.from, probe.replacedRange.to + 1),
         signal: new AbortController().signal,
         instruction,
@@ -1388,7 +1434,6 @@ export class Session {
     this.options.toolSearch?.state.discovered.clear()
     this.options.transcript = transcript
     this.currentId = id
-    this.startedAt = Date.now()
     this.sessionStartHooked = false
     this.approvalForMemory = undefined
     this.approvedPlanCheck = undefined
@@ -1414,17 +1459,22 @@ export class Session {
     return { ok: true }
   }
 
+  private resetUsageWindow(): void {
+    this.usageAnchor = undefined
+    this.startedAt = Date.now()
+    this.totalUsage = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 }
+    this.measuredCache = { input: 0, read: 0 }
+    this.perfSamples.length = 0
+  }
+
   private resetConversation(sessionId?: string): void {
-    this.turnLog.length = 0
+    this.resetUsageWindow()
     this.hookContext = []
     this.previousAutomation = undefined
     this.transferToAssistant = false
     this.effortReceipt = undefined
     this.lastUsage = undefined
     this.lastComputerUsage = undefined
-    this.totalUsage = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 0 }
-    this.measuredCache = { input: 0, read: 0 }
-    this.perfSamples.length = 0
     this.cacheTracker.reset()
     this.cacheRevision++
     this.systemContextCache = undefined
@@ -1712,7 +1762,10 @@ export class Session {
         (!automationScope(userText) && this.transferToAssistant))
       this.previousAutomation = computerOnly ? undefined : automation
     }
+    const goal = computerMode !== 'dry-run' && !queued?.notification && !options?.browserTask
+      ? desktopGoalFor(resumedTransfer ?? userText) : undefined
     const turn: ActiveTurn = {
+      desktopGoal: goal && this.options.resolveComputerCapability?.().platform === 'Windows' ? goal : undefined,
       computerMode,
       hookContext: this.hookContext,
       requestUsage: [],
@@ -1740,7 +1793,6 @@ export class Session {
     turn.frozenToolNames = new Set(this.toolsForTurn(turn)
       .filter((tool) => !turn.humanRequest || tool.availableForRequest?.(turn.humanRequest) !== false)
       .map((tool) => tool.name))
-    this.turnLog.push({ turnId: turn.id })
     turn.traceRoot = this.traceBegin('agent.run', {
       'session.id': this.id,
       'turn.id': turn.id,
@@ -1792,6 +1844,7 @@ export class Session {
     const computerReady = () => snapshot.capabilities.tools && this.computerReady()
     this.setState('requesting')
     const userMessage = this.userMessage(userText, options)
+    if (!queued?.notification) userMessage.checkpointTurnId = turn.id
     if (desktopAllowed && this.options.prepareComputerTools && computerReady()) {
       try {
         const prepared = await this.options.prepareComputerTools(turn.controller.signal, {
@@ -1918,6 +1971,7 @@ export class Session {
       type: 'message',
       ts: new Date().toISOString(),
       id: message.id,
+      ...(message.checkpointTurnId ? { checkpointTurnId: message.checkpointTurnId } : {}),
       ...(parentId ? { parentId } : {}),
       role: message.role,
       blocks: message.blocks,
@@ -1979,7 +2033,7 @@ export class Session {
    * 再带着摘要执行压缩（摘要作为一条消息保留在压缩边界）。模型摘要失败时
    * 回退到确定性裁剪，保证绝不卡死。压缩仍保留约束/计划/工具状态。
    */
-  private async autoCompact(turn: ActiveTurn, snapshot: TurnSnapshot): Promise<void> {
+  private async autoCompact(turn: ActiveTurn, snapshot: TurnSnapshot, measure: (messages: Message[]) => number): Promise<void> {
     const budget = this.budget
     if (!budget) return
     const shape = normalizeBudget(
@@ -1989,7 +2043,8 @@ export class Session {
     // 没有真实预算（宿主未接入窗口）时不压缩：此时阈值恒为 1，任何历史都会
     // 触发一次「压缩」，既无意义又会反复消耗模型摘要请求。
     if (!(shape.maxTokens > 0)) return
-    const estimate = budget.estimate({ messages: this.messages, ...shape })
+    const input = { messages: this.messages, ...shape, estimate: measure }
+    const estimate = budget.estimate(input)
     const trigger = triggerTokens({ messages: this.messages, ...shape })
     if (estimate <= trigger) {
       this.compactionFailures = 0
@@ -2006,7 +2061,7 @@ export class Session {
     }
     const preserved = this.preservedItems()
     // 探测将被裁剪的区间，交给模型生成摘要（对齐参考仓先摘要后压缩）。
-    const probe = budget.compact({ messages: this.messages, ...shape }, preserved)
+    const probe = budget.compact(input, preserved)
     let summaryText: string | undefined
     if (probe.compacted && probe.replacedRange) {
       const dropped = this.messages.slice(probe.replacedRange.from, probe.replacedRange.to + 1)
@@ -2022,7 +2077,7 @@ export class Session {
       })
     }
     const result = budget.compact(
-      { messages: this.messages, ...shape, ...(summaryText ? { summaryText } : {}) },
+      { ...input, ...(summaryText ? { summaryText } : {}) },
       preserved
     )
     if (!result.compacted) {
@@ -2119,6 +2174,7 @@ export class Session {
    * 只写内存会让跨进程恢复退回压缩前的历史，等于把压缩静默撤销。
    */
   private applyCompaction(turnId: string, result: CompactionResult, estimatedBefore: number): void {
+    this.usageAnchor = undefined
     this.messages.splice(0, this.messages.length, ...result.messages)
     // The prior request measured the context before compaction. Keep the cumulative totals.
     this.lastUsage = undefined
@@ -2175,9 +2231,7 @@ export class Session {
     return true
   }
 
-  private buildRequest(snapshot: TurnSnapshot, turn: ActiveTurn): ChatRequest {
-    // SP009 0.9.1：压缩已在 runTurn 里以异步 autoCompact 完成（模型摘要），
-    // 这里直接取当前消息，不再做同步压缩。
+  private prepareRequest(snapshot: TurnSnapshot, turn: ActiveTurn): ChatRequest {
     const request = this.buildRequestPrefix(snapshot, turn)
     request.signal = turn.controller.signal
     // Append runtime context after the tool results so earlier wire messages
@@ -2225,8 +2279,11 @@ export class Session {
       this.messages.push(context)
       this.recordMessage(context)
     }
-    request.messages = request.messages.concat(
-      normalizeForApi(this.messagesForTurn(turn),
+    return request
+  }
+
+  private requestHistory(snapshot: TurnSnapshot, turn: ActiveTurn, messages: Message[], notify: boolean) {
+    const request = { messages: normalizeForApi(messages,
         turn.provider.preserveToolReasoning?.(snapshot.model)
         ? (message) => {
             const source = this.reasoningSource.get(message)
@@ -2234,8 +2291,7 @@ export class Session {
               source.model === snapshot.model &&
               source.baseUrlHost === snapshot.baseUrlHost
           }
-        : undefined, snapshot.capabilities.vision, turn.desktopInputs)
-    )
+        : undefined, snapshot.capabilities.vision, turn.desktopInputs) }
     // SP007 MM-09：单请求媒体上限 100，超出丢最旧并可见提示（不静默丢弃）。
     {
       const MAX_MEDIA = 100
@@ -2258,7 +2314,7 @@ export class Session {
             return true
           })
         }
-        this.emit({
+        if (notify) this.emit({
           type: 'notice',
           level: 'warning',
           code: 'image_rejected',
@@ -2266,7 +2322,7 @@ export class Session {
         })
       }
     }
-    return request
+    return request.messages
   }
 
   private messagesForTurn(turn: ActiveTurn): Message[] {
@@ -2370,11 +2426,13 @@ export class Session {
                 parameters: { ...tool.parameters, properties: { ...properties, action } } }
             }
           }
-          return {
-            name: tool.name,
-            parameters: tool.parameters ?? { type: 'object', properties: {} },
-            description
+          const parameters = tool.parameters ?? { type: 'object', properties: {} }
+          if (scope.desktopGoal && tool.desktopTool && ['computer_click','computer_invoke','computer_keypress'].includes(tool.name)) {
+            const submit = { type: 'boolean', description: '只有最终提交动作才标 true。不能用于选文件或导航，不授予权限，不证明成功。' }
+            return { name: tool.name, description,
+              parameters: { ...parameters, properties: { ...parameters.properties as object, submit } } }
           }
+          return { name: tool.name, parameters, description }
         })
       if (scope.desktopPreparationFailed) {
         request.messages.push({ role: 'system', content: '本轮桌面工具准备失败，禁止改用其他工具操作桌面。' })
@@ -2384,7 +2442,7 @@ export class Session {
         const efficient = computerCapability?.platform === 'Windows' && actions.includes('observe') && actions.includes('run')
         const guide = fallbackToSingle(scope) ? singleActionGuide :
           efficient ? windowsEfficiencyGuide(scope.computerMode, actions, request.tools) : ''
-        request.messages.push({ role: 'system', content: guide + desktopGuide })
+        request.messages.push({ role: 'system', content: guide + desktopGuide + (scope.desktopGoal ? desktopSubmissionGuide : '') })
       }
     }
     return request
@@ -2436,8 +2494,22 @@ export class Session {
         break
       }
       if (iteration > 1) this.injectQueued(turn)
-      // SP009 0.9.1：请求前按需自动压缩（模型摘要，对齐参考仓）。
-      if (turn.computerMode === 'normal') await this.autoCompact(turn, snapshot)
+      const prefix = this.prepareRequest(snapshot, turn)
+      const normalize = (messages: Message[]) => this.requestHistory(snapshot, turn, messages, false)
+      const compose = () => {
+        const history = this.messagesForTurn(turn)
+        const request = { ...prefix, messages: [...prefix.messages, ...this.requestHistory(snapshot, turn, history, true)] }
+        if (turn.desktopReviewPending) request.messages.push({ role: 'system', content: desktopReviewGuide })
+        const pressure = turn.computerMode === 'normal' && this.budget && (this.options.contextBudget?.maxTokens ?? 0) > 0
+          ? requestPressure(request, snapshot, effortContext, history, normalize, this.usageAnchor) : undefined
+        return { request, pressure }
+      }
+      let { request, pressure } = compose()
+      if (pressure) {
+        const revision = this.cacheRevision
+        await this.autoCompact(turn, snapshot, pressure.estimate)
+        if (revision !== this.cacheRevision) ({ request, pressure } = compose())
+      }
       if (turn.controller.signal.aborted) {
         outcome = 'cancelled'
         break
@@ -2477,10 +2549,11 @@ export class Session {
       let firstToolMs: number | undefined
       let thinkingBytes = 0
       let desktopOffered = false
+      let heldText = ''
       const diagnostics: NonNullable<ChatRequest['diagnostics']> = {}
 
       try {
-        const request = this.buildRequest(snapshot, turn)
+        turn.desktopReviewPending = false
         request.diagnostics = diagnostics
         // Never capture the provider wire body: it may include system prompts,
         // reasoning, media, private tool arguments and previous conversations.
@@ -2523,13 +2596,11 @@ export class Session {
                 firstDeltaAt = Date.now()
                 firstDeltaKind = 'text'
               }
-              appendStreamBlock(assistant.blocks, 'text', event.text)
-              this.emit({
-                type: 'text_delta',
-                turnId: turn.id,
-                messageId: assistant.id,
-                text: event.text
-              })
+              if (turn.desktopGoal && (desktopOffered || turn.desktopToolCalls)) heldText += event.text
+              else {
+                appendStreamBlock(assistant.blocks, 'text', event.text)
+                this.emit({ type: 'text_delta', turnId: turn.id, messageId: assistant.id, text: event.text })
+              }
               this.setState('streaming')
               break
             case 'thinking_delta':
@@ -2590,6 +2661,7 @@ export class Session {
               turn.requestUsage[usageIndex] = modelUsage
               usage = modelUsage
               this.lastUsage = modelUsage
+              if (pressure) this.usageAnchor = pressure.anchor(modelUsage)
               if (modelUsage) this.accumulateModelUsage(modelUsage)
               const observation = this.cacheTracker.observe({
                 systemKey: hashKey(JSON.stringify(request.messages.filter((message) => message.role === 'system'))),
@@ -2752,6 +2824,22 @@ export class Session {
           retryable: false
         }
         break
+      }
+      if (turn.desktopGoal && (heldText || !calls.length && turn.desktopToolCalls)) {
+        if (calls.some(call => desktopToolName(call.name))) turn.desktopResult ??= 'unverified'
+        if (lacksDesktopEvidence(turn.desktopResult, heldText)) {
+          if (!calls.length && finishReason === 'stop' && !turn.desktopReviewed && iteration < maxIterations &&
+              turn.desktopResult === 'prepared' && turn.desktopObservationReady && !turn.controller.signal.aborted) {
+            turn.desktopReviewed = turn.desktopReviewPending = true
+            turn.assistant = undefined
+            continue
+          }
+          heldText = calls.length ? '' : unverifiedDesktopAnswer(turn.desktopResult!, /[\u3400-\u9fff]/.test(turn.userText))
+        }
+        if (heldText) {
+          appendStreamBlock(assistant.blocks, 'text', heldText)
+          this.emit({ type: 'text_delta', turnId: turn.id, messageId: assistant.id, text: heldText })
+        }
       }
       if (calls.length > 0) {
         for (const call of calls) {
@@ -3317,6 +3405,13 @@ export class Session {
       const toolContext: ToolContext = {
         computerMode: turn.computerMode,
         desktopEfficiency: handler.desktopTool ? turn.computerMode !== 'dry-run' : undefined,
+        desktopGoal: handler.desktopTool && !macDesktop ? turn.desktopGoal : undefined,
+        desktopProgress: handler.desktopTool && !macDesktop && turn.desktopGoal ? state => {
+          if (desktopClosed()) return
+          turn.desktopResult = state
+          diagnostic({ desktopResult: state })
+        } : undefined,
+        desktopVisibleMatch: handler.desktopTool ? match => diagnostic({ desktopVisibleMatch: match }) : undefined,
         desktopCommand: call.name === 'PowerShell' && turn.computerMode === 'normal' && !userApproved && !turn.allowedSkillTools &&
           owner.permissionMode === 'full_access' && (turn.desktopToolCalls ?? 0) > (turn.desktopToolErrors ?? 0) &&
           this.options.resolveComputerCapability?.().platform === 'Windows',
@@ -3504,6 +3599,8 @@ export class Session {
       }
       if (handler.desktopTool) {
         turn.desktopToolCalls = (turn.desktopToolCalls ?? 0) + 1
+        if (!macDesktop && this.options.resolveComputerCapability?.().platform === 'Windows')
+          turn.desktopResult ??= turn.desktopGoal ? 'unverified' : 'ended'
         const pending = this.pendingToolCalls.get(call.id)
         if (pending && (this.options.resolveComputerCapability || handler.redactInput)) pending.privateResult = true
       }
@@ -3593,6 +3690,11 @@ export class Session {
           '）。先判断上一步是否生效，禁止重放结果不明的动作。后续独立操作请依据新图使用 coordinateSpace="image"。'
       }
       if (handler.desktopTool) turn.desktopToolErrors = (turn.desktopToolErrors ?? 0) + 1
+      if (handler.desktopTool && !macDesktop && /^BUDINGX_COMPUTER_(004|005|006|015|016|018)$/.test(errorCode)) {
+        const advice = desktopFailureAdvice(errorCode, desktopReceipt, images.length > 0)
+        content += '\n' + advice.text
+        diagnostic({ desktopRecoveryAdvice: advice.recovery })
+      }
       const windowsClick = handler.desktopTool && call.name === 'computer_click' &&
         this.options.resolveComputerCapability?.().platform === 'Windows'
       const covered = windowsClick && errorCode === 'BUDINGX_COMPUTER_016'
@@ -3939,6 +4041,12 @@ export class Session {
       this.limitSkillTools(turn, item.options?.allowedSkillTools)
       if (!item.notification) {
         turn.humanRequest = item.text
+        if (!turn.browserTask && this.options.resolveComputerCapability?.().platform === 'Windows') {
+          turn.desktopGoal = desktopGoalFor(item.text)
+          turn.desktopReviewPending = false
+          if (turn.desktopToolCalls && !['unknown', 'attempted'].includes(turn.desktopResult ?? ''))
+            turn.desktopResult = turn.desktopGoal ? 'unverified' : 'ended'
+        }
         turn.resumedTransfer = undefined
         turn.transferRecovery = 'ineligible'
       }
@@ -4064,6 +4172,8 @@ export class Session {
     }
 
     const sessionId = this.id
+    if (turn.desktopResult === 'ended' && (turn.desktopToolErrors || turn.desktopInterruptions ||
+        turn.desktopReceipts?.unknown || turn.desktopReceipts?.unconfirmed)) turn.desktopResult = 'issues'
     if (turn.desktopToolCalls) this.lastComputerUsage = computerUsage(sessionId, turn, outcome)
     this.setState('idle')
     if ((turn.desktopToolCalls ?? 0) > 0 || (turn.desktopToolErrors ?? 0) > 0) {
@@ -4076,6 +4186,8 @@ export class Session {
         : (turn.desktopToolCalls ?? 0) > 0 ? 'returned' : 'none'
       this.traceAttributes(turn.traceRoot, {
         'langfuse.observation.metadata.desktopModelOutcome': outcome,
+        ...(turn.desktopResult ? { 'langfuse.observation.metadata.desktopResult': turn.desktopResult,
+          'langfuse.observation.metadata.desktopReviewCount': Number(!!turn.desktopReviewed) } : {}),
         'langfuse.observation.metadata.desktopExecutionOutcome': execution,
         'langfuse.observation.metadata.desktopToolCalls': turn.desktopToolCalls ?? 0,
         'langfuse.observation.metadata.desktopToolErrors': errors,
@@ -4121,6 +4233,7 @@ export class Session {
       finishedAt: Date.now(),
       turnId: turn.id,
       outcome,
+      ...(turn.desktopResult ? { desktopResult: turn.desktopResult } : {}),
       ...(error ? { error } : {}),
       ...(restoreText ? { restoreText } : {}),
       // SP005 FR-07：存储写失败与模型失败是两件事，

@@ -39,7 +39,7 @@ const windowActions = new Set(['activate_window', 'close_window', 'move_window']
 const batchReserved = new Set([
   'steps', 'batch', 'action', 'app', 'window', 'windowId', 'hwnd', 'pid', 'target',
   'nativeWindowHandle', 'processId', 'windowTitle', 'activate', 'browserTab', 'desktop',
-  'observationToken', 'treeDeltaBase'
+  'observationToken', 'treeDeltaBase', 'submit'
 ])
 
 function hasBatchOverride(fields: Record<string, unknown>): boolean {

@@ -3,6 +3,7 @@
 import type { ChangeRecordSummary, SessionEvent } from './events.js'
 import type { CommandResult } from './exec.js'
 import type { PermissionMode, ToolCapability } from './permissions.js'
+import type { DesktopGoal, DesktopProgress } from './desktop-result.js'
 
 export function sliceToolOutput(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text
@@ -47,9 +48,13 @@ export type DesktopEfficiencyResult = {
   stoppedIndex?: number
   readbackMode?: 'compact' | 'full' | 'screenshot'
   automaticReadback?: boolean
+  readbackFailure?: 'target_changed' | 'observation_required' | 'incomplete_observation' | 'readback_failed' | 'target_denied' | 'capture_failed'
 }
 
 export type ToolContext = {
+  desktopGoal?: DesktopGoal
+  desktopProgress?(state: DesktopProgress): void
+  desktopVisibleMatch?(result: 'unique' | 'ambiguous'): void
   computerMode?: ComputerMode
   desktopEfficiency?: boolean
   desktopCommand?: boolean

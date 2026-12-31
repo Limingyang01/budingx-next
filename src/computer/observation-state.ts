@@ -51,6 +51,24 @@ export class ObservationState {
   }
 
   element(id: string) { return this.elements.get(id) }
+  visibleTarget(request: string) {
+    if (this.incomplete || !request || this.scopedFind) return
+    const source = request.normalize('NFC').toLowerCase()
+    let match: string | undefined
+    for (const [id, element] of this.elements) {
+      if (element.isOffscreen !== false || element.isPassword || element.isEnabled !== true ||
+          !['ListItem','TreeItem','DataItem','TabItem','MenuItem','Button','Hyperlink'].includes(element.controlType ?? '') ||
+          typeof element.name !== 'string') continue
+      const name = element.name.normalize('NFC').trim().toLowerCase()
+      if (name.length < 2 || name.length > 120 || !source.includes(name) || /…|\.\.\./.test(name)) continue
+      const offset = source.indexOf(name)
+      if (/^[a-z0-9_]/.test(name) && /[a-z0-9_]$/.test(source.slice(0, offset)) ||
+          /[a-z0-9_]$/.test(name) && /^[a-z0-9_]/.test(source.slice(offset + name.length))) continue
+      if (match || !runtimeId.test(id)) return 'ambiguous'
+      match = id
+    }
+    return match
+  }
   inspectFocus(element: ElementInfo | undefined, expected: unknown) {
     this.focusedId = undefined
     if (element?.hasKeyboardFocus !== true || element.isEnabled !== true || element.isOffscreen || element.isPassword ||

@@ -28,6 +28,7 @@ export type TranscriptRecord =
       type: 'message'
       ts: string
       id: string
+      checkpointTurnId?: string
       parentId?: string
       role: Message['role']
       blocks: MessageBlock[]
@@ -56,7 +57,7 @@ export type TranscriptRecord =
     }
   | {
       type: 'compaction'
-      reason?: 'clear'
+      reason?: 'clear' | 'rewind'
       ts: string
       turnId: string
       /** Message ids removed by this compaction. */

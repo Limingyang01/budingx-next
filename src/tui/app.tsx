@@ -123,13 +123,19 @@ type DiffDialog = {
 export const COMMAND_NAMES = [
   'help',
   'models',
+  'model',
+  'config',
   'allowed-tools',
+  'permission',
+  'rules',
   'diff',
+  'undo',
   'rewind',
   'denials',
   'new',
   'clear',
   'resume',
+  'continue',
   'sessions',
   'fork',
   'rename',
@@ -879,7 +885,7 @@ export function App({
       if (record.turnId && !ids.includes(record.turnId)) ids.push(record.turnId)
     }
     return ids
-  }, [frame.changes.length, permissionHandles])
+  }, [frame.changes, permissionHandles, session.id])
   const sourceList = ['current', ...(gitAvailable ? ['git'] : []), ...turnIds]
   const sourceLabel = (source: string) =>
     source === 'current'
@@ -2003,9 +2009,21 @@ export function App({
     return <RewindPicker context={{ ...context, session }} input={managerInput} onPick={(id) => {
       const done = managerDone.current; setRewindOpen(false); managerDone.current = undefined; done?.()
       const result = session.rewindTo(id)
-      let undone = 0
-      for (let i = 0; i < result.removedTurns; i++) { const o = context.permission?.undo(); if (o?.undone) undone++; else break }
-      setHint(pick(`已回滚 ${result.removedMessages} 条消息，撤销 ${undone} 个回合的文件改动`, `Rewound ${result.removedMessages} messages, undone ${undone} turns of file changes`))
+      if (!result.ok) {
+        const reasons: Record<string, string> = {
+          conflict: pick('文件已被外部修改', 'Files changed externally'),
+          storage: pick('无法保存回退边界', 'Cannot save rewind boundary'),
+          checkpoint: pick('文件检查点缺失、损坏或属于其他工作树', 'File checkpoint missing, damaged or in another worktree'),
+          permission: pick('当前权限不允许撤销文件', 'File undo denied by policy'),
+          busy: pick('请等待任务结束并检查会话写锁', 'Wait for idle and check the session lock')
+        }
+        setHint(pick('未回退：', 'Rewind blocked: ') + (reasons[result.reason] ?? result.reason))
+        return
+      }
+      const detail = result.conversationOnly ? pick('仅对话，未撤销文件', 'Conversation only, files unchanged')
+        : result.fileError ? pick('文件撤销未完整完成：', 'File undo incomplete: ') + result.fileError
+        : pick(`已撤销 ${result.paths.length} 个文件`, `Restored ${result.paths.length} files`)
+      setHint(pick(`已回退 ${result.removedMessages} 条消息，`, `Rewound ${result.removedMessages} messages. `) + detail)
     }} close={(notice) => {
       const done = managerDone.current; setRewindOpen(false); setHint(notice ?? ''); managerDone.current = undefined; done?.()
     }} />

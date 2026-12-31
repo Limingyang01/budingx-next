@@ -553,6 +553,12 @@
 - [x] 在回合边界同步追加清空标记，复用消息重建入口，区分当前上下文与历史用量。验证写锁、会话身份、派生和人工核对记录。
 - [x] 复测 CLI 真实进程与回环请求；另记录本轮用户桌面任务的工具链和结论，不操作真实应用。见[验收记录](../evidence/efficiency-baseline.md)。
 
+## 桌面完成与恢复（AC-20）
+
+- [x] 先重放待发误报、失败回读和窗口切换，再验证只读恢复、守卫及无重复派发。
+- [x] 对照实际工具契约，分别验证可见目标、连续操作、未核验文案与可信状态变更。
+- [x] 跑定向测试、隔离 Windows、脚本任务、脱敏回查及全量回归，记录验证范围。
+
 ## 实际实施与验证入口
 
 - Task 3–7 共用 `src/computer/windows-mcp.ts`、`src/computer/observation-state.ts` 与 `src/computer/test/efficiency-host.test.mjs`。紧凑回读复用随包引擎的增量游标；运行时不新增独立观察引擎。Auto 串行批次锁定后台目标，只有合格的 Windows RuntimeId 能写入，事件竞争、截断、未确认和回读工具不可用时安全停止。
@@ -566,3 +572,9 @@
 - 类型/接口一致：`ComputerMode`、`ObserveAfter`、`BatchStep`、`EfficiencyCounters`、`ParsedComputerCommand`、`ComputerQuickRequest`、`QuickScrollGate`、`EfficiencyRun` 在各任务 Consumes/Produces 中同名；实现时如改名需同步设计与测试。
 - 步骤可执行性：每任务先写失败测试、确认失败、实现、复跑、提交；真机/live 缺环境时标 UNVERIFIED，不伪造 PASS。
 - 风险写入：计划注明的 6 个 Review Focus 每个都有落点测试（Task 6/5/4/7/8+9/11）。
+
+## 会话复核（AC-21）
+
+- [x] 用真实临时工作区复现恢复、回退、写失败、外改与统计串账，对照新建和派生隔离。
+- [x] 保存回合映射和私有快照，重放边界，校验权限和整组指纹，再测跨进程和旧记录。
+- [x] 验证请求增量与完整表面压力、命令发现和输出，跑全量与隔离回环，更新说明书。

@@ -10,6 +10,7 @@ import { COMPUTER_ERROR } from '../../tui/dist/computer/errors.js'
 import { WINCU_PREFIX } from '../../tui/dist/computer/wincu.js'
 import { createWincuConnector } from '../../tui/dist/tui/computer-mcp.js'
 import { McpClient } from '../../tui/dist/tui/mcp/client.js'
+import { McpError } from '../../tui/dist/tui/mcp/types.js'
 import { backgroundDesktopArgs, startBackgroundDesktop } from '../engine/mcp/background-desktop.mjs'
 
 const target = { hwnd: '41', pid: 37 }
@@ -26,6 +27,21 @@ async function recordCalls(context) {
   const connection = await createWincuConnector(tmpdir())()
   return { calls, connection }
 }
+
+test('AC20 connector classifies pre-dispatch refusals without retaining raw details', async context => {
+  let fault
+  context.mock.method(McpClient, 'connect', async () => ({
+    tools: [], callTool: async () => { throw new McpError('BUDINGX_MCP_TOOL_ERROR', fault + ' PRIVATE', true) }
+  }))
+  const connection = await createWincuConnector(tmpdir())()
+  for (const [token, reason] of [['INVALID_ARGUMENTS: arguments.value','invalid_parameters'],
+    ['BUDINGX_BACKGROUND_NOT_EDITABLE','background_not_editable'],['BUDINGX_SCOPE_DENIED','scope_denied'],
+    ['other','engine_refused']]) {
+    fault = token
+    await assert.rejects(connection.callTool(setValue, { ...input, _budingx_target: target }),
+      error => error.diagnosticReason === reason && error.code === COMPUTER_ERROR.NOT_DISPATCHED && !error.message.includes('PRIVATE'))
+  }
+})
 
 test('only host metadata opts in to strict background set_value; normal writes are unchanged', async context => {
   const { calls, connection } = await recordCalls(context)

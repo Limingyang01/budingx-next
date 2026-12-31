@@ -186,6 +186,47 @@ test('a restricted desktop task keeps project instructions but does not request 
   assert.match(instructions(run.requests[1]), /project rules catalog/)
 })
 
+test('AC20 Windows submit controls are scoped to explicit user goals and reports require more than observation', async context => {
+  for (const [text, guarded] of [['把附件发给对方',true],['请上传文档',true],['submit the form',true],
+    ['保存这份文档',true],['publish this entry',true],['填写但不要提交',false],['do not send this email',false],
+    ['查看已发送邮件',false],['浏览列表',false],['修复发送失败的 bug',false],['为什么没发送成功',false],
+    ['实现上传组件',false],['implement the save button',false],['查看上次提交记录',false]]) {
+    const run = fixture(context, [{ calls: [['Computer','observe']] }, { reply: '已完成。' }], windows)
+    const final = await run.submit(text)
+    const request = run.requests[0]
+    const tool = request.tools.find(item => item.name === 'computer_click')
+    assert.equal(!!tool.parameters.properties.submit, guarded, text)
+    assert.match(instructions(request), /编辑区.*不.*已发送/)
+    assert.match(instructions(request), /省略 observeAfter.*screenshot/)
+    assert.equal(final.desktopResult, guarded ? 'unverified' : 'ended')
+    const reply = run.events.filter(item => item.type === 'text_delta').map(item => item.text).join('')
+    assert.equal(reply.includes('已完成'), !guarded)
+  }
+})
+
+test('AC20 keep truthful progress, failure and clarification, but filter unsupported success', async context => {
+  for (const reply of ['已完成选择，但尚未发送。','找不到目标窗口。','请先登录。','文件已选中，请确认。','I have not completed the upload.']) {
+    const run = fixture(context, [{ calls: [['Computer','observe']] }, { reply }], windows)
+    await run.submit('上传这份文件')
+    assert.equal(run.events.filter(item => item.type === 'text_delta').map(item => item.text).join(''), reply)
+  }
+})
+
+test('AC20 explicit Windows failure receipts expose next safe action, not raw native details', async context => {
+  for (const [code, status] of [['004','not_attempted'],['015','not_dispatched'],['016','unknown']]) {
+    const run = fixture(context, [{ calls: ['computer_click'] },{}], { ...windows, onDesktop(name, input, owner) {
+      if (status !== 'not_attempted') owner.desktopReceipt({ status })
+      throw Object.assign(new Error('fixture'), { code: 'BUDINGX_COMPUTER_' + code })
+    } })
+    const outcome = await run.submit('定位目标')
+    const receipt = run.events.find(event=>event.type === 'tool_result').content
+    assert.match(receipt, new RegExp('"dispatch":"' + status + '"'))
+    assert.match(receipt, /"recovery":/)
+    assert.match(receipt, /不要重放|禁止重放/)
+    assert.equal(outcome.desktopResult, 'issues')
+  }
+})
+
 test('Windows run examples and key sequences respect a restricted skill tool set', async context => {
   const run = fixture(context, [{ calls: [['Computer', 'observe']] }, {}], windows)
   await run.submit('填写表单', { allowedSkillTools: ['Computer', 'computer_set_value', 'computer_snapshot'] })

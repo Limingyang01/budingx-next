@@ -1,4 +1,5 @@
 import type { ToolResult } from '../core/tools.js'
+import { desktopResultLabel, type DesktopResult } from '../core/desktop-result.js'
 import { formatCacheHitPercent } from '../core/prompt-cache.js'
 import { createEfficiencyCounters, type ComputerMode } from './efficiency.js'
 
@@ -30,6 +31,7 @@ export function formatEfficiencyReport(host?: TaskCounters, usage?: {
   unchangedClicks?: number; reusedImages?: number; blockedClicks?: number
   desktopOffers?: { run: number; batch: number; clickType: number; observed: number }
   unconfirmed?: number; unknown?: number
+  desktopResult?: DesktopResult; reviewCount?: number
 }) {
   if (!host) return '暂无最近电脑任务'
   const quick = host.mode === 'quick'
@@ -49,6 +51,8 @@ export function formatEfficiencyReport(host?: TaskCounters, usage?: {
     'Computer · ' + host.mode + ' · ' + status + ' · ' + time(host.elapsedMs),
     '模型请求 ' + count(matched?.modelRequests) + ' · Token 输入/输出 ' + count(matched?.inputTokens) + '/' + count(matched?.outputTokens),
     ...(matched && !quick ? [
+      ...(matched.desktopResult && !['ended','issues'].includes(matched.desktopResult)
+        ? ['任务状态 ' + desktopResultLabel(matched.desktopResult) + ' · 完成校正 ' + (matched.reviewCount ?? 0)] : []),
       ...(rate === null ? [] : ['本轮缓存命中 ' + rate + '%（缓存读 ' + matched.cachedTokens + ' / 输入 ' + matched.inputTokens + '）']),
       '主模型耗时 ' + time(matched.modelMs ?? 0) + ' · 桌面报错 ' + count(matched.toolErrors) +
         ' · 批次中止或回读失败 ' + (matched.interruptions ?? 0),

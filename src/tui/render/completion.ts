@@ -88,7 +88,7 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   clear: { zh: '清空会话', en: 'clear conversation' },
   new: { zh: '开启新会话', en: 'start a new session' },
   resume: { zh: '恢复会话（当前工作区）', en: 'resume a session' },
-  continue: { zh: '恢复最近会话', en: 'resume latest session' },
+  continue: { zh: '恢复最近的其他会话', en: 'resume latest other session' },
   sessions: { zh: '列出已保存会话', en: 'list saved sessions' },
   fork: { zh: '派生独立会话', en: 'fork a session' },
   rename: { zh: '保存会话标题', en: 'save a session title' },

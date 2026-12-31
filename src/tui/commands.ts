@@ -49,22 +49,25 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
     ? `命令：
   /help                 显示本帮助
   /models               打开模型管理（管道模式列出档案）
+  /model [档案名]       查看当前模型或切换档案
+  /config               查看配置来源、端点、模型与密钥掩码
+  /permission [${modes}]  查看或切换权限模式
   /allowed-tools        权限白名单与规则面板（Shift+Tab 切换权限模式）
   /rules                管理权限规则（交互模式打开面板；管道模式列出）
   /rules add <allow|deny> <tool|*> [path-glob]  新增规则
   /rules rm <id>        删除规则
   /diff [路径]          查看本会话改动（交互模式打开对话框）
   /undo [路径]          撤销最近一组改动或指定文件（外部改动会阻止自动撤销）
-  /rewind               交互时打开检查点面板（Esc+Esc），管道模式撤销文件改动
+  /rewind               仅交互：回退对话和关联文件（Esc+Esc）；只撤销文件用 /undo
   /denials              查看拒绝历史
   /sessions             列出已保存的会话
   /resume [会话ID]      恢复会话（交互模式打开选择面板，按当前工作区过滤）
   /fork [会话ID]        派生独立会话并切换
   /rename <标题>         为当前会话保存标题
-  /continue             恢复当前工作区最近会话
+  /continue             恢复当前工作区最近的其他会话
   /context              上下文占用网格（System/Tools/History）
   /compact [指令]       手动压缩历史释放 token
-  /cost                 累计 token 与预估费用
+  /cost                 本次会话激活以来的 token 和预估费用
   /plan                 进入/退出规划模式（只读，审批后执行；Shift+Tab）
   /effort [low|medium|high]  选择或直接设置思考强度
   /init                 生成项目指令（AGENTS.md）骨架
@@ -98,22 +101,25 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
     : `Commands:
   /help                 show this help
   /models               open model management (list profiles in pipes)
+  /model [profile]      show the active model or switch profiles
+  /config               show config source, endpoint, model and masked key
+  /permission [${modes}]  show or switch permission mode
   /allowed-tools        tool permissions and rules panel (Shift+Tab cycles mode)
   /rules                manage permission rules (opens a panel interactively; lists in pipes)
   /rules add <allow|deny> <tool|*> [path-glob]  add a rule
   /rules rm <id>        remove a rule
   /diff [path]          show this session's changes (opens a dialog interactively)
   /undo [path]          undo the latest change group or a file (foreign edits block undo)
-  /rewind               open the checkpoint picker (Esc+Esc); undo file changes in pipes
+  /rewind               interactive conversation and file rewind (Esc+Esc); /undo for files only
   /denials              show the denial history
   /sessions             list saved sessions
   /resume [sessionId]   restore a session (picker interactively, filtered to this workspace)
   /fork [sessionId]     fork a session and switch to the new session
   /rename <title>       save a title for the current session
-  /continue             resume the most recent session in this workspace
+  /continue             resume the most recent other session in this workspace
   /context              context usage grid (System/Tools/History)
   /compact [instruction]  manually compact history to free tokens
-  /cost                 cumulative tokens and estimated cost
+  /cost                 tokens and estimated cost since session activation
   /plan                 enter/exit plan mode (read-only until approved; Shift+Tab)
   /effort [low|medium|high]  choose or set the reasoning effort
   /init                 generate project instructions (AGENTS.md) skeleton
@@ -722,7 +728,7 @@ export function costCommand(context: CommandContext, pick: (zh: string, en: stri
       `Billed input: ${formatTokens(totals.inputTokens)} tokens (uncached ${formatTokens(totals.uncachedInputTokens)} · cache read ${formatTokens(totals.cacheReadTokens)} · cache write ${formatTokens(totals.cacheWriteTokens)}) · Output: ${formatTokens(totals.outputTokens)} tokens · ${totals.requests} requests`),
     pick(`缓存命中率：${totals.cacheHitPercent === null ? '无数据' : totals.cacheHitPercent + '%'}`,
       `Cache hit: ${totals.cacheHitPercent === null ? 'n/a' : totals.cacheHitPercent + '%'}`),
-    pick(`会话时长：${minutes} 分 ${seconds} 秒`, `Duration: ${minutes}m ${seconds}s`)
+    pick(`会话时长（本次激活）：${minutes} 分 ${seconds} 秒`, `Duration since activation: ${minutes}m ${seconds}s`)
   ]
   const priceIn = Number(process.env.BUDINGX_PRICE_INPUT_PER_MTOK ?? '')
   const priceOut = Number(process.env.BUDINGX_PRICE_OUTPUT_PER_MTOK ?? '')

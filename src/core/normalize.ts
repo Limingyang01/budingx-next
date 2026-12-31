@@ -76,6 +76,8 @@ export function normalizeForApi(
       )
       if (images.length === 0) {
         result.push({ role: 'user', content: combined })
+      } else if (!vision) {
+        result.push({ role: 'user', content: [combined, `[当前请求仅发送文字，省略历史图片 ${images.length} 张]`].filter(Boolean).join('\n') })
       } else {
         const parts: ApiContentPart[] = []
         if (combined) parts.push({ type: 'text', text: combined })

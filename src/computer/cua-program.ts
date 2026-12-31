@@ -10,7 +10,7 @@ const runtimeId = /^uia:rt:-?\d+(?:--?\d+)+$/
 
 function invalid(reason: 'program_key' | 'program_sequence' | 'program_target' | 'program_input' | 'program_tool' = 'program_input', index?: number): never {
   const advice = {
-    program_sequence: '只合并同窗多字段赋值、点击后输入、连续导航或同点滚动。不要合并多次点击、提交或切窗。',
+    program_sequence: '只合并同窗多字段赋值、点击后输入、连续导航或同点滚动。不要合并多次点击、提交或切窗。确需双击且本轮可用时单独用 computer_double_click；两个独立目标请分别单击并核对。',
     program_key: '只支持单个导航键。其他按键请单独使用 computer_keypress，提交前先确认。',
     program_target: '使用最近观察的有效 elementId 或最新截图的 x、y、coordinateSpace="image"。',
     program_input: '只传对应动作所需的字段。',

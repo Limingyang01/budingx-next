@@ -17,7 +17,8 @@ const known = new Set([
 
 const reasons = [
   'program_key', 'program_sequence', 'program_target', 'program_input', 'program_tool', 'program_shape',
-  'unchanged_target',
+  'unchanged_target', 'host_input_denied', 'target_access_unconfirmed', 'point_covered', 'submission_locked',
+  'background_not_editable', 'background_changed', 'background_refused', 'target_denied',
   'history_metadata_only', 'invalid_read_option', 'ocr_language', 'ocr_unavailable', 'ocr_capture', 'ocr_failed',
   'missing_target', 'missing_query', 'missing_element', 'missing_text', 'missing_value', 'invalid_keys',
   'unsupported_modifiers', 'invalid_action', 'invalid_parameters', 'reserved_field', 'invalid_coordinates',
@@ -171,6 +172,8 @@ export function desktopEfficiencyMetadata(result: DesktopEfficiencyResult): Trac
     ...(result.readbackMode && ['compact', 'full', 'screenshot'].includes(result.readbackMode)
       ? { desktopReadbackMode: result.readbackMode } : {}),
     ...(result.outcome === 'stopped' ? stoppedIndex(result.stoppedIndex) : {}),
+    ...(result.readbackFailure && ['target_changed','observation_required','incomplete_observation','readback_failed',
+      'target_denied','capture_failed'].includes(result.readbackFailure) ? { desktopReadbackFailure: result.readbackFailure } : {}),
     ...(result.outcome === 'stopped' && typeof result.stoppedReason === 'string' &&
       (stopReasons.has(result.stoppedReason) || /^BUDINGX_COMPUTER_\d{3}$/.test(result.stoppedReason))
       ? { desktopStoppedReason: result.stoppedReason } : {}),

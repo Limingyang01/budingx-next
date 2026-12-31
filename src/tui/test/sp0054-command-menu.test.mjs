@@ -11,21 +11,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test('discovery covers registered commands while preserving the compact menu and legacy spellings', () => {
-  const definitions = getDefaultRegistry().list()
-  const legacy = new Set(['config', 'model', 'permission'])
-  const publicCommands = definitions.filter(({ name }) => !legacy.has(name))
-  // These commands have dedicated syntax in help but share interactive entries.
-  const helpOnly = new Set(['rules', 'undo', 'continue'])
-  const menu = publicCommands.map(({ name }) => name).filter((name) => !helpOnly.has(name))
-  assert.deepEqual([...COMMAND_NAMES].sort(), menu.sort())
-  const targets = COMMAND_NAMES.map(name => getDefaultRegistry().get(name)?.name)
-  assert.deepEqual(targets, COMMAND_NAMES)
-  assert.equal(new Set(targets).size, COMMAND_NAMES.length)
+test('AC21 every registered command is documented and discoverable once in both languages', () => {
+  const names = getDefaultRegistry().list().map(command => command.name).sort()
+  assert.ok(!names.includes('memory'))
+  assert.deepEqual([...COMMAND_NAMES].sort(), names)
   for (const lang of ['en', 'zh']) {
-    const documented = new Set(Array.from(commandHelp(lang).matchAll(/\/([a-z][a-z-]*)/g), (match) => match[1]))
-    for (const { name } of publicCommands) assert.ok(documented.has(name), `${lang}: /${name}`)
-    for (const spelling of legacy) assert.ok(!documented.has(spelling), `${lang}: /${spelling}`)
+    const documented = new Set(Array.from(commandHelp(lang).matchAll(/^\s*\/([a-z][a-z-]*)/gm), match => match[1]))
+    assert.deepEqual([...documented].sort(), names)
+    for (const name of names) assert.ok(commandDescription(name, lang), name)
   }
 })
 
@@ -73,10 +66,10 @@ test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 al
   await ui.waitFor((f) => f.includes('/allowed-tools') && f.includes('权限白名单'), 3000)
   const frame = ui.last()
   assert.doesNotMatch(frame, /\[命令\]|\[cmd\]/)
-  assert.doesNotMatch(frame, /\/(?:reset|continue|usage|permissions|quit|bashes)\b/)
+  assert.doesNotMatch(frame, /\/(?:reset|memory|usage|permissions|quit|bashes)\b/)
   // 向下导航可到达更多命令（超过旧的 5 条上限）
-  for (let i = 0; i < 12; i++) await ui.send('\x1b[B')
-  await ui.waitFor((f) => /\/cost|\/plan|\/exit/.test(f), 3000)
+  for (let i = 0; i < COMMAND_NAMES.indexOf('cost'); i++) await ui.send('\x1b[B')
+  await ui.waitFor(frame => frame.includes('/cost'), 3000)
   await ui.send('\x1b')
 })
 

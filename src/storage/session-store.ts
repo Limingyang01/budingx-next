@@ -151,9 +151,12 @@ function savedTitle(value: unknown): string | undefined {
 }
 
 function firstPromptTitle(records: TranscriptRecord[]): string | undefined {
+  const dropped = new Set(records.flatMap(record =>
+    record.type === 'compaction' && record.reason === 'rewind' && Array.isArray(record.droppedIds) ? record.droppedIds : []))
   for (let index = conversationStart(records); index < records.length; index++) {
     const record = records[index]
-    if (record.type !== 'message' || record.role !== 'user' || record.notificationDisplay || !Array.isArray(record.blocks)) continue
+    if (record.type !== 'message' || record.role !== 'user' || dropped.has(record.id) ||
+        record.notificationDisplay || !Array.isArray(record.blocks)) continue
     const text = record.blocks
       .flatMap((block) => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
       .join(' ').trim()
@@ -414,13 +417,14 @@ export class SessionStore {
     if (!meta && records.length === 0) return undefined
     const started = records.find((record) => record.type === 'session_started')
     const userTitle = typeof meta?.userTitle === 'string' && meta.userTitle.trim() ? meta.userTitle : undefined
+    const messages = options.messages ?? messagesFromRecords(records)
     const title = userTitle ?? savedTitle(meta?.title) ?? savedTitle(started?.title) ?? firstPromptTitle(records)
     const turns = Math.max(meta?.turns ?? 0, records.filter((record) => record.type === 'turn').length)
     // A TUI launch reserves the writer immediately. Its startup/permission records
     // alone do not make a discoverable history; direct read and restore still work.
     if (options.excludeEmpty && !title && turns === 0 &&
         !records.some((record) => record.type !== 'session_started' && record.type !== 'permission_mode')) return undefined
-    const messageCount = (options.messages ?? messagesFromRecords(records)).length
+    const messageCount = messages.length
     const createdAt = meta?.createdAt ?? started?.ts ?? this.now()
     const permission = records.findLast((record) => record.type === 'permission_mode' && isPermissionMode(record.mode))
     const permissionMode = permission?.type === 'permission_mode' ? permission.mode : meta?.permissionMode

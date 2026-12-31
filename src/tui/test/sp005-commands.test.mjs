@@ -33,7 +33,7 @@ function context(overrides = {}) {
   }
 }
 
-test('/help 列出 SP005 会话命令且移除旧记忆入口', async () => {
+test('/help 列出 SP005 会话命令，不再提供记忆入口', async () => {
   const { context: ctx } = context()
   const zh = await runCommand('/help', ctx)
   assert.match(zh.message, /\/sessions/)
@@ -138,8 +138,13 @@ test('/context 显示预算构成', async () => {
   }
 })
 
-test('/memory 已移除，记忆由 Agent 工具维护', async () => {
-  const { context: ctx } = context()
-  const outcome = await runCommand('/memory', ctx)
-  assert.match(outcome.error, /Unknown command|未知命令/)
+test('AC21 retired memory commands cannot read or change memory', async () => {
+  const { context: ctx } = context({ memory: {
+    read: () => assert.fail('unexpected memory read'), write: () => assert.fail('unexpected memory write')
+  } })
+  for (const command of ['/memory', '/memory project add title:body', '/memory session add title:body']) {
+    const result = await runCommand(command, ctx)
+    assert.match(result.error, /未知命令|Unknown command/)
+    assert.equal(result.prompt, undefined)
+  }
 })
