@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { digest, entries, history, limits, prompts, queries, snapshotEntries, tasks, timestamp } from './memory-cases.mjs'
 import { loadInputs, pinnedRecall, prepare, sources, upstreamRound } from './memory-pi.mjs'
-import { fieldEntries, fieldQueries } from './memory-field-cases.mjs'
+import { fieldEntries, fieldQueries, verificationEntries, verificationQueries } from './memory-field-cases.mjs'
 
 const root = fileURLToPath(new URL('../../artifacts/mem-v2-eval/', import.meta.url))
 const inputs = join(root, 'inputs')
@@ -151,7 +151,10 @@ function save(path, data) {
 async function benchmark() {
   const compiled = loadInputs(inputs)
   const pinned = await pinnedRecall(compiled)
-  const corpus = { entries, queries, snapshotEntries, prompts, tasks, history, fieldEntries, fieldQueries, pinned }
+  const corpus = {
+    entries, queries, snapshotEntries, prompts, tasks, history, fieldEntries, fieldQueries, pinned,
+    verificationEntries, verificationQueries
+  }
   const build = fileURLToPath(new URL('../../src/tui/dist/', import.meta.url))
   const modules = ['storage/project-memory', 'storage/memory-search', 'storage/session-transcript',
     'storage/session-tree', 'storage/memory-files', 'storage/memory-scope', 'tui/runtime', 'tui/scratchpad',
@@ -174,13 +177,15 @@ async function benchmark() {
     const local = isolatedRun('round')
     local.process = isolatedRun('continuity')
     const field = isolatedRun('field')
+    const verification = isolatedRun('verification')
     const evidence = isolatedRun('pinned', pinned)
     runs.push(local)
     const raw = 'round-' + number + '.json'
     const failed = failures(local, upstream)
-    if (local.retrieval.failures.length || field.failures.length) failed.push('labelled retrieval regression')
+    if (local.retrieval.failures.length || field.failures.length || verification.failures.length)
+      failed.push('labelled retrieval regression')
     if (evidence.some(row => row.upstream && !row.combined)) failed.push('missing pinned keyword evidence')
-    save(join(output, raw), { local, upstream, field, evidence, failed })
+    save(join(output, raw), { local, upstream, field, evidence, verification, failed })
     const { precision, recall, mrr, offlineHitRate, falseRecallRate } = local.retrieval
     const round = {
       number, raw, failed, precision, recall, mrr, offlineHitRate, falseRecallRate,
@@ -188,6 +193,8 @@ async function benchmark() {
         [key, evidence.filter(row => row[key]).length])),
       field: { precision: field.precision, recall: field.recall, mrr: field.mrr,
         offlineHitRate: field.offlineHitRate, falseRecallRate: field.falseRecallRate },
+      verification: { precision: verification.precision, recall: verification.recall, mrr: verification.mrr,
+        offlineHitRate: verification.offlineHitRate, falseRecallRate: verification.falseRecallRate },
       upstreamPrecision: upstream.retrieval.precision, upstreamRecall: upstream.retrieval.recall,
       upstreamMrr: upstream.retrieval.mrr, upstreamFalseRecallRate: upstream.retrieval.falseRecallRate,
       scopeLeakRate: local.isolation.leakRate, upstreamOfflineHitRate: upstream.retrieval.offlineHitRate,

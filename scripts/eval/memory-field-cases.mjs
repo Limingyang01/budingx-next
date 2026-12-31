@@ -36,3 +36,35 @@ export const fieldQueries = [
   {"query":"Atlas 计费系统支持哪些信用卡品牌？","expected":[]},
   {"query":"What's the office Wi-Fi password for visiting contractors?","expected":[]}
 ]
+
+// Written after the retrieval implementation was frozen at c3f771e.
+// Keep separate from the earlier field set, which informed the vocabulary.
+export const verificationEntries = [
+  { id: 'V1', title: 'Orion 后端版本', body: '生产节点使用 JDK 21，编译目标保持 17，直到旧客户端全部迁移。' },
+  { id: 'V2', title: 'Orion 前端构建', body: '浏览器包用 pnpm，构建前先生成 i18n 资源。' },
+  { id: 'V3', title: 'Orion 发布窗口', body: '周二和周四的 14 点发布，月底冻结期只允许紧急修复。' },
+  { id: 'V4', title: 'Orion 审查规范', body: '代码审查优先检查并发问题和数据一致性，附最小复现步骤。' },
+  { id: 'V5', title: '客户资料导出', body: '导出前隐藏手机号码与税号，客户编号可以保留。' },
+  { id: 'V6', title: '电子发票', body: '财务归档使用 PDF/A 格式，文件名包含月份和客户编号。' },
+  { id: 'V7', title: 'Alpine queue workers', body: 'Use five workers per queue. Retry at most twice, then forward to dead letters.' },
+  { id: 'V8', title: 'Alpine web gateway', body: 'Forward traffic to the blue pool while the green pool is draining.' },
+  { id: 'V9', title: 'Alpine database', body: 'Nightly snapshots are retained in the Oslo region for fourteen days.' },
+  { id: 'V10', title: '地图渲染', body: '离线模式下读取本地瓦片。坐标用 WGS84。' }
+]
+
+export const verificationQueries = [
+  { query: 'Orion 编译目标是什么？', expected: ['V1'] },
+  { query: 'Orion 前端用哪个包管理器？', expected: ['V2'] },
+  { query: 'Orion 什么时候可以发布？', expected: ['V3'] },
+  { query: '做代码评审要优先看哪些问题？', expected: ['V4'] },
+  { query: '客户编号', expected: ['V5', 'V6'] },
+  { query: '导出客户数据时要隐藏哪些信息？', expected: ['V5'] },
+  { query: '财务归档的文件名格式', expected: ['V6'] },
+  { query: 'How many workers does each Alpine queue have?', expected: ['V7'] },
+  { query: 'Which Alpine pool handles traffic during draining?', expected: ['V8'] },
+  { query: 'Where are the database snapshots retained?', expected: ['V9'] },
+  { query: '没网络时地图从哪里读瓦片？', expected: ['V10'] },
+  { query: 'Orion 支持哪些第三方登录方式？', expected: [] },
+  { query: 'How do I renew my passport?', expected: [] },
+  { query: 'WGS84', expected: ['V10'] }
+]

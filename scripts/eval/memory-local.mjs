@@ -14,7 +14,7 @@ import {
 } from './memory-cases.mjs'
 import { captureRequests } from './memory-requests.mjs'
 import { createMemoryTools } from '../../src/tui/dist/tui/memory-tools.js'
-import { fieldEntries, fieldQueries } from './memory-field-cases.mjs'
+import { fieldEntries, fieldQueries, verificationEntries, verificationQueries } from './memory-field-cases.mjs'
 
 function success(result) {
   assert.ok(result.ok, result.code)
@@ -238,6 +238,7 @@ export async function run(home, job, scenario) {
   }
   if (job === 'corpus') return corpusRequests(home)
   if (job === 'field') return retrieval({ home, projectRoot: home }, fieldEntries, fieldQueries)
+  if (job === 'verification') return retrieval({ home, projectRoot: home }, verificationEntries, verificationQueries)
   assert.ok(job === 'round' || job === 'storage')
   const options = { home, projectRoot: join(home, 'A'), sessionId: 'session_a', now: () => timestamp }
   const other = { ...options, projectRoot: join(home, 'B'), sessionId: 'session_b' }

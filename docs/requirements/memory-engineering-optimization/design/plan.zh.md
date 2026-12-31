@@ -9,7 +9,7 @@
 - [x] T8 请求装配 · AC-01–05、11、33、39–40。在 `src/core/session.ts`、`context-pressure.ts`、`src/tui/runtime.ts` 和 `panels.tsx` 接入低权限投影、预算、刷新和诊断。抓取两种协议的实际请求，覆盖超长、禁用、清空与权限变化。
 - [x] T9 会话和分支 · AC-06、25–26。在 `src/storage/session-store.ts`、`session-transcript.ts` 和 `src/tui/commands/builtin-session.ts` 支持分支查看、切换与摘要。用临时目录验证跨进程恢复、分支隔离和失败回滚。
 - [x] T10 压缩 · AC-07–11、27–29。在 `src/core/context-budget.ts`、`compact-summary.ts` 和 `session.ts` 适配分段、摘要校验、用量及恢复元数据。运行 `node --test src/core/test/*compact*.test.mjs`，验证配对、失败、取消和多次压缩。
-- [ ] T11 来源和评测 · AC-20–24、41–44。核检固定上游许可与制品，使用合成测试数据重复评测。运行 `npm run build`、`npm test`、`npm run test:install` 与文档核对，更新说明书和迭代记录，中文提交推送并验证分支。
+- [x] T11 来源和评测 · AC-20–24、41–44。核检固定上游许可与制品，使用合成测试数据重复评测。运行 `npm run build`、`npm test`、`npm run test:install` 与文档核对，更新说明书和迭代记录，中文提交推送并验证分支。 [本轮结果与待实测项](../STATUS.md)。
 
 ## v1.0 · 基础闭环原计划
 

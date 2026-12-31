@@ -115,6 +115,13 @@ test('storage run checks positive controls for isolation, expiration and actual 
   assert.deepEqual(retrieval.failures, [])
 })
 
+test('post-implementation verification separately measures new questions including two negative controls', () => {
+  const result = isolatedRun('verification')
+  assert.equal(result.rows.length, 14)
+  assert.equal(result.negative, 2)
+  assert.deepEqual(result.failures, [])
+})
+
 test('field retrieval retains all labelled facts and rejects negative queries', () => {
   const result = isolatedRun('field')
   assert.equal(result.rows.length, 18)
