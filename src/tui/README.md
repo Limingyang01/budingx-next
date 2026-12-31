@@ -8,7 +8,7 @@ Set `BUDINGX_BROWSER_EXECUTABLE` for a nonstandard browser installation. Screens
 
 On Windows, Computer Use can follow a verified foreground dialog and return to its owner in the same authorized process. A window change invalidates previous coordinates. If a window changes during capture, the tool can retry the observation once. Clicks and keystrokes are never replayed automatically.
 
-After a desktop action, budingx reports what was visible, which inputs were dispatched, and what remains unconfirmed. A follow-up such as “Did it send?” only checks the current state. With a fresh observation and an empty final reply, budingx may request one additional tool-free answer. If that request fails, it reports the available receipts.
+Desktop tasks finish with Completed or Failed. A successful dispatch of the final send action completes a send request. Current application errors or a file still in the draft take precedence. A follow-up such as “Did it send?” checks the state without sending again. Recipient delivery is a separate question.
 
 With Computer Use enabled in full auto mode, a single chat or `/browser` request can combine browser work with authorized desktop applications. Request a visible browser for desktop interaction. Use `expectDownload: true` on the export click or keypress. Only the authorized isolated browser can return a matching download receipt. Check `/browser downloads` for the current tab and use the verified path from this call. Dynamic Blob exports and ordinary XLSX workbooks are supported. Direct HTTP downloads omit cookies by default. Use `useSession: true` for a same-origin link that requires the isolated session's login.
 
@@ -97,6 +97,8 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /effort [low|medium|high] — select the reasoning level for the next turn. The 0.13.6 default is medium.
 - /context [memory] — inspect estimated input by source and last reported input. `memory` lists entry IDs, scopes, selection reasons and recent changes.
 - The 0.13.6 development branch supports a session checklist, structured compaction, automatic capture of clearly stated preferences, corrections and project decisions, and bounded user-role memory snapshots. Run `budingx memory --help` to inspect, edit, export or manage settings. Use `budingx memory config --auto-write off` or `--recall off` in the project root. Global access is opt-in. Deleted notes can be restored within 30 days. Purge is permanent.
+- Use `budingx memory config --agent-scopes project,session` for read-only subagent access. Set `--team-scopes` separately for shared team members. Each list is project-local, defaults to `none` and can be revoked with `none`. Permitted scopes are project, session, repository, worktree and daily. The parent's optional `memory_scopes` on Agent narrows access.
+- In a persistent session, `memory_propose` lets the model submit a supported fact or citation for your review. The host checks the quote against direct input or the current turn's WebFetch response. Clearing all checklist entries with `clear_all` requires confirmation. In `--mode per-turn`, dynamic notes follow the completed conversation and precede your current message.
 - /exit — exit
 
 Version 0.3.4 displays user turns, elapsed time and completion time. After a successful reply, press Tab at an empty prompt to fill the suggested follow-up, then edit and press Enter.

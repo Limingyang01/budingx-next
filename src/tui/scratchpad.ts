@@ -10,7 +10,7 @@ import { containsCredential, sessionMemoryDirectory } from '../storage/project-m
 import { validSessionId } from '../storage/session-store.js'
 import { withMemoryLock } from './memory-settings.js'
 
-export const scratchpadActions = ['add', 'done', 'undo', 'clear_done', 'list'] as const
+export const scratchpadActions = ['add', 'done', 'undo', 'clear_done', 'clear_all', 'list'] as const
 type ScratchpadAction = typeof scratchpadActions[number]
 const itemPattern = /^- \[([ xX])\] (.+)$/
 const metaPattern = /^<!-- \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[[^\]\r\n]+\] -->$/
@@ -46,11 +46,11 @@ function timestamp(date: Date): string {
 }
 
 function mutate(lines: string[], action: ScratchpadAction, sessionId: string, text?: string): string[] {
-  if (action === 'clear_done') {
+  if (action === 'clear_done' || action === 'clear_all') {
     const out: string[] = []
     for (const line of lines) {
       const match = line.match(itemPattern)
-      if (match && match[1].toLowerCase() === 'x') {
+      if (match && (action === 'clear_all' || match[1].toLowerCase() === 'x')) {
         if (metaPattern.test(out.at(-1) ?? '')) out.pop()
       } else {
         out.push(line)

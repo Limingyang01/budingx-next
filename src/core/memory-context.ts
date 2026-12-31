@@ -2,6 +2,7 @@ import type { Usage } from './events.js'
 import type { ReasoningEffort } from './provider.js'
 
 export type MemorySnapshot = {
+  mode?: 'stable' | 'refresh' | 'per-turn'
   content: string
   hash: string
   tokens: number
@@ -17,14 +18,24 @@ export type MemorySnapshot = {
 export type MemoryCandidate = {
   action: 'memory_write' | 'memory_update'
   scope: 'project' | 'daily'
+  source: 'user-message' | 'user-evidence' | 'user-url' | 'web-fetch'
   preview: string
+  available: () => boolean
   commit: (signal: AbortSignal) => Promise<void>
+}
+
+/** Live, host-owned evidence only. Never reconstructed from the transcript. */
+export type MemoryEvidence = {
+  inputs: readonly string[]
+  webFetch: readonly string[]
 }
 
 /** Only the main runtime can supply these ports. The model cannot impersonate the source. */
 export interface SessionMemory {
   snapshot(limit: number, turnId?: string, query?: string): MemorySnapshot | undefined
+  declines?(text: string): boolean
   propose(text: string, turnId: string): MemoryCandidate | undefined
+  suggest?(input: unknown, turnId: string, evidence: MemoryEvidence): MemoryCandidate | undefined
   record(action: string, reason?: string): void
 }
 
@@ -35,6 +46,9 @@ export type RequestCheckpoint = {
   toolsHash: string
   toolNames: string[]
   memoryHash?: string
+  memoryMode?: MemorySnapshot['mode']
+  /** Zero-based position among non-system messages in the Core request. */
+  memoryIndex?: number
   memoryTokens: number
   memoryCount: number
   memoryEntries?: MemorySnapshot['entries']

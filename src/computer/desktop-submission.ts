@@ -3,7 +3,7 @@ import type { DesktopWindow } from './driver.js'
 import type { ObservationState } from './observation-state.js'
 
 const commandNames: Record<DesktopGoal, RegExp> = {
-  send: /^(?:发送|发出|send)$/i,
+  send: /^(?:发送(?:文件|消息)?|发出|send(?: file| message)?)(?:\s*[(（]&?s[)）])?$/i,
   upload: /^(?:上传|upload)$/i,
   save: /^(?:保存|save)$/i,
   publish: /^(?:发布|发表|publish)$/i,
@@ -35,7 +35,7 @@ export type Submission = {
   goal: DesktopGoal
   window: string
   statusId?: string
-  state: 'unknown' | 'attempted' | 'verified'
+  state: 'unknown' | 'attempted' | 'verified' | 'issues'
 }
 
 function visibleStatus(observation: ObservationState) {
@@ -54,9 +54,15 @@ export function reserveSubmission(goal: DesktopGoal, window: string, observation
 }
 
 export function checkSubmission(submission: Submission, window: string, observation: ObservationState) {
-  if (submission.state !== 'attempted' || submission.window !== window || !submission.statusId) return
+  if (submission.window !== window || (submission.state !== 'attempted' && submission.state !== 'verified')) return
   const status = visibleStatus(observation)
-  if (status?.id === submission.statusId && status.name && successNames[submission.goal].test(status.name.trim()))
+  if (!status?.name) return
+  const text = status.name.trim()
+  // A failure banner can appear for the first time after clicking Send.
+  // A positive status must still be a transition of the original control.
+  if (submission.goal === 'send' && /^(?:发送失败|未能发送|发送错误|send failed|failed to send|message failed)/i.test(text))
+    submission.state = 'issues'
+  else if (status.id === submission.statusId && successNames[submission.goal].test(text))
     submission.state = 'verified'
 }
 

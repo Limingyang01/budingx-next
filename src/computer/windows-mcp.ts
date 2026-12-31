@@ -1590,6 +1590,11 @@ export function createWindowsMcpToolHost(options: Options) {
         const visualClick = !read && !attachmentConfirmation && !expectDownload
           ? checkVisualClick(task, ctx, short, input, frame) : undefined
         const goal = ctx.desktopGoal
+        const control = typeof input.elementId === 'string' ? task.observation.element(input.elementId) : undefined
+        if (markedSubmit && goal === 'send' && (before.filePicker ||
+            short !== 'keypress' && control?.name?.trim() && !isSubmitControl(goal, task.observation, input.elementId))) {
+          return invalid('该操作位于选文件窗口或目标控件并非发送按钮。请检查目标后再操作。')
+        }
         const submitting = goal && name.startsWith(WINCU_PREFIX) && !read && before.foreground && (
           markedSubmit || !!attachmentConfirmation ||
           ['click','invoke','double_click'].includes(short) && isSubmitControl(goal, task.observation, input.elementId) ||
@@ -2000,7 +2005,7 @@ export function createWindowsMcpToolHost(options: Options) {
           finishWrite(task)
           ctx.desktopReceipt?.({ status: verification! })
           return JSON.stringify({ ...receipt!, ok: true, verification,
-            ...(submitting ? { submission: task.submission?.state, hint: '已尝试提交，sent 只代表事件派发。请只读核验最新状态，不要重复提交。' } : {}),
+            ...(submitting ? { submission: task.submission?.state, hint: '只读检查当前窗口的新记录或失败提示，禁止重复提交。' } : {}),
             ...(attachmentNavigation && !selectFile ? { observationRequired: true, status: '已请求前往文件夹。请重新截图，确认文件面板和路径框后再输入已核验路径。未识别时用 Computer list_windows 核对弹窗归属，不重复操作。' } : {}),
             ...(attachmentConfirmation ? { readback: '请立即截图核对正确会话中的新附件气泡和发送状态，派发不等于送达，不得重发。' } : {}),
             ...(changedSurface ? { focusChanged: true, observationRequired: true,

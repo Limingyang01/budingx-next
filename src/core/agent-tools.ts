@@ -61,6 +61,10 @@ export function createAgentTools(
           description: 'Use an exact registered type. Defaults to general-purpose when omitted.'
         },
         model: { type: 'string', description: 'Optional model override for this subagent.' },
+        memory_scopes: {
+          type: 'array', items: { type: 'string', enum: ['project', 'session', 'repository', 'worktree', 'daily'] },
+          description: 'Optional subset of the user-granted read-only memory scopes. Use [] to opt out.'
+        },
         run_in_background: { type: 'boolean', description: 'Run in the background and notify on completion.' }
       },
       required: ['description', 'prompt']
@@ -88,6 +92,10 @@ export function createAgentTools(
         )
       }
       const runInBackground = input.run_in_background === true || definition.background === true
+      const scopes = input.memory_scopes
+      if (scopes !== undefined && (!Array.isArray(scopes) || !scopes.every(scope => typeof scope === 'string'))) {
+        throw agentError('memory_scopes must be a list of scope names.', 'AGENT_FAILED')
+      }
       const result = await registry.spawn({
         definition,
         prompt,
@@ -96,6 +104,7 @@ export function createAgentTools(
         turnId: context.turnId ?? '',
         ...(readString(input, 'model') ? { model: readString(input, 'model') } : {}),
         runInBackground,
+        ...(scopes !== undefined && { memoryScopes: scopes }),
         parentSignal: context.signal,
         allowedToolNames: context.allowedToolNames
       })

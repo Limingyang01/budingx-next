@@ -468,8 +468,18 @@ export function contextCommand(
     if (preview?.truncated) lines.push(pick('已按预算裁剪', 'Truncated to budget'))
     if (preview?.events.length) {
       lines.push(pick('最近事件', 'Recent events'))
-      for (const event of preview.events)
-        lines.push([event.action, event.scope, event.id, event.reason].filter(Boolean).join(' · '))
+      for (const event of preview.events) {
+        if (!event.agentId) {
+          lines.push([event.action, event.scope, event.id, event.reason].filter(Boolean).join(' · '))
+          continue
+        }
+        lines.push([
+          event.action, event.scope, event.outcome, event.reason,
+          event.count !== undefined && 'count=' + event.count,
+          event.source + '=' + (event.scopes?.join(',') || 'none'),
+          'agentId=' + event.agentId, 'parentSessionId=' + event.parentSessionId
+        ].filter(Boolean).join(' · '))
+      }
     }
     return { handled: true, message: lines.join('\n') }
   }

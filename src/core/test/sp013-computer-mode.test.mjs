@@ -219,6 +219,75 @@ test('AC20 keep truthful progress, failure and clarification, but filter unsuppo
 
 const publicAnswer = run => run.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
 
+test('AC24 final send dispatch and fresh file bubble complete the task even without a status bar', async context => {
+  const visible = '17:32 出现新的文件气泡「测试文本.txt」，大小为 22B，位于会话最下方。' +
+    '左侧会话列表「文件传输助手」预览已更新为「[文件] 测试文本.txt」。' +
+    '15:12 的 test文本.txt 是先前记录。发送结果未核实，无法确认对方是否收到。'
+  const run = fixture(context, [
+    { calls: [['computer_click', undefined, { submit: true }]] }, { calls: ['computer_screenshot'] }, { reply: visible }
+  ], { ...windows, onDesktop(name, input, owner) {
+    if (name === 'computer_click') {
+      owner.desktopProgress('attempted')
+      owner.desktopReceipt({ status: 'sent' })
+    } else owner.desktopObservationState('ready')
+  } })
+  const result = await run.submit('将测试文本这个文件发给微信文件传输助手')
+  assert.equal(result.desktopResult, 'sent')
+  const answer = publicAnswer(run)
+  assert.match(answer, /测试文本\.txt/)
+  assert.match(answer, /17:32/)
+  assert.match(answer, /已完成/)
+  assert.doesNotMatch(answer, /未核实|收到|重发|送达|失败/)
+  assert.equal(run.session.history.at(-1).blocks.at(-1).text, answer)
+  assert.equal(run.session.computerUsageSummary().desktopResult, 'sent')
+})
+
+test('AC24 only an accepted final send qualifies, current failure and draft evidence take precedence', async context => {
+  for (const [state, status, reply, expected] of [
+    ['attempted', 'sent', '已点击发送。', 'sent'],
+    ['attempted', 'sent', '出现了新文件气泡。没有红色感叹号，未见发送失败提示。', 'sent'],
+    ['attempted', 'sent', '文件气泡已出现，未见发送失败提示或红色感叹号。', 'sent'],
+    ['attempted', 'sent', '文件只保存在草稿中，还没点发送。', 'issues'],
+    ['attempted', 'sent', '发送成功，没有失败提示。', 'sent'],
+    ['attempted', 'sent', '窗口提示发送失败，文件旁有红色感叹号。', 'issues'],
+    ['attempted', 'sent', '附件仍在输入框中，尚未发送。', 'issues'],
+    ['attempted', 'unknown', '成功。', 'attempted'],
+    ['prepared', 'sent', '文件已选择。', 'prepared'],
+    [undefined, 'sent', '已发送。', 'unverified']
+  ]) {
+    const run = fixture(context, [{ calls: ['computer_click'] }, { reply }], {
+      ...windows, onDesktop(name, input, owner) {
+        if (state) owner.desktopProgress(state)
+        owner.desktopReceipt({ status })
+        owner.desktopObservationState('ready')
+      }
+    })
+    const outcome = await run.submit('将文件发给收件人')
+    assert.equal(outcome.desktopResult, expected, reply)
+    const answer = publicAnswer(run)
+    assert.match(answer, expected === 'sent' ? /已完成/ : /失败/)
+    assert.doesNotMatch(answer, /结果未核实|确认对方是否收到/)
+    assert.equal(run.executed.length, 1)
+  }
+})
+
+test('AC24 a different named file or recipient cannot inherit the last send, a delivery check is separate', async context => {
+  for (const question of ['查看另一份报告.pdf 是否发送成功？', '发给李四的文件成功了吗？', '对方收到了吗？']) {
+    const run = fixture(context, [{ calls: ['computer_click'] }, { reply: '已点击。' }, { reply: '发送成功。' }], {
+      ...windows, onDesktop(name, input, owner) {
+        owner.desktopProgress('attempted')
+        owner.desktopReceipt({ status: 'sent' })
+      }
+    })
+    assert.equal((await run.submit('把 budget.csv 文件发给张三')).desktopResult, 'sent')
+    run.events.length = 0
+    await run.submit(question)
+    assert.doesNotMatch(publicAnswer(run), /已完成|发送成功|对方已收到/)
+    assert.match(publicAnswer(run), /失败/)
+    assert.equal(run.executed.length, 1)
+  }
+})
+
 for (const question of ['帮我看看发出去没', '查看有没有发出去', 'Can you check if it went through?']) {
   test('AC23 passive follow-up after a send: ' + question, async context => {
     const run = fixture(context, [
@@ -302,10 +371,9 @@ test('AC23 previous action evidence must match the requested operation', async c
     run.events.length = 0
     await run.submit('查看发送成功了吗')
     const answer = publicAnswer(run)
-    if (request === '保存文档') assert.doesNotMatch(answer, /上轮.*派发/)
-    else assert.match(answer, /上轮.*派发/)
-    assert.match(answer, /发送结果未核实|未确认发送/)
-    assert.match(answer, /收到|送达/)
+    if (request === '保存文档') assert.match(answer, /核对失败/)
+    else assert.match(answer, /发送已完成/)
+    assert.doesNotMatch(answer, /未核实|收到|送达/)
   }
 })
 
@@ -334,7 +402,7 @@ for (const [question, observation, expected] of [
       { ...windows, onDesktop(name, input, owner) { owner.desktopObservationState('ready') } })
     const outcome = await run.submit(question)
     assert.match(publicAnswer(run), expected)
-    assert.match(publicAnswer(run), /未核实|未确认|unconfirmed/i)
+    assert.match(publicAnswer(run), /核对失败|verification failed/i)
     assert.equal(outcome.desktopResult, 'unverified')
     assert.equal(run.requests.length, 2)
   })
@@ -345,7 +413,7 @@ test('AC23 an inquiry without a current observation cannot report visible conten
     const run = fixture(context, [...before, { reply: '当前窗口可见文件气泡和两个勾。' }], windows)
     await run.submit('查看发送成功了吗')
     assert.doesNotMatch(publicAnswer(run), /文件气泡|两个勾/)
-    assert.match(publicAnswer(run), /未核实|未确认/)
+    assert.match(publicAnswer(run), /核对失败.*画面/)
     assert.doesNotMatch(JSON.stringify(run.session.history), /文件气泡|两个勾/)
   }
 })
@@ -411,7 +479,7 @@ for (const outcome of ['error', 'max_turns']) {
     const result = await run.submit('发送这份文件')
     assert.equal(result.outcome, outcome)
     assert.equal(run.executed.length, 1)
-    assert.match(publicAnswer(run), /派发.*未核实/)
+    assert.match(publicAnswer(run), /发送已完成/)
     assert.doesNotMatch(publicAnswer(run), /PRIVATE/)
     assert.equal(run.session.history.at(-1).blocks.at(-1).text, publicAnswer(run))
     assert.equal(run.events.filter(event => event.type === 'turn_finalized').length, 1)
@@ -427,8 +495,8 @@ test('AC23 a failed optional review retains the dispatched operation, answer and
     }
   })
   const outcome = await run.submit('发送这份文件')
-  assert.match(publicAnswer(run), /派发.*未核实/)
-  assert.equal(outcome.desktopResult, 'attempted')
+  assert.match(publicAnswer(run), /发送已完成/)
+  assert.equal(outcome.desktopResult, 'sent')
   assert.ok(run.session.history.some(message => message.role === 'tool'))
   assert.equal(run.session.history.at(-1).blocks.at(-1).text, publicAnswer(run))
   assert.doesNotMatch(JSON.stringify(run.session.history), /PRIVATE/)
@@ -495,7 +563,7 @@ test('AC20 a retired observation cannot support current facts or a review of old
   } })
   await run.submit('查看发送成功了吗')
   assert.doesNotMatch(publicAnswer(run), /旧窗口|已发送|private-error/)
-  assert.match(publicAnswer(run), /未确认|未核实/)
+  assert.match(publicAnswer(run), /核对失败.*画面/)
   assert.equal(run.requests.length, 3)
 })
 
@@ -514,7 +582,7 @@ test('AC20 only an adjacent desktop result supplies previous action evidence to 
   run.events.length = 0
   await run.submit('Did it go through?')
   assert.match(publicAnswer(run), /attachment is visible/i)
-  assert.match(publicAnswer(run), /previous.*dispatched/i)
+  assert.match(publicAnswer(run), /send completed/i)
   assert.doesNotMatch(publicAnswer(run), /delivered/i)
   await run.submit('Hello')
   run.events.length = 0
@@ -524,10 +592,10 @@ test('AC20 only an adjacent desktop result supplies previous action evidence to 
 })
 
 test('AC20 keep public observations alongside dispatch evidence, not unsupported delivery claims', async context => {
-  for (const [request, reply, fact, claim, dispatch, uncertainty] of [
-    ['发送附件', '聊天对象正确，右侧有文件气泡和勾，说明已发送成功。对方已收到。', '右侧有文件气泡和勾', /已发送成功|已收到/, /派发/, /未核实|未确认/],
+  for (const [request, reply, fact, claim, completed] of [
+    ['发送附件', '聊天对象正确，右侧有文件气泡和勾，说明已发送成功。对方已收到。', '右侧有文件气泡和勾', /已收到|未核实|送达/, /发送已完成/],
     ['send this file', 'I see a file bubble and a check mark. Sent successfully. The recipient received it.',
-      'file bubble and a check mark', /sent successfully|recipient received/i, /dispatched/i, /unconfirmed|unverified/i]
+      'file bubble and a check mark', /recipient received|unconfirmed|unverified/i, /send completed/i]
   ]) {
     const run = fixture(context, [{ calls: [['computer_click', undefined, { submit: true }]] }, { reply }],
       { ...windows, onDesktop(name, input, owner) {
@@ -536,11 +604,10 @@ test('AC20 keep public observations alongside dispatch evidence, not unsupported
         owner.desktopObserved()
         owner.desktopObservationState('ready')
       } })
-    assert.equal((await run.submit(request)).desktopResult, 'attempted')
+    assert.equal((await run.submit(request)).desktopResult, 'sent')
     const answer = publicAnswer(run)
     assert.ok(answer.includes(fact), answer)
-    assert.match(answer, dispatch)
-    assert.match(answer, uncertainty)
+    assert.match(answer, completed)
     assert.doesNotMatch(answer, claim)
     assert.doesNotMatch(JSON.stringify(run.session.history), claim)
     assert.equal(run.session.history.at(-1).blocks.find(block => block.type === 'text').text, answer)
@@ -599,7 +666,7 @@ test('AC20 empty and generic answers get one text-only review of the latest obse
     assert.deepEqual(toolNames(run.requests[2]), [])
     assert.equal(run.executed.length, 1)
     assert.match(publicAnswer(run), /观察|画面|窗口/)
-    assert.match(publicAnswer(run), /未核实|未确认/)
+    assert.match(publicAnswer(run), /核对失败/)
     assert.doesNotMatch(JSON.stringify([run.events, run.session.history, run.requests[2]]), /PRIVATE-ONLY/)
   }
 })
@@ -607,7 +674,7 @@ test('AC20 empty and generic answers get one text-only review of the latest obse
 test('AC20 no final text uses structured state even without a current image', async context => {
   for (const [progress, status, expected] of [
     ['verified', 'sent', /verified.*window|window.*verified/i],
-    ['unknown', 'unknown', /unknown|unconfirmed/i],
+    ['unknown', 'unknown', /failed.*no reliable receipt/i],
     [undefined, 'not_dispatched', /not dispatched/i]
   ]) {
     const run = fixture(context, [{ calls: ['computer_click'] }, { reply: '' }], {

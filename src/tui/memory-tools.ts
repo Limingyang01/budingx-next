@@ -99,10 +99,11 @@ const summaries: Record<Name, string> = {
   memory_restore: 'Restore a deleted memory by ID with approval.',
   memory_status: 'Check memory settings, local keyword search, scope health and host diagnostics.',
   memory_purge: 'Permanently erase a memory by ID with explicit approval. Cannot be undone.',
-  scratchpad: 'Manage this session’s checklist. Add one line, done/undo by substring, clear_done or list.'
+  scratchpad: 'Manage this session’s checklist. Add one line, done/undo by substring, list, clear_done, or clear_all with user approval.'
 }
 
 function needsApproval(name: Name, input: unknown): boolean {
+  if (name === 'scratchpad') return (input as { action?: string })?.action === 'clear_all'
   const args = input as { scope?: string; supersedes?: string }
   return args?.scope === 'global' || (name === 'memory_write' && args?.supersedes !== undefined) ||
     ['memory_update', 'memory_forget', 'memory_restore', 'memory_purge'].includes(name)
@@ -238,6 +239,7 @@ function perform(job: Job): Result {
   const result = { data, event, maxTokens }
   if (job.name === 'scratchpad') {
     const { action, text } = job.input
+    if (needsApproval(job.name, job.input) && !job.userApproved) throw new Error('Explicit user approval required')
     const items = scratchpad(job.home, job.sessionId, action, text)
     const preview = items.slice(0, 120)
     Object.assign(data, { scope: 'session', sessionId: job.sessionId, action, items: preview, count: preview.length })

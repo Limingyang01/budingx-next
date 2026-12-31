@@ -15,6 +15,9 @@ const help = [
   'budingx memory config [--global --confirm] [--enabled on|off] [--auto-write on|off] [--recall on|off]',
   '                      [--mode stable|refresh|per-turn] [--max-tokens 64..65536]',
   '                      [--enable-scope SCOPE | --disable-scope SCOPE]',
+  'budingx memory config [--agent-scopes LIST|none] [--team-scopes LIST|none]',
+  'Each read-only grant applies to this project only and defaults to none.',
+  'LIST is a comma-separated subset of project,session,repository,worktree,daily.',
   'Scope options: --scope project|session|repository|worktree|daily|global (default project).',
   'Use --session ID for session. Project uses the current directory.',
   'For daily only, --date YYYY-MM-DD selects a local calendar day through today (default today).',
@@ -47,12 +50,17 @@ function onOff(value: string) {
   throw new Error('Expected on or off')
 }
 
+function grant(value: string) {
+  return value.trim() === 'none' ? [] : [...new Set(value.split(',').map(scope => scope.trim()))]
+}
+
 function config(args: string[], root: string) {
   const { values } = parseArgs({
     args, options: {
       enabled: { type: 'string' }, 'auto-write': { type: 'string' }, recall: { type: 'string' },
       mode: { type: 'string' }, 'max-tokens': { type: 'string' },
       'enable-scope': { type: 'string' }, 'disable-scope': { type: 'string' },
+      'agent-scopes': { type: 'string' }, 'team-scopes': { type: 'string' },
       global: { type: 'boolean' }, confirm: { type: 'boolean' }
     }
   })
@@ -66,13 +74,19 @@ function config(args: string[], root: string) {
     ...(values['auto-write'] !== undefined && { autoWrite: onOff(values['auto-write']) }),
     ...(values.mode !== undefined && { mode: values.mode }),
     ...(values['max-tokens'] !== undefined && { maxTokens: Number(values['max-tokens']) }),
+    ...(values['agent-scopes'] !== undefined && { agentScopes: grant(values['agent-scopes']) }),
+    ...(values['team-scopes'] !== undefined && { teamScopes: grant(values['team-scopes']) }),
     ...(scope !== undefined && { scopes: { [scope]: enable !== undefined } })
   }
   if (Object.keys(patch).length) {
     if (values.global || enable === 'global') requireConfirmation(values.confirm)
     configureMemory(undefined, values.global ? undefined : root, patch)
   }
-  return memorySettings(undefined, root)
+  const { agentScopes, teamScopes, ...settings } = memorySettings(undefined, root)
+  // Preserve the original config response for projects without delegation.
+  if (agentScopes.length || teamScopes.length || 'agentScopes' in patch || 'teamScopes' in patch)
+    return { ...settings, agentScopes, teamScopes }
+  return settings
 }
 
 function entries(read: MemoryRead) {

@@ -31,7 +31,7 @@ const metrics = [
   'desktopRepeatClicks', 'desktopUnchangedClicks', 'desktopReusedImages', 'desktopBlockedClicks', 'desktopReviewCount'
 ]
 const categories = {
-  desktopResult: ['ended','issues','unverified','selected','prepared','attempted','unknown','verified'],
+  desktopResult: ['ended','issues','unverified','selected','prepared','attempted','unknown','sent','verified'],
   desktopReadbackFailure: ['target_changed','observation_required','incomplete_observation','readback_failed','target_denied','capture_failed'],
   desktopRecoveryAdvice: ['check_frame','correct_input','observe_target'],
   desktopVisibleMatch: ['unique','ambiguous'],

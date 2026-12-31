@@ -979,7 +979,7 @@ test('efficiency report never pairs a different turn, exposes private data or re
   assert.doesNotMatch(formatEfficiencyReport(summary, { ...totals, cachedTokens: undefined }), /本轮缓存命中 [\d.]+%/)
   assert.doesNotMatch(formatEfficiencyReport(summary, { ...totals, sessionId: 'another' }), /94\.19%|1164544/)
   assert.match(formatEfficiencyReport({ ...summary, outcome: 'failed' }, { ...totals, turnOutcome: 'completed', toolErrors: 6 }),
-    /回合已结束.*工具.*异常/)
+    /Computer · normal · 失败[\s\S]*桌面报错 6/)
   host.resetEfficiency()
   assert.equal(host.efficiency('owner'), undefined)
 })
@@ -1174,12 +1174,12 @@ test('AC20 a file picker closing and a draft screenshot cannot produce a streame
   assert.deepEqual(result.actions, ['snapshot','click','screenshot','screenshot'])
   const answer = result.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
   assert.doesNotMatch(answer, /已完成|已发送/)
-  assert.match(answer, /未核实|未确认/)
+  assert.match(answer, /提交失败.*准备步骤/)
   assert.doesNotMatch(JSON.stringify(result.session.history), /已发送成功|已完成，附件/)
   assert.equal(result.events.at(-1).desktopResult, 'prepared')
   assert.equal(result.requests.length, 6)
   assert.match(JSON.stringify(result.requests.at(-1).messages), /待提交.*不.*重/)
-  assert.match(formatEfficiencyReport(result.summary, result.session.computerUsageSummary()), /待提交|未核实/)
+  assert.match(formatEfficiencyReport(result.summary, result.session.computerUsageSummary()), /任务状态 失败/)
 })
 
 test('AC23 macOS reports observation readiness and invalidates the frame on stop', async context => {
@@ -1254,11 +1254,78 @@ test('AC20 read-only result review uses the fresh screenshot after unavailable O
   assert.equal(run.requests.at(-1).tools?.length ?? 0, 0)
   const answer = run.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
   assert.match(answer, /file bubble on the right with a check mark/)
-  assert.match(answer, /unconfirmed|unverified/)
+  assert.match(answer, /verification failed/i)
   assert.doesNotMatch(answer, /went through|private-title|data:image/)
   assert.doesNotMatch(JSON.stringify(run.session.history), /went through|data:image/)
   assert.equal(run.events.at(-1).desktopResult, 'unverified')
 })
+
+test('AC24 a real host send with no StatusBar reports completion and never repeats the file send', async context => {
+  const result = await runScriptedSession(context, [
+    coordinator('observe'),
+    { tool: 'computer_click', input: { elementId: fields[1], submit: true } },
+    { tool: 'computer_screenshot', input: {} },
+    '文件传输助手底部出现新的文件气泡，列表预览同步更新。发送结果未核实。'
+  ], [], state => {
+    state.instruction = '发送文件给微信文件传输助手'
+    state.reply = name => {
+      if (name === 'click') return { verification: 'sent' }
+      if (name === 'snapshot') return { elements: [
+        { id: fields[1], controlType: 'Button', name: '发送', isEnabled: true, isOffscreen: false }
+      ] }
+    }
+  })
+  assert.equal(result.actions.filter(action => action === 'click').length, 1)
+  const answer = result.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
+  assert.match(answer, /文件气泡/)
+  assert.match(answer, /发送已完成/)
+  assert.doesNotMatch(answer, /未核实|重发|对方.*收到/)
+  assert.equal(result.events.at(-1).desktopResult, 'sent')
+  assert.match(formatEfficiencyReport(result.summary, result.session.computerUsageSummary()), /任务状态 已完成/)
+})
+
+test('AC24 a marked open-file button cannot be upgraded into a successful send', async context => {
+  const result = await runScriptedSession(context, [coordinator('observe'),
+    { tool: 'computer_click', input: { elementId: fields[1], submit: true } }, '已发送成功。'
+  ], [], state => {
+    state.instruction = '将附件发送给收件人'
+    state.reply = short => short === 'snapshot' ? { elements: [
+      { id: fields[1], controlType: 'Button', name: '打开文件', isEnabled: true, isOffscreen: false }
+    ] } : undefined
+  })
+  assert.notEqual(result.events.at(-1).desktopResult, 'sent')
+  assert.doesNotMatch(JSON.stringify(result.session.history), /已发送成功|发送已完成/)
+})
+
+for (const prior of ['就绪', '已发送', undefined]) {
+  test('AC24 application failure overrides dispatch, original status ' + prior, async context => {
+    let clicked = false
+    const result = await runScriptedSession(context, [coordinator('observe'),
+      { tool: 'computer_click', input: { elementId: fields[1], submit: true, observeAfter: 'compact' } },
+      '已完成，发送成功。'
+    ], [], state => {
+      state.instruction = '发送文件给联系人'
+      state.reply = short => {
+        if (short === 'click') {
+          clicked = true
+          return { verification: 'sent' }
+        }
+        const elements = [{ id: fields[1], controlType: 'Button', name: '发送', isEnabled: true, isOffscreen: false }]
+        if (prior || clicked) elements.push({
+          id: fields[2], controlType: 'StatusBar', isEnabled: true, isOffscreen: false, name: clicked ? '发送失败' : prior
+        })
+        if (short === 'snapshot') return { elements }
+        if (short === 'accessibility_tree') return { tree: { id: 'root', children: elements } }
+      }
+    })
+    assert.equal(result.events.at(-1).desktopResult, 'issues')
+    const answer = result.events.filter(event => event.type === 'text_delta').map(event => event.text).join('')
+    assert.match(answer, /发送失败/)
+    assert.doesNotMatch(answer, /已完成|发送成功|未核实/)
+    const report = formatEfficiencyReport(result.summary, result.session.computerUsageSummary())
+    assert.match(report.split('\n')[0], /失败/)
+  })
+}
 
 test('AC20 the final action requires independent same-window status evidence; no unknown or repeated submit', async context => {
   const submit = { tool: 'computer_click', input: { elementId: fields[1], submit: true, observeAfter: 'compact' } }

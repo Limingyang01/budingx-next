@@ -5,6 +5,7 @@ import type { PermissionMode, PermissionPolicy } from '../core/permissions.js'
 import type { Session } from '../core/session.js'
 import type { SessionEvent } from '../core/events.js'
 import type { TraceOutcome } from '../core/observability.js'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
 import { hostname } from 'node:os'
 import type { TeamDeletePreview } from '../team/delete.js'
@@ -206,6 +207,9 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
     options.session.askForUserDecision(question, explicit || usedTeamId === team.id)
   }
 
+  // Team spawn and resume can both launch members after asynchronous store work.
+  // Keep each lead call's tool restriction local to that call.
+  const leadAllowlist = new AsyncLocalStorage<readonly string[]>()
   const supervisor = createTeamSupervisor({
     store,
     host: {
@@ -221,6 +225,20 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
           turnId: `team-${team.id}`,
           runInBackground: true,
           traceScope: 'team_member',
+          allowedToolNames: leadAllowlist.getStore(),
+          isCurrentTeamMember(agentId, root) {
+            if (identity.teamId !== team.id || team.host.workspaceRoot !== root ||
+                member.worktree || member.review) return false
+            const live = store.readTeam(team.id)
+            assertOwnedTeam(live)
+            const current = live.members.find(item => item.id === member.id)
+            if (live.status !== 'active' || live.host.workspaceRoot !== root || !current ||
+                current.incarnation !== member.incarnation || current.role !== member.role ||
+                current.worktree || current.review) return false
+            // The supervisor persists agentId immediately after launch returns.
+            if (current.status === 'starting') return !current.agentId && !current.workspacePending
+            return current.agentId === agentId && (current.status === 'running' || current.status === 'idle')
+          },
           tools: environment.tools,
           permissionPolicy: environment.policy,
           environment: environment.environment,
@@ -477,7 +495,13 @@ export function createTuiTeamHost(options: TeamHostOptions): TuiTeamHost {
   return {
     store,
     supervisor,
-    leadTools: leadTools.map(tool => ({...tool, availableForRequest: request => !ordinaryParallelAgents(request)})),
+    leadTools: leadTools.map(tool => ({
+      ...tool,
+      availableForRequest: request => !ordinaryParallelAgents(request),
+      execute: (input, context) => context.allowedToolNames && tool.name === 'Team'
+        ? leadAllowlist.run(context.allowedToolNames, () => tool.execute(input, context))
+        : tool.execute(input, context)
+    })),
     activeTeamId: () => identity.teamId,
     createTeam,
     updateTeamSettings,

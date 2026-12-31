@@ -450,7 +450,9 @@ export function reduceFrame(
           stop_hook_blocking: '停止钩子阻断',
           stop_hook_prevented: '停止钩子拦截'
         }
-        const label = event.outcome === 'completed' && event.desktopResult
+        // A failure obtaining the model's final text does not undo a sent file.
+        const sent = event.desktopResult === 'sent' && event.outcome !== 'cancelled'
+        const label = (event.outcome === 'completed' || sent) && event.desktopResult
           ? desktopResultLabel(event.desktopResult, options.english)
           : options.english ? event.outcome : labels[event.outcome]
         next.transcript = [...next.transcript, {

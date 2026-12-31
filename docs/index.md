@@ -35,7 +35,7 @@ budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式
 16. [SP013 桌面操作、会话与记忆优化](../SP/SP013/requirements-summary.md) 汇总 Windows 和 macOS 执行能力、0.13.6 开发进度及验收证据。
 17. [参考仓 Computer Use 实现盘点](requirements/computer-use-research/reference-implementation.md)：参考副本确有 vendor CU（Codex 风格 20 工具 + pyautogui/mss helper），但无 LICENSE、不可复制；只读机制。
 18. [macOS Computer Use 前置调研：Peekaboo 作为执行层来源](requirements/computer-use-research/macos-peekaboo.md)：MIT 自动化核心可源码进仓，但只裁剪 AutomationKit/AXorcist 等并自建 helper；沿用现有命令/权限页/平台无关工具面，不依赖上游，不授权开发。
-19. [记忆系统工程优化需求](requirements/memory-engineering-optimization/README.md) 记录三层记忆、固定上游与验收目标。实现范围、交付证据与 Pi 对照见[验证记录](requirements/memory-engineering-optimization/STATUS.md)。
+19. [记忆系统工程优化需求](requirements/memory-engineering-optimization/README.md) 记录三层记忆、固定上游与验收目标。子代理授权、模型提议、逐轮召回与 Pi 实机对照见[验证记录](requirements/memory-engineering-optimization/STATUS.md)。
 
 开发约定见 [AGENTS.md](../AGENTS.md)，开发技能入口见 [skills/README.md](../skills/README.md)，第三方许可见 [声明](../THIRD-PARTY-NOTICES.md)。
 

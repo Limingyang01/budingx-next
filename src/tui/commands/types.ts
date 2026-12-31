@@ -152,7 +152,7 @@ export type CommandContext = {
         truncated: boolean
         degraded: string[]
         entries: { scope: string; id: string; reason: string }[]
-        events: { action: string; reason?: string; scope?: string; id?: string }[]
+        events: import('../memory-projection.js').MemoryEvent[]
       }
       lastRequest?: import('../../core/memory-context.js').RequestCheckpoint
     }

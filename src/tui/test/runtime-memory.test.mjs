@@ -225,6 +225,56 @@ test('AC-15 project controls, hard budget and deletion take effect on the next r
   assert.equal(memoryOf(calls[2]), first)
 })
 
+test('AC-48 directed questions do not substitute similarly named records or unrelated values', async t => {
+  const { home, cwd, session, store, calls } = isolated(t)
+  const { configureMemory } = await import('../dist/tui/memory-settings.js')
+  configureMemory(home, cwd, { mode: 'per-turn' })
+  for (const [title, value] of [['BC-123 owner', 'Alice'], ['BC-1234 owner', 'Bob'], ['BC-123 contact', 'Ops']]) {
+    assert.ok(store.write(title, value).ok)
+  }
+  await turn(session, 'Who is the BC-123 owner?')
+  assert.match(memoryOf(calls[0]), /Alice/)
+  assert.doesNotMatch(memoryOf(calls[0]), /Bob|Ops/)
+  const [fact] = session.lastRequestCheckpoint.memoryEntries
+  assert.equal(fact.scope, 'project')
+  assert.equal(store.get(fact.id).body, 'Alice')
+  assert.deepEqual(JSON.parse(memoryOf(calls[0]).split('\n')[1]), { 'BC-123 owner': 'Alice' })
+  await turn(session, 'Who is the BC-124 owner?')
+  assert.doesNotMatch(memoryOf(calls[1]), /Alice|Bob|Ops/)
+  assert.equal(session.lastRequestCheckpoint.memoryCount, 0)
+})
+
+test('AC-48 per-turn recall finds prior daily evidence and entries outside the startup index, respecting permissions and purge', async t => {
+  const { home, cwd, session, calls, store } = isolated(t)
+  const { configureMemory } = await import('../dist/tui/memory-settings.js')
+  const { MemoryProjection } = await import('../dist/tui/memory-projection.js')
+  const options = { home, projectRoot: cwd, date: '2020-03-21' }
+  const log = new ProjectMemory(options, 'daily')
+  const source = log.write('Bluebird migration', 'Request sequence XR4581').entry
+  const unrelated = new ProjectMemory({ ...options, date: '2020-03-22' }, 'daily')
+  assert.ok(unrelated.write('other migration', 'unrelated-sequence').ok)
+  const first = store.write('Bluebird migration', 'Must stage changes first. ' + '说明'.repeat(90), { tags: ['特征'.repeat(70)] }).entry
+  for (let i = 0; i < 12; i++) assert.ok(store.write('recent-' + i, '无关'.repeat(90)).ok)
+  assert.ok(!store.index().entries.some(entry => entry.id === first.id))
+  await turn(session, 'Bluebird migration')
+  assert.doesNotMatch(memoryOf(calls.at(-1)), /XR4581|stage changes/)
+  configureMemory(home, cwd, { mode: 'per-turn' })
+  await turn(session, 'Bluebird migration')
+  const data = memoryOf(calls.at(-1))
+  assert.match(data, /XR4581/)
+  assert.match(data, /2020-03-21/)
+  assert.match(data, /stage changes/)
+  assert.doesNotMatch(data, /unrelated-sequence/)
+  assert.ok(estimateText(data) + 4 <= 2048)
+  const restricted = new MemoryProjection({ home, root: () => cwd, sessionId: () => session.id,
+    persistence: true, canRead: tool => tool !== 'memory_search' })
+  assert.doesNotMatch(restricted.snapshot(2048, 'turn', 'Bluebird migration').content, /XR4581|stage changes/)
+  assert.ok(log.purge(source.id).ok)
+  assert.ok(store.purge(first.id).ok)
+  await turn(session, 'Bluebird migration')
+  assert.doesNotMatch(memoryOf(calls.at(-1)), /XR4581|stage changes/)
+})
+
 test('AC-30 yesterday’s explicit handoff is included once, hidden when daily is disabled', async t => {
   const { home, cwd, session, calls } = isolated(t)
   const { localDateStr } = await import('../dist/storage/memory-scope.js')

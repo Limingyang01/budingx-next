@@ -6,6 +6,7 @@
 // are host-injected ports (D14). The registry is deliberately separate from
 // the background-command TaskRegistry (SA-14).
 import { randomUUID } from 'node:crypto'
+import { ERROR_CODES } from './constants.js'
 import { Session, type SessionOptions } from './session.js'
 import type { AgentDefinition } from './agent-definitions.js'
 import type { ErrorInfo, TurnOutcome, TurnSnapshot } from './events.js'
@@ -99,7 +100,11 @@ export interface SpawnAgentOptions {
   /** Sync agents abort with the parent turn; background agents survive it. */
   parentSignal?: AbortSignal
   allowedToolNames?: readonly string[]
-  /** SP011：宿主装配的成员工具表；提供时只保留安全底线（ALWAYS_DENY）。 */
+  /** A model may narrow the host's grant, never define it. */
+  memoryScopes?: readonly string[]
+  /** Host-only team binding, checked again for each delegated operation. */
+  isCurrentTeamMember?: (agentId: string, parentRoot: string) => boolean
+  /** SP011：宿主装配的成员工具表，仍受安全底线与记忆隔离约束。 */
   tools?: readonly ToolHandler[]
   /** SP011：宿主装配的成员权限策略；档位不得高于父会话。 */
   permissionPolicy?: PermissionPolicy
@@ -108,6 +113,20 @@ export interface SpawnAgentOptions {
   /** SP011：宿主审批网关（团队审批桥），替代后台代理一律拒绝的默认网关。 */
   approval?: ApprovalGateway
   traceScope?: 'team_member'
+}
+
+export interface AgentMemoryRequest {
+  agentId: string
+  parentSessionId: string
+  team: boolean
+  isCurrentTeamMember?: SpawnAgentOptions['isCurrentTeamMember']
+  requestedScopes?: readonly string[]
+  allows(name: string): boolean
+}
+
+export interface AgentMemoryAccess {
+  tools: ToolHandler[]
+  blocked(name: string, input: unknown): void
 }
 
 export interface AgentRegistryOptions {
@@ -123,6 +142,8 @@ export interface AgentRegistryOptions {
   policy: PermissionPolicy
   /** Host port (D14): fresh isolated policy at the capped mode. */
   createChildPolicy: (mode: PermissionMode) => PermissionPolicy
+  /** Capture parent authority before waiting for a slot. Bind the final child policy at launch. */
+  prepareMemory?: (request: AgentMemoryRequest) => (policy: PermissionPolicy) => AgentMemoryAccess
   /** Host port (D14): sidechain JSONL transcript for one subagent. */
   createTranscript?: (agentId: string) => (SessionTranscript & { outputFile?: string }) | undefined
   /** Environment details (cwd/platform/date) appended to the agent prompt. */
@@ -179,11 +200,15 @@ function minMode(a: PermissionMode, b: PermissionMode): PermissionMode {
   return MODE_RANK[a] <= MODE_RANK[b] ? a : b
 }
 
+function memoryTool(name: string): boolean {
+  return name === 'scratchpad' || name.startsWith('memory_')
+}
+
 function trimTools(tools: readonly ToolHandler[], definition: AgentDefinition, background: boolean): ToolHandler[] {
   const deny = new Set(ALWAYS_DENY)
   for (const name of definition.disallowedTools ?? []) deny.add(name)
   return tools.filter((tool) => {
-    if (tool.coordinatorOnly) return false
+    if (tool.coordinatorOnly || memoryTool(tool.name)) return false
     if (deny.has(tool.name)) return false
     if (background && !BACKGROUND_ALLOWED.includes(tool.name) && !tool.name.startsWith('mcp__')) return false
     if (definition.tools && !definition.tools.includes(tool.name)) return false
@@ -192,12 +217,13 @@ function trimTools(tools: readonly ToolHandler[], definition: AgentDefinition, b
 }
 
 /**
- * SP011：宿主提供的成员工具表已按成员职责裁剪，只保留安全底线；
- * 不再套用背景白名单与 agent 定义的允许/禁止清单，否则团队工具会被误删。
+ * Explicit member tables keep their own TeamTask/TeamMessage handlers. Memory
+ * always comes from the separately bound read-only port, never a supplied table.
  */
 function trimProvidedTools(tools: readonly ToolHandler[]): ToolHandler[] {
   const deny = new Set(ALWAYS_DENY)
-  return tools.filter((tool) => !deny.has(tool.name))
+  return tools.filter(tool => !deny.has(tool.name) && !memoryTool(tool.name) &&
+    (!tool.coordinatorOnly || tool.name === 'TeamTask' || tool.name === 'TeamMessage'))
 }
 
 /** Last assistant text, walking back over tool-only messages (reference behaviour). */
@@ -289,8 +315,24 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
     const { definition, prompt, description, callId, turnId } = spawnOptions
     const background = spawnOptions.runInBackground === true || definition.background === true
     const agentId = randomUUID()
+    const parentSessionId = options.parentSession.id
+    const allowsMemory = (name: string) =>
+      (name === 'memory_read' || name === 'memory_search') &&
+      (!spawnOptions.allowedToolNames || spawnOptions.allowedToolNames.includes(name)) &&
+      (!definition.tools || definition.tools.includes(name)) && !definition.disallowedTools?.includes(name) &&
+      options.tools.some(tool => tool.name === name && tool.coordinatorOnly)
+    const bindMemory = options.prepareMemory?.({
+      agentId, parentSessionId, requestedScopes: spawnOptions.memoryScopes,
+      team: spawnOptions.traceScope === 'team_member' || !!spawnOptions.tools,
+      isCurrentTeamMember: spawnOptions.isCurrentTeamMember,
+      allows: allowsMemory
+    })
     try {
       await acquire(spawnOptions.parentSignal)
+      if (disposed || options.parentSession.id !== parentSessionId) {
+        release()
+        throw new Error('Parent session changed')
+      }
     } catch {
       return {
         status: 'cancelled', agentId, text: 'Subagent was cancelled before launch.',
@@ -325,6 +367,8 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
     } else {
       childPolicy = options.createChildPolicy(minMode(parentMode, definition.permissionMode ?? parentMode))
     }
+    const memory = bindMemory?.(childPolicy)
+    if (memory) childTools.push(...memory.tools.filter(tool => !tool.coordinatorOnly && allowsMemory(tool.name)))
     const transcript = options.createTranscript?.(agentId)
     const environment = spawnOptions.environment ?? options.environment
     const systemContext =
@@ -335,7 +379,7 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
 
     const record: AgentRecord = {
       agentId,
-      parentSessionId: options.parentSession.id,
+      parentSessionId,
       agentType: definition.name,
       description,
       ...(definition.color ? { color: definition.color } : {}),
@@ -388,7 +432,7 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
       id: agentId,
       ...(options.tracer ? {
         tracer: options.tracer,
-        traceParentSessionId: options.parentSession.id,
+        traceParentSessionId: parentSessionId,
         traceScope: spawnOptions.traceScope ?? 'subagent'
       } : {}),
       permissionPolicy: childPolicy,
@@ -509,11 +553,18 @@ export function createAgentRegistry(options: AgentRegistryOptions): AgentRegistr
       } else if (event.type === 'tool_result') {
         const call = pendingTools.get(event.callId)
         pendingTools.delete(event.callId)
+        // Session rejects unknown tools and policy denials before execute().
+        if (memory && event.isError && (event.errorCode === ERROR_CODES.coreToolUnknown ||
+            event.errorCode === ERROR_CODES.permissionDenied)) {
+          const rejected = call ?? child.history.findLast(message => message.role === 'assistant')?.blocks
+            .find(block => block.type === 'tool_use' && block.id === event.callId)
+          if (rejected && 'name' in rejected && memoryTool(rejected.name)) memory.blocked(rejected.name, rejected.input)
+        }
         if (!call) return
         const diagnostic = {
           name: call.name,
-          arguments: diagnosticText(call.input),
-          output: diagnosticText(event.content),
+          arguments: memoryTool(call.name) ? '[private memory input]' : diagnosticText(call.input),
+          output: memoryTool(call.name) ? '[private memory result]' : diagnosticText(event.content),
           ...(event.errorCode ? { errorCode: event.errorCode } : {})
         }
         if (event.isError) {

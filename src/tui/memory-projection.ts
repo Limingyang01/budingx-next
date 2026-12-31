@@ -7,6 +7,7 @@ import { hashKey } from '../core/prompt-cache.js'
 import { containsCredential, ProjectMemory, type MemoryEntry, type MemoryScope } from '../storage/project-memory.js'
 import { localDateStr } from '../storage/memory-scope.js'
 import { memoryTerms } from '../storage/memory-search.js'
+import { lookupRelevance, olderLogs, ranked, recallPreviews } from './memory-recall.js'
 import { memorySettings } from './memory-settings.js'
 import { scratchpadText } from './scratchpad.js'
 
@@ -25,6 +26,11 @@ export type MemoryEvent = {
   id?: string
   reason?: string
   count?: number
+  agentId?: string
+  parentSessionId?: string
+  source?: 'agentScopes' | 'teamScopes'
+  scopes?: MemoryScope[]
+  outcome?: 'allowed' | 'blocked' | 'failed'
 }
 
 const begin = '<budingx_memory_context trust="untrusted">\n'
@@ -50,22 +56,18 @@ function encode(value: object) {
 type Section = MemoryScope | 'working'
 type Row = { scope: Section; id: string; value: string; reason: string }
 
-function row(entry: MemoryEntry, reason: string, date?: string): Row {
+function row(entry: MemoryEntry, reason: string, date?: string, direct = false): Row {
+  const title = truncateText(entry.title, 96)
+  const excerpt = truncateText(entry.body, 160)
   return {
     scope: entry.scope, id: entry.id, reason,
-    value: encode({
-      scope: entry.scope, id: entry.id, date, title: truncateText(entry.title, 96),
-      excerpt: truncateText(entry.body, 160), updated: entry.updatedAt ?? entry.createdAt
+    // A directed lookup keeps the label and answer together. The checkpoint
+    // still identifies the authoritative record independently of the text.
+    value: direct ? encode({ [title]: excerpt }) : encode({
+      scope: entry.scope, id: entry.id, date, updated: entry.updatedAt ?? entry.createdAt,
+      title, excerpt
     })
   }
-}
-
-function ranked(entries: MemoryEntry[], terms: string[]) {
-  const list = entries.map(entry => {
-    const content = [entry.title, entry.body, ...(entry.tags ?? [])].join(' ').toLowerCase()
-    return { entry, matches: terms.filter(term => content.includes(term)).length }
-  })
-  return list.sort((a, b) => b.matches - a.matches || Number(b.entry.author === 'user') - Number(a.entry.author === 'user'))
 }
 
 function pack(rows: Row[], budget: number) {
@@ -162,12 +164,37 @@ export class MemoryProjection {
       scope: 'working', id: String(i), reason: 'open', value: encode({ pending: truncateText(text, 200) })
     })))
     const scopes: MemoryScope[] = ['session', 'worktree', 'project', 'repository', 'daily', 'global']
+    const search = enabled && terms.length > 0 && canRead('memory_search')
+    const relevance = search ? lookupRelevance(query, terms) : undefined
+    let best = 0
+    let candidates = 0
+    const deadline = performance.now() + 150
+    const options = { home, projectRoot, sessionId, now: () => timestamp, lockTimeoutMs: 0 }
     for (const scope of enabled ? scopes : []) {
       if (settings.disabledScopes.includes(scope) || scope === 'session' && !persistence) continue
       try {
-        const section: Row[] = []
-        for (const date of scope === 'daily' ? [day, localDateStr(yesterday)] : [undefined]) {
-          const store = new ProjectMemory({ home, projectRoot, sessionId, date, now: () => timestamp, lockTimeoutMs: 0 }, scope)
+        const section: { item: Row; matches: number }[] = []
+        const include = (entry: MemoryEntry, matches: number, date?: string) => {
+          candidates++
+          const score = relevance ? relevance(entry, matches) : matches
+          if (relevance && !score) return
+          best = Math.max(best, score)
+          const reason = matches ? 'keyword' : entry.author === 'user' ? 'user' : 'recent'
+          section.push({ item: row(entry, reason, date, !!relevance), matches: score })
+        }
+        const dates: (string | undefined)[] = scope === 'daily' ? [day, localDateStr(yesterday)] : [undefined]
+        if (search && scope === 'daily') dates.push(...olderLogs(new ProjectMemory(options, scope), localDateStr(yesterday)))
+        for (const [position, date] of dates.entries()) {
+          const store = new ProjectMemory({ ...options, date }, scope)
+          if (search && performance.now() < deadline) {
+            try {
+              const hits = recallPreviews(store, terms, timestamp)
+              for (const hit of hits) include(hit.entry, hit.matches, date)
+            } catch {
+              this.degraded.push(date ? scope + '/' + date : scope)
+            }
+          } else if (search && !this.degraded.includes('search-timeout')) this.degraded.push('search-timeout')
+          if (position >= 2) continue
           const index = store.index()
           if (index.corrupt) {
             this.degraded.push(date ? scope + '/' + date : scope)
@@ -176,10 +203,14 @@ export class MemoryProjection {
           const entries = index.entries.filter(entry =>
             entry.source !== 'daily-handoff' && entry.source !== 'session-handoff' &&
             !containsCredential(entry.title + '\n' + entry.body))
-          for (const { entry, matches } of ranked(entries, terms))
-            section.push(row(entry, matches ? 'keyword' : entry.author === 'user' ? 'user' : 'recent', date))
+          for (const { entry, matches } of ranked(entries, terms)) {
+            if (section.some(hit => hit.item.id === entry.id)) continue
+            include(entry, matches, date)
+          }
         }
-        sections.push(section)
+        const selected = section.sort((a, b) => b.matches - a.matches)
+        const strongest = selected[0]?.matches
+        sections.push(selected.filter(hit => !relevance || hit.matches === strongest).map(hit => hit.item))
       } catch {
         this.degraded.push(scope)
       }
@@ -190,11 +221,16 @@ export class MemoryProjection {
     for (let i = 0; i < maxRows; i++) {
       for (const section of sections) if (section[i]) rows.push(section[i])
     }
-    const { content, chosen, workingTokens } = pack(rows, budget)
+    const { content: packed, chosen, workingTokens } = pack(rows, budget)
+    const miss = relevance && !best && candidates && !packed
+    const content = miss ? begin + '[]' + end : packed
     const hash = hashKey(content)
     const perTurn = settings.mode === 'per-turn' && turnId && this.turnId !== turnId
     const truncated = chosen.length < rows.length
-    const unchanged = this.previous?.hash === hash && day === this.date && this.previous.truncated === truncated &&
+    const unchanged = this.previous?.mode === settings.mode && this.previous.hash === hash &&
+      day === this.date && this.previous.truncated === truncated &&
+      this.selection.length === chosen.length &&
+      chosen.every(({ scope, id }, i) => scope === this.selection[i].scope && id === this.selection[i].id) &&
       (this.previous.reason === 'disabled') === !enabled
     if (unchanged && !perTurn && settings.mode !== 'refresh') {
       if (turnId && turnId !== this.turnId) {
@@ -211,7 +247,8 @@ export class MemoryProjection {
     this.timestamp = timestamp
     this.revision++
     this.previous = {
-      content, hash, reason, count: chosen.length, entries: this.selection, truncated, version: this.revision, createdAt: timestamp,
+      mode: settings.mode, content, hash, reason, count: chosen.length, entries: this.selection, truncated,
+      version: this.revision, createdAt: timestamp,
       tokens: content ? estimateText(content) + 4 : 0, workingTokens
     }
     this.event({ action: 'recall', reason, count: chosen.length })

@@ -37,6 +37,7 @@ import { createPlanModeTools, routePlanDraftTools } from '../plan/tools.js'
 import { createOpenAiProvider } from '../provider/openai.js'
 import { createAnthropicProvider } from '../provider/anthropic.js'
 import { createAgentRegistry, type AgentRegistry } from '../core/agent-runtime.js'
+import { prepareAgentMemory } from './agent-memory.js'
 import { createAgentTools } from '../core/agent-tools.js'
 import { createToolSearch, type ToolSearchController } from '../core/tool-search.js'
 import type { AgentDefinition } from '../core/agent-definitions.js'
@@ -63,6 +64,7 @@ import {
 } from '../storage/session-store.js'
 import { RuntimeMemory } from './runtime-memory.js'
 import { createMemoryTools } from './memory-tools.js'
+import { createMemoryProposalTool } from './memory-proposal.js'
 import { normalizeBudget, triggerTokens } from '../core/context-budget.js'
 import { resolveContextWindow } from '../core/context-window.js'
 import type { McpServerStatus } from './mcp/types.js'
@@ -633,6 +635,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     onEvent: event => memory.projection.event(event),
     diagnostics: () => memory.projection.diagnostics()
   }))
+  if (persistence) tools.push(createMemoryProposalTool())
   // SP006 §7：每个请求前重读项目指令，文件改动下一回合生效；读取失败只告警不中断。
   const instructionHome = options.home ?? homedir()
   const seenInstructionWarnings = new Set<string>()
@@ -818,6 +821,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   const agentDefinitions: AgentDefinition[] = agentLoad.agents
   const registry = createAgentRegistry({
     parentSession: session,
+    prepareMemory: request => prepareAgentMemory({
+      home: options.home,
+      workspace: () => activeWorkspace,
+      sessionId: () => session.id,
+      policy,
+      hooks: options.hooks,
+      onEvent: event => memory.projection.event(event)
+    }, request),
     ...(tracing.tracer ? { tracer: tracing.tracer } : {}),
     tools,
     provider: provider(),

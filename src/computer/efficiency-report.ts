@@ -44,8 +44,8 @@ export function formatEfficiencyReport(host?: TaskCounters, usage?: {
   const rate = matched?.cachedTokens !== undefined && matched.inputTokens !== undefined
     ? formatCacheHitPercent(matched.cachedTokens, matched.inputTokens) : null
   const status = !quick && matched?.turnOutcome === 'completed'
-    ? matched.toolErrors || matched.interruptions || host.outcome === 'failed' || host.outcome === 'stopped'
-      ? '回合已结束，工具执行有异常' : '回合已结束'
+    ? desktopResultLabel(matched.desktopResult ?? (matched.toolErrors || matched.interruptions ||
+      host.outcome === 'failed' || host.outcome === 'stopped' ? 'issues' : 'ended'))
     : matched?.turnOutcome ?? host.outcome
   return [
     'Computer · ' + host.mode + ' · ' + status + ' · ' + time(host.elapsedMs),

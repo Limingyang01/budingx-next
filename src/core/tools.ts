@@ -104,6 +104,8 @@ export type ToolContext = {
     'appInventory' | 'appApproval' | 'appLaunch' | 'appWindowWait' | 'inputVerify', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string
+  /** Offered only to the main session's proposal tool. No write occurs here. */
+  proposeMemory?(input: unknown): boolean
   sessionId?: string
   permissionMode?: PermissionMode
   /** Set only for an explicit approval of this call via the user gateway. */

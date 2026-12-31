@@ -8,19 +8,21 @@ import { COMPUTER_ERROR, ComputerError } from '../dist/computer/errors.js'
 import { desktopSummary } from '../dist/computer/native-policy.js'
 import { parseComputerInput, computerParameters } from '../dist/computer/task-input.js'
 
-test('AC20 Windows turn end is not a business success badge; cancellation and ordinary chat stay distinct', () => {
+test('AC24 desktop footer uses completed or failed, preserving explicit cancellation', () => {
   const finish = (desktopResult, outcome = 'completed', english = false) => reduceFrame(
     { ...initialFrame(), startedAt: 1000 }, { type: 'turn_finalized', outcome, desktopResult, finishedAt: 2500 },
     { width: 120, english }).transcript.map(entry => entry.text).join('\n')
-  for (const result of ['ended','issues','selected','prepared','unverified','attempted','unknown']) {
-    assert.doesNotMatch(finish(result), /已完成/)
-    assert.doesNotMatch(finish(result, 'completed', true), /completed/i)
+  for (const result of ['issues','selected','prepared','unverified','attempted','unknown']) {
+    assert.match(finish(result), /^失败 ·/)
+    assert.match(finish(result, 'completed', true), /^Failed ·/)
   }
-  assert.match(finish('prepared'), /待提交|未核实/)
-  assert.match(finish('unknown'), /未知/)
-  assert.match(finish('verified'), /已核验/)
-  assert.match(finish('issues'), /异常/)
+  for (const result of ['ended', 'sent', 'verified']) {
+    assert.match(finish(result), /^已完成 ·/)
+    assert.match(finish(result, 'completed', true), /^Completed ·/)
+  }
   assert.match(finish('verified', 'cancelled'), /已中断/)
+  assert.match(finish('sent', 'error'), /^已完成 ·/)
+  assert.match(finish('sent', 'cancelled'), /已中断/)
   assert.match(finish(undefined), /已完成/)
 })
 
