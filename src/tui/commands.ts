@@ -55,11 +55,11 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /rules rm <id>        删除规则
   /diff [路径]          查看本会话改动（交互模式打开对话框）
   /undo [路径]          撤销最近一组改动或指定文件（外部改动会阻止自动撤销）
-  /rewind               回滚对话+文件到检查点（别名 /undo，Esc+Esc）
+  /rewind               交互时打开检查点面板（Esc+Esc），管道模式撤销文件改动
   /denials              查看拒绝历史
   /sessions             列出已保存的会话
   /resume [会话ID]      恢复会话（交互模式打开选择面板，按当前工作区过滤）
-  /branch [会话ID]      派生独立会话并切换（别名 /fork）
+  /fork [会话ID]        派生独立会话并切换
   /rename <标题>         为当前会话保存标题
   /continue             恢复当前工作区最近会话
   /context              上下文占用网格（System/Tools/History）
@@ -106,11 +106,11 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /rules rm <id>        remove a rule
   /diff [path]          show this session's changes (opens a dialog interactively)
   /undo [path]          undo the latest change group or a file (foreign edits block undo)
-  /rewind               rewind conversation+files to a checkpoint (alias /undo, Esc+Esc)
+  /rewind               open the checkpoint picker (Esc+Esc); undo file changes in pipes
   /denials              show the denial history
   /sessions             list saved sessions
   /resume [sessionId]   restore a session (picker interactively, filtered to this workspace)
-  /branch [sessionId]   create and switch to a session branch (alias /fork)
+  /fork [sessionId]     fork a session and switch to the new session
   /rename <title>       save a title for the current session
   /continue             resume the most recent session in this workspace
   /context              context usage grid (System/Tools/History)

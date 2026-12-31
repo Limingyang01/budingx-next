@@ -131,7 +131,6 @@ export const COMMAND_NAMES = [
   'clear',
   'resume',
   'sessions',
-  'branch',
   'fork',
   'rename',
   'context',

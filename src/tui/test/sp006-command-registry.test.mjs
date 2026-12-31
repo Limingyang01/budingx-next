@@ -53,6 +53,22 @@ test('CMD-02 别名解析到正式命令，正式名优先', () => {
   assert.equal(registry.resolve('/clear').alias, false)
 })
 
+test('/fork 是唯一内置派生命令，/branch 不再解析或调用会话派生', async () => {
+  const registry = getDefaultRegistry()
+  assert.equal(registry.resolve('/fork').definition.name, 'fork')
+  assert.equal(registry.resolve('/FORK original').alias, false)
+  assert.equal(registry.get('branch'), undefined)
+  assert.equal(registry.resolve('/BRANCH original'), undefined)
+  const calls = []
+  const context = baseCtx({ interactive: false, skills: [], sessions: {
+    fork(source) { calls.push(source); return { ok: true, sessionId: 'copy' } }
+  } })
+  assert.match((await runCommand('/branch original', context)).error, /未知命令/)
+  assert.match((await runCommand('/fork', context)).message, /copy/)
+  assert.match((await runCommand('/fork original', context)).message, /copy/)
+  assert.deepEqual(calls, [undefined, 'original'])
+})
+
 test('CMD-02 重名与别名冲突注册直接抛错', () => {
   const registry = createCommandRegistry()
   const base = { kind: 'local', summary: 'x', async run() { return { kind: 'text', value: '' } } }
@@ -93,7 +109,7 @@ test('CMD-12 注册表覆盖既有命令与新增命令且可直接解析', () =
     assert.ok(registry.get(name), `missing /${name}`)
     assert.ok(listed.has(name), `/${name} 未列出`)
   }
-  for (const name of ['branch', 'rename', 'new']) assert.ok(listed.has(name))
+  for (const name of ['fork', 'rename', 'new']) assert.ok(listed.has(name))
   assert.equal(listed.size, ALL.length + EXTENDED.length + 3)
 })
 

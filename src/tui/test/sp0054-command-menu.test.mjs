@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mountTty } from './helpers/mount-tty.mjs'
-import { commandCandidates } from '../dist/tui/render/completion.js'
+import { commandCandidates, commandDescription } from '../dist/tui/render/completion.js'
 import { COMMAND_NAMES } from '../dist/tui/app.js'
 import { commandHelp } from '../dist/tui/commands.js'
 import { getDefaultRegistry } from '../dist/tui/commands/index.js'
@@ -19,13 +19,31 @@ test('discovery covers registered commands while preserving the compact menu and
   // These commands have dedicated syntax in help but share interactive entries.
   const helpOnly = new Set(['rules', 'undo', 'continue'])
   const menu = publicCommands.map(({ name }) => name).filter((name) => !helpOnly.has(name))
-  assert.deepEqual([...COMMAND_NAMES].sort(), [...menu, 'fork'].sort())
+  assert.deepEqual([...COMMAND_NAMES].sort(), menu.sort())
+  const targets = COMMAND_NAMES.map(name => getDefaultRegistry().get(name)?.name)
+  assert.deepEqual(targets, COMMAND_NAMES)
+  assert.equal(new Set(targets).size, COMMAND_NAMES.length)
   for (const lang of ['en', 'zh']) {
     const documented = new Set(Array.from(commandHelp(lang).matchAll(/\/([a-z][a-z-]*)/g), (match) => match[1]))
     for (const { name, aliases = [] } of publicCommands) {
       for (const spelling of [name, ...aliases]) assert.ok(documented.has(spelling), `${lang}: /${spelling}`)
     }
     for (const spelling of legacy) assert.ok(!documented.has(spelling), `${lang}: /${spelling}`)
+  }
+})
+
+test('会话派生只显示 /fork；帮助不把检查点面板和直接撤销混为别名', () => {
+  assert.deepEqual(commandCandidates('fork', COMMAND_NAMES).map(item => item.value), ['fork'])
+  assert.deepEqual(commandCandidates('branch', COMMAND_NAMES), [])
+  for (const lang of ['zh', 'en']) {
+    assert.equal(commandDescription('branch', lang), '')
+    assert.ok(commandDescription('fork', lang))
+    assert.doesNotMatch(commandDescription('fork', lang), /\/branch/)
+    for (const interactive of [true, false]) {
+      const help = commandHelp(lang, interactive)
+      assert.match(help, /\/fork \[(会话ID|sessionId)\]/)
+      assert.doesNotMatch(help, /\/branch\b|(?:别名|alias) \/undo/)
+    }
   }
 })
 
@@ -52,6 +70,7 @@ test('验收期修复（m02582）：曾缺描述的命令在菜单中显示中�
   const ui = await mountTty(t, { fullScreen: true, columns: 90, rows: 40, config: { model: 'fixture' }, provider: { async *stream() { yield { type: 'message_completed', finishReason: 'stop' } } } })
   const cases = [
     ['new', '开启新会话'],
+    ['fork', '派生独立会话'],
     ['init', '生成项目指令骨架'],
     ['btw', '旁路提问'],
     ['worktree', '管理隔离工作树'],

@@ -537,6 +537,11 @@
 - [x] 16.6：对照工具表、旧版清单调用次数、切窗前后实际请求图片计数、合并输入与本地 Langfuse 脱敏字段。
 - [x] 交付检查：仓库根目录执行 npm test、隔离引擎、通用脚本、诊断与安装门禁，分开记录模型、窗口及制品验证，只推送原功能分支。见[验收记录](../evidence/efficiency-baseline.md)。
 
+## 会话派生命令去重（AC-17）
+
+- [x] 对照参考仓会话派生语义，先复现菜单重复、旧名仍可执行和帮助冲突，再统一为 `/fork`，保留无参和指定来源的派生行为。
+- [x] 交叉比对注册表全部名称和别名、补全、双语帮助和技能入口，验证非交互、交互及会话隔离。见[验证记录](../evidence/efficiency-baseline.md)。
+
 ## 实际实施与验证入口
 
 - Task 3–7 共用 `src/computer/windows-mcp.ts`、`src/computer/observation-state.ts` 与 `src/computer/test/efficiency-host.test.mjs`。紧凑回读复用随包引擎的增量游标；运行时不新增独立观察引擎。Auto 串行批次锁定后台目标，只有合格的 Windows RuntimeId 能写入，事件竞争、截断、未确认和回读工具不可用时安全停止。

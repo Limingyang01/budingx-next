@@ -112,8 +112,7 @@ export function registerSessionCommands(registry: CommandRegistry): void {
   })
 
   registry.register({
-    name: 'branch',
-    aliases: ['fork'],
+    name: 'fork',
     kind: 'local',
     summary: '从当前或已保存的会话派生独立分支',
     supportsNonInteractive: true,
