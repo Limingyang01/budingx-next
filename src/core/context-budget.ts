@@ -446,6 +446,8 @@ export function createContextBudgetManager(): ContextBudgetManager {
     let droppedFrom = cuttableBoundaries[0]
     let droppedTo = -1
     const carriedTools: Message[] = []
+    const fixed = input.estimate?.([]) ?? 0
+    const selectionFloor = fixed >= target ? floor + fixed : floor
     for (let index = 0; index < cuttableBoundaries.length; index++) {
       const start = cuttableBoundaries[index]
       const end = index + 1 < cuttableBoundaries.length ? cuttableBoundaries[index + 1] : lastUserIndex
@@ -459,7 +461,7 @@ export function createContextBudgetManager(): ContextBudgetManager {
         ...remaining,
         ...tail
       ]
-      if (!input.force && estimateOf({ ...input, messages: candidate }) <= floor) break
+      if (!input.force && index > 0 && estimateOf({ ...input, messages: candidate }) <= selectionFloor) break
       // force 模式：模型已报告溢出，本地估算不可信，
       // 因此即使估算已经在 floor 以内也要继续丢弃最旧回合，
       // 直到没有可裁剪的回合为止。

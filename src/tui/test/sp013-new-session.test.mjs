@@ -20,6 +20,170 @@ import { mountTty } from './helpers/mount-tty.mjs'
 
 const approval = { tool: 'WebFetch', capability: 'network' }
 
+function editingProvider(steps) {
+  let index = 0
+  return {
+    async *stream() {
+      const step = steps[index++]
+      if (step) {
+        yield { type: 'tool_call_delta', index: 0, callId: 'call-' + index, nameDelta: step[0], argsDelta: JSON.stringify(step[1]) }
+        yield { type: 'message_completed', finishReason: 'tool_calls' }
+      } else {
+        yield { type: 'text_delta', text: 'reply-' + index }
+        yield { type: 'message_completed', finishReason: 'stop', usage: { inputTokens: 50, outputTokens: 10, cacheReadTokens: 10 } }
+      }
+    }
+  }
+}
+
+const writeStep = (path, content) => ['Write', { file_path: path, content }]
+
+test('AC21 new and fork never grant the previous session file undo rights; resume restores its own changes', async context => {
+  const { runtime, session, cwd } = fixture(context, { mode: 'full_access', provider: editingProvider([writeStep('a.txt', 'one'), null, writeStep('b.txt', 'two')]) })
+  await turn(session, 'make a')
+  const first = runtime.checkpoint.open().map(change => change.id)
+  assert.equal(first.length, 1)
+  assert.equal(runtime.newSession().ok, true)
+  const second = session.id
+  assert.equal(runtime.checkpoint.undoTurn(runtime.workspace).undone, false)
+  await turn(session, 'make b')
+  assert.equal(runtime.sessions.fork().ok, true)
+  assert.equal(runtime.checkpoint.open().length, 0)
+  assert.equal(runtime.checkpoint.undoTurn(runtime.workspace).undone, false)
+  assert.equal(runtime.sessions.resume('original').ok, true)
+  assert.deepEqual(runtime.checkpoint.open().map(change => change.id), first)
+  assert.equal(runtime.checkpoint.undoTurn(runtime.workspace).undone, true)
+  assert.equal(runtime.sessions.resume(second).ok, true)
+  assert.deepEqual(runtime.checkpoint.open().map(change => change.path), ['b.txt'])
+  assert.equal(runtime.sessions.resume('original').ok, true)
+  assert.deepEqual(runtime.checkpoint.open(), [])
+  assert.equal(readFileSync(join(cwd, 'b.txt'), 'utf8'), 'two')
+})
+
+test('AC21 rewind writes an ordered boundary, preserves the prefix and does not revive removed messages', async context => {
+  const { session, runtime, store } = fixture(context)
+  await turn(session, 'prefix')
+  await turn(session, 'dropped-secret')
+  const first = session.rewindCheckpoints[0].id
+  assert.equal(session.rewindTo(session.rewindCheckpoints[1].id).ok, true)
+  assert.doesNotMatch(JSON.stringify(store.restore('original').messages), /dropped-secret/)
+  assert.equal(runtime.sessions.resume('original').ok, true)
+  await turn(session, 'replacement')
+  assert.equal(runtime.sessions.fork().ok, true)
+  assert.doesNotMatch(JSON.stringify(session.history), /dropped-secret/)
+  assert.equal(runtime.sessions.resume('original').ok, true)
+  assert.equal(session.rewindTo(first).ok, true)
+  assert.deepEqual(store.restore('original').messages, [])
+  assert.doesNotMatch(JSON.stringify(store.searchIndex().filter(row => row.sessionId === 'original')), /dropped-secret|prefix|replacement/)
+})
+
+test('AC21 restored rewind binds all edits to actual turns and skips text-only turns and manual undo', async context => {
+  const { runtime, session, cwd, home, config, store } = fixture(context, { mode: 'full_access', provider: editingProvider([
+    writeStep('note.txt', 'base'), null, null, writeStep('note.txt', 'edited'), writeStep('extra.txt', 'new'), writeStep('note.txt', 'last'), null, null
+  ]) })
+  for (const prompt of ['base','text only','edit','tail']) await turn(session, prompt)
+  assert.equal(runtime.checkpoint.undoPath(runtime.workspace, 'extra.txt').undone, true)
+  session.dispose()
+  const second = createAgentRuntime({ home, cwd, configStore: new ConfigStore(join(home, 'config.json')), getConfig: () => config, persistence: true, mode: 'full_access', provider: editingProvider([]) })
+  context.after(() => second.session.dispose())
+  assert.equal(second.sessions.resume('original').ok, true)
+  const restored = second.session
+  const tail = restored.rewindTo(restored.rewindCheckpoints.at(-1).id)
+  assert.equal(tail.ok, true)
+  assert.equal(readFileSync(join(cwd, 'note.txt'), 'utf8'), 'last')
+  const result = restored.rewindTo(restored.rewindCheckpoints[1].id)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.paths, ['note.txt'])
+  assert.equal(readFileSync(join(cwd, 'note.txt'), 'utf8'), 'base')
+  assert.equal(second.checkpoint.open().length, 1)
+  assert.doesNotMatch(JSON.stringify(store.restore('original').messages), /tail|text only|edited/)
+})
+
+test('AC21 rewind stops before changing any file on foreign edits, invalid targets or denied writes', async context => {
+  const { session, runtime, cwd, store } = fixture(context, { mode: 'full_access', provider: editingProvider([writeStep('first', 'one'), writeStep('second', 'two')]) })
+  await turn(session, 'write two')
+  assert.equal(session.rewindTo(session.history.at(-1).id).ok, false)
+  const id = session.rewindCheckpoints[0].id
+  writeFileSync(join(cwd, 'first'), 'foreign')
+  assert.equal(session.rewindTo(id).ok, false)
+  assert.equal(readFileSync(join(cwd, 'first'), 'utf8'), 'foreign')
+  assert.equal(readFileSync(join(cwd, 'second'), 'utf8'), 'two')
+  writeFileSync(join(cwd, 'first'), 'one')
+  runtime.setPermissionMode('read_only')
+  assert.equal(session.rewindTo(id).ok, false)
+  assert.equal(runtime.checkpoint.undoTurn(runtime.workspace).undone, false)
+  assert.equal(runtime.checkpoint.open().length, 2)
+  assert.equal(session.rewindCheckpoints.length, 1)
+  assert.ok(store.restore('original').messages.length > 0)
+})
+
+test('AC21 resume resets the active usage, cache and performance window only', async context => {
+  const { session, runtime } = fixture(context)
+  await turn(session, 'old')
+  runtime.newSession()
+  await turn(session, 'other')
+  assert.ok(session.usageTotals.requests > 0)
+  assert.equal(runtime.sessions.resume('original').ok, true)
+  assert.equal(session.usageTotals.requests, 0)
+  assert.equal(session.usageTotals.cacheHitPercent, null)
+  assert.equal(session.performance.requestMs.p95, 0)
+  await turn(session, 'next')
+  assert.equal(session.usageTotals.requests, 1)
+})
+
+test('AC21 a missing latest checkpoint never falls back to undoing an older turn', async context => {
+  const { session, runtime, store, cwd } = fixture(context, { mode: 'full_access', provider: editingProvider([
+    writeStep('older', 'one'), null, writeStep('newer', 'two')
+  ]) })
+  await turn(session, 'first')
+  await turn(session, 'second')
+  const missing = runtime.checkpoint.open().at(-1)
+  const file = join(store.directory('original'), 'checkpoint-' + missing.id + '.json')
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  for (const damaged of [{ ...saved, sessionId: 'foreign' }, { ...saved, after: 'changed' }, undefined]) {
+    if (damaged) writeFileSync(file, JSON.stringify(damaged))
+    else rmSync(file)
+    assert.equal(runtime.sessions.resume('original').ok, true)
+    const result = session.rewindTo(session.rewindCheckpoints.at(-1).id)
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'checkpoint')
+    assert.equal(runtime.checkpoint.undoTurn(runtime.workspace).undone, false)
+    assert.equal(readFileSync(join(cwd, 'older'), 'utf8'), 'one')
+    assert.equal(readFileSync(join(cwd, 'newer'), 'utf8'), 'two')
+    assert.equal(session.rewindCheckpoints.length, 2)
+  }
+})
+
+test('AC21 rewind of unbound legacy messages is conversation-only and keeps the session lock requirement', async context => {
+  const { session, runtime, store } = fixture(context)
+  const port = store.restore(session.id).transcript
+  port.append({ type: 'message', id: 'legacy', role: 'user', blocks: [{ type: 'text', text: 'old prompt' }] })
+  assert.ok(runtime.sessions.resume(session.id).ok)
+  assert.equal(session.rewindCheckpoints[0].conversationOnly, true)
+  const lock = join(store.directory(session.id), WRITER_LOCK_FILE)
+  const owner = readFileSync(lock, 'utf8')
+  try {
+    writeFileSync(lock, 'another owner')
+    assert.equal(session.rewindTo('legacy').ok, false)
+    assert.equal(store.restore(session.id).messages.length, 1)
+  } finally {
+    writeFileSync(lock, owner)
+  }
+  assert.equal(session.rewindTo('legacy').conversationOnly, true)
+  assert.deepEqual(store.restore(session.id).messages, [])
+})
+
+test('AC21 failed rewind storage keeps both the file and the conversation', async context => {
+  const { session, runtime, cwd } = fixture(context, { mode: 'full_access', provider: editingProvider([writeStep('doc', 'content')]) })
+  await turn(session, 'write')
+  assert.equal(runtime.checkpoint.open().length, 1)
+  context.mock.method(session.options.transcript, 'append', () => { throw new Error('unavailable') })
+  const result = session.rewindTo(session.rewindCheckpoints[0].id)
+  assert.equal(result.ok, false)
+  assert.equal(readFileSync(join(cwd, 'doc'), 'utf8'), 'content')
+  assert.equal(session.rewindCheckpoints.length, 1)
+})
+
 function fixture(context, { firstTool, gate, ...options } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'budingx-new-'))
   const cwd = join(home, 'project')

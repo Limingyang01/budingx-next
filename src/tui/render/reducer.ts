@@ -111,7 +111,6 @@ export function reduceFrame(
       return {
         ...initialFrame(frame.permissionMode),
         queue: frame.queue,
-        changes: frame.changes,
         denials: frame.denials,
         transcript: event.entries.map((entry) => ({ kind: entry.kind, text: entry.text }))
       }
@@ -121,8 +120,7 @@ export function reduceFrame(
       return {
         ...initialFrame(frame.permissionMode),
         queue: frame.queue,
-        changes: frame.changes,
-        denials: frame.denials,
+        changes: event.changes ?? frame.changes,
         transcript: restoredTranscriptEntries(event.messages)
       }
     }

@@ -49,25 +49,26 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
     ? `命令：
   /help                 显示本帮助
   /models               打开模型管理（管道模式列出档案）
+  /model [档案名]       查看当前模型或切换档案
+  /config               查看配置来源、端点、模型与密钥掩码
+  /permission [${modes}]  查看或切换权限模式
   /allowed-tools        权限白名单与规则面板（Shift+Tab 切换权限模式）
   /rules                管理权限规则（交互模式打开面板；管道模式列出）
   /rules add <allow|deny> <tool|*> [path-glob]  新增规则
   /rules rm <id>        删除规则
   /diff [路径]          查看本会话改动（交互模式打开对话框）
   /undo [路径]          撤销最近一组改动或指定文件（外部改动会阻止自动撤销）
-  /rewind               交互时打开检查点面板（Esc+Esc），管道模式撤销文件改动
+  /rewind               仅交互：回退对话和关联文件（Esc+Esc）；只撤销文件用 /undo
   /denials              查看拒绝历史
   /sessions             列出已保存的会话
   /resume [会话ID]      恢复会话（交互模式打开选择面板，按当前工作区过滤）
   /fork [会话ID]        派生独立会话并切换
   /rename <标题>         为当前会话保存标题
-  /continue             恢复当前工作区最近会话
+  /continue             恢复当前工作区最近的其他会话
   /context              上下文占用网格（System/Tools/History）
   /compact [指令]       手动压缩历史释放 token
-  /cost                 累计 token 与预估费用
+  /cost                 本次会话激活以来的 token 和预估费用
   /plan                 进入/退出规划模式（只读，审批后执行；Shift+Tab）
-  /memory               查看项目/会话记忆
-  /memory <范围> add <标题>：<正文>  写入记忆
   /effort [low|medium|high]  选择或直接设置思考强度
   /init                 生成项目指令（AGENTS.md）骨架
   /btw <问题>           旁路提问，不进入主会话上下文
@@ -100,25 +101,26 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
     : `Commands:
   /help                 show this help
   /models               open model management (list profiles in pipes)
+  /model [profile]      show the active model or switch profiles
+  /config               show config source, endpoint, model and masked key
+  /permission [${modes}]  show or switch permission mode
   /allowed-tools        tool permissions and rules panel (Shift+Tab cycles mode)
   /rules                manage permission rules (opens a panel interactively; lists in pipes)
   /rules add <allow|deny> <tool|*> [path-glob]  add a rule
   /rules rm <id>        remove a rule
   /diff [path]          show this session's changes (opens a dialog interactively)
   /undo [path]          undo the latest change group or a file (foreign edits block undo)
-  /rewind               open the checkpoint picker (Esc+Esc); undo file changes in pipes
+  /rewind               interactive conversation and file rewind (Esc+Esc); /undo for files only
   /denials              show the denial history
   /sessions             list saved sessions
   /resume [sessionId]   restore a session (picker interactively, filtered to this workspace)
   /fork [sessionId]     fork a session and switch to the new session
   /rename <title>       save a title for the current session
-  /continue             resume the most recent session in this workspace
+  /continue             resume the most recent other session in this workspace
   /context              context usage grid (System/Tools/History)
   /compact [instruction]  manually compact history to free tokens
-  /cost                 cumulative tokens and estimated cost
+  /cost                 tokens and estimated cost since session activation
   /plan                 enter/exit plan mode (read-only until approved; Shift+Tab)
-  /memory               show project/session memory
-  /memory <scope> add <title>: <body>   store a memory entry
   /effort [low|medium|high]  choose or set the reasoning effort
   /init                 generate project instructions (AGENTS.md) skeleton
   /btw <question>       side question without polluting the main context
@@ -473,88 +475,6 @@ export function contextCommand(
   return { handled: true, message: lines.join('\n') }
 }
 
-/** SP005: project and session memory. */
-export function memoryCommand(
-  argument: string,
-  context: CommandContext,
-  pick: (zh: string, en: string) => string
-): CommandOutcome {
-  const memory = context.memory
-  if (!memory) {
-    return {
-      handled: true,
-      error: pick(
-        '项目记忆尚未接入；请重新以支持记忆的方式启动 budingx',
-        'Project memory is not wired; start budingx in a mode that supports memory'
-      )
-    }
-  }
-  const text = argument.trim()
-  if (!text) {
-    const lines: string[] = []
-    for (const scope of ['project', 'session'] as const) {
-      const read = memory.read(scope)
-      lines.push(
-        pick(
-          `【${scope === 'project' ? '项目' : '会话'}记忆】${read.entries.length} 条`,
-          `[${scope} memory] ${read.entries.length} entries`
-        )
-      )
-      for (const entry of read.entries) {
-        lines.push(`- ${entry.title}`)
-      }
-      if (read.message) lines.push(pick(`提示：${read.message}`, `Warning: ${read.message}`))
-    }
-    return { handled: true, message: lines.join('\n') }
-  }
-  const match = /^(project|session)\s+add\s+(.+)$/i.exec(text)
-  if (!match) {
-    return {
-      handled: true,
-      error: pick(
-        '用法：/memory 或 /memory <project|session> add <标题>：<正文>',
-        'Usage: /memory or /memory <project|session> add <title>: <body>'
-      )
-    }
-  }
-  const scope = match[1].toLowerCase() as 'project' | 'session'
-  const rest = match[2]
-  // Accept the ASCII colon and the full-width colon used by Chinese input.
-  // Math.min() of an empty list is Infinity, so a missing colon has to be
-  // checked explicitly or the title silently swallows the whole text
-  // (SP005 review M7).
-  const colonIndexes = [rest.indexOf(':'), rest.indexOf('：')].filter((index) => index >= 0)
-  if (colonIndexes.length === 0) {
-    return {
-      handled: true,
-      error: pick(
-        '用法：/memory <project|session> add <标题>：<正文>',
-        'Usage: /memory <project|session> add <title>: <body>'
-      )
-    }
-  }
-  const separator = Math.min(...colonIndexes)
-  const title = rest.slice(0, separator).trim()
-  const body = rest.slice(separator + 1).trim()
-  const written = memory.write(scope, title, body)
-  if (!written.ok) {
-    return {
-      handled: true,
-      error: pick(
-        `记忆写入失败：${written.message ?? '未知错误'}`,
-        `Memory write failed: ${written.message ?? 'unknown error'}`
-      )
-    }
-  }
-  return {
-    handled: true,
-    message: pick(
-      `已写入${scope === 'project' ? '项目' : '会话'}记忆：${title}`,
-      `Stored in ${scope} memory: ${title}`
-    )
-  }
-}
-
 function nextRuleId(rules: PermissionRule[]): string {
   let max = 0
   for (const rule of rules) {
@@ -808,7 +728,7 @@ export function costCommand(context: CommandContext, pick: (zh: string, en: stri
       `Billed input: ${formatTokens(totals.inputTokens)} tokens (uncached ${formatTokens(totals.uncachedInputTokens)} · cache read ${formatTokens(totals.cacheReadTokens)} · cache write ${formatTokens(totals.cacheWriteTokens)}) · Output: ${formatTokens(totals.outputTokens)} tokens · ${totals.requests} requests`),
     pick(`缓存命中率：${totals.cacheHitPercent === null ? '无数据' : totals.cacheHitPercent + '%'}`,
       `Cache hit: ${totals.cacheHitPercent === null ? 'n/a' : totals.cacheHitPercent + '%'}`),
-    pick(`会话时长：${minutes} 分 ${seconds} 秒`, `Duration: ${minutes}m ${seconds}s`)
+    pick(`会话时长（本次激活）：${minutes} 分 ${seconds} 秒`, `Duration since activation: ${minutes}m ${seconds}s`)
   ]
   const priceIn = Number(process.env.BUDINGX_PRICE_INPUT_PER_MTOK ?? '')
   const priceOut = Number(process.env.BUDINGX_PRICE_OUTPUT_PER_MTOK ?? '')

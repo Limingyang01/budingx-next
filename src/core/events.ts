@@ -152,6 +152,7 @@ export type DenialRecord = {
 
 export type Message = {
   id: string
+  checkpointTurnId?: string
   role: 'user' | 'assistant' | 'tool'
   blocks: MessageBlock[]
   notificationDisplay?: string
@@ -218,6 +219,7 @@ export type SessionEvent =
        */
       type: 'conversation_restored'
       messages: Message[]
+      changes?: ChangeRecordSummary[]
     }
   | { type: 'turn_started'; turnId: string; snapshot: TurnSnapshot; userText: string; startedAt: number;
       /** SP009 0.9.1：子代理终态通知触发的回合（非用户输入），宿主按系统消息渲染。 */

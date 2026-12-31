@@ -48,6 +48,8 @@ import { loadProjectInstructionsSync } from './project-instructions.js'
 import { activateSkill, discoverSkills, findSkill, type SkillEntry } from './skills.js'
 import { generatePromptSuggestion } from './suggestion.js'
 import { ConfigStore } from '../storage/config-store.js'
+import { sessionCheckpoints } from '../storage/file-checkpoints.js'
+import { createCheckpointStore } from '../workspace/checkpoint.js'
 import { dataRoot, permissionsPath } from '../storage/paths.js'
 import { PermissionsStore, readPermissionMode, savePermissionMode } from '../storage/permissions.js'
 import {
@@ -407,12 +409,26 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   })
   // Search results honour Read deny rules (SP003 T18i): a file the policy
   // refuses to read must not leak through Glob/Grep listings either.
-  const workspaceToolsFor = (target: Workspace) => createWorkspaceTools(target, {
-    readDenied: (relativePath) => policy.decide({ tool: 'Read', capability: 'read', path: relativePath }).action === 'deny'
-  })
-  let workspaceTools = workspaceToolsFor(activeWorkspace)
+  const workspaceToolsFor = (target: Workspace, targetId: string, changes?: import('../core/events.js').ChangeRecordSummary[],
+    readState = new Map<string, string>()) => {
+    const allow = (path: string) => policy.getMode() !== 'read_only' &&
+      target.isInside(target.resolve(path).real) &&
+      policy.decide({ tool: 'Read', capability: 'read', path }).action === 'allow' &&
+      policy.decide({ tool: 'Write', capability: 'write', path }).action === 'allow'
+    const checkpoint = options.persistence ? sessionCheckpoints({
+      sessionId: targetId, home: options.home, root: target.root, changes, allow,
+      owned: (): boolean => session.id === targetId && activeWorkspace === target &&
+        (!!options.sessionWriterOwnedExternally || !!writer?.isOwned)
+    }) : createCheckpointStore({ allow })
+    const handlers = createWorkspaceTools(target, {
+      checkpoint, readState,
+      readDenied: (relativePath) => policy.decide({ tool: 'Read', capability: 'read', path: relativePath }).action === 'deny'
+    })
+    return { ...handlers, readState }
+  }
   // SP004 §4.4/§6.1：会话标识隔离后台输出目录与会话计划文件。
   const sessionId = options.sessionId ?? randomUUID()
+  let workspaceTools = workspaceToolsFor(activeWorkspace, sessionId)
   const tracing = setupTracing({
     sessionId,
     modelApiKey: options.getConfig().apiKey,
@@ -746,6 +762,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   }
   const session = new Session({
     hostSystem: hostSystemName(),
+    prepareRewind(turnIds) {
+      if (!canSwitchSession() || writer && !writer.isOwned) throw new Error('busy')
+      return workspaceTools.checkpoint.prepareRewind(activeWorkspace, turnIds)
+    },
     id: sessionId,
     createAttachmentGuard: macComputer ? strict => createAttachmentGuard(strict, options.home, {
       root: workspace.root,
@@ -966,10 +986,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       !runner.list().some((task) => task.outcome === 'running')
   }
 
-  function prepareWorkspace(targetId: string, binding: SessionWorktreeBinding | undefined) {
+  function prepareWorkspace(targetId: string, binding: SessionWorktreeBinding | undefined,
+    changes?: import('../core/events.js').ChangeRecordSummary[]) {
     const targetWorkspace = binding ? makeWorkspace(verifyWorktreeSessionSync(binding, originWorkspace.root)) : originWorkspace
     const targetRunner = runners.get(targetId) ?? runnerFor(targetId, targetWorkspace.root)
-    const targetTools = workspaceToolsFor(targetWorkspace)
+    const sameWorkspace = targetId === session.id && activeWorkspace === targetWorkspace
+    const targetTools = workspaceToolsFor(targetWorkspace, targetId, changes, sameWorkspace ? workspaceTools.readState : undefined)
     const exec = createExecTools({ runner: targetRunner, defaultCwd: targetWorkspace.root, sandboxPolicy })
     const plan = createPlanModeHost({ sessionId: targetId, workspace: targetWorkspace, home: options.home })
     const replacements = [...targetTools.tools, ...exec]
@@ -1053,7 +1075,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     const origin = await getWorktreeOrigin()
     if (!canSwitchSession()) throw new Error('A plan, turn, or task started during the worktree change')
     if (binding && binding.baseBranch !== origin.branch) throw new Error('The worktree uses a different origin branch')
-    const apply = prepareWorkspace(session.id, binding)
+    const apply = prepareWorkspace(session.id, binding, sessionStore?.restore(session.id).changes)
     transcript.append({ type: 'worktree_binding', ts: new Date().toISOString(), binding, originBranch: origin.branch })
     apply()
   }
@@ -1083,7 +1105,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       acquired = claim.lock
     }
     try {
-      if (switching || restored.worktree || activeWorktree) prepareWorkspace(target, restored.worktree)()
+      prepareWorkspace(target, restored.worktree, restored.changes)()
     } catch (error) {
       acquired?.release()
       return { ok: false, message: error instanceof Error ? error.message : 'Cannot restore the saved worktree' }
@@ -1098,8 +1120,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       previous?.release()
     }
     session.restorePermissionMode(restored.summary?.permissionMode)
+    denials.length = 0
     const messages = restored.messages as unknown as Parameters<typeof session.restoreHistory>[0]
-    session.restoreHistory(messages)
+    const open = new Set(workspaceTools.checkpoint.open().map(entry => entry.id))
+    session.restoreHistory(messages, (restored.changes ?? []).filter(entry => open.has(entry.id)))
     return { ok: true, messages: [...messages], sessionId: session.id, needsReview: restored.needsReview, warnings: restored.warnings }
   }
 
@@ -1177,7 +1201,6 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
     }
   }
-  // SP005 §7：/memory 的宿主实现。项目记忆按工作区根隔离，会话记忆按会话隔离。
   const memorySurface = persistence
     ? {
         read: (scope: MemoryScope) => {

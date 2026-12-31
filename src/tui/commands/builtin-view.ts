@@ -17,7 +17,7 @@ export function registerViewCommands(registry: CommandRegistry): void {
   registry.register({
     name: 'undo',
     kind: 'local',
-    summary: '撤销最近一组改动或指定文件',
+    summary: '仅撤销最近一组文件改动或指定文件',
     supportsNonInteractive: true,
     async run(args, context) {
       return outcomeResult(undoCommand(args, context, pickFor(context)))
@@ -27,11 +27,14 @@ export function registerViewCommands(registry: CommandRegistry): void {
   registry.register({
     name: 'rewind',
     kind: 'local-jsx',
-    summary: '回滚对话与文件到检查点',
-    supportsNonInteractive: true,
+    summary: '交互选择回退对话与关联文件的检查点',
+    supportsNonInteractive: false,
     async run(args, context) {
       if (!args && context.interactive) return outcomeResult({ handled: true, openRewind: true })
-      return outcomeResult(undoCommand(args, context, pickFor(context)))
+      return outcomeResult({ handled: true, error: pickFor(context)(
+        '/rewind 仅支持交互模式无参数回退对话与关联文件；只撤销文件请用 /undo [路径]',
+        'Use /rewind interactively without arguments for conversation and files. For files only use /undo [path].'
+      ) })
     }
   })
 }

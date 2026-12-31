@@ -147,11 +147,11 @@ export function RewindPicker({ context, close, input, onPick }: {
   }, [checkpoints, selected])
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="gray">
-      <Text bold>{pick('回滚到检查点（对话+文件）', 'Rewind to checkpoint (conversation + files)')}</Text>
+      <Text bold>{pick('回滚到检查点之前（对话与关联文件）', 'Rewind before checkpoint (conversation and associated files)')}</Text>
       {checkpoints.length === 0 && <Text dimColor>{pick('没有可回滚的对话检查点', 'No conversation checkpoints')}</Text>}
       {checkpoints.map((entry, i) => (
         <Text key={entry.id} color={i === selected ? '#56b6c2' : undefined}>
-          {i === selected ? '❯ ' : '  '}{entry.text.slice(0, 60)}
+          {i === selected ? '❯ ' : '  '}{entry.conversationOnly ? pick('[仅对话] ', '[conversation only] ') : ''}{entry.text.slice(0, 60)}
         </Text>
       ))}
       <Text dimColor>{pick('↑↓ 选择 · Enter 回滚 · Esc 关闭（不回滚外部副作用）', 'up/down · Enter rewind · Esc close (no external side-effect rollback)')}</Text>

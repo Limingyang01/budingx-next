@@ -16,6 +16,8 @@ import { readWorkspaceFile } from './read.js'
 import { contentFingerprint, writeWorkspaceFile } from './write.js'
 
 export type WorkspaceToolsOptions = {
+  checkpoint?: CheckpointStore
+  readState?: Map<string, string>
   /**
    * Permission-aware exclusion used by Glob/Grep (SP003 T18i): a file a
    * deny rule hides from Read must not leak through search either.
@@ -142,8 +144,8 @@ export function createWorkspaceTools(
   workspace: Workspace,
   options: WorkspaceToolsOptions = {}
 ): WorkspaceTools {
-  const checkpoint = createCheckpointStore()
-  const readState = new Map<string, string>()
+  const checkpoint = options.checkpoint ?? createCheckpointStore()
+  const readState = options.readState ?? new Map<string, string>()
   const pathKey = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path
 
   function prepareWrite(input: unknown, operation: 'Write' | 'Edit'): PreparedTool {
@@ -187,27 +189,27 @@ export function createWorkspaceTools(
       },
       async execute(context) {
         if (context.signal?.aborted) throw new WorkspaceError(ERROR_CODES.coreToolFailed, 'Write cancelled')
-        const written = writeWorkspaceFile(workspace, {
+        const fingerprintAfter = contentFingerprint(plan.content)
+        const entry = checkpoint.record({
+          path: target.relative,
+          operation: target.existed ? 'update' : 'create',
+          ...(before === undefined ? {} : { before }),
+          after: plan.content,
+          diff,
+          fingerprintAfter,
+          ...(context.turnId ? { turnId: context.turnId } : {})
+        }, () => writeWorkspaceFile(workspace, {
           path,
           content: plan.content,
           expectedFingerprint: fingerprint,
           expectedPath: target.real,
           normalizeLineEndings: false
-        })
-        readState.set(key, written.fingerprint)
-        const entry = checkpoint.record({
-          path: written.path,
-          operation: written.created ? 'create' : 'update',
-          ...(before === undefined ? {} : { before }),
-          after: plan.content,
-          diff,
-          fingerprintAfter: written.fingerprint,
-          ...(context.turnId ? { turnId: context.turnId } : {})
-        })
+        }))
+        readState.set(key, fingerprintAfter)
         reportChange(context, entry)
-        if (operation === 'Edit') return `Edited ${written.path}: ${plan.replacements} replacement(s)`
+        if (operation === 'Edit') return `Edited ${entry.path}: ${plan.replacements} replacement(s)`
         const { additions, removals } = diffSummary(diff)
-        return `Wrote ${written.bytes} bytes to ${written.path}${written.created ? ' (new file)' : ''} +${additions}/-${removals}`
+        return `Wrote ${Buffer.byteLength(plan.content)} bytes to ${entry.path}${target.existed ? '' : ' (new file)'} +${additions}/-${removals}`
       }
     }
   }

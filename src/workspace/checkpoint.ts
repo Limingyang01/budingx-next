@@ -40,20 +40,27 @@ export type CheckpointStore = {
     diff: DiffHunk[]
     fingerprintAfter: string
     turnId?: string
-  }): ChangeRecord
+  }, write?: () => void): ChangeRecord
   /** Records still eligible for undo, newest last. */
   open(): ChangeRecord[]
   /** All records in order, for the /diff dialog and change_set events. */
   changes(): ChangeRecord[]
   undoPath(workspace: Workspace, path: string): UndoOutcome
   undoTurn(workspace: Workspace, turnId?: string): UndoOutcome
+  prepareRewind(workspace: Workspace, turnIds: ReadonlySet<string>): () => UndoOutcome
   clear(): void
 }
 
-export function createCheckpointStore(): CheckpointStore {
-  const records: ChangeRecord[] = []
+export function createCheckpointStore(options: {
+  records?: ChangeRecord[]
+  missing?: ReadonlyMap<string, number>
+  save?: (entry: ChangeRecord) => void
+  retire?: (entry: ChangeRecord) => void
+  allow?: (path: string) => boolean
+} = {}): CheckpointStore {
+  const records = options.records ?? []
 
-  function record(input: Parameters<CheckpointStore['record']>[0]): ChangeRecord {
+  function record(input: Parameters<CheckpointStore['record']>[0], write?: () => void): ChangeRecord {
     const entry: ChangeRecord = {
       id: randomUUID(),
       path: input.path,
@@ -66,6 +73,8 @@ export function createCheckpointStore(): CheckpointStore {
       at: new Date().toISOString(),
       undone: false
     }
+    options.save?.(entry)
+    write?.()
     records.push(entry)
     return entry
   }
@@ -74,7 +83,16 @@ export function createCheckpointStore(): CheckpointStore {
     return records.filter((entry) => !entry.undone)
   }
 
+  function crossesGap(entry: ChangeRecord | undefined) {
+    if (!options.missing?.size) return false
+    if (!entry || entry.turnId && options.missing.has(entry.turnId)) return true
+    const index = records.indexOf(entry)
+    return [...options.missing.values()].some(boundary => boundary > index)
+  }
+
   function undoOne(workspace: Workspace, entry: ChangeRecord): UndoOutcome {
+    if (options.allow && !options.allow(entry.path))
+      return { undone: false, paths: [], reason: 'File undo denied by current policy or session lock' }
     let resolved
     try {
       resolved = workspace.resolve(entry.path)
@@ -146,6 +164,11 @@ export function createCheckpointStore(): CheckpointStore {
         return { undone: undonePaths.length > 0, paths: undonePaths, reason: outcome.reason }
       }
       undonePaths.push(...outcome.paths)
+      try {
+        options.retire?.(entry)
+      } catch {
+        return { undone: true, paths: undonePaths, reason: 'File restored, but undo state could not be saved' }
+      }
     }
     return { undone: selected.length > 0, paths: undonePaths }
   }
@@ -154,9 +177,26 @@ export function createCheckpointStore(): CheckpointStore {
     record,
     open,
     changes: () => [...records],
+    prepareRewind(workspace, turnIds) {
+      if ([...turnIds].some(id => options.missing?.has(id))) throw new Error('checkpoint')
+      const selected = open().filter(entry => entry.turnId && turnIds.has(entry.turnId))
+      const expected = new Map<string, string | undefined>()
+      for (const entry of [...selected].reverse()) {
+        if (options.allow && !options.allow(entry.path)) throw new Error('permission')
+        const resolved = workspace.resolve(entry.path)
+        if (resolved.relative !== entry.path || resolved.isDirectory) throw new Error('conflict')
+        const current = expected.has(entry.path) ? expected.get(entry.path)
+          : resolved.existed ? contentFingerprint(readFileSync(resolved.real)) : undefined
+        if (current !== entry.fingerprintAfter && !(entry.operation === 'create' && current === undefined))
+          throw new Error('conflict')
+        expected.set(entry.path, entry.before === undefined ? undefined : contentFingerprint(entry.before))
+      }
+      return () => undoSet(workspace, selected)
+    },
     undoPath(workspace, path) {
       const target = open().filter((entry) => entry.path === workspace.resolve(path).relative)
       const newest = target.at(-1)
+      if (crossesGap(newest)) return { undone: false, paths: [], reason: 'Incomplete file checkpoints' }
       if (!newest) return { undone: false, paths: [], reason: `no session change to undo for ${path}` }
       return undoSet(workspace, [newest])
     },
@@ -164,6 +204,8 @@ export function createCheckpointStore(): CheckpointStore {
       const pending = open()
       const latest = pending.at(-1)
       const targetTurn = turnId ?? latest?.turnId
+      if (crossesGap(turnId ? pending.findLast(entry => entry.turnId === turnId) : latest))
+        return { undone: false, paths: [], reason: 'Incomplete file checkpoints for this turn' }
       const selected = targetTurn
         ? pending.filter((entry) => entry.turnId === targetTurn)
         : latest ? [latest] : []

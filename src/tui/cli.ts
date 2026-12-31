@@ -78,7 +78,7 @@ Usage: budingx [--model NAME] [--base-url URL] [--timeout MS] [--prompt TEXT]
 Environment: BUDINGX_API_KEY, BUDINGX_MODEL, BUDINGX_BASE_URL
 Commands: /help /config /models /model NAME
   /permission [read|workspace|full] /allowed-tools /rules [add|rm] /diff [path] /undo [path] /denials
-  /new /clear /cost /tasks /exit
+  /new /clear /resume [ID] /continue /fork [ID] /rewind (interactive) /cost /tasks /exit
 Keys: Esc interrupts, Shift+Tab switches Allow edits / Full auto in the TUI,
 Enter submits, Ctrl+C interrupts and exits. @path attaches a workspace file, Tab completes.
 File tools run under the permission modes; full access never overrides deny rules or credential protection.`
@@ -195,7 +195,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
   const gateway = new InkApprovalGateway()
   let current = config
   // 0.5.2：交互式 TUI 打开会话持久化与上下文预算，/sessions /resume
-  // /context /memory 与上下文用量显示才有数据源。窗口默认不猜：
+  // /context 与上下文用量显示才有数据源。窗口默认不猜：
   // 只有显式配置 BUDINGX_CONTEXT_WINDOW 才显示百分比。
   const contextWindow = positiveInteger(process.env.BUDINGX_CONTEXT_WINDOW)
   const mcpElicitation = createMcpElicitation()

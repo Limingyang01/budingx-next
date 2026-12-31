@@ -33,13 +33,13 @@ function context(overrides = {}) {
   }
 }
 
-test('/help 列出 SP005 会话与记忆命令', async () => {
+test('/help 列出 SP005 会话命令，不再提供记忆入口', async () => {
   const { context: ctx } = context()
   const zh = await runCommand('/help', ctx)
   assert.match(zh.message, /\/sessions/)
   assert.match(zh.message, /\/resume/)
   assert.match(zh.message, /\/context/)
-  assert.match(zh.message, /\/memory/)
+  assert.doesNotMatch(zh.message, /\/memory/)
   const en = await runCommand('/help', { ...ctx, lang: 'en' })
   assert.match(en.message, /\/sessions/)
   assert.match(en.message, /\/resume \[sessionId\]/)
@@ -138,60 +138,13 @@ test('/context 显示预算构成', async () => {
   }
 })
 
-test('/memory 未接入时明确报错', async () => {
-  const { context: ctx } = context()
-  const outcome = await runCommand('/memory', ctx)
-  assert.match(outcome.error, /not wired/)
-})
-
-test('/memory 列出项目与会话记忆', async () => {
-  const { context: ctx } = context({
-    memory: {
-      read: (scope) => ({
-        entries: scope === 'project' ? [{ title: 'prefer vitest', text: 'use vitest' }] : []
-      }),
-      write: () => ({ ok: true })
-    }
-  })
-  const outcome = await runCommand('/memory', ctx)
-  assert.match(outcome.message, /project memory/)
-  assert.match(outcome.message, /prefer vitest/)
-})
-
-test('/memory 写入项目记忆', async () => {
-  const written = []
-  const { context: ctx } = context({
-    memory: {
-      read: () => ({ entries: [] }),
-      write: (scope, title, text) => {
-        written.push({ scope, title, text })
-        return { ok: true }
-      }
-    }
-  })
-  const outcome = await runCommand('/memory project add 构建约定：使用 pnpm', ctx)
-  assert.equal(written.length, 1)
-  assert.equal(written[0].scope, 'project')
-  assert.equal(written[0].title, '构建约定')
-  assert.equal(written[0].text, '使用 pnpm')
-  assert.match(outcome.message, /Stored in project memory/)
-})
-
-test('/memory 写入失败时返回明确原因', async () => {
-  const { context: ctx } = context({
-    memory: {
-      read: () => ({ entries: [] }),
-      write: () => ({ ok: false, message: 'memory entry looks like it contains a credential and was refused' })
-    }
-  })
-  const outcome = await runCommand('/memory session add 密钥：sk-abcdef123456', ctx)
-  assert.match(outcome.error, /credential/)
-})
-
-test('/memory 参数错误时给出用法', async () => {
-  const { context: ctx } = context({
-    memory: { read: () => ({ entries: [] }), write: () => ({ ok: true }) }
-  })
-  const outcome = await runCommand('/memory project', ctx)
-  assert.match(outcome.error, /Usage/)
+test('AC21 retired memory commands cannot read or change memory', async () => {
+  const { context: ctx } = context({ memory: {
+    read: () => assert.fail('unexpected memory read'), write: () => assert.fail('unexpected memory write')
+  } })
+  for (const command of ['/memory', '/memory project add title:body', '/memory session add title:body']) {
+    const result = await runCommand(command, ctx)
+    assert.match(result.error, /未知命令|Unknown command/)
+    assert.equal(result.prompt, undefined)
+  }
 })

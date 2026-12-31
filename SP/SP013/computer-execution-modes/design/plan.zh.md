@@ -572,3 +572,9 @@
 - 类型/接口一致：`ComputerMode`、`ObserveAfter`、`BatchStep`、`EfficiencyCounters`、`ParsedComputerCommand`、`ComputerQuickRequest`、`QuickScrollGate`、`EfficiencyRun` 在各任务 Consumes/Produces 中同名；实现时如改名需同步设计与测试。
 - 步骤可执行性：每任务先写失败测试、确认失败、实现、复跑、提交；真机/live 缺环境时标 UNVERIFIED，不伪造 PASS。
 - 风险写入：计划注明的 6 个 Review Focus 每个都有落点测试（Task 6/5/4/7/8+9/11）。
+
+## 会话复核（AC-21）
+
+- [x] 用真实临时工作区复现恢复、回退、写失败、外改与统计串账，对照新建和派生隔离。
+- [x] 保存回合映射和私有快照，重放边界，校验权限和整组指纹，再测跨进程和旧记录。
+- [x] 验证请求增量与完整表面压力、命令发现和输出，跑全量与隔离回环，更新说明书。

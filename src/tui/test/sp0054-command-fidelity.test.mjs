@@ -32,6 +32,23 @@ test('0.5.4 /compact 调用手动压缩', async () => {
   assert.match(out.message, /已压缩/)
 })
 
+test('AC21 rewind never silently executes file undo; continue only resumes a different session', async () => {
+  const permission = { undo() { assert.fail('must not undo') } }
+  for (const [command, interactive] of [['/rewind foo', true], ['/rewind', false], ['/rewind foo', false]]) {
+    const outcome = await runCommand(command, baseCtx({ interactive, permission }))
+    assert.match(outcome.error, /\/undo/)
+  }
+  const choices = [{ sessionId: 'active', turns: 2 }, { sessionId: 'other', turns: 1 }]
+  const calls = []
+  const context = baseCtx({ session: { id: 'active' },
+    sessions: { list: () => choices, resume(id) { calls.push(id); return { ok: true, messages: [] } } } })
+  await runCommand('/continue', context)
+  assert.deepEqual(calls, ['other'])
+  choices.pop()
+  assert.ok((await runCommand('/continue', context)).error)
+  assert.deepEqual(calls, ['other'])
+})
+
 test('0.5.4 /rewind 无参数交互打开面板', async () => {
   assert.equal((await runCommand('/rewind', baseCtx())).openRewind, true)
 })

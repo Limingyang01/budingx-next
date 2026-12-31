@@ -55,6 +55,81 @@ function fixture(context, options = {}) {
   return { session, requests, events, submit, remembered, codingTask, toolSearch }
 }
 
+function pressureFixture(context, firstUsage, extra = {}) {
+  const requests = []
+  const run = fixture(context, {
+    contextBudget: { maxTokens: 20000, reservedOutputTokens: 5000 },
+    tools: [], toolSearch: undefined, resolveSystemContext: () => '',
+    provider: { async *stream(request) {
+      requests.push(request)
+      yield { type: 'text_delta', text: 'ok' }
+      yield { type: 'message_completed', finishReason: 'stop', usage: firstUsage }
+    } },
+    ...extra
+  })
+  return { ...run, requests, compactions: () => run.events.filter(event => event.type === 'context_compacted') }
+}
+
+test('AC21 automatic pressure uses measured prompt including cache plus only the appended messages', async context => {
+  const run = pressureFixture(context, { inputTokens: 100, cacheReadTokens: 8000, cacheWriteTokens: 850, outputTokens: 9000 })
+  await run.submit('first')
+  await run.submit('x'.repeat(500))
+  assert.equal(run.compactions().length, 1)
+  const pressure = run.compactions()[0].estimatedBefore
+  assert.ok(pressure > 9070 && pressure < 9200, String(pressure))
+  assert.equal(run.requests.at(-1).messages.filter(message => message.content === 'first').length, 0)
+})
+
+test('AC21 low measured input prevents premature compaction until the request prefix changes', async context => {
+  for (const changed of ['endpoint', 'tools', 'system', 'model']) {
+    let altered = false
+    const tools = []
+    const run = pressureFixture(context, { inputTokens: 25, outputTokens: 5 }, {
+      tools, resolveSystemContext: () => altered && changed === 'system' ? 'changed' : '',
+      resolveSnapshot: () => ({ model: changed === 'model' && altered ? 'other' : 'first', modelId: 'fixed',
+        baseUrlHost: changed === 'endpoint' && altered ? 'second' : 'first', capabilities: { tools: true } })
+    })
+    await run.submit('x'.repeat(38000))
+    await run.submit('second')
+    assert.equal(run.compactions().length, 0, changed)
+    altered = true
+    if (changed === 'tools') tools.push({ name: 'Example', describe: () => 'new', execute: async () => '' })
+    await run.submit('third')
+    assert.ok(run.compactions().length > 0, changed)
+  }
+})
+
+test('AC21 first pressure counts tool schema, project instructions and a single dynamic hook attachment', async context => {
+  const run = pressureFixture(context, undefined, {
+    resolveSystemContext: () => 's'.repeat(14000),
+    tools: [{ name: 'Example', describe: () => 'example', execute: async () => '',
+      parameters: { type: 'object', description: 'p'.repeat(14000) } }]
+  })
+  run.session.restoreHistory([{ id: 'old', role: 'user', blocks: [{ type: 'text', text: 'old' }] }])
+  run.session.hookContext.push('unique-hook-' + 'h'.repeat(11000))
+  await run.submit('next')
+  assert.equal(run.compactions().length, 1)
+  assert.ok(run.compactions()[0].estimatedBefore >= 9750)
+  assert.equal(JSON.stringify(run.requests.at(-1)).match(/unique-hook-/g)?.length, 1)
+  assert.equal(run.session.hookContext.length, 0)
+})
+
+test('AC21 pressure counts vision tiles without charging for base64 text and honors image downgrade', async context => {
+  for (const vision of [true, false]) {
+    const run = pressureFixture(context, undefined, { resolveSnapshot: () => ({
+      model: 'vision', modelId: 'vision', baseUrlHost: 'fixture', capabilities: { tools: true, vision }
+    }) })
+    run.session.restoreHistory([{ id: 'source', role: 'user', blocks: [
+      { type: 'text', text: 'x'.repeat(34100) },
+      { type: 'image', id: 1, mediaType: 'image/png', data: 'YQ=='.repeat(50000), width: 1024, height: 1024 }
+    ] }])
+    await run.submit('next')
+    assert.equal(run.compactions().length, Number(vision))
+    if (!vision) assert.doesNotMatch(JSON.stringify(run.requests), /image_url|data:image/)
+    if (vision) assert.ok(run.compactions()[0].estimatedBefore < 9600)
+  }
+})
+
 test('memory reset clears the visible conversation, counters and transient state, preserving the host', async context => {
   const starts = []
   const run = fixture(context, {
