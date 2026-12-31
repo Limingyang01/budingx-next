@@ -1,10 +1,10 @@
 # 开发与发布
 
-统一 Node.js >=22.18、TypeScript、master，不使用 Bun。SP002 已实现「模型与会话闭环」：`src/core`、`src/provider`、`src/storage` 三个新模块与 `src/tui` 的 Ink 对话界面；完整编码工具仍待后续迭代，见 [路线图](iteration-plan.md)，单仓源码边界见 [仓库布局](repository-layout.md)。
+本仓使用 Node.js ≥22.18、TypeScript 和 Ink，主线为 `master`。0.13.6 的桌面、会话和记忆优化在 `0.13.6_base` 集成。工作区工具、受控命令、会话恢复、子代理、团队、浏览器与 Computer Use 均已接入 TUI。见[仓库布局](repository-layout.md)与[当前状态](current-status.md)。
 
 ## macOS 本地开发与 XCTest
 
-切换到 0.13.5 后在仓库根目录执行 `npm ci`，再执行 `npm run dev`。需要 Node.js 22.18+、macOS 15+、Swift 6.2+ 和兼容的 macOS SDK。使用系统自带终端或编辑器启动均可。首次 Swift Release 构建可能较慢。
+在目标分支的仓库根目录执行 `npm ci`，再执行 `npm run dev`。需要 Node.js 22.18+、macOS 15+、Swift 6.2+ 和兼容的 macOS SDK。使用系统自带终端或编辑器启动均可。首次 Swift Release 构建可能较慢。
 
 - 本机默认 `BUDINGX_MACOS_HELPER_TESTS=auto`。先检查 `xcrun --find xctest`。若找不到，再单独用 `swiftc -typecheck` 验证能否导入 XCTest。仅当探针明确报告缺少 XCTest 模块时，允许仅装 Command Line Tools 的开发机跳过 Swift 测试。仍编译真实 helper。其他编译故障、测试失败及未执行目标测试均会阻止构建。
 - `artifacts/computer-engine-macos/manifest.json` 包含源码指纹、Swift 和 SDK 信息、文件大小、SHA-256 及 `tests.status`。降级产物标为 `skipped-no-xctest`。开发模式仅在源码、工具链、验证状态及二进制完整性均匹配时复用。
@@ -41,32 +41,35 @@ node scripts/release/pack-smoke.mjs
 npm run publish -- --dry-run
 ```
 
-`npm test` 执行技能维护、规格自洽性、产品单元回归、模块边界检查与版本管理测试。单元回归以 `--test-concurrency=4` 限制测试文件并行度：Windows 上 Git/进程类用例在高并行负载下会出现偶发失败（git worktree 创建、后台任务取消、输出截断），限流后连续多轮全绿；本机 12 核时并行度 12，CI Windows 验证作业同样受益。`npm run merge:gate` 为合入 master 前的交叉验证门禁（全量门禁 + outgoing 路径扫描 + 当轮报告审计），流程与自审要求见 [集成门禁](integration-gate.md)。TUI 屏幕类端到端用进程内伪 TTY harness（`src/tui/test/helpers/mount-tty.mjs` + `screen-e2e.test.mjs`，真实 Ink 渲染帧断言，无需真终端/截图），方法论见 [buding-frontend-testing](../skills/buding-frontend-testing/SKILL.md)；真终端 IME/观感/鼠标仍属人工 smoke 清单。
+`npm test` 执行技能维护、规格自洽性、产品构建与回归、模块边界检查、Langfuse、发布和合并脚本测试。单元回归以 `--test-concurrency=4` 限制测试文件并行度：Windows 上 Git/进程类用例在高并行负载下会出现偶发失败（git worktree 创建、后台任务取消、输出截断），限流后连续多轮全绿；本机 12 核时并行度 12，CI Windows 验证作业同样受益。`npm run merge:gate` 为合入 master 前的交叉验证门禁（全量门禁 + outgoing 路径扫描 + 当轮报告审计），流程与自审要求见 [集成门禁](integration-gate.md)。TUI 屏幕类端到端用进程内伪 TTY harness（`src/tui/test/helpers/mount-tty.mjs` + `screen-e2e.test.mjs`，真实 Ink 渲染帧断言，无需真终端/截图），方法论见 [buding-frontend-testing](../skills/buding-frontend-testing/SKILL.md)；真终端 IME/观感/鼠标仍属人工 smoke 清单。
 
-## 源码与构建布局（SP002 起）
+## 源码与构建布局
 
 ```text
 src/
   core/       # 事件契约、会话与回合状态机、工具回合、输入队列（零 UI、零 IO 副作用）
-  provider/   # OpenAI 兼容流解析、tool_calls 碎片、错误分类、有界重试、取消、probe
+  provider/   # OpenAI 兼容与 Anthropic Messages 请求、流式解析和错误处理
   storage/    # ~/.budingx 配置与凭据仓库、档案 CRUD、三源合并、配置锁与转录尾行容错
   host/       # 通用宿主契约：协议/服务端、归属视图、进程内/stdio/WS 传输、轻量客户端
+  workspace/ exec/ git/ plan/  # 文件权限、命令、工作树、计划
+  team/ browser/ computer/     # 团队、浏览器、桌面操作
+  imaging/ observability/      # 图片处理与追踪
   tui/        # Ink 对话界面、渲染 reducer、多行编辑器、审批卡、CLI 入口、宿主引擎适配与 serve
 ```
 
-单一 tsc 程序编译整个 `src/`（`src/tui/tsconfig.json`，`rootDir=src`、`outDir=src/tui/dist`），产物为 `src/tui/dist/{core,provider,storage,host,tui}`，产品 bin 为 `dist/tui/cli.js`。源码目录按模块拍平到 `src/<模块>/` 直下。`src/host` 只依赖 core 类型与 Node 内建，禁止 import `src/tui`；宿主引擎实现与 `serve` 入口留在 `src/tui`，由运行时工厂注入。
+`npm run build` 先按各模块的 TypeScript 源文件编译（`src/tui/tsconfig.json`，`rootDir=src`、`outDir=src/tui/dist`），再运行 `scripts/build-assets.mjs` 装配平台组件，产物按模块写入 `src/tui/dist/`，产品 bin 为 `dist/tui/cli.js`。源码目录按模块拍平到 `src/<模块>/` 直下。`src/host` 只依赖 core 类型与 Node 内建，禁止 import `src/tui`；宿主引擎实现与 `serve` 入口留在 `src/tui`，由运行时工厂注入。
 
-模块边界由 `scripts/checks/module-boundaries.mjs` 强制：core/provider/storage/host 禁止 import UI/终端库，core 额外禁止 IO 模块与跨模块反向依赖，host 额外禁止 import `tui/provider/workspace/exec/git/plan/observability`；产品运行时依赖白名单恰为 `{ink, react, string-width}`。该检查已并入 `npm test`。
+模块边界由 `scripts/checks/module-boundaries.mjs` 强制：core/provider/storage/host 禁止 import UI/终端库，core 额外禁止 IO 模块与跨模块反向依赖，host 额外禁止 import `tui/provider/workspace/exec/git/plan/observability`；产品运行时依赖逐项核对白名单和根清单中的版本。该检查已并入 `npm test`。
 
-宿主入口的本地验证：`npm run build` 后运行 `npm test:unit`（含 `sp008-*` 真实子进程用例），或定向 `node --test src/host/test/*.test.mjs src/host/transport/test/*.test.mjs src/tui/test/sp008-*.test.mjs`。手动试用 `budingx serve --transport stdio` / `--transport ws --token <令牌>`，stdout 只写协议帧，诊断在 stderr；协议与限制见 [PRODUCT.md](../PRODUCT.md) §5.9。
+宿主入口的本地验证：`npm run build` 后运行 `npm run test:unit`（含 `sp008-*` 真实子进程用例），或定向 `node --test src/host/test/*.test.mjs src/host/transport/test/*.test.mjs src/tui/test/sp008-*.test.mjs`。手动试用 `budingx serve --transport stdio` / `--transport ws --token <令牌>`，stdout 只写协议帧，诊断在 stderr；协议与限制见 [PRODUCT.md](../PRODUCT.md) §5.9。
 
 ## 运行时依赖
 
-产品运行包只依赖 `ink@8.0.0`、`react@19.3.1`、`string-width@9.0.0`（均 MIT，仅用于渲染层，已登记在 [第三方声明](../THIRD-PARTY-NOTICES.md)）。构建期另用 TypeScript 5.9.3、`@types/node` 22.20.5、`@types/react` 19.3.0。根 `package.json` 的 devDependencies 与 `src/tui/package.json` 的 dependencies 版本必须一致，由边界脚本校验。
+产品声明 8 个直接运行依赖。`ink`、`react`、`string-width` 负责渲染，`marked`、`lowlight` 支持 Markdown 和代码高亮，`saxes`、`yauzl` 支持 XML 和压缩包读取，`zod` 支持结构校验。版本以[产品清单](../src/tui/package.json)为准，[模块边界检查](../scripts/checks/module-boundaries.mjs)核对根清单的 `devDependencies`。来源见[第三方声明](../THIRD-PARTY-NOTICES.md)。
 
 ## 打包与隔离安装验证
 
-`node scripts/release/pack-smoke.mjs` 在仓库外临时目录真实打包、安装 tarball 并对本地 fixture 发起一次真实 HTTP 流式请求（不上传、不发布）。`npm run publish -- --dry-run` 是完整发布演练，需要台账中存在 prepared 版本条目；0.3.6 已发布，预演与官方安装回执见 [0.3.6 发行说明](../release-notes/v0.3.6.md)。
+`node scripts/release/pack-smoke.mjs` 在仓库外临时目录真实打包、安装 tarball 并对本地 fixture 发起一次真实 HTTP 流式请求（不上传、不发布）。`npm run publish -- --dry-run` 是完整发布演练，需要台账中存在 prepared 版本条目；0.13.5 已在 npm 公开，仓库台账待同步，详见[回执状态](../release-notes/v0.13.5.md#发布状态)。
 
 ## 验证边界
 

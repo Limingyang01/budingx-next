@@ -124,7 +124,7 @@ test('G01 Ink 隐藏 Key 输入、持久化且不回显', async (t) => {
     'fixture-super-secret'
   )
   assert.equal(ui.raw().includes('fixture-super-secret'), false)
-  await ui.send('/model work')
+  await openModels(ui)
   await ui.send('\r')
   assert.equal(ui.config().model, 'model')
   assert.equal(ui.config().apiKey, 'fixture-super-secret')

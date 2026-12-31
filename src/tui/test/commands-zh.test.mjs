@@ -48,27 +48,17 @@ test('zh：/help 与 /clear 与未知命令回显中文', async () => {
   assert.equal(unknown.error, '未知命令；使用 /help')
 })
 
-test('zh：/config 中文标签且仍掩码密钥', async () => {
-  const { ctx } = context('zh')
-  const outcome = await runCommand('/config', ctx)
-  assert.match(outcome.message, /端点：https:\/\/api\.example\.test\/v1/)
-  assert.match(outcome.message, /模型：model-one/)
-  assert.match(outcome.message, /密钥：…alue/)
-  assert.ok(!outcome.message.includes('sk-secret-value'))
-})
-
-test('zh：/model 切换中文回显且不清史', async () => {
+test('zh：/models 在管道列出档案，隐藏密钥并保留会话', async () => {
   const { ctx, configStore, cleared } = context('zh')
-  const stored = configStore.load()
   const profile = createProfile({
     label: 'second',
     baseUrl: 'https://api.example.test/v1',
     model: 'model-two'
   })
-  stored.models.push(profile)
-  configStore.save(stored)
-  const outcome = await runCommand('/model second', ctx)
-  assert.equal(outcome.message, '已切换到 second；会话保留，自下一回合生效')
+  configStore.save({ version: 1, models: [profile] })
+  const outcome = await runCommand('/models', ctx)
+  assert.match(outcome.message, /second — model-two/)
+  assert.doesNotMatch(outcome.message, /sk-secret-value|…alue/)
   assert.equal(cleared.length, 0)
 })
 

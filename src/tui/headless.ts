@@ -327,7 +327,7 @@ export async function runHeadless(
   }
   if (!config.model.trim()) {
     io.stderr.write(
-      'Error: Set BUDINGX_MODEL or use /model <name> before sending a prompt\n'
+      'Error: Set BUDINGX_MODEL or pass --model NAME before sending a prompt\n'
     )
     return 1
   }

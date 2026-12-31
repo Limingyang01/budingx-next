@@ -85,7 +85,7 @@ test('开发启动覆盖默认模型时定位唯一同端点同模型，移动�
   const ui = await mountTty(testContext, { config, columns: 90 })
   testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
   ui.configStore.save(file)
-  await ui.send('/model\r')
+  await ui.send('/models\r')
   assert.match(ui.last(), /当前模型：active-model.*环境变量/)
   assert.match(ui.last(), /> active-model \[当前\]/)
   assert.doesNotMatch(ui.last(), /\[默认\]/)
@@ -169,18 +169,20 @@ for (const fullScreen of [true, false]) {
   })
 }
 
-test('/model 与列表确认都记住选择，并同步底栏和下一次请求', async (testContext) => {
+test('/models 列表确认记住选择，并同步底栏和下一次请求', async (testContext) => {
   const models = Array.from({ length: 10 }, (_, index) => createProfile({
     label: 'work-' + index, model: 'model-' + index, baseUrl
   }))
   const { provider, calls } = scriptProvider([])
   const ui = await mountTty(testContext, {
-    fullScreen: true, provider, commandOverrides: { effort }
+    fullScreen: true, provider, commandOverrides: { effort },
+    config: { baseUrl, profileId: models[8].id, model: models[8].model }
   })
   testContext.after(() => rmSync(ui.root, { recursive: true, force: true }))
   ui.configStore.save({ version: 1, models, defaultModelId: models[8].id })
-  await ui.send('/model work-9\r')
-  await ui.send('/model\r')
+  await ui.send('/models\r')
+  await ui.send('\x1b[B\r')
+  await ui.send('/models\r')
   assert.match(ui.last(), /> work-9 · model-9 \[当前\]/)
   assert.doesNotMatch(ui.last(), /\[默认\]/)
   assert.equal(ui.configStore.load().defaultModelId, models[9].id)

@@ -123,8 +123,6 @@ type DiffDialog = {
 export const COMMAND_NAMES = [
   'help',
   'models',
-  'model',
-  'config',
   'allowed-tools',
   'permission',
   'rules',

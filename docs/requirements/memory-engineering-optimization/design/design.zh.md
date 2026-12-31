@@ -1,7 +1,7 @@
 # 记忆系统工程优化基础闭环设计
 
 > 版本：v1.0
-> 状态：Agent 自审通过，进入实施
+> 基础闭环已合入 `0.13.6_base`，本文记录 v1.0 设计及实施偏差。验收以 [STATUS](../STATUS.md) 为准。
 > 迭代：SP013 · 0.13.6
 > 分支：`feature/SP013/0.13.6-memory-optimization`
 > 基线：`7f26fba3bf68fa943797f8be70d347c000e553ae`
@@ -11,13 +11,13 @@
 本轮先交付一个可以从真实模型请求、跨进程存储和 TUI 命令回归直接验收的记忆基础闭环。闭环包含四个责任。
 
 1. 项目和会话记忆具备文件系统语义正确的项目身份、跨进程写保护、更新、检索、删除恢复和旧格式兼容。
-2. 项目与会话记忆通过稳定的系统上下文快照进入模型请求，并在记忆变更后按显式刷新边界生效。
-3. Agent 获得有界的 `memory_read`、`memory_search`、`memory_write`、`memory_update`、`memory_forget` 和 `memory_restore` 工具。
+2. 项目与会话记忆以带不可信标记的 `system` 消息进入请求。记忆独立上限和低权限角色隔离仍待完成。
+3. Agent 获得有界的 `memory_read`、`memory_search`、`memory_write`、`memory_update`、`memory_forget`、`memory_restore` 和 `memory_status` 工具。
 4. 旧 `/memory` 手工命令从帮助、补全、注册表、处理器和产品说明中移除，现有文件作为迁移来源保留。
 
 会话树、branch summary、daily log、scratchpad 专用持久化和 Pi A/B 效果评测属于总需求的后续实施项。本轮不把这些能力标记为已交付，也不改变总需求中的必做地位。
 
-## 2. 当前事实
+## 2. 实施前的事实（历史基线）
 
 | 事实 | 证据 | 设计影响 |
 |---|---|---|
@@ -34,7 +34,7 @@
 TUI runtime
   ├─ 解析 workspace/session/home
   ├─ 创建 ProjectMemory / SessionMemory
-  ├─ 组合并缓存 memory snapshot
+  ├─ 组合记忆文本，交给 Session 缓存系统上下文
   └─ 创建 memory ToolHandler
            │
            ▼
@@ -78,29 +78,29 @@ Core 不直接 import storage。记忆工具由 TUI host 以 Core 的 `ToolHandl
 
 ### 4.3 条目和恢复
 
-现有条目继续读取 `id`、`title`、`body`、`scope` 和 `createdAt`。新增条目记录 `updatedAt`、`status` 和 `source`，旧文件缺少字段时使用兼容默认值。
+主文件保留 `id`、`title`、`body`、`scope` 和 `createdAt`。新写入的条目还记录 `updatedAt`。存储可读取可选 `source`，工具创建条目时尚未自动记录来源链。
 
-- `active` 条目参与读取、搜索和上下文快照。
-- `deleted` 条目从普通读取和搜索中排除，进入私有恢复归档。
+- 主文件内的条目参与读取、搜索和上下文快照。
+- 删除时移入 `MEMORY.md.deleted.json`。目前靠存储位置区分可见和已删除的条目，完整状态机仍属总需求。
 - `restore` 只恢复明确指定的 ID，遇到同 ID 新版本时返回冲突。
 - `update` 保留稳定 ID，更新时间变化，正文重新执行凭据扫描和大小限制。
-- 恢复归档与主文件分开原子写，任一写失败都保留旧状态。
+- 主文件和恢复归档依次写入。归档写入失败后尝试回滚主文件。跨文件中断恢复与重新校验归档内容仍待完善。
 
 ### 4.4 检索
 
 本轮提供确定性的关键词检索，不引入 embedding、qmd 或网络依赖。
 
-- 过滤 scope、状态和最大条数。
-- 对标题、正文和标签做大小写不敏感的 token 匹配。
-- 排序优先标题命中，其次正文命中，再按更新时间和稳定 ID 排序。
-- 返回 ID、标题、scope、时间、来源、命中原因和正文有界摘要。
+- 按 scope 读取主文件，并限制返回条数。
+- 对标题和正文做大小写不敏感的子串匹配。
+- 每个命中关键词在标题计 3 分、正文计 1 分。同分按最近更新时间（缺省用创建时间）和稳定 ID 排序。
+- 返回 ID、标题、scope 和时间，已有 `source` 时一并返回。标签、命中原因与 token 消耗仍待实现。
 - 搜索结果不得返回完整记忆文件，也不得把恢复归档暴露给模型。
 
 ## 5. 请求装配
 
-TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记忆组合为不可信事实上下文。快照使用内容 hash 作为 `resolveSystemContext` 的 key，Session 已有的 system context cache 负责稳定前缀。
+TUI runtime 在 `resolveSystemContext` 中重新读取项目记忆，启用持久化时也读取当前会话记忆。Session 根据整段系统上下文的内容哈希复用相同文本。
 
-注入格式明确标记数据边界。
+下列标签表示数据用途。当前消息角色仍为 `system`，低权限通道见总需求 L-26。
 
 ```text
 <budingx_memory_context trust="untrusted" ...>
@@ -110,9 +110,9 @@ TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记�
 </budingx_memory_context>
 ```
 
-普通回合不重写记忆文件。显式记忆工具成功写入、更新、删除或恢复后，runtime 增加快照版本，下一次请求刷新系统上下文。工具当前回合的结果仍以工具消息返回，不在输入框添加被动通知。
+普通回合重新组装上下文。文件内容改变时，下一次组装产生新的内容哈希。当前实现没有独立的记忆快照版本号或按策略刷新的机制。
 
-压缩后沿用同一 `resolveSystemContext` 端口重新生成快照。主题文件和未纳入本轮快照的内容继续由搜索工具按需读取。
+压缩后仍走同一装配路径。主题文件和按需加载列入总需求 L-04。
 
 ## 6. Agent 工具
 
@@ -123,7 +123,7 @@ TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记�
 | `memory_read` | 按 scope 和 ID 读取一条有界条目 | read |
 | `memory_search` | 按 query、scope、limit 检索相关条目 | read |
 | `memory_write` | 写入项目或会话记忆 | write |
-| `memory_update` | 按稳定 ID更新标题或正文 | write |
+| `memory_update` | 按稳定 ID 同时提交标题和正文 | write |
 | `memory_forget` | 可恢复删除一条记忆 | write，强制审批 |
 | `memory_restore` | 从恢复归档恢复一条记忆 | write，强制审批 |
 | `memory_status` | 返回当前项目和会话记忆的健康与条目数量 | read |
@@ -135,7 +135,7 @@ TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记�
 - 标题和正文非空，正文长度不超过既有上限。
 - 凭据样式内容拒绝写入和更新。
 - scope 只能是 `project` 或 `session`，session scope 绑定当前会话 ID。
-- 写入结果携带 entry ID、scope、更新时间和文件变更摘要。
+- 创建和更新结果携带 entry ID、scope、标题和时间信息。
 - 删除和恢复必须经过 `mandatoryApproval`，模型参数不能绕过宿主审批。
 
 ## 7. `/memory` 迁移
@@ -150,7 +150,7 @@ TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记�
 
 `src/storage/project-memory.ts`、旧 `~/.budingx/memory` 文件和存储测试继续保留。新的管理方式是 Agent memory tools 与普通文件管理，迁移失败保留原文件。
 
-## 8. 失败语义
+## 8. 设计要求的失败语义（待逐项验收）
 
 | 场景 | 行为 |
 |---|---|
@@ -163,7 +163,7 @@ TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记�
 | 记忆快照读取失败 | 普通请求继续使用规则和历史，诊断记录 memory snapshot error |
 | 工具取消 | 释放锁，不产生部分状态 |
 
-## 9. 本轮验收条件
+## 9. 基础闭环验收目标（实际覆盖见 [STATUS](../STATUS.md)）
 
 | AC | 验收条件 | 证据 |
 |---|---|---|
@@ -185,13 +185,13 @@ TUI runtime 创建一个记忆快照函数，将项目记忆和当前会话记�
 - 复用现有 `ProjectMemory` Markdown 解析、凭据扫描、原子写和私有文件工具。
 - 复用现有 `createPrivateFileExclusive()` 作为记忆锁的原子创建原语。
 - 新增的锁生命周期、关键词排序、恢复归档、Agent 工具和上下文组合属于本仓接口边界，按独立实现编写。
-- 本轮不复制 Pi 源码，不新增 Pi 运行时依赖，也不改变 `core` 到 `storage` 的模块边界。
+- 基础实现 `866b49a` 未复制上游源码。I-08 的优先复用要求仍需落实。已按固定提交核对可复制算法、依赖和本仓接口替换范围，见[来源台账](../README.md#源码复用台账2026-12-31)。
 
-## 11. Agent 自审
+## 11. 基础设计原自审记录
 
 - 设计从实际 Graphify 图谱和源码入口出发，未把旧项目实现当作本仓事实。
 - 设计保留用户数据，所有破坏性记忆操作走现有审批端口。
 - 设计覆盖实现、失败、取消、并发和真实请求证据。
 - 设计范围足以形成完整闭环，未将总需求的后续能力冒充本轮已完成。
 
-自审结论为 GREEN，进入计划和实施阶段。
+设计 v1.0 在进入实施前自审为 GREEN。集成时复核发现，MEM-07、MEM-08 和 MEM-12 仍有缺口。实际验证和优先级见[当前状态](../STATUS.md)。

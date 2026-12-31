@@ -9,7 +9,7 @@
 - **取消常规人工审查**：设计、需求、实现与 bug 修复由 Agent 自审承担；用户只验收 master 结果。
 - **功能分支质量责任在 Agent**：功能符合需求、AC 有证据、bug 先 RED 后修复复绿。
 - **合入 master 的唯一前置**：交叉验证门禁 GREEN + 自审记录留存；RED 禁止合入。
-- **不在委托内**（仍单独授权）：push、npm 发布、远端设置、打标签、分支/worktree 删除。
+- 推送按[仓库已有委托及本轮指令](../AGENTS.md#git-与授权)执行。npm 发布、远端设置、打标签和分支或工作树删除仍分别绑定用户授权。
 - 委托长期有效，覆盖后续全部 SP；断线/换会话 Agent 先读本文件与当轮 STATUS/汇总续接。
 
 ## 2. 门禁命令与内容
@@ -43,13 +43,13 @@ npm run merge:gate
 
 ## 4. 合入与合入后
 
-按 [buding-merge](../skills/buding-merge/SKILL.md)：固定源/目标 SHA 与 merge-base → `git merge-tree --write-tree` 预演 → 目标 checkout 正常 merge（保留历史，不 squash/rebase）→ ancestry 证明包含源 → 合入后在 master 复跑适用门禁（master 自身复核审计仓内最新一轮 SP 报告，避免因分支名无 SP slug 误判缺失） → STATUS/汇总记录 merge 结果 SHA 与门禁报告路径。**不 push、不打标签、不删分支**（除非另行授权）。
+按 [buding-merge](../skills/buding-merge/SKILL.md)：固定源/目标 SHA 与 merge-base → `git merge-tree --write-tree` 预演 → 目标 checkout 正常 merge（保留历史，不 squash/rebase）→ ancestry 证明包含源 → 合入后在 master 复跑适用门禁（master 自身复核审计仓内最新一轮 SP 报告，避免因分支名无 SP slug 误判缺失） → STATUS/汇总记录 merge 结果 SHA 与门禁报告路径。按本轮目标和已有授权核验远端 SHA。
 
 ## 5. RED 处理与自动化边界
 
 - RED：定位失败步 → 修复（产品 bug 走 RED-first；设施问题修设施）→ 重跑门禁；禁止降阈值、删断言、改报告措辞绕过。
 - 并行会话：门禁只读committed 范围；工作区存在他会话在途改动时，先协调收口再跑门禁与合入，不集成他人未提交 diff。
-- 自动化现状：本地门禁 + 规程已自动化；CI 侧（push 触发 cross-validate workflow）属远端动作，待 push 授权后另行登记启用。
+- `npm run merge:gate` 在本地运行。仓库现有 GitHub Actions 负责 npm 发布与 macOS helper 检查。
 
 ## 6. 变更记录
 

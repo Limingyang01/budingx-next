@@ -1,6 +1,12 @@
-# 架构方向与 SP002 实况
+# 终端 Agent 架构与模块边界
 
-当前状态：SP002 的「模型与会话闭环」已按 [SP002 设计](../SP/SP002/design/design.zh.md) 落地（设计 v0.3 approved，2026-11-16），下列边界已成为**已实现事实**；其后各层仍是草案。
+SP002 的[模型与会话设计](../SP/SP002/design/design.zh.md)奠定了 Core、Provider、Storage 和 TUI 的边界。下文覆盖截至 `0.13.6_base` 的模块职责。完整目录见[仓库布局](repository-layout.md)。
+
+## SP013 桌面操作、会话与记忆
+
+`src/tui/runtime.ts` 装配 `src/computer`，在权限、平台和应用授权允许时提供桌面工具。Windows 使用内置执行引擎，macOS 使用原生 helper。0.13.6 分支增加 Windows 批处理、观察复用和受限后台操作。[桌面设计](../SP/SP013/computer-execution-modes/design/design.zh.md)
+
+会话转录按顺序保存清空和回退边界，文件检查点与所属会话、工作树和回合绑定。新建和派生会话各自持有写锁及撤销状态。`src/storage/project-memory.ts` 管理项目和会话文件，`src/tui/memory-tools.ts` 暴露七个主 Agent 工具。当前 runtime 在 `resolveSystemContext` 中组合记忆全文，Core 将其作为系统消息发送。独立预算和低权限角色通道待完成。[记忆状态](requirements/memory-engineering-optimization/STATUS.md)
 
 ## SP012 浏览器执行与图片（0.12.0）
 
@@ -11,7 +17,7 @@ TUI runtime 装配 `src/browser`。BrowserHost 校验当前权限模式和调用
 ## 稳定的逻辑边界
 
 ```text
-TUI / Desktop / VS Code / future Mobile
+交互 TUI / 无头 CLI / serve 宿主
                   ↓
      自有应用用例、会话调用与业务事件
                   ↓
@@ -36,17 +42,17 @@ src/
 
 Core 拥有的行为：会话与回合状态机（`idle/requesting/streaming/tool_running/awaiting_approval/cancelling`）、每回合至多一个终态、每回合一次的 `TurnSnapshot` 冻结、执行中输入的 FIFO 队列与双注入边界、取消与 auto-restore、审批最小闭环。Core 通过类型化 `SessionEvent` 对外暴露，事件形状与 UI 无关且可 JSON 序列化。
 
-Provider 只做协议适配：把厂商流翻译成 Core 的 `ProviderEvent`，把错误归入稳定类别并给出机读错误码；它不决定换模型，也不拥有会话状态。Storage 是 `~/.budingx` 的唯一读写方，凭据与档案按 `(id, 主机)` 双键绑定。
+Provider 将服务端流转换为 Core 的 `ProviderEvent`，归类错误并提供机读错误码。Storage 负责配置、凭据、记忆与转录。单档案密钥按档案 ID 与主机绑定，共享组密钥按组引用和完整端点绑定。`/models` 负责档案管理，`/status` 提供配置来源诊断。
 
-## 仍待设计的责任
+## 后续迭代已接入的能力与范围
 
-| 部分 | 建议责任 |
+| 部分 | 当前责任 |
 | --- | --- |
-| 工具实现与权限 | 输入验证、工作区边界、预览/审批、执行、取消及输出上限（SP003/SP004） |
-| 持久化与恢复 | 会话转录持久化、schema、恢复与并发所有权（SP005） |
-| 宿主契约 | 进程内/stdio/WS 传输，供 TUI 与未来恢复各端复用（SP006；多端入口验证 SP008） |
-| 协议扩展 | 其他模型协议、多模态、跨 Provider 能力矩阵（SP007） |
-| 多端共享边界（入口） | 共享模型库与会话存储、并发写保护（SP008，轻量测试客户端验证） |
+| 工具实现与权限 | `workspace` 管理文件和审批边界，`exec` 负责命令与后台任务，`git` 实现工作树管理，`plan` 管理计划。 |
+| 持久化与恢复 | `storage` 保存会话转录、恢复元数据与写入锁。Core 管理回合消息、压缩和上下文预算。 |
+| 宿主契约 | `host` 定义进程内、stdio 和 WebSocket 传输，`tui` 装配宿主并提供 `budingx serve`。 |
+| 协议扩展 | `provider` 适配 OpenAI 兼容流和 Anthropic Messages，`imaging` 处理模型图片。 |
+| 团队、浏览器与诊断 | `team` 管理成员及任务，`browser` 管理隔离 Chromium 会话，`observability` 提供追踪与导出。 |
 | 未来 Gateway | 认证、workspace 授权、请求幂等和断线事件恢复；不依赖桌面 UI 开启（范围外的宿主示例，通用传输契约由 SP008 验证） |
 
 系统提示词、业务类型和事件合同独立编写，未复制任何旧 SDK 类型，未把旧应用层接口改名作为新协议。

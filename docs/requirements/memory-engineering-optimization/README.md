@@ -1,9 +1,9 @@
 # 记忆系统工程优化需求（短期 / 中期 / 长期三层必做）
 
-> 类型：优化需求（唯一入口文档，不拆子文档）  
-> 状态：REVISED DRAFT · 已完成 Pi 基线审核与本仓事实审计；不授权实现  
+> 类型为三层记忆总需求，基础闭环的[设计](design/design.zh.md)、[计划](design/plan.zh.md)和[进度](STATUS.md)单独记录。
+> SP013 · 0.13.6 · 项目和会话记忆基础闭环已合入 `0.13.6_base`，三层完整需求仍在实施中。
 > 日期：2026-12-31  
-> 代码复用来源：Pi Coding Agent 核心 + `pi-memory` 扩展（均 MIT；固定版本与提交见第 10 节；复制进本仓适配，不依赖其运行时或发行包）  
+> 复用候选为 Pi Coding Agent 核心和 `pi-memory` 扩展，固定提交、许可和适配决定见第 10 节。
 > 参考：DSH 0.4.0-rc.1、Pi 官方文档、Claude Code 官方文档  
 > 范围原则：短期、中期、长期三层全部必做；不设置未来可选层、不保留“以后再做”的记忆能力
 
@@ -11,7 +11,7 @@
 
 本需求原稿已经覆盖三层记忆的主线，但还不能作为“不弱于 Pi”的完整交付规格。Pi 的成熟基线还包括活动会话树、系统提示与工具装载快照、分支摘要、分段压缩、压缩恢复顺序、摘要用量归账和可扩展的会话条目。`pi-memory` 还包括 daily log、scratchpad、可恢复删除、健康状态、稳定快照、按需检索、退出摘要、超时和召回评测。
 
-本次审核将这些能力写成必做条目，并补充了记忆安全、冲突治理、作用域身份、并发事务、删除清理、子代理隔离、性能降级和基准评测。新增条目属于 `MODEL_PROPOSED`，仍不授权实现。
+三层能力均为总需求范围。新增的指标与实现选型保留 `MODEL_PROPOSED` 身份。已合入的基础闭环以第 2 节和 [STATUS](STATUS.md) 为准。
 
 本次审核固定的对照版本是 Pi Coding Agent `v1.12.0`，提交 `145f6b3a1f9239e82e587ad60a17290227ae1b55`，以及 `pi-memory` `v0.4.2`，提交 `39e6b998a2279c8fad4a2c6c64e26828c1d6023e`。最终验收必须使用这两个不可变提交，并在实现升级上游时重新生成对照报告。
 
@@ -25,21 +25,27 @@
 2. **中期会话记忆**：会话如何持久化、如何压缩、压缩后如何保持任务连续性；
 3. **长期持久记忆**：哪些经验值得跨会话保存，怎样由 Agent 自动写入、检索、注入、纠正和删除。
 
-统一结论：
+以下为三层工程的目标。当前进度见第 2 节。
 
 - 规则继续使用 AGENTS.md/项目指令，不混入经验记忆；
 - 移除用户手工 `/memory` 命令，长期记忆由 Agent 通过工具自动维护，用户拥有可见性和最终控制权；
 - 原始会话、压缩摘要和长期记忆是三个不同职责，不互相替代；
 - 优先复制并适配 Pi 生态的 MIT 记忆实现，不重新发明三层体系；复用代码必须内置进本仓，产品发布和运行不依赖 Pi。
 
-## 2. 当前状态与缺口
+## 2. 当前状态与缺口（0.13.6_base）
 
 | 层级 | 当前已有 | 当前缺口 |
 |---|---|---|
-| 短期工作记忆 | 项目指令、技能、回合消息、工具调用、计划与会话状态 | `buildRequestPrefix()` 和会话历史仍是分散入口；没有统一来源账本、可恢复工作集、完整请求计量和长期记忆装配 |
-| 中期会话记忆 | JSONL 转录、会话恢复、压缩摘要、计划和未完成工具状态保护 | 现有转录没有 Pi 级活动会话树、分支摘要和完整系统/工具检查点；压缩触发、分段压缩、用量归账和失败恢复还需补齐 |
-| 长期持久记忆 | 有 `~/.budingx/memory` 文件存储 | 模型不可见；无自动写入、检索、更新、删除、恢复、作用域生命周期、开关和用户管理；`projectKeyOf()` 无条件小写路径，且写入前读后写没有跨进程记忆锁 |
-| 用户入口 | `/memory` 仅列表/追加 | 写入不生效，容易误导；不作为最终产品入口 |
+| 短期工作记忆 | 普通回合按完整请求估压，前缀匹配时复用 Provider 用量锚点。系统上下文包含项目及可用的会话记忆。 | 缺少记忆独立预算、低权限数据通道、按来源统一计量与优先级、专用 scratchpad。 |
+| 中期会话记忆 | JSONL、独立会话派生、回退和恢复，按整轮裁剪，模型生成九段摘要，压缩记录保留消息顺序和合成条目。 | 缺少活动叶和分支摘要、超长单轮分段、累计文件清单、摘要模型及 usage、压缩前后校验、daily log 和交接。 |
+| 长期持久记忆 | project 和 session 各有 `MEMORY.md`，支持文件锁、关键词查询、更新、归档删除和恢复。项目键取真实路径，Windows 转小写。 | 缺少有界索引与主题文件、用户全局、同仓共享和 worktree 独立作用域、自动写入和召回开关、冲突与失效治理、来源、标签及清除一致性。 |
+| 用户入口 | 主 Agent 提供七个记忆工具。内置记忆斜杠命令已移除，原文件保留。 | `memory_status` 报告条目数、路径和损坏标记，检索缺少命中原因、消耗和降级信息，缺少注入与变更事件。 |
+
+### 下一轮优先级
+
+1. **先限制注入量和权限**。项目、会话和按需主题分别限制条数、字节和 token，合计受请求剩余预算约束。记忆正文经用户级附加数据传入，独立标识来源，禁止解释为授权。验收覆盖两种协议的最终请求、超长记忆、指令性文本和工具审批。`/context` 的来源明细应能与同一次请求对账。
+2. **再做索引、作用域和自动写入**。主题正文按需取用，旧文件可回滚迁移。区分 repository、worktree、session、global 和 daily。同一 Git common directory 下的工作树可按权限共享，独立 clone 需要额外身份依据。偏好、纠正和决策应记录来源与冲突关系，自动写入与召回可分别关闭。删除、恢复和彻底清理要验证归档、索引、缓存及导出副本的处理结果。
+3. **完成分支与交接**。补齐活动会话树、结构化分支摘要、日记和 scratchpad、压缩交接、文件清单与摘要用量。用固定语料验证连续性、检索质量、隔离和故障恢复，再依据 AC-41 至 AC-44 判断等价与超越。
 
 ## 3. 复用来源与内置化策略
 
@@ -49,7 +55,7 @@
 |---|---|---|
 | 短期工作记忆 | Pi Coding Agent 核心 | 活动分支上下文、系统/项目规则、工具与技能描述、当前任务和工具状态、带预算的请求装配 |
 | 中期会话记忆 | Pi Coding Agent 核心 | JSONL 会话树、原始历史保留、自动/手动压缩、结构化摘要、分支摘要、保留最近消息、累计文件列表、迭代摘要 |
-| 长期持久记忆 | `pi-memory` 扩展 | Agent 记忆工具、Markdown 长期记忆、索引与主题文件、稳定快照注入、压缩 handoff、可恢复删除、按需检索接口 |
+| 长期持久记忆 | `pi-memory` 扩展 | Markdown 记忆、daily log、scratchpad、快照刷新、压缩交接和恢复记录。另按 L-04 实现主题索引。 |
 
 必须遵守的内置化约束：
 
@@ -194,7 +200,7 @@ MEMORY.md 有界索引 + topics 主题文件
 | L-23 | 删除、恢复和用户清除必须覆盖主题文件、索引、daily log、recovery、搜索索引、缓存、备份和导出副本；可恢复删除要有恢复期限与最终 purge 语义 |
 | L-24 | 作用域至少包括用户全局、repository、worktree、session 和 daily；同一 Git common directory 的 worktree 共享 repository 记忆，独立 clone 不因 remote URL 相同而自动共享 |
 | L-25 | 项目身份必须依据真实路径、Git common directory、文件系统大小写语义和符号链接规范化；非 Git 目录、嵌套仓库、盘符大小写、路径重命名和工作树迁移都有确定行为 |
-| L-26 | 记忆正文永远按不可信数据处理，系统必须在注入中标识“事实/偏好/历史记录”边界，禁止记忆内容改变工具权限、审批规则、系统提示或用户授权 |
+| L-26 | 记忆正文只能作为低权限附加数据进入请求。检查最终 Provider 消息，确保 system 指令位没有记忆正文。记忆不得改变工具权限、审批规则、系统提示或用户授权。 |
 | L-27 | 用户可以通过普通文件和独立的管理界面查看、编辑、导出、删除、恢复、purge 和关闭记忆；对话内不恢复手工 `add` 语法，全局写入与永久删除需要明确确认 |
 | L-28 | 退出摘要、日记蒸馏和索引更新必须有独立超时、取消和重试边界；主会话退出不能因为记忆 Provider、搜索后端或索引进程挂起 |
 
@@ -365,11 +371,25 @@ MEMORY.md 有界索引 + topics 主题文件
 
 ## 10. 来源与许可证
 
-### 源码复用来源
+### 源码复用台账（2026-12-31）
 
-- Pi Coding Agent 核心：MIT，核对版本 1.12.0，提交 `145f6b3a1f9239e82e587ad60a17290227ae1b55`；[官方文档目录](https://github.com/earendil-works/pi/tree/v1.12.0/packages/coding-agent/docs)；[版本清单](https://raw.githubusercontent.com/earendil-works/pi/v1.12.0/packages/coding-agent/package.json)；
-- `pi-memory`：MIT，核对版本 0.4.2，提交 `39e6b998a2279c8fad4a2c6c64e26828c1d6023e`，作者 Jay Zeng；[源码](https://github.com/jayzeng/pi-memory/tree/v0.4.2)；[许可证](https://github.com/jayzeng/pi-memory/blob/v0.4.2/LICENSE)；[版本清单](https://raw.githubusercontent.com/jayzeng/pi-memory/v0.4.2/package.json)；
-- 以上上游仅用于复制和适配源码，不进入本仓运行时依赖；复用代码必须按 [AGENTS.md](../../../AGENTS.md) 的独立实现与复用边界保留声明并登记，源码和发布包不依赖 Pi 安装环境。
+以下是源码核对和取舍记录。基础闭环 `866b49a` 采用本仓实现，尚未复制这两项上游代码。I-08 仍需在实施时逐项证明复用或说明替换原因。实际引入时登记本地落点、修改内容、依赖、测试、随包许可和第三方声明。
+
+- **Pi Coding Agent 1.12.0**，`145f6b3a1f9239e82e587ad60a17290227ae1b55`。MIT，Copyright (c) 2026 Earendil Inc. 依赖 Pi Agent Core、Pi AI 等包。只选取可分离算法，替换消息、存储和模型调用接口。[清单](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/package.json) · [许可](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/LICENSE)
+- **pi-memory 0.4.2**，`39e6b998a2279c8fad4a2c6c64e26828c1d6023e`。MIT，Copyright (c) 2026 Jay Zeng。扩展依赖 Pi AI 和 Coding Agent 接口，搜索依赖 qmd。两个上游包均要求 Node ≥22.19，本仓最低版本为 22.18，复制适配时核对运行时 API。[清单](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/package.json) · [许可](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/LICENSE)
+
+| 对照项 | 优先复制适配的部分 | 本仓需接入或补写的部分 |
+| --- | --- | --- |
+| PB-01、02 | 活动叶路径、历史编辑与最新压缩边界的投影，保留来源条目。[buildSessionProjection](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/core/session-manager.ts#L509-L548) | 对接 `Transcript`、写入锁和旧版线性日志，补全实际请求的来源、预算、工具与规则检查点。 |
+| PB-03、04 | 保留尾部的切分点、单轮分段、上次摘要和文件操作累计。[prepareCompaction](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/core/compaction/compaction.ts#L803) · [文件列表](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/core/compaction/compaction.ts#L48-L82) | 映射本仓消息块及工具调用 ID，沿用 Provider 计量接口，新增摘要 usage、结构和来源校验。 |
+| PB-05 | 求共同祖先，按时间顺序收集离开分支的独有记录。[collectEntriesForBranchSummary](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/core/compaction/branch-summarization.ts#L95-L143) | 保留本仓会话归属和文件撤销权，摘要成功后提交叶切换，失败时可继续原分支。 |
+| PB-06、09 | 单次溢出恢复、压缩生命周期及取消条件。[AgentSession](https://github.com/earendil-works/pi/blob/145f6b3a1f9239e82e587ad60a17290227ae1b55/packages/coding-agent/src/core/agent-session.ts) | 对接本仓回合、队列、取消和重试，替换 Pi Extension API 和模型调用。 |
+| PB-07 | 清单解析、分区行数和字符裁剪、按日取日志、恢复记录校验。[上下文分区](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/index.ts#L716-L779) · [恢复](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/index.ts#L699-L710) | 本地免 qmd 关键词检索、项目身份、跨进程锁、写入审批、索引与主题文件以及多文件恢复协议由本仓负责。 |
+| PB-08、09 | 稳定快照失效条件、跨日刷新、压缩前收集未完成事项和当天日志尾部、退出摘要触发条件。[快照与交接](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/index.ts#L1276-L1504) | 上游向系统提示追加正文。本仓目标是低权限数据通道、分范围 token 预算、关闭开关和自动写入门控，需自行接入。 |
+| PB-10 | 复用语料分类、问题与期望结果、召回开关对照方法。[召回评测](https://github.com/jayzeng/pi-memory/blob/39e6b998a2279c8fad4a2c6c64e26828c1d6023e/test/eval-recall.ts) | 上游评测入口依赖 Bun、Pi CLI 与 qmd。本仓使用独立 Node 评测入口，保留相同语料、预算、原始指标与失败样本。 |
+
+`pi-memory` 的长期文件是 `MEMORY.md`，另配每日文件、清单和恢复记录。L-04 的有界主题索引、L-05 的跨工作树作用域、自动决策门控和角色隔离属于本仓追加目标。固定版本的源码核对只验证实现机制。PB-01 至 PB-10 效果等价和 AC-41 至 AC-44 对照评测仍为 UNVERIFIED。
+
 
 ### 设计参考（不是复制来源）
 
@@ -388,16 +408,18 @@ MEMORY.md 有界索引 + topics 主题文件
 - [上下文预算实现](../../../src/core/context-budget.ts)
 - [SP005 记忆设计](../../../SP/SP005/long-session-reliability/design/design.zh.md)
 
-## 11. 本次审核记录
+## 11. 实施前审核记录（历史基线）
+
+以下问题来自基础闭环实施前的源码。当前实现及剩余缺口见第 2 节。
 
 | 事实 | 证据 | 影响 |
 |---|---|---|
 | 项目记忆存储已经支持项目/会话文件、原子写、损坏备份和凭据样式拒写 | [`src/storage/project-memory.ts`](../../../src/storage/project-memory.ts) | 可复用现有存储边界，但需要扩展 schema、scope、锁、更新、恢复和索引 |
-| `memoryContextText()` 目前只有定义和单测调用，没有进入会话的请求装配 | [`src/storage/project-memory.ts`](../../../src/storage/project-memory.ts)、[`src/core/session.ts`](../../../src/core/session.ts) | 长期记忆尚未对模型生效，L-01 至 L-08 不能以现状通过 |
-| TUI memory surface 只有读取和追加写入，现有 `/memory` 仍出现在帮助、处理器、产品说明和回归测试 | [`src/tui/runtime.ts`](../../../src/tui/runtime.ts)、[`src/tui/commands.ts`](../../../src/tui/commands.ts)、[`PRODUCT.md`](../../../PRODUCT.md) | 移除命令必须同时处理入口、帮助、补全、文档和迁移，不得删除用户数据 |
-| `/context` 当前主要返回消息逐项估算和窗口阈值 | [`src/tui/runtime.ts`](../../../src/tui/runtime.ts) | W-04、W-06、W-09 需要覆盖系统、规则、工具、记忆、动态上下文和真实 usage |
+| `memoryContextText()` 当时只有定义和单测调用，没有进入会话的请求装配 | [`src/storage/project-memory.ts`](../../../src/storage/project-memory.ts)、[`src/core/session.ts`](../../../src/core/session.ts) | 长期记忆尚未对模型生效，L-01 至 L-08 不能以现状通过 |
+| 早期 TUI 仅支持读取和追加写入，当时的 `/memory` 仍出现在帮助、处理器、产品说明和回归测试 | [`src/tui/runtime.ts`](../../../src/tui/runtime.ts)、[`src/tui/commands.ts`](../../../src/tui/commands.ts)、[`PRODUCT.md`](../../../PRODUCT.md) | 移除命令必须同时处理入口、帮助、补全、文档和迁移，不得删除用户数据 |
+| 当时的预算接口主要返回消息逐项估算和窗口阈值 | [`src/tui/runtime.ts`](../../../src/tui/runtime.ts) | W-04、W-06、W-09 需要覆盖系统、规则、工具、记忆、动态上下文和真实 usage |
 | 会话转录已有 message、turn、tool_step 和 compaction 记录 | [`src/core/transcript.ts`](../../../src/core/transcript.ts)、[`src/storage/session-transcript.ts`](../../../src/storage/session-transcript.ts) | 可复用 append-only 恢复机制，但需要补齐会话树、branch summary、系统/工具检查点和摘要 usage |
-| `projectKeyOf()` 无条件将路径转换为小写 | [`src/storage/project-memory.ts`](../../../src/storage/project-memory.ts) | 当前实现可能让大小写敏感文件系统中的 `Foo` 与 `foo` 共享记忆，AC-16 必须先有失败回归 |
-| 记忆写入在读取旧内容后整体重写，没有与 session writer 等价的记忆级跨进程锁 | [`src/storage/project-memory.ts`](../../../src/storage/project-memory.ts) | AC-17 需要覆盖 lost update、并发迁移和索引/主题一致性，不能只测试原子 rename |
+| `projectKeyOf()` 当时无条件将路径转换为小写 | [`src/storage/project-memory.ts`](../../../src/storage/project-memory.ts) | 旧实现可能让大小写敏感文件系统中的 `Foo` 与 `foo` 共享记忆，AC-16 必须先有失败回归 |
+| 当时的记忆写入在读取旧内容后整体重写，没有与 session writer 等价的记忆级跨进程锁 | [`src/storage/project-memory.ts`](../../../src/storage/project-memory.ts) | AC-17 需要覆盖 lost update、并发迁移和索引/主题一致性，不能只测试原子 rename |
 
-本节是需求审核证据，不是实现完成证明。上述事实中的代码问题需要在实施阶段先由失败用例固定，再按本需求实现和复测。
+基础闭环的实际验证层级与缺口见[实施状态](STATUS.md)。

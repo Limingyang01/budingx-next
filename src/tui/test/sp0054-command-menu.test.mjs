@@ -13,12 +13,26 @@ import { join } from 'node:path'
 
 test('AC21 every registered command is documented and discoverable once in both languages', () => {
   const names = getDefaultRegistry().list().map(command => command.name).sort()
-  assert.ok(!names.includes('memory'))
+  for (const name of ['memory', 'model', 'config']) assert.ok(!names.includes(name), name)
   assert.deepEqual([...COMMAND_NAMES].sort(), names)
   for (const lang of ['en', 'zh']) {
     const documented = new Set(Array.from(commandHelp(lang).matchAll(/^\s*\/([a-z][a-z-]*)/gm), match => match[1]))
     assert.deepEqual([...documented].sort(), names)
     for (const name of names) assert.ok(commandDescription(name, lang), name)
+  }
+})
+
+test('AC-22 模型管理只展示 /models，双语帮助与补全一致', () => {
+  assert.deepEqual(commandCandidates('model', COMMAND_NAMES).map(item => item.value), ['models'])
+  assert.deepEqual(commandCandidates('config', COMMAND_NAMES), [])
+  for (const lang of ['zh', 'en']) {
+    assert.equal(commandDescription('model', lang), '')
+    assert.equal(commandDescription('config', lang), '')
+    for (const interactive of [true, false]) {
+      const help = commandHelp(lang, interactive)
+      assert.match(help, /\/models\b/)
+      assert.doesNotMatch(help, /\/(?:model|config)\b/)
+    }
   }
 })
 
@@ -66,7 +80,8 @@ test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 al
   await ui.waitFor((f) => f.includes('/allowed-tools') && f.includes('权限白名单'), 3000)
   const frame = ui.last()
   assert.doesNotMatch(frame, /\[命令\]|\[cmd\]/)
-  assert.doesNotMatch(frame, /\/(?:reset|memory|usage|permissions|quit|bashes)\b/)
+  assert.match(frame, /\/models\b/)
+  assert.doesNotMatch(frame, /\/(?:reset|memory|model|config|usage|permissions|quit|bashes)\b/)
   // 向下导航可到达更多命令（超过旧的 5 条上限）
   for (let i = 0; i < COMMAND_NAMES.indexOf('cost'); i++) await ui.send('\x1b[B')
   await ui.waitFor(frame => frame.includes('/cost'), 3000)

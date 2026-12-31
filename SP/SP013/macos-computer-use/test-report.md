@@ -1,5 +1,7 @@
 # macOS Computer Use 验收报告
 
+2026-12-31 核对：npm 已公开 `budingx@0.13.5`。运行 #65 的发布作业失败，仓库台账待同步。下文保留各阶段当时的验证状态。[公开版本与来源](../../../release-notes/v0.13.5.md#发布状态)
+
 ## 2026-12-28 · 验收更新
 
 维护者确认 macOS 微信文件发送场景复测通过。第十六轮的文件行选择、嵌套弹窗归属与停滞处理修复见 `2f5a502`。[双架构原生检查](https://github.com/Limingyang01/budingx-next/actions/runs/52215405782)在 Apple 芯片与 Intel 机器上完成 Swift 编译、XCTest 与协议冒烟。早期各轮的待验项以当时版本为准。完整权限、显示器和异常恢复矩阵仍按第 5 节补测。[0.13.5 集成自审](../test-report.md)
@@ -88,7 +90,7 @@ Windows 开发构建、模块边界检查、合成采集自检通过。Langfuse 
 | 前台/焦点/多屏/Retina | UNVERIFIED | 真机多屏与 Retina 环境验证逻辑点坐标、窗口移动后失效重观察、最小化恢复、焦点变化拒绝与切前台 |
 | 急停/崩溃/悬停 | UNVERIFIED | 真机注入 AX 挂起/helper 崩溃、`/computer stop`、Esc、撤销授权、关闭会话，验证 pending 拒绝、子进程退出、未确认状态不重放 |
 | 真实模型任务与性能 | UNVERIFIED | 真机配置真实 Provider，跑通至少一组桌面任务并记录时延、失败分类与安全边界；不把 fixture 结果当作模型成功率 |
-| 0.13.5 正式发布 | UNVERIFIED（台账 prepared） | 维护者确认 master 新提交后，在 GitHub Actions 手动以 `version=0.13.5`、`dry_run=false` 触发发布并核验 npm 回执/签名/provenance/隔离安装 |
+| 0.13.5 正式发布 | npm 已公开，台账仍为 prepared | 核验运行 #65 的回执、签名与独立安装结果，见[发布状态](../../../release-notes/v0.13.5.md#发布状态) |
 | macOS 上 Node 全量测试 | UNVERIFIED | 在 macOS 真机/CI runner 安装 Node 22.18+ 后运行 `npm test`，由维护者确认后决定是否加入 verify matrix |
 
 ## 6. 已知限制与风险

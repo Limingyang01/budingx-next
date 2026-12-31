@@ -7,12 +7,6 @@ import type { Session } from '../core/session.js'
 import type { DenialRecord } from '../core/events.js'
 import type { PermissionMode } from '../core/permissions.js'
 import type { ReasoningEffort } from '../core/provider.js'
-import type { ConfigStore } from '../storage/config-store.js'
-import type { CredentialStore } from '../storage/credentials.js'
-import {
-  maskKey,
-  type ResolvedConfig
-} from '../storage/profiles.js'
 import type { PermissionsStore } from '../storage/permissions.js'
 import type { BudingPermissionPolicy, PermissionRule } from '../workspace/policy.js'
 import { changeDiffs, type ChangeRecord, type UndoOutcome } from '../workspace/checkpoint.js'
@@ -48,9 +42,7 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   return lang === 'zh'
     ? `命令：
   /help                 显示本帮助
-  /models               打开模型管理（管道模式列出档案）
-  /model [档案名]       查看当前模型或切换档案
-  /config               查看配置来源、端点、模型与密钥掩码
+  /models               查看、切换和管理模型（管道模式列出档案）
   /permission [${modes}]  查看或切换权限模式
   /allowed-tools        权限白名单与规则面板（Shift+Tab 切换权限模式）
   /rules                管理权限规则（交互模式打开面板；管道模式列出）
@@ -65,14 +57,14 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /fork [会话ID]        派生独立会话并切换
   /rename <标题>         为当前会话保存标题
   /continue             恢复当前工作区最近的其他会话
-  /context              上下文占用网格（System/Tools/History）
+  /context              交互式上下文估算网格（System/Tools/History）
   /compact [指令]       手动压缩历史释放 token
   /cost                 本次会话激活以来的 token 和预估费用
-  /plan                 进入/退出规划模式（只读，审批后执行；Shift+Tab）
+  /plan                 进入/退出规划模式（只读，审批后执行）
   /effort [low|medium|high]  选择或直接设置思考强度
   /init                 生成项目指令（AGENTS.md）骨架
   /btw <问题>           旁路提问，不进入主会话上下文
-  /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
+  /worktree             隔离工作树（list/create/enter/exit/merge/remove）
   /tasks                列出后台或未完成任务
   /browser <任务描述>   让模型操作浏览器（全自动模式）
   /computer <任务描述>  操作已授权的应用窗口
@@ -91,18 +83,16 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /stats                用量统计（热力图/模型分布/连续天数）
   /doctor               安装、配置、MCP、键位与上下文诊断
   /image [路径]         把剪贴板或指定路径的图片挂为附件（alt+v 被终端吞掉时用它）
-  /mcp                  查看 MCP 服务器与工具
+  /mcp                  查看服务器与工具，可用 start/stop/reconnect <服务器名>
   /skills               查看已发现技能
   /reload-skills        重新发现技能（新建/修改 SKILL.md 后刷新）
-  /export [--format jsonl|text] [--path <路径>]  导出会话
+  /export [--format jsonl|text|markdown] [--session <ID>] [--path <路径>]  导出会话
   /new                  在当前工作区开启新会话，已保存的旧会话可通过 /resume 恢复
   /clear                清空当前会话（保留项目规则）
   /exit                 退出 budingx`
     : `Commands:
   /help                 show this help
-  /models               open model management (list profiles in pipes)
-  /model [profile]      show the active model or switch profiles
-  /config               show config source, endpoint, model and masked key
+  /models               view, switch and manage models (list profiles in pipes)
   /permission [${modes}]  show or switch permission mode
   /allowed-tools        tool permissions and rules panel (Shift+Tab cycles mode)
   /rules                manage permission rules (opens a panel interactively; lists in pipes)
@@ -117,14 +107,14 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /fork [sessionId]     fork a session and switch to the new session
   /rename <title>       save a title for the current session
   /continue             resume the most recent other session in this workspace
-  /context              context usage grid (System/Tools/History)
+  /context              interactive context estimate grid (System/Tools/History)
   /compact [instruction]  manually compact history to free tokens
   /cost                 tokens and estimated cost since session activation
-  /plan                 enter/exit plan mode (read-only until approved; Shift+Tab)
+  /plan                 enter/exit plan mode (read-only until approved)
   /effort [low|medium|high]  choose or set the reasoning effort
   /init                 generate project instructions (AGENTS.md) skeleton
   /btw <question>       side question without polluting the main context
-  /worktree [list|create <name>|remove <path>]  manage isolated worktrees
+  /worktree             manage worktrees (list/create/enter/exit/merge/remove)
   /tasks                list background or unfinished tasks
   /browser <task>       ask the model to operate the browser in full auto mode
   /computer <task>      operate an authorized application window
@@ -143,10 +133,10 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /stats                usage stats (heatmap / models / streaks)
   /doctor               install, config, MCP, keybinding and context diagnostics
   /image [path]         attach a clipboard or path image (use when alt+v is swallowed)
-  /mcp                  show MCP servers and tools
+  /mcp                  list servers and tools, or start/stop/reconnect <server>
   /skills               show discovered skills
   /reload-skills        rediscover skills after adding/editing SKILL.md
-  /export [--format jsonl|text] [--path <path>]  export the session
+  /export [--format jsonl|text|markdown] [--session <ID>] [--path <path>]  export a session
   /new                  start a new session in this workspace; use /resume for saved sessions
   /clear                clear the current conversation (keeps project rules)
   /exit                 leave budingx`

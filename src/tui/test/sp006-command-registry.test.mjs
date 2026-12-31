@@ -1,4 +1,4 @@
-// SP006 CMD-01…CMD-04/CMD-12：命令注册表三型契约与 22 条既有命令迁移。
+// SP006 CMD-01…CMD-04/CMD-12：命令注册表三型契约与既有命令迁移。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createCommandRegistry, parseCommandInput } from '../dist/tui/commands/registry.js'
@@ -6,7 +6,7 @@ import { getDefaultRegistry } from '../dist/tui/commands/index.js'
 import { runCommand } from '../dist/tui/commands.js'
 
 const ALL = [
-  'help', 'exit', 'clear', 'config', 'models', 'model', 'permission', 'rules',
+  'help', 'exit', 'clear', 'models', 'permission', 'rules',
   'diff', 'undo', 'rewind', 'denials', 'sessions', 'resume', 'continue',
   'context', 'compact', 'cost', 'plan', 'allowed-tools', 'effort'
 ]
@@ -118,7 +118,21 @@ test('CMD-12 注册表覆盖既有命令与新增命令且可直接解析', () =
   assert.equal(listed.size, ALL.length + EXTENDED.length + 3)
 })
 
-test('CMD-12 runCommand 委派注册表后行为不变（清理/退出/配置/帮助/未知）', async () => {
+test('AC-22 旧模型和配置命令不再注册或触发读写', async () => {
+  const registry = getDefaultRegistry()
+  const unexpected = () => assert.fail('不应访问模型配置')
+  const context = baseCtx({
+    skills: [], getConfig: unexpected, setConfig: unexpected,
+    configStore: { load: unexpected, update: unexpected }
+  })
+  for (const input of ['/model', '/MODEL work', '/config', '/CONFIG extra']) {
+    assert.equal(registry.resolve(input), undefined)
+    const outcome = await runCommand(input, context)
+    assert.deepEqual(outcome, { handled: true, error: '未知命令；使用 /help' })
+  }
+})
+
+test('CMD-12 runCommand 委派注册表后行为不变（清理/退出/费用/帮助/未知）', async () => {
   const cleared = baseCtx()
   assert.match((await runCommand('/clear', cleared)).message, /会话已清空/)
   const exited = { called: false, ...baseCtx() }
@@ -126,7 +140,6 @@ test('CMD-12 runCommand 委派注册表后行为不变（清理/退出/配置/�
   const exitOut = await runCommand('/exit', exited)
   assert.equal(exitOut.exit, true)
   assert.equal(exited.called, true)
-  assert.match((await runCommand('/config', baseCtx())).message, /端点：b/)
   assert.match((await runCommand('/cost', baseCtx())).message, /账单输入/)
   assert.match((await runCommand('/help', baseCtx())).message, /compact/)
   const unknown = await runCommand('/nope-xyz', baseCtx())
@@ -142,5 +155,4 @@ test('CMD-12 runCommand 保留宿主副作用（面板/退出码形状）', asyn
   assert.equal((await runCommand('/effort', baseCtx())).openEffort, true)
   assert.equal((await runCommand('/allowed-tools', baseCtx({ permission: perm }))).openRules, true)
   assert.equal((await runCommand('/rewind', baseCtx())).openRewind, true)
-  assert.equal((await runCommand('/config extra', baseCtx())).handled, true)
 })

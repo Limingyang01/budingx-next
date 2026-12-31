@@ -1,14 +1,14 @@
 # GitHub Actions + npm Trusted Publishing
 
-**0.13.5（SP013 补丁，prepared）待发布。** 维护者已确认 macOS 文件发送真机复测通过。手动选择 `master`、`version=0.13.5`、`tag=latest`。仅预演时使用 `dry_run=true`，正式发布时使用 `dry_run=false`。macOS 构建会核实 helper 同时包含 `arm64` 和 `x86_64`，后续打包校验同时要求可执行文件和来源、许可文件。[发行说明](../release-notes/v0.13.5.md)
+**npm `latest` 为 0.13.5（SP013）**。2026-12-28 发布，公开来源记录对应 `b4074ea`。发布作业结论为失败，官方源已确认版本和完整性摘要，仓库台账仍为 `prepared`。下一步是核对并同步回执。[0.13.5 核对记录](../release-notes/v0.13.5.md#发布状态)
 
-**0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
+**0.13.4（SP013）此前已发布。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 **0.12.3 此前已发布。** 源码 `2e4e017` 通过 Windows、Ubuntu 和 OIDC 发布作业。[GitHub Actions #52](https://github.com/Limingyang01/budingx-next/actions/runs/47807245990) · [正式发布回执](../release-notes/v0.12.3.md#正式发布回执)
 
 本项目的推荐发布入口是 [Publish TUI to npm](https://github.com/Limingyang01/budingx-next/actions/workflows/publish-tui.yml)。配置文件见 [.github/workflows/publish-tui.yml](../.github/workflows/publish-tui.yml)。本指南说明仓库已实现的流程，以及账号端必须由维护者完成的设置；写入工作流不等于 npm 信任关系已建立或真实发布已验证。
 
-## 当前发布状态（2026-12-03）
+## 历史发布状态（截至 2026-12-03）
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
@@ -20,9 +20,9 @@
 
 **0.9.0（SP009 TUI 独立交付和 npm 发布工程）此前已发布。** [GitHub Actions #45100998785](https://github.com/Limingyang01/budingx-next/actions/runs/45100998785)（run #30）使用源码 `aecd8b7`，结论 success，publishedAt=2026-11-23T02:43:37.613Z。官方 registry integrity、Trusted Publisher 发布身份、npm attestation（subject digest 与 integrity 一致）、本机隔离安装与命令入口/local HTTP 流式 smoke 均核验通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。详见 [0.9.0 发行说明](../release-notes/v0.9.0.md)。**0.8.0（SP008 多端架构入口与共享边界）此前已发布，npm `latest` 指向 0.8.0。** [GitHub Actions #45010118350](https://github.com/Limingyang01/budingx-next/actions/runs/45010118350) 使用源码 `b71b3f5`，`Verify (ubuntu-24.04)`、`Verify (windows-latest)` 与 `Publish verified TUI using npm OIDC` 三个作业全部成功，publishedAt=2026-11-22T10:06:13.912Z。官方 registry integrity、attestation/provenance（GitHub Trusted Publisher）、本机隔离安装与签名核验均通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。首次运行 #45003613733 曾在 ubuntu-24.04 因测试取样竞态失败，修复（`37a4cfd`）后重新触发成功。详见 [0.8.0 发行说明](../release-notes/v0.8.0.md)。
 
-**0.7.0（SP007）已发布，npm `latest` 指向 0.7.0。** [GitHub Actions #27](https://github.com/Limingyang01/budingx-next/actions/runs/44921288352) 使用源码 `a8628b5`，`Verify (ubuntu-24.04)`、`Verify (windows-latest)` 与 `Publish verified TUI using npm OIDC` 三个作业全部成功，publishedAt=2026-11-21T15:58:10.709Z。官方 registry integrity、attestation/provenance（GitHub Trusted Publisher）、本机隔离安装与签名核验均通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。详见 [0.7.0 发行说明](../release-notes/v0.7.0.md)。
+**0.7.0（SP007）已发布，当时 npm `latest` 指向 0.7.0。** [GitHub Actions #27](https://github.com/Limingyang01/budingx-next/actions/runs/44921288352) 使用源码 `a8628b5`，`Verify (ubuntu-24.04)`、`Verify (windows-latest)` 与 `Publish verified TUI using npm OIDC` 三个作业全部成功，publishedAt=2026-11-21T15:58:10.709Z。官方 registry integrity、attestation/provenance（GitHub Trusted Publisher）、本机隔离安装与签名核验均通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。详见 [0.7.0 发行说明](../release-notes/v0.7.0.md)。
 
-**0.6.0 已发布，npm `latest` 指向 0.6.0。** [GitHub Actions #26](https://github.com/Limingyang01/budingx-next/actions/runs/44870468295) 使用源码 `4a63ead`，`Verify (windows-latest)`、`Verify (ubuntu-24.04)` 与 `Publish verified TUI using npm OIDC` 三个作业全部成功。官方 registry integrity、attestation/provenance（GitHub Trusted Publisher）、本机隔离安装与命令入口复验均通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。详见 [0.6.0 发行说明](../release-notes/v0.6.0.md)。
+**0.6.0 已发布，当时 npm `latest` 指向 0.6.0。** [GitHub Actions #26](https://github.com/Limingyang01/budingx-next/actions/runs/44870468295) 使用源码 `4a63ead`，`Verify (windows-latest)`、`Verify (ubuntu-24.04)` 与 `Publish verified TUI using npm OIDC` 三个作业全部成功。官方 registry integrity、attestation/provenance（GitHub Trusted Publisher）、本机隔离安装与命令入口复验均通过；CI 的 `tui-publication-receipt` artifact 下载需登录未取得，台账依据公开证据登记并标注 `ciArtifactDownloaded: false`。详见 [0.6.0 发行说明](../release-notes/v0.6.0.md)。
 
 **0.5.4 已发布**（此前 latest 指向 0.5.4）。[GitHub Actions #23](https://github.com/Limingyang01/budingx-next/actions/runs/44682798887) 使用源码 `16f5e0c`，Ubuntu、Windows 和 OIDC 发布均通过。官方制品完整性、独立安装、本地 HTTP 流式冒烟、签名和 provenance 已核验。详见 [0.5.3 发行说明](../release-notes/v0.5.3.md)。
 
@@ -224,6 +224,6 @@ npm run release:sync -- --receipt C:/path/to/downloaded/report.json
 - staged 状态：不是公开成功，需要 npm 对应的审批；本项目默认 direct 模式不会自动批准 staged 包。
 - master 之外触发：工作流不执行发布；fork 和其他工作流上下文也会被发布脚本拒绝。
 
-## 当前证据边界
+## 0.4.0 当时的证据边界
 
 0.4.0 的 Windows/Linux 验证、OIDC 公开发布、官方源隔离安装、registry 签名和 provenance 已核验。运行 #18 的原始 CI 工件下载返回 HTTP 401，台账依据公开运行、已验签的 npm provenance 和独立安装结果登记。外部真实模型和 macOS 仍未验证。详见 [0.4.0 发行说明](../release-notes/v0.4.0.md)和[发布台账](../release-ledger.json)。

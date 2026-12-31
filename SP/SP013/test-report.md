@@ -1,5 +1,7 @@
 # SP013 · Computer Use 验收报告
 
+2026-12-31 核对：npm 已公开 `budingx@0.13.5`。运行 #65 的发布作业失败，仓库台账待同步。下文保留各阶段当时的验证状态。[公开版本与来源](../../release-notes/v0.13.5.md#发布状态)
+
 ## 2026-12-28 · 0.13.5 macOS 发布构建机
 
 [运行 #64](https://github.com/Limingyang01/budingx-next/actions/runs/52241438685) 使用 `91d244c`。Windows 原生构建通过，macOS ARM 作业因托管容量不足没有分配到机器，15 分 1 秒后取消，步骤数为 0。验证与上传跳过。0.13.5 仍为 prepared。

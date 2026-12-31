@@ -8,7 +8,7 @@
 
 budingx 是一个独立实现的终端 Coding Agent，面向 OpenAI 兼容 API，也支持 Anthropic Messages 协议。它把多轮对话、文件/命令工具、权限控制、会话持久化、子代理、技能、MCP 与 Computer Use 收在同一个交互式 TUI 中；同一套核心也支持无头 CLI 与 `budingx serve` 宿主入口。
 
-**当前源码版本：0.13.5（SP013，处于 prepared 状态，等待维护者在 GitHub Actions 手动发布）；npm `latest` 仍为 0.13.4。** 版本状态以 [发布台账](release-ledger.json) 为准，变更见 [发行说明](release-notes/) 。
+**开发分支 `0.13.6_base`** 已集成桌面、会话和记忆优化，包清单仍为 0.13.5。npm `latest` 指向 2026-12-28 发布的 0.13.5，仓库台账待同步回执。[发行说明](release-notes/v0.13.5.md) · [当前开发进度](SP/SP013/requirements-summary.md)
 
 ## 安装与快速开始
 
@@ -35,6 +35,7 @@ budingx
 - **终端优先的交互体验**：四区终端布局、帧级差分渲染、多行输入、`@` 引用文件、图片粘贴与 `/image`、`/plan` 规划模式、`/btw` 旁路提问、`/rewind` 检查点、`/context` 上下文占用、`/compact` 手动压缩。
 - **完整编码闭环**：工作区文件读取/搜索/编辑（改动预览与 `/undo`）、受控命令执行、Git 工作树管理、三档权限（仅可查看 / 工作区内修改 / 完全权限）、审批、规则 `/rules` 与拒绝记录；支持无头 `--prompt` 与 `--output-format text|json|stream-json`。
 - **会话与多任务**：会话持久化、`/resume`/`/continue` 恢复、`/fork` 派生、`/rename`、`/sessions`、`/export`；`/tasks` 管理后台命令与子代理；`/agents` 面板；`/team` 团队任务与工作树协作。功能分支中，`/new` 开启独立会话，`/clear` 只清空当前会话。
+- **记忆（0.13.6）**。可让 Agent 在项目或会话内查找、记录、更新和恢复条目。删除会移入可恢复归档，删除与恢复均需审批。
 - **桌面与浏览器操作**：全自动模式下可用 `/browser` 驱动本机 Chromium；`/computer-permissions` 授权应用后，模型可通过 `Computer` 与 `computer_*` 工具在已授权窗口操作，也支持用 `/computer <任务>` 发起任务。支持 Windows 与 macOS 15+，内置按 MIT 来源维护的引擎/组件，运行时无需另装 Python、Swift 或编译器。
 - **扩展能力**：项目/用户/内置技能与 `/skills`、`/reload-skills`；MCP 客户端（`/mcp`，含 stdio 与远程连接）；受控 hooks；状态栏外部命令；`budingx serve` 的进程内/stdio/WebSocket 宿主契约。
 - **多模型与多模态**：模型档案管理、流式工具调用、OpenAI 兼容与 Anthropic 协议适配、图片输入与终端图片缩放、用量与缓存指标展示。
@@ -43,14 +44,18 @@ budingx
 
 ## 常用命令
 
+以下命令对应 `0.13.6_base` 的交互终端。运行 `/help` 可同时查看本地技能。普通管道中的 `/models` 只列档案，临时指定模型 ID 可用 `--model` 或 `BUDINGX_MODEL`。
+
 | 命令 | 作用 |
 | --- | --- |
 | `/help` | 查看会话命令与已发现技能 |
-| `/model`、`/models` | 管理档案，查看当前模型。0.13.6 功能分支中按 Enter 或用 `/model <档案名>` 选择后，下次启动自动沿用。 |
-| `/config` | 查看端点、模型、配置来源和密钥掩码 |
-| `/permission` | 查看或切换权限模式（`read` / `workspace` / `full`） |
+| `/models` | 查看当前模型，按 ↑↓ 选择档案，Enter 切换并记住选择。N 新建、E 编辑、D 删除。 |
+| `/effort` | 查看或设置低、中、高推理强度 |
+| `/permission`、`/denials` | 打开权限规则面板、查看拒绝记录。用 `/permission edit` 或 `/permission full` 切换，Shift+Tab 可循环选择三档权限。 |
 | `/plan` | 进入/退出只读规划模式 |
 | `/context`、`/compact` | 查看上下文占用、手动压缩历史 |
+| `/init`、`/worktree` | 生成项目指令骨架，管理当前会话的 Git 工作树 |
+| `/agents`、`/agent <类型> <任务>` | 管理或派发子代理 |
 | `/new` | 开启新会话，已保存的旧会话可用 `/resume` 恢复（0.13.6 功能分支） |
 | `/clear` | 清空当前对话上下文（ID 不变，恢复时只读取清空后的对话，原始记录仍在） |
 | `/resume`、`/continue`、`/sessions` | 恢复或列出工作区会话；`/continue` 选最近的其他会话。`/cost` 统计本次激活用量 |
@@ -62,7 +67,8 @@ budingx
 | `/computer --auto <任务>`、`/computer --dry-run <任务>` | 优先后台操作或只读预演（0.13.6 功能分支） |
 | `/computer --quick screenshot`、`/computer --quick scroll up` 或 `down`、`/doctor computer` | 本地窗口截图摘要、单步滚动和效率统计，不调用模型（0.13.6 功能分支） |
 | `/browser`、`/team`、`/tasks` | 浏览器任务、团队协作、后台任务/子代理 |
-| `/status`、`/stats`、`/doctor` | 状态、用量与安装/配置诊断 |
+| `/status`、`/stats`、`/doctor` | 查看模型、API 主机与配置来源，统计用量，诊断安装和配置 |
+| `/exit` | 退出。有保存记录时显示恢复命令。 |
 
 完整命令表与参数见 [产品说明书](PRODUCT.md)；版本历史见 [发行说明](release-notes/)。
 

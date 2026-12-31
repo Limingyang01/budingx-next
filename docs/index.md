@@ -1,8 +1,10 @@
 # 文档导航
 
-**0.13.5（SP013，prepared）待发布。** macOS 15+ Computer Use 文件发送已通过维护者真机复测。发布构建为 Apple 芯片和 Intel Mac 提供通用 helper。[发行说明](../release-notes/v0.13.5.md) · [SP013 验收](../SP/SP013/macos-computer-use/STATUS.md)
+**开发分支 `0.13.6_base`** 整合桌面、会话和记忆优化。查看和切换模型用 `/models`。本分支的功能见 [SP013 进度](../SP/SP013/requirements-summary.md)和[产品说明书](../PRODUCT.md)。
 
-**0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
+**npm `latest` 为 0.13.5（SP013）**。2026-12-28 发布，公开来源记录对应 `b4074ea`。发布作业结论为失败，官方源已确认版本和完整性摘要，仓库台账仍为 `prepared`。下一步是核对并同步回执。[0.13.5 核对记录](../release-notes/v0.13.5.md#发布状态)
+
+**0.13.4（SP013）此前已发布。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 0.12.3 此前已发布，修复工具回合的缓存复用和 CLI 用量统计。[发行说明](../release-notes/v0.12.3.md) · [真实端点对照](../SP/SP012/prompt-cache-hit-rate/STATUS.md#真实端点对照)
 
@@ -18,8 +20,8 @@ budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式
 1. [当前状态](current-status.md)：已有资产、未实现内容及真实验证范围。
 2. [产品目标](product-brief.md)：用户确认目标、建议 MVP 与待决定项。
 3. [独立实现与复用边界](independent-development.md)：参考实现定位（未开源参考仍读机制不抄代码；MIT 开源实现可按许可照搬复用）、来源台账、许可声明及开发隔离。
-4. [架构方向草案](architecture.md)：稳定责任边界，尚不是已批准实施规格。
-5. [开发指南](development.md)：当前可运行的维护命令和未来测试选择。
+4. [架构与依赖边界](architecture.md) 介绍当前模块、会话持久化、模型协议和宿主契约。
+5. [开发指南](development.md) 收录本地开发、构建、测试与打包命令。
 6. [文档约定](documentation.md)：需求、设计、计划、证据和历史材料的身份。
 7. [迭代路线图](iteration-plan.md)：r8 当前 SP001–SP016 的目标、依赖与验收门槛，TUI 单端交付及通用宿主契约。
 8. [SP 管理与模板](../SP/README.md)：统一按迭代及功能/优化记录。
@@ -27,13 +29,13 @@ budingx-next 当前交付独立终端 Coding Agent。产品功能、使用方式
 10. [迁移记录](migration/README.md)：本次取舍、来源和检查结果。
 11. [剩余 SP 参考复刻排查](reference-tui-replication-audit.md)：对照参考仓 TUI 的逐轮排查、缺口与独立实现周旋点（r1 draft 待审）。
 12. [TUI 还原度差距基线](tui-fidelity-gap-baseline.md)：对照参考仓的规模差距、分层差距、落地机制与 P0–P3 优先级；还原度判定口径（结构覆盖率 + 行为用例）。
-13. [TUI 命令路线图](tui-command-roadmap.md)：用户清单 18 项 + /models 的逐项现状、参考机制事实、SP 归属与别名/快捷键；2026-11-20 补排。
-13. [集成门禁与自审流程](integration-gate.md)：2026-11-17 委托——Agent 自审、交叉验证门禁 GREEN 才合入 master、自动化命令与报告。
-14. [Computer Use 开源调研](requirements/computer-use-research/research.md)：SP013 前置调研——开源 CU 能力上限、Codex CU 边界、Windows 执行层选型、效果门槛；不授权开发。
-15. [SP013 Computer Use](../SP/SP013/requirements-summary.md)：Windows 前台受控、日常可用中短任务；需求/设计/计划/STATUS 入口。
-16. [参考仓 Computer Use 实现盘点](requirements/computer-use-research/reference-implementation.md)：参考副本确有 vendor CU（Codex 风格 20 工具 + pyautogui/mss helper），但无 LICENSE、不可复制；只读机制。
-17. [macOS Computer Use 前置调研：Peekaboo 作为执行层来源](requirements/computer-use-research/macos-peekaboo.md)：MIT 自动化核心可源码进仓，但只裁剪 AutomationKit/AXorcist 等并自建 helper；沿用现有命令/权限页/平台无关工具面，不依赖上游，不授权开发。
-18. [记忆系统工程优化需求](requirements/memory-engineering-optimization/README.md)：短期、中期、长期三层完整必做；已完成 Pi 基线审核与本仓事实审计，固定上游版本与基准等价、超越、可靠性和安全验收；不授权实现。
+13. [TUI 命令路线图](tui-command-roadmap.md) 覆盖 40 个内置命令、交互按键与管道差异。
+14. [集成门禁与自审流程](integration-gate.md)：2026-11-17 委托——Agent 自审、交叉验证门禁 GREEN 才合入 master、自动化命令与报告。
+15. [Computer Use 开源调研](requirements/computer-use-research/research.md)：SP013 前置调研——开源 CU 能力上限、Codex CU 边界、Windows 执行层选型、效果门槛；不授权开发。
+16. [SP013 桌面操作、会话与记忆优化](../SP/SP013/requirements-summary.md) 汇总 Windows 和 macOS 执行能力、0.13.6 开发进度及验收证据。
+17. [参考仓 Computer Use 实现盘点](requirements/computer-use-research/reference-implementation.md)：参考副本确有 vendor CU（Codex 风格 20 工具 + pyautogui/mss helper），但无 LICENSE、不可复制；只读机制。
+18. [macOS Computer Use 前置调研：Peekaboo 作为执行层来源](requirements/computer-use-research/macos-peekaboo.md)：MIT 自动化核心可源码进仓，但只裁剪 AutomationKit/AXorcist 等并自建 helper；沿用现有命令/权限页/平台无关工具面，不依赖上游，不授权开发。
+19. [记忆系统工程优化需求](requirements/memory-engineering-optimization/README.md) 记录整体范围、固定版本来源台账和验收目标。项目与会话记忆基础闭环已集成，剩余缺口见[复核记录](requirements/memory-engineering-optimization/STATUS.md)。
 
 开发约定见 [AGENTS.md](../AGENTS.md)，开发技能入口见 [skills/README.md](../skills/README.md)，第三方许可见 [声明](../THIRD-PARTY-NOTICES.md)。
 

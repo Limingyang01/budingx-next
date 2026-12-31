@@ -1,8 +1,8 @@
 # 记忆系统工程优化基础闭环实施计划
 
 > 对应设计：`design.zh.md` v1.0
-> 分支：`feature/SP013/0.13.6-memory-optimization`
-> 目标：实现 MEM-01 至 MEM-12，提交并推送功能分支，不合入目标分支
+> 原实施分支为 `feature/SP013/0.13.6-memory-optimization`，已合入 `0.13.6_base`。
+> 下列为基础闭环的原计划。后续优化直接在 `0.13.6_base` 进行。当前证据和未满足项见 [STATUS](../STATUS.md)。
 
 ## T1 存储身份与并发写保护
 
@@ -23,10 +23,10 @@
 ## T3 请求上下文接入
 
 - AC：MEM-05、MEM-06、MEM-12
-- 文件：`src/tui/runtime.ts`、`src/core/session.ts` 仅在需要新增端口时修改、`src/tui/test/memory-context.test.mjs`、`src/core/test/memory-request.e2e.test.mjs`
+- 文件：`src/tui/runtime.ts`、`src/core/session.ts`。实际请求形状用例为 `src/tui/test/runtime-memory.test.mjs`。
 - Consumes：`resolveSystemContext`、系统 context cache、Provider fixture
 - Produces：项目/会话记忆快照、hash 稳定前缀、记忆读取失败降级和诊断
-- 验证：真实 Provider body 断言、连续请求字节稳定和读取失败回合继续
+- 已验证 Provider fixture 请求包含项目记忆，未改内容时连续两次系统消息字节相同。读取失败继续执行与诊断保留为待验收项。
 
 ## T4 移除旧命令与文档同步
 

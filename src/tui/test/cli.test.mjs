@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { ConfigStore } from '../dist/storage/config-store.js'
 import { CredentialStore } from '../dist/storage/credentials.js'
 import { createProfile } from '../dist/storage/profiles.js'
-import { saveModel } from '../dist/tui/model-management.js'
+import { saveModel, selectProfile } from '../dist/tui/model-management.js'
 
 const cli = fileURLToPath(new URL('../dist/tui/cli.js', import.meta.url))
 
@@ -53,7 +53,8 @@ test('help 与 version 不依赖配置，未知选项与缺模型明确报错', 
   assert.match(help.out, /budingx/)
   assert.match(help.out, /Commands:/)
   assert.match(help.out, /\/allowed-tools\b/)
-  assert.doesNotMatch(help.out, /\/(?:quit|reset|usage|permissions|bashes)\b/)
+  assert.match(help.out, /\/models\b/)
+  assert.doesNotMatch(help.out, /\/(?:model|config|quit|reset|usage|permissions|bashes)\b/)
   assert.equal(
     (await run(['--version'])).out.trim(),
     JSON.parse(
@@ -64,9 +65,12 @@ test('help 与 version 不依赖配置，未知选项与缺模型明确报错', 
   // SP006 HC-05：用法错误统一退出码 2（此前为 1）。
   assert.equal(bad.code, 2)
   assert.match(bad.err, /Unknown/)
-  const noModel = await run(['--prompt', 'hello'])
-  assert.equal(noModel.code, 1)
-  assert.match(noModel.err, /BUDINGX_MODEL/)
+  for (const noModel of [await run(['--prompt', 'hello']), await run([], 'hello\n')]) {
+    assert.equal(noModel.code, 1)
+    assert.match(noModel.err, /BUDINGX_MODEL/)
+    assert.match(noModel.err, /--model/)
+    assert.doesNotMatch(noModel.err, /\/model\b/)
+  }
 })
 
 test('AC-18 管道只响应 /exit 退出；旧别名报未知命令，不再截断后续输入', async () => {
@@ -219,7 +223,7 @@ test('file references reach the HTTP provider from --prompt and piped input', as
   }
 })
 
-test('a fresh CLI process can select a grouped model and authenticates with the shared key', async (t) => {
+test('a fresh CLI process restores the selected grouped model and authenticates with the shared key', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'budingx-cli-provider-group-'))
   const configStore = new ConfigStore(join(home, '.budingx', 'config.json'))
   const credentialStore = new CredentialStore(join(home, '.budingx', 'credentials.json'))
@@ -234,7 +238,9 @@ test('a fresh CLI process can select a grouped model and authenticates with the 
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close(); rmSync(home, { recursive: true, force: true }) })
-  saveModel({ configStore, credentialStore, getConfig: () => ({}) }, {
+  let current = {}
+  const stores = { configStore, credentialStore, getConfig: () => current, setConfig: next => { current = next } }
+  saveModel(stores, {
     baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1',
     model: 'primary',
     modelIds: ['secondary'],
@@ -242,15 +248,18 @@ test('a fresh CLI process can select a grouped model and authenticates with the 
     apiKey: 'fixture-shared-key',
     tools: false
   }, false)
-  const { code, out, err } = await run([], '/model secondary\nconfirm group\n',
+  selectProfile(stores, configStore.load().models.find(profile => profile.model === 'secondary'))
+  const { code, out, err } = await run([], '/models\nconfirm group\n',
     { USERPROFILE: home, HOME: home }, home)
   assert.equal(code, 0, err)
+  assert.equal(current.model, 'secondary')
+  assert.match(out, /^\* secondary — secondary/m)
   assert.match(out, /shared-ok/)
   assert.deepEqual(requests, [{ model: 'secondary', auth: 'Bearer fixture-shared-key' }])
   assert.doesNotMatch(out + err, /fixture-shared-key|Orphan credentials/)
 })
 
-test('CLI 和环境变量覆盖模型后，请求与 /model 一致，显式选回档案才使用其工具', async (testContext) => {
+test('AC-22 管道拒绝旧命令，继续使用临时模型，重启恢复档案与工具', async (testContext) => {
   const home = mkdtempSync(join(tmpdir(), 'budingx-cli-model-'))
   const requests = []
   const server = createServer(async (request, response) => {
@@ -280,11 +289,14 @@ test('CLI 和环境变量覆盖模型后，请求与 /model 一致，显式选�
   assert.equal(keyOnly.code, 0, keyOnly.err)
   assert.doesNotMatch(keyOnly.out + keyOnly.err, /fixture-secret/)
   for (const args of [[], ['--model', 'cli-model']]) {
-    const result = await run(args, '/model\nfirst\n/model work\n/model\nsecond\n', env, home)
-    assert.equal(result.code, 0, result.err)
-    assert.ok(result.out.includes('Model: ' + (args[1] ?? 'env-model')))
-    assert.match(result.out, /Model: saved-model/)
-    assert.doesNotMatch(result.out + result.err, /fixture-secret/)
+    const result = await run(args, '/model\n/config\n/model work\n/models\nfirst\n', env, home)
+    assert.equal(result.code, 1)
+    assert.equal((result.err.match(/Unknown command/g) ?? []).length, 3)
+    assert.match(result.out, /^  work — saved-model/m)
+    assert.doesNotMatch(result.out + result.err, /fixture-secret|…cret|API key:|Timeout:/)
+    const next = await run([], '/models\nsecond\n', { HOME: home, USERPROFILE: home }, home)
+    assert.equal(next.code, 0, next.err)
+    assert.match(next.out, /^\* work — saved-model/m)
   }
   assert.deepEqual(requests, [
     { model: 'saved-model', tools: true, envKey: true },

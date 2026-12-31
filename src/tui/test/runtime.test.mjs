@@ -9,7 +9,7 @@ import { permissionModePath } from '../dist/storage/paths.js'
 import { ConfigStore } from '../dist/storage/config-store.js'
 import { CredentialStore } from '../dist/storage/credentials.js'
 import { createProfile, profileHost } from '../dist/storage/profiles.js'
-import { saveModel } from '../dist/tui/model-management.js'
+import { saveModel, selectProfile } from '../dist/tui/model-management.js'
 import { createAgentRuntime, createConfiguredSession } from '../dist/tui/runtime.js'
 import { runCommand } from '../dist/tui/commands.js'
 function stores() {
@@ -134,13 +134,11 @@ test('G04/G05 两端点切换模型和凭据，当前回合快照不变', async 
   })
   const first = turn(session, 'first')
   await new Promise((r) => setTimeout(r, 25))
-  await runCommand('/model two', {
+  selectProfile({
     ...st,
-    session,
     getConfig: () => config,
-    setConfig: (n) => (config = n),
-    exit() {}
-  })
+    setConfig: (n) => (config = n)
+  }, p2)
   release()
   assert.equal((await first).outcome, 'completed')
   assert.equal((await turn(session, 'second')).outcome, 'completed')

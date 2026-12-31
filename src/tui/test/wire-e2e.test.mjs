@@ -45,10 +45,12 @@ test('W1 UI 配置两模型、隐藏密钥、真实 HTTP 切换和最后选择�
   ]) {
     await addCustomModel(ui, { label, baseUrl: url, key, model })
   }
-  await ui.send('/model a\r')
+  await openModels(ui)
+  await ui.send('\r')
   await ui.send('first\r')
   await ui.waitFor((frame) => frame.includes('wire-answer-A') && !ui.session.isBusy)
-  await ui.send('/model b\r')
+  await openModels(ui)
+  await ui.send('\x1b[B\r')
   await ui.send('second\r')
   await ui.waitFor((frame) => frame.includes('wire-answer-B') && !ui.session.isBusy)
   assert.deepEqual(

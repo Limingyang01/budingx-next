@@ -1,8 +1,8 @@
 # budingx-next 迭代路线图
 
-状态：r8 当前有效；TUI 单端，SP001–SP016 连续编号。更新：2026-11-24（TUI 差距补排）。
+状态为 r8，TUI 单端，SP001–SP016 连续编号。2026-12-31 核对命令和交付进度。
 
-用户已授权制定 SP 数量和编号，尚未授权按此计划启动 SDD 或产品开发。SP001–SP003 的实际交付状态见当前状态与各轮记录；后续表格列的是出口门槛。后续 Agent 必须先读本文件、[迭代管理](../SP/README.md)、[当前状态](current-status.md)和目标迭代记录，核实最新用户授权。
+SP001–SP013 各轮实施与验证见[当前状态](current-status.md)。`0.13.6_base` 集成桌面、会话与记忆优化，后续工作见 [SP013 索引](../SP/SP013/requirements-summary.md)。下表记录出口门槛，开轮前核对[迭代管理](../SP/README.md)、目标迭代记录和最新用户授权。
 
 ## 目标与安排依据
 
@@ -12,7 +12,7 @@ USER_CONFIRMED：独立实现 Coding Agent，使用 Node.js + TypeScript，主�
 
 当前交付计划为 **SP001–SP016**，共 16 轮。团队、浏览器、Computer Use 和定时任务仍为必交。SP008 保留宿主契约、共享数据与传输边界，由轻量测试客户端验证。
 
-USER_CONFIRMED（2026-11-17 r6）：TUI 权限模式固定为三种——**仅可查看**（只读文件与分析，不修改代码）、**工作区内修改**（允许编辑工作区文件）、**完全权限**（自动执行，无需反复确认）；替代参考仓 7 模式与早前「四类语义」提议，SP003 已交付文件工具权限，SP004 计划扩展命令执行边界。模式切换交互、命令执行边界与安全底线在 SP003 开轮细化，不得借「完全权限」绕过 deny 规则与凭据保护。
+USER_CONFIRMED（2026-11-17 r6）：TUI 权限模式固定为三种——**仅可查看**（只读文件与分析，不修改代码）、**工作区内修改**（允许编辑工作区文件）、**完全权限**（自动执行，无需反复确认）；替代参考仓 7 模式与早前「四类语义」提议，SP003 已交付文件工具权限，SP004 已扩展命令执行边界。交互终端默认允许编辑，Shift+Tab 轮换三档，不得借「完全权限」绕过 deny 规则与凭据保护。
 
 后续补充授权：单独实现并验证 MIT 简易聊天 TUI，作为 bootstrap 0.1.0 发布 npm；后续迭代按各轮授权启动。每个完成交付的 SP 更新产品版本，规范见 [版本管理](versioning.md)。用户数据统一由当前用户 home 解析为 `~/.budingx`，禁止硬编码用户名/盘符或使用 `~/.claude`。
 这是依赖顺序，不是每轮固定一周的工期承诺。每轮以出口门槛为准；模型访问、评测、平台打包等工作量尚未实测，不给出虚假完成日期。某轮过大可拆分后续编号，已使用编号不改名或回收，更新本表与影响记录。
@@ -57,7 +57,7 @@ SP010 继续交付宿主契约与共享边界。SP011 只规划 TUI/npm 交付�
 
 ## 命令面补排（2026-11-20，用户清单）
 
-用户 2026-11-20 列出 18 项必备命令并要求全部排入 SP。逐项现状、参考机制事实、目标迭代与别名/快捷键见 [TUI 命令路线图](tui-command-roadmap.md)：已实现命令归还原迭代（SP002–SP005），缺口主要落 SP006（命令注册表三型 + 模态槽为前置），/agents 落 SP007，worktree 团队隔离 SP011 复用。/plan 与 Shift+Tab、/usage 别名语义、/worktree 命令面、/rewind 回滚边界四项为提议决策（D1–D4），实施前需确认，不静默改动 r6 已确认的三权限模式。
+2026-11-20 用户清单涵盖 18 项必备命令。当前内置命令还包括模型管理、团队、浏览器和桌面操作。规划模式使用 `/plan`，Shift+Tab 切换三档权限。命令归属、快捷键与工作树和文件回退边界见 [TUI 命令路线图](tui-command-roadmap.md)。
 
 ## TUI 差距补排（2026-11-24）
 
@@ -83,7 +83,7 @@ USER_CONFIRMED。先将盘点中的 7 项未排期、5 项待拆分及通用 Wor
 | #12 直接 Shell 输入 | SP015 | 新增明确的 `!` 模式、Shell 补全与独立历史；沿用本仓权限与审批 | 真实 TUI 验证 cwd、审批、拒绝、取消以及退出后恢复聊天。AC-P1-SHELL-01～02 |
 | #16 输入编辑 | SP009 · 0.9.2，SP015 组合 | 既有输入加草稿暂存/取回与长粘贴反馈 | 中文多行、历史隔离、全文发送、长度上限（本仓新增）与编辑回归。AC-INPUT-01～02 |
 | #20 消息卡片与转录 | SP009 · 0.9.2，SP015 组合 | 优化现有折叠、全量/思考展开、运行/完成和通知 | 流式、失败、子代理通知、长会话恢复及窄屏输入通过。AC-TRANSCRIPT-01～02 |
-| #23 统一设置面板 | SP015 | `/config` 分页搜索、设置子面板和可编辑项 | 键盘导航、修改持久化、取消、失败回退和非交互兼容。AC-P1-CONFIG-01～02 |
+| #23 统一设置面板 | SP015（规划） | 分页搜索、设置子面板和可编辑项，入口届时确认 | 键盘导航、修改持久化、取消、失败回退和非交互兼容。AC-P1-CONFIG-01～02 |
 | #36 后台任务 | SP009 · 0.9.2 通用操作；SP011 团队协调；SP015 组合 | 通用详情、日志、终止；团队任务的分配、依赖、认领及租约 | 真实进程取消、反馈和会话隔离；团队认领唯一、租约恢复和依赖阻断。AC-TASKS-01～02、AC-TEAM-TASK-01～03 |
 | #39 通用 Worktree | SP009 · 0.9.2 单会话能力；SP011 团队隔离；SP015 组合 | 单会话绑定、切换、恢复、合并（本仓新增）和清理；成员级工作树及结果整合 | 文件/Shell 同 cwd、审批与恢复、脏区和冲突保护；两成员隔离开发、第三成员审查。AC-WORKTREE-01～03、AC-TEAM-WT-01～03 |
 | #42 子代理失败兜底（缺陷修复） | SP009 · 0.9.2 | WebFetch 输出上限与 core 截断对齐；熔断区分「重试无益」与「应换策略」；子代理失败结构化回报并可降级 | 长页面抓取不触发 `BUDINGX_CORE_003`；父 agent 收到失败工具、错误码与部分结果且主回合不崩；真实大模型端到端不出现 `AGENT_FAILED`。AC-SUBAGENT-01～03 |
@@ -101,7 +101,7 @@ USER_CONFIRMED。先将盘点中的 7 项未排期、5 项待拆分及通用 Wor
 | SP003 | 工作区与安全修改：workspace-tools、change-preview、permission-controls、file-context | SP002 | 跨目录搜索、编码/CRLF/大文件/忽略规则、补丁冲突、目录穿越/junction 越界有回归；拒绝写入磁盘不变，diff 与实际修改一致，用户无关改动保留。**交互终端支持允许编辑与全自动，非交互默认只读，普通写入与敏感目标分开判定**。补充验收覆盖会话 Markdown 排版、用户提问高亮、辅助信息层级、固定输入区、鼠标历史滚动、忙碌提示与工具调用状态。（已发布至 0.3.6，界面精修见 [SP003 验证报告](../SP/SP003/test-report.md#会话排版与状态栏精修)） |
 | SP004 | 真实编码任务：command-execution、coding-task-loop、git-worktree-safety、task-planning | SP003 | 隔离项目完成定位→修改→运行测试→修复；用户追问/转向、Git 脏工作区、Windows quoting、后台状态/取消/输出上限和自身修改撤销有实测；没有提交或推送授权不执行 Git 发布。 |
 | SP005 | 长会话与数据可靠性：context-budget、session-recovery、failure-recovery、project-memory | SP004 | 压缩保留约束/计划/工具状态；跨进程恢复不盲重放副作用；项目记忆/会话隔离、原子持久化、升级/备份和共享写入约束有 fixture 与真实进程证据；明确长任务失败原因。（2026-11-19：四支柱实现与 42 条 AC 代码层验收完成，`npm run merge:gate` GREEN；2026-11-20 真实模型端到端两场景在 Langfuse 4.78.0 回查 PASS，`npm test` 838 通过 / 0 失败，见 [SP005 验收报告](../SP/SP005/test-report.md) 与[逐条细节](../SP/SP005/long-session-reliability/test-report.md)；监测平台双轨：WSL2 内 Docker 起的真实 Langfuse 4.78.0 栈与兼容接收端（端点与边界见 `ops/langfuse/README.md` 第 8/9 节）；**已合入 master `293a337` 并推送远端**，[0.5.0 已通过 OIDC 发布](../release-notes/v0.5.0.md)，npm `latest` 已核对；真实模型长会话压缩与 TUI 观感仍 UNVERIFIED，恢复条件沿用报告 §4） |
-| SP006 | 日常开发与 TUI 候选：project-instructions、skills-and-mcp、hooks、web-retrieval、headless-cli、tui-usability、npm-packaging；**命令面补排**（[命令路线图](tui-command-roadmap.md)）：/new /continue /rewind /plan /context 网格 /compact /init /btw /cost /help 技能清单 /worktree 命令面 /tasks /mcp /skills /permissions /export 与命令注册表三型+模态槽 | SP005 | 项目指令、技能/MCP、受控 hooks、联网来源、追问/计划可用；TUI 中文/多行/快捷键/终端 resize 和无头事件/退出码可验证；实际 tarball 在仓库外隔离安装并完成核心任务，形成 npm dry-run 骨架而不上传。**TUI 还原度 P0 达标**：按[还原度基线](tui-fidelity-gap-baseline.md)§3.6 修订后的剩余项判定——四区骨架收口（首屏/输入区/页脚）、消息区冻结缓存、帧缓冲差分、上下文键位系统（含 chord 与保留键校验）、状态栏可执行契约；**折叠汇总、长转录虚拟列表、Ctrl+O 转录、Markdown 渲染、diff 着色与鼠标滚轮已由 master 交付，不计入本轮缺口**；P0 未过不得进入 P1 批次。 |
+| SP006 | 日常开发与 TUI 候选：project-instructions、skills-and-mcp、hooks、web-retrieval、headless-cli、tui-usability、npm-packaging；**命令面补排**（[命令路线图](tui-command-roadmap.md)）：/new /continue /rewind /plan /context 网格 /compact /init /btw /cost /help 技能清单 /worktree 命令面 /tasks /mcp /skills /allowed-tools /export 与命令注册表三型+模态槽 | SP005 | 项目指令、技能/MCP、受控 hooks、联网来源、追问/计划可用；TUI 中文/多行/快捷键/终端 resize 和无头事件/退出码可验证；实际 tarball 在仓库外隔离安装并完成核心任务，形成 npm dry-run 骨架而不上传。**TUI 还原度 P0 达标**：按[还原度基线](tui-fidelity-gap-baseline.md)§3.6 修订后的剩余项判定——四区骨架收口（首屏/输入区/页脚）、消息区冻结缓存、帧缓冲差分、上下文键位系统（含 chord 与保留键校验）、状态栏可执行契约；**折叠汇总、长转录虚拟列表、Ctrl+O 转录、Markdown 渲染、diff 着色与鼠标滚轮已由 master 交付，不计入本轮缺口**；P0 未过不得进入 P1 批次。 |
 | SP007 | Agent 质量与扩展：evaluation-regression、runtime-diagnostics、provider-compatibility、subagent-execution、multimodal-context；/agents 命令（.budingx/agents/*.md 子智能体加载与调用） | SP006 | 至少两类目标公开协议/实际模型通过能力矩阵；子代理权限/预算/取消/冲突有真实链路；图片和复杂工具参数按能力处理；联网/hooks/MCP 失败不越权；产物符合性、诊断/性能/隐私回归及稳定宿主契约通过。团队/Computer Use 的权限、预算与工具事件边界供 SP011–SP013 复用，不在本轮假称已交付。 |
 | SP008 | 多端架构入口与共享边界：shared-models-and-history、session-ownership、transport-boundaries | SP005、SP007 | 宿主契约（进程内/stdio/WS）与传输边界以**轻量测试客户端**验证：并发共享配置/历史、活动会话归属、凭据作用域和崩溃恢复实测；同机共享不冒充跨设备同步；固定通用身份、事件与权限接口，供 TUI/headless 和调度使用。 |
 | SP009 | TUI 独立交付和 npm 发布工程：tui-distribution、upgrade-compatibility、npm-publish-pipeline | SP008；SP006–007 的 npm 制品/校验基础 | TUI 干净 Windows 安装/升级/卸载；通过一条 npm run publish 完成门禁、同一 tarball 的安装测试、上传与回执；dry-run、next/latest、同版本/权限失败/不确定上传恢复有测试；来源许可及包名权限满足才可实际上传，当前无发布授权。（2026-11-23 完成并合入 master `10704ab`：发布编排状态机、通道与失败判定、干净安装/升级/卸载/回退门禁、版本一致性检查、上传不确定判定命令、技能提示词不进会话、`/export` 可选择会话；门禁 GREEN，0.9.0 已由运行 #45100998785 从源码 `aecd8b7` 发布，2026-11-23 发布 [0.9.1 补丁](../release-notes/v0.9.1.md)，npm `latest` = 0.9.1：主循环去固定回合上限与无头 `--max-turns`、上下文窗口动态解析与自定义、自动压缩默认开启且改模型摘要、子代理默认无预算与通知系统化、技能多级别与 `/skillify` `/reload-skills`） |

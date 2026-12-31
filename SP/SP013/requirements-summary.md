@@ -1,12 +1,14 @@
 # SP013 · Computer Use
 
-0.13.5 · [macOS 通用文件传输设计](macos-computer-use/design/desktop-file-transfer.zh.md) · [实施计划](macos-computer-use/design/desktop-file-transfer-plan.zh.md) · [状态](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认 macOS 微信文件发送复测通过。0.13.5 prepared，等待手动发布。[集成自审](test-report.md)
+0.13.5 · [macOS 通用文件传输设计](macos-computer-use/design/desktop-file-transfer.zh.md) · [实施计划](macos-computer-use/design/desktop-file-transfer-plan.zh.md) · [状态](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认 macOS 微信文件发送复测通过。npm 已公开 0.13.5，发布作业回执待核对。[发布状态](../../release-notes/v0.13.5.md#发布状态)[集成自审](test-report.md)
 
 0.13.6（`0.13.6_base`，未发布） · 2026-12-31 · [需求 06–22](computer-execution-modes/requirements.md) · [设计 v0.12](computer-execution-modes/design/design.zh.md) · [实施计划](computer-execution-modes/design/plan.zh.md) · [状态](computer-execution-modes/STATUS.md) · [验证](computer-execution-modes/evidence/efficiency-baseline.md) · 桌面优化已合入 `0.13.6_base`（`1682455`）。[x] 独立随包复用官方 CUA 源码、输入防重、桌面效率、当前模型与面板同步、精简模型操作并记住上次选择、桌面连续操作与后台命令修复、模型分段监测与画面防重、默认中档与回退提示、缓存对账、切窗撤图、授权名称匹配与输入核验、`/fork` 入口去重、移除内置同功能别名并统一 `/allowed-tools`、`/clear` 持久化隔离、可见目标与提交核验、会话回退持久化、统计与请求压力、命令面同步、专项及隔离 E2E [ ] AC-22 统一模型入口与文档核对，设计和计划已自审 [ ] 用户最终验证。
 
+0.13.6（`0.13.6_base`）· [记忆总需求与来源台账](../../docs/requirements/memory-engineering-optimization/README.md) · [基础闭环状态](../../docs/requirements/memory-engineering-optimization/STATUS.md) · 已合入 `7ecf12a`。项目和会话记忆进入请求，七个工具可用。下一轮先做独立预算和消息角色隔离，三层完整交付与对照评测待完成。
+
 0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 已审核，功能分支实现，补充纯浏览器下载结果、点击优化和 macOS 微信前台输入、OCR 与附件恢复，待实机验收。
 
-0.13.5 · [网页搜索和桌面接管](controlled-downloads/STATUS.md#网页搜索和桌面接管) · [受控下载与跨工具回执](controlled-downloads/STATUS.md) · [macOS 开发构建](macos-build-toolchain/STATUS.md) · 2026-12-16 · 功能分支验证，未发布。
+0.13.5 · [网页搜索和桌面接管](controlled-downloads/STATUS.md#网页搜索和桌面接管) · [受控下载与跨工具回执](controlled-downloads/STATUS.md) · [macOS 开发构建](macos-build-toolchain/STATUS.md) · 2026-12-16 · 功能分支验证，后随 0.13.5 发布。
 
 0.13.5 · [桌面上下文隔离与恢复](desktop-context-recovery/STATUS.md) · 模拟重放和本机 Langfuse 回查通过，待真实模型复测。
 
@@ -30,9 +32,9 @@
 
 0.13.5 · [工作区图片直读](workspace-image-read/STATUS.md) · 2026-12-25 · 已实施，201 项本地测试通过，待真实模型验收。
 
-0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · [npm latest 已发布](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)，真实模型由维护者验收。
+0.13.4 · [统一应用授权和输入区清理](application-access/STATUS.md) · 2026-12-15 · [当次发布运行](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)，真实模型由维护者验收。
 
-0.13.5（prepared）· [macOS Computer Use 补充与门禁记录](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认文件发送真机复测通过。上次回退 `ebdd48e` 后重新合入 `852e28c`，合并提交 `ad91410`。功能分支与 master 门禁均为 GREEN，干净快照发布预演通过，等待维护者手动发布。
+0.13.5（已发布）· [macOS Computer Use 补充与门禁记录](macos-computer-use/STATUS.md) · 2026-12-28 维护者确认文件发送真机复测通过。上次回退 `ebdd48e` 后重新合入 `852e28c`，合并提交 `ad91410`。功能分支与 master 门禁均为 GREEN，干净快照发布预演通过，发布作业与台账差异见页首。
 
 状态 ACTIVE · 2026-12-15 · SP013 已发布至 0.13.4，正式评测继续。见[发布核验](test-report.md)和[历史验收](desktop-reliability/STATUS.md)。
 
@@ -56,7 +58,7 @@
 | desktop-control-recovery | 同上；CAP-L2-16 | 诊断、运行指示、用户接管、释放键鼠后回执、证据缺失暂停复核、高影响确认（AC-DR-01～10） | `src/computer/`（journal、diagnostics）＋ TUI 状态 | ✅需求 → ✅设计 v0.3 → ✅计划 v0.3 → 已实施 → 验收中 | [需求](desktop-control-recovery/requirements.md) · [设计](design/design.zh.md) · [计划](design/plan.zh.md) · [状态](desktop-control-recovery/STATUS.md) | UIA 挂起急停 5/5、隔离浮层与本机前台复测通过 | 功能分支 | [待验收项](test-report.md#尚待验收及恢复条件) |
 | runtime-provisioning-ux | 用户 2026-12-11 故障报告＋修复指示（0.13.3） | 开启即后台预装、进度条/loading/警示、能力门控到供给成功、回合准备态不静默（AC-PV-01～10） | `src/computer/provisioning` ＋ permissions/windows-mcp ＋ core 准备态 ＋ TUI 面板/状态 | ✅需求 → ✅设计 v1 → ✅计划 v1 → ✅实施 → ✅测试 → 0.13.4 已发布（默认使用内置 Windows 引擎） | [需求](runtime-provisioning-ux/requirements.md) · [设计](runtime-provisioning-ux/design/design.zh.md) · [计划](runtime-provisioning-ux/design/plan.zh.md) · [状态](runtime-provisioning-ux/STATUS.md) | 全量回归含热修；live 供给+handshake PASS；干净副本 dry-run 0.13.3 PASS；[报告](runtime-provisioning-ux/test-report.md) | 已合入 master | 维护者验收微信操作 |
 | desktop-context-continuity | 用户 2026-12-15 要求参考主流 Agent 工具，明确 Computer Use 是普通工具，模型自行决策，工具描述写清楚（0.13.4） | Computer 工具普通暴露、模型决策、同一会话历史连续、执行权限/安全边界保持（AC-CT-01～07） | `src/core/session.ts`、`src/computer/`、`src/tui/runtime.ts`、相关测试 | ✅需求 → ✅设计自审 → ✅计划 → ✅实施 → ✅自动化测试完成，0.13.4 已发布 | [需求](desktop-context-continuity/requirements.md) · [设计](desktop-context-continuity/design/design.zh.md) · [计划](desktop-context-continuity/design/plan.zh.md) · [状态](desktop-context-continuity/STATUS.md) | [报告](desktop-context-continuity/test-report.md) | 已合入 master | 维护者验收真实模型与应用 |
-| macos-computer-use | 用户 2026-12-15 要求把 Peekaboo 调研方案设计进 0.13.5 作为 Computer Use 补充；不依赖上游、可照搬源码、复用现有命令与权限页、平台无感知 | macOS 15+ 执行层源码进仓与私有 helper、平台无关工具/文案、复用权限/授权/急停、Windows 回归（AC-MC-01～09） | `src/computer/macos/`、`src/computer/macos-engine.ts`、`src/computer/` 平台抽象、TUI/Core 文案、构建与发布流程 | ✅需求 → ✅设计自审 → ✅计划 → ✅实施 → ✅测试，0.13.5 prepared | [需求](macos-computer-use/requirements.md) · [设计](macos-computer-use/design/design.zh.md) · [计划](macos-computer-use/design/plan.zh.md) · [状态](macos-computer-use/STATUS.md) | [报告](macos-computer-use/test-report.md) | [本次集成记录](macos-computer-use/STATUS.md) | 维护者触发 0.13.5 发布工作流，核验官方回执 |
+| macos-computer-use | 用户 2026-12-15 要求把 Peekaboo 调研方案设计进 0.13.5 作为 Computer Use 补充；不依赖上游、可照搬源码、复用现有命令与权限页、平台无感知 | macOS 15+ 执行层源码进仓与私有 helper、平台无关工具/文案、复用权限/授权/急停、Windows 回归（AC-MC-01～09） | `src/computer/macos/`、`src/computer/macos-engine.ts`、`src/computer/` 平台抽象、TUI/Core 文案、构建与发布流程 | ✅需求 → ✅设计自审 → ✅计划 → ✅实施 → ✅测试，0.13.5 已公开 | [需求](macos-computer-use/requirements.md) · [设计](macos-computer-use/design/design.zh.md) · [计划](macos-computer-use/design/plan.zh.md) · [状态](macos-computer-use/STATUS.md) | [报告](macos-computer-use/test-report.md) | [本次集成记录](macos-computer-use/STATUS.md) | 核验 #65 回执并同步台账 |
 | workspace-image-read | 用户 2026-12-25 要求整理成需求：Read 读图片只返回占位文字，看不到像素，要求走已有工具图片通道（AC-WI-01～08） | `Read` 读图片返回工具图片（含 PNG 超限缩放、vision=false 文字回落、格式不支持文字说明），不改通道既有边界 | `src/workspace/tools.ts`、`src/workspace/read.ts`、`src/workspace/test/`、`src/core/` 既有图片通道 | 已实施，待真实模型验收 | [需求](workspace-image-read/requirements.md) · [状态](workspace-image-read/STATUS.md) | 201/201 通过 | 未集成 | WI-08 真实视觉模型读图 |
 
 设计正本：[design.zh.md](design/design.zh.md)（v0.3，自审记录见 §14）。计划正本：[plan.zh.md](design/plan.zh.md)（v0.3）。[验收报告](test-report.md)。

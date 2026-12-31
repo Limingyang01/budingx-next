@@ -78,7 +78,7 @@ export function commandCandidates(token: string, commands: string[]): Completion
 
 const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   help: { zh: '显示帮助与技能命令', en: 'show help & skill commands' },
-  models: { zh: '管理模型档案', en: 'manage model profiles' },
+  models: { zh: '查看、切换和管理模型', en: 'view, switch and manage models' },
   'allowed-tools': { zh: '权限白名单/规则面板', en: 'permission rules panel' },
   rules: { zh: '权限规则面板', en: 'permission rules panel' },
   diff: { zh: '查看未提交/会话改动', en: 'view uncommitted changes' },
@@ -98,8 +98,6 @@ const COMMAND_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
   plan: { zh: '规划模式（只读）', en: 'plan mode (read-only)' },
   effort: { zh: '思考强度', en: 'reasoning effort' },
   exit: { zh: '退出', en: 'exit' },
-  config: { zh: '端点/模型/密钥掩码', en: 'endpoint, model & key mask' },
-  model: { zh: '查看或切换模型', en: 'view or switch model' },
   permission: { zh: '查看或切换权限模式', en: 'view or switch permission mode' },
   init: { zh: '生成项目指令骨架', en: 'generate AGENTS.md scaffold' },
   btw: { zh: '旁路提问（不入上下文）', en: 'side question, keeps context' },

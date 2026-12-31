@@ -58,27 +58,22 @@ test('/help 返回命令说明', async () => {
   assert.match((await runCommand('/provider add a', ctx)).error, /Unknown command/)
 })
 
-test('/config 隐藏 key 明文', async () => {
-  const { context: ctx } = context()
-  const outcome = await runCommand('/config', ctx)
-  assert.equal(outcome.message.includes('sk-secret-value'), false)
-  assert.match(outcome.message, /alue/)
-})
-
-test('/model 切换不清空会话历史', async () => {
-  const { context: ctx, store, config } = context()
+test('已移除的命令不回显配置，也不改变当前与已保存的模型', async () => {
+  const { context: ctx, store, config, cleared } = context()
   const profile = createProfile({
     label: 'second',
     baseUrl: 'https://second.example.test/v1',
     model: 'model-two'
   })
-  store.configStore.save({ version: 1, models: [profile] })
-  const outcome = await runCommand(`/model ${profile.id}`, ctx)
-  assert.equal(outcome.error, undefined)
-  assert.equal(config.model, 'model-two')
-  assert.equal(config.baseUrl, 'https://second.example.test/v1')
+  store.configStore.save({ version: 1, models: [profile], defaultModelId: null })
+  for (const input of ['/config', '/model', '/model second', '/model ' + profile.id]) {
+    const result = await runCommand(input, { ...ctx, skills: [] })
+    assert.deepEqual(result, { handled: true, error: 'Unknown command; use /help' })
+  }
+  assert.equal(config.model, 'model-one')
+  assert.equal(store.configStore.load().defaultModelId, null)
+  assert.equal(cleared.length, 0)
 })
-
 
 const draft = {
   label: 'first', baseUrl: 'https://one.invalid/v1', model: 'model-one',
@@ -167,9 +162,11 @@ test('changing hosts clears the stored key, deleting an active/default profile a
 test('the product guide covers every advertised command in its usage section', () => {
   const handbook = readFileSync(new URL('../../../PRODUCT.md', import.meta.url), 'utf8')
   const usage = handbook.split('## 5. 使用说明')[1].split('## 6. 数据与隐私')[0]
-  for (const [, name] of commandHelp('en').matchAll(/^\s+(\/[a-z]+)\b/gm)) {
-    assert.ok(usage.includes(name), 'Missing usage for ' + name)
+  const documented = new Set(usage.match(/(?<![\w./-])\/[a-z][a-z-]*(?![\w./-])/g))
+  for (const [, name] of commandHelp('en').matchAll(/^\s+(\/[a-z-]+)\b/gm)) {
+    assert.ok(documented.has(name), 'Missing usage for ' + name)
   }
+  assert.doesNotMatch(handbook.split('## 8. 版本历史')[0], /(?<![\w./-])\/(?:config|model)(?![\w./-])/)
   for (const iteration of ['Bootstrap', 'SP002', 'SP003']) {
     assert.ok(usage.includes(iteration), 'Missing usage section for ' + iteration)
   }

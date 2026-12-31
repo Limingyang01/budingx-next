@@ -1,7 +1,7 @@
 // Screen-class end-to-end regressions (pseudo-TTY harness).
 // These are the bugs that previously required a human to launch the TUI and
 // send a screenshot: first-screen content/wording/geometry, model name shown
-// after configuration and after /model, ASCII fallback, streaming CJK frames,
+// after configuration and after /models, ASCII fallback, streaming CJK frames,
 // interrupt/queue/exit visibility, resize reflow.
 // Evidence layer: in-process real Ink + real Session; provider is an async-gen
 // fixture (UI-flow layer). Provider wire contract lives in provider tests.
@@ -103,7 +103,7 @@ test('S2 配置完成后精简横幅显示真实模型名与端点主机', async
   assert.ok(!frame.includes('╭'), '配置后不应再显示欢迎框')
 })
 
-test('S3 /model 切换后首屏模型行即时更新', async (t) => {
+test('S3 /models 切换后首屏模型行即时更新', async (t) => {
   const ui = await mountTty(t, {
     provider: {
       async *stream() {
@@ -124,7 +124,8 @@ test('S3 /model 切换后首屏模型行即时更新', async (t) => {
   })
   stored.models.push(second)
   ui.configStore.save(stored)
-  await ui.send('/model two\r')
+  await ui.send('/models\r')
+  await ui.send('\r')
   await ui.waitFor((frame) => /m-two · api\.example\.test/.test(frame))
 })
 

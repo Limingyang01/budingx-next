@@ -1,8 +1,8 @@
 # TUI 的 npm 打包与一键发布计划
 
-**0.13.5（SP013，prepared）待发布。** 发布流程构建 Windows 原生资源和 macOS 双架构 helper，Windows 与 Ubuntu 校验同一组资源、安装和运行入口。维护者从 `master` 选择版本 `0.13.5` 与 `latest`。[操作步骤](github-actions-npm.md)
+**npm `latest` 为 0.13.5（SP013）**。2026-12-28 发布，公开来源记录对应 `b4074ea`。发布作业结论为失败，官方源已确认版本和完整性摘要，仓库台账仍为 `prepared`。下一步是核对并同步回执。[0.13.5 核对记录](../release-notes/v0.13.5.md#发布状态)
 
-**0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
+**0.13.4（SP013）此前已发布。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 **0.12.0 此前已发布。** [GitHub Actions #46](https://github.com/Limingyang01/budingx-next/actions/runs/47030253862) 从 `2d167ed` 构建，Windows、Ubuntu 和 OIDC 发布作业全部成功。 [0.12.0 发行说明](../release-notes/v0.12.0.md)
 
@@ -29,7 +29,7 @@ SP009 起，本机与 CI 共用同一组发布相关命令：
 
 失败被分类为 `gate`（本地门禁）、`local`（本地校验）、`auth`、`permission`、`conflict`、`network`、`unknown`；分类只用于给出处置建议，**不会**改 registry、换账号或换通道。上传之后发生失败时，报告状态停在 `uploaded-awaiting-receipt`，必须先用 `release:resolve` 判定远端状态，禁止重复上传。
 
-当前 npm `latest` 为 [0.13.0](../release-notes/v0.13.0.md)。历次发布回执见 [发布台账](../release-ledger.json)。已准备的版本可按下面命令预演。
+历次已同步回执见[发布台账](../release-ledger.json)。预演前确认候选版本尚未在官方源发布。
 
 ```powershell
 $releaseVersion = (Get-Content src/tui/package.json -Raw | ConvertFrom-Json).version
@@ -86,12 +86,12 @@ CI 已配置 npm OIDC Trusted Publishing，并固定仓库、master、publish-tu
 
 npm 的上传、文件选择、版本和 tag 行为以官方命令为准；本计划要求先固定版本并上传经检查 tarball，具体参数在实现时针对固定 CLI 版本核验。[npm publish 官方说明](https://docs.npmjs.com/cli/v11/commands/npm-publish/)
 
-## 当前完成情况与剩余条件（2026-11-17）
+## 早期发布记录（2026-11-17）
 
-bootstrap 的 0.1.0/0.1.1 已发布，0.1.1 的 Windows/Linux Actions 验证及真实 OIDC 上传已取得回执；SP002 已完成一个真实服务的五项 Provider 验证。当前 0.2.0 已发布，并取得运行 #7、公开安装、签名和来源核验回执。真实终端 IME、其他平台实际使用、完整升级迁移和上传不确定时的自动恢复仍按各自验收计划推进。脚本遇已存在版本拒绝上传，上传后回执失败应先查询版本/integrity，再核对台账，不盲重试。
+bootstrap 的 0.1.0/0.1.1 已发布，0.1.1 的 Windows/Linux Actions 验证及真实 OIDC 上传已取得回执；SP002 已完成一个真实服务的五项 Provider 验证。当时 0.2.0 已发布，并取得运行 #7、公开安装、签名和来源核验回执。真实终端 IME、其他平台实际使用、完整升级迁移和上传不确定时的自动恢复仍按各自验收计划推进。脚本遇已存在版本拒绝上传，上传后回执失败应先查询版本/integrity，再核对台账，不盲重试。
 
 ## 首发完成回执（2026-11-16）
 
-0.1.0 已发布到官方 npm，latest=0.1.0；integrity、发布时间和实际安装回执见 release-ledger.json 与首发 STATUS。npm trust 配置已通过账号查询核实，首次真实 OIDC 上传仍待下个有实际变更的新版本，不能重复上传 0.1.0。publish:otp 已移除；当前账号通过 Passkey 认证，本机交互发布和 CI/OIDC 分别保留。
+0.1.0 已发布到官方 npm，当时 latest=0.1.0；integrity、发布时间和实际安装回执见 release-ledger.json 与首发 STATUS。npm trust 配置已通过账号查询核实，0.1.1 已取得首次真实 OIDC 上传回执。publish:otp 已移除；当前账号通过 Passkey 认证，本机交互发布和 CI/OIDC 分别保留。
 
 上传获 npm 接受后，脚本轮询精确版本、制品 integrity 和目标 dist-tag。默认查询间隔 10 秒，最多 61 次，按单调时钟给可见性等待分配 10 分钟，最后一次查询可用完自身的 10 秒超时。旧标签或暂缺元数据继续查询；发现摘要不符、认证失败或无效 JSON 时立即报错。超过窗口保留 `uploaded-awaiting-receipt`，由维护者查询原版本回执。安装验证在完整回执匹配后执行。详见 [SP011 发布记录](../SP/SP011/test-report.md)。

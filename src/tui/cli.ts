@@ -76,10 +76,11 @@ Usage: budingx [--model NAME] [--base-url URL] [--timeout MS] [--prompt TEXT]
   budingx --prompt TEXT [--output-format text|json|stream-json]
           [--input-format text|stream-json] [--input-file PATH] [--session ID] [--verbose]
 Environment: BUDINGX_API_KEY, BUDINGX_MODEL, BUDINGX_BASE_URL
-Commands: /help /config /models /model NAME
-  /permission [read|workspace|full] /allowed-tools /rules [add|rm] /diff [path] /undo [path] /denials
+Commands: /help /models
+  /permission [edit|full] (TUI) or /permission [read|workspace|full] (pipe)
+  /allowed-tools /rules [add|rm] /diff [path] /undo [path] /denials
   /new /clear /resume [ID] /continue /fork [ID] /rewind (interactive) /cost /tasks /exit
-Keys: Esc interrupts, Shift+Tab switches Allow edits / Full auto in the TUI,
+Keys: Esc interrupts, Shift+Tab cycles Read-only / Allow edits / Full auto in the TUI,
 Enter submits, Ctrl+C interrupts and exits. @path attaches a workspace file, Tab completes.
 File tools run under the permission modes; full access never overrides deny rules or credential protection.`
 
@@ -175,7 +176,7 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
       }
       if (!current.model.trim()) {
         process.stderr.write(
-          'Error: Set BUDINGX_MODEL or use /model <name> before sending a prompt\n'
+          'Error: Set BUDINGX_MODEL or pass --model NAME before sending a prompt\n'
         )
         code = 1
         break

@@ -2,7 +2,7 @@
 
 On macOS, grant Accessibility and Screen Recording to the app running budingx. Input may also require permission to post events. A title wait can inspect the selected background window without activating it. Only a uniquely identified, registered and authorized app can be started in the foreground. The release helper supports Apple silicon and Intel Macs running macOS 15 or later.
 
-This README describes budingx **0.13.5**. Computer Use supports Windows and macOS 15+ with the same CLI commands, permission panel and tools, so users do not need to know which platform is being controlled. Windows uses the locally maintained engine built from a source port of dsh-computer-use-win 0.6.11; macOS uses a private helper compiled from the locally vendored Peekaboo automation core source snapshot. Neither backend needs an external upstream package, repository checkout, Python, Swift or compiler at runtime. See src/computer/macos/engine/PROVENANCE.md, dist/computer/engine/PROVENANCE.md and the accompanying licenses. Computer Use is exposed as ordinary tools (`Computer` plus `computer_*` native tools when the engine is ready and an application is authorized), not as a hidden turn selected by keywords. The model decides from the user request and tool descriptions whether to call them and can combine them with other tools in the same conversation. Use /computer-permissions to enable access to an application; /computer <task> remains an optional convenience command. Tool results, screenshots and UI trees are ordinary conversation context and follow the session's normal history rules. The permissions page lists all recognized apps with allowed apps first. Use the arrow keys or PageUp/PageDown to navigate, Space or Enter to toggle access, p to enter a local application path (.exe on Windows, .app on macOS) and g to toggle Computer Use. Interactive first use asks before granting access. The built-in engine supports turn-only grants too. Computer observe can locate one authorized application, activate it if needed, and return a snapshot in a single call. Ambiguous matches require selection. The status line shows model request progress and elapsed time. Prefer element IDs. Use coordinateSpace=image for points on the latest screenshot or screen coordinates for OCR (physical pixels on Windows, logical points on macOS). An omitted vision flag uses the screenshot channel default; explicitly disabling vision also disables screenshots. Clipboard paste keeps the reference single-call unverified receipt; there is no extra OCR or second model readback request. Treat an unconfirmed receipt as "observe the application before deciding the next action", not as a failed or globally locked operation. An action with a confirmed refusal before dispatch (BUDINGX_COMPUTER_015) can be corrected after re-observing. The same tool-call id cannot be replayed; independent repeated actions need fresh observation, and the next write after an unconfirmed or partial action requires a fresh observation. Moving, closing or opening a dialog ends the old observation and may return the action receipt with reselectionRequired. Old legacy ~/.budingx/computer/unconfirmed.json markers are ignored and never read, changed or auto-deleted; /computer resolve only explains this. New sessions and tasks are independent. The built-in engine captures only window surfaces. Batch execution is unavailable. Computer observe can start a uniquely identified, authorized app using its registered entry without model-specified paths or arguments. Computer tool spans keep metadata-only tracing with model outcome, execution receipts and stop source; ordinary chat tracing follows existing settings. Ordinary mouse movement or unrelated keys never stop the task; Esc, the stop button, revocation and host cancellation do. Desktop tool calls stay in ordinary history, so a later message such as "再发一条，主要介绍一下你自己" naturally sees the previous goal, recipient and result without a keyword whitelist or hidden continuation. Clear, resume and other session operations follow the normal history rules. The desktop must stay unlocked; macOS also requires Screen Recording and Accessibility permission for the terminal or editor that runs budingx (and Event Synthesizing for some input routes). On macOS, use the on-screen stop button or /computer stop to interrupt desktop actions. Validation status and limitations are recorded in the repository SP013 test reports. Use /browser for isolated Chromium tasks and /team for background coding agents.
+This README covers the **0.13.6_base** development branch. The package manifest and npm release are still at **0.13.5**. Computer Use supports Windows and macOS 15+ with the same CLI commands, permission panel and tools, so users do not need to know which platform is being controlled. Windows uses the locally maintained engine built from a source port of dsh-computer-use-win 0.6.11; macOS uses a private helper compiled from the locally vendored Peekaboo automation core source snapshot. Neither backend needs an external upstream package, repository checkout, Python, Swift or compiler at runtime. See src/computer/macos/engine/PROVENANCE.md, dist/computer/engine/PROVENANCE.md and the accompanying licenses. Computer Use is exposed as ordinary tools (`Computer` plus `computer_*` native tools when the engine is ready and an application is authorized), not as a hidden turn selected by keywords. The model decides from the user request and tool descriptions whether to call them and can combine them with other tools in the same conversation. Use /computer-permissions to enable access to an application; /computer <task> remains an optional convenience command. The model can use observations in the active turn. Stored desktop results use placeholders. Observe the window again after resuming. The permissions page lists all recognized apps with allowed apps first. Use the arrow keys or PageUp/PageDown to navigate, Space or Enter to toggle access, p to enter a local application path (.exe on Windows, .app on macOS) and g to toggle Computer Use. Interactive first use asks before granting access. The built-in engine supports turn-only grants too. Computer observe can locate one authorized application, activate it if needed, and return a snapshot in a single call. Ambiguous matches require selection. The status line shows model request progress and elapsed time. Prefer element IDs. Use coordinateSpace=image for points on the latest screenshot or screen coordinates for OCR (physical pixels on Windows, logical points on macOS). An omitted vision flag uses the screenshot channel default; explicitly disabling vision also disables screenshots. Clipboard paste keeps the reference single-call unverified receipt; there is no extra OCR or second model readback request. Treat an unconfirmed receipt as "observe the application before deciding the next action", not as a failed or globally locked operation. An action with a confirmed refusal before dispatch (BUDINGX_COMPUTER_015) can be corrected after re-observing. The same tool-call id cannot be replayed; independent repeated actions need fresh observation, and the next write after an unconfirmed or partial action requires a fresh observation. Moving, closing or opening a dialog ends the old observation and may return the action receipt with reselectionRequired. Old legacy ~/.budingx/computer/unconfirmed.json markers are ignored and never read, changed or auto-deleted; /computer resolve only explains this. New sessions and tasks are independent. The built-in engine captures only window surfaces. The 0.13.6 Windows engine supports bounded batches within an authorized window. Computer observe can start a uniquely identified, authorized app using its registered entry without model-specified paths or arguments. Computer tool spans keep metadata-only tracing with model outcome, execution receipts and stop source; ordinary chat tracing follows existing settings. Ordinary mouse movement or unrelated keys never stop the task; Esc, the stop button, revocation and host cancellation do. Later turns can use the conversation to understand the previous goal and recipient. Check current application state before acting. Clear, resume and other session operations follow the normal history rules. The desktop must stay unlocked; macOS also requires Screen Recording and Accessibility permission for the terminal or editor that runs budingx (and Event Synthesizing for some input routes). On macOS, use the on-screen stop button or /computer stop to interrupt desktop actions. Validation status and limitations are recorded in the repository SP013 test reports. Use /browser for isolated Chromium tasks and /team for background coding agents.
 
 Set `BUDINGX_BROWSER_EXECUTABLE` for a nonstandard browser installation. Screenshots, downloads, and their manifest live under `~/.budingx/browser/`. Use `/browser diagnostics` to inspect page errors. Leaving full auto mode closes browser sessions.
 
@@ -31,7 +31,7 @@ Upgrading (`npm install -g budingx@latest`) replaces the program files only; the
 
 ## Configure and run
 
-For local source testing only, the repository's `npm run start` reads the optional root `.env.e2e.local` through Node's native env-file flag. Existing process variables take precedence. It does not persist profiles or print keys. The installed `budingx` command and build/release flows do not auto-load this file; configure real environments explicitly. E2E budget/request fields do not limit interactive chat usage.
+For source development, `npm start` and `npm run dev` preload the optional `.env.e2e.local` via `scripts/local-env.mjs`. Command-line flags and explicit environment variables take priority. A remembered profile takes precedence over the development file for model, endpoint and API key. The installed CLI uses explicit settings and stored profiles.
 
 In PowerShell, set your own API endpoint, model and key. Use a trusted HTTPS endpoint; HTTP is permitted only for explicit localhost/loopback development endpoints.
 
@@ -49,7 +49,7 @@ budingx --model YOUR_MODEL_NAME --base-url https://YOUR_PROVIDER/v1
 budingx --prompt "Hello" --timeout 120000
 ```
 
-The base URL is the provider API prefix; the client appends /chat/completions. The provider must return text/event-stream SSE and a [DONE] terminator.
+For OpenAI-compatible chat, set the base URL to the API prefix. The client appends `/chat/completions` and expects a streaming SSE response. Stored profiles can also select the Anthropic Messages adapter.
 
 Configuration priority is **CLI arguments > BUDINGX\_\* environment > stored profile**. The 0.1.1 environment and flag usage stays intact.
 
@@ -59,7 +59,7 @@ Run `/models` to open the manager. On the 0.13.6 feature branch, Enter switches 
 
 Use N to create, E to edit, D to delete, and Esc to return. Choose a provider template, paste a key into the hidden field and press Enter to load the model list. Custom also accepts a manually entered model ID. When creating profiles, select multiple models with Space to share one endpoint and key. Editing a shared endpoint or key affects its group; deleting one member does not remove the key while others still use it. Save keeps the profile without switching; Save and use remembers your choice.
 
-In piped input, `/models` lists profiles and `/model NAME` selects one. Interactive changes to profiles are available in the manager. See the repository's PRODUCT.md for examples and permissions.
+In piped input, `/models` lists profiles. An asterisk marks the matching active profile. To override the model ID for one launch, use `--model NAME` or `BUDINGX_MODEL`. In the TUI, `/status` shows the model, API host and configuration source.
 
 ## Teams
 
@@ -76,10 +76,12 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /help — list commands and available skills
 - /allowed-tools — open the tool permission rules panel (list rules in a pipe)
 - /tasks — inspect background commands and subagents
-- /cost — show cumulative token usage and estimated cost
-- /config — show endpoint, model, key state (masked) and the configuration source
-- /models — open the model manager (list profiles in a pipe)
-- /model NAME — select and remember a profile without clearing the conversation; applies from the next turn
+- /cost — show token usage and estimated cost since this session was activated or cleared
+- /permission — open the rules panel in the TUI. Use `/permission edit` or `/permission full` to set a mode.
+- /models — view the active model, switch profiles and manage them. In a pipe, list profiles.
+- /plan — enter or leave read-only planning mode
+- /rewind — return to an earlier question and restore associated file checkpoints where available
+- /agent TYPE TASK — ask the model to delegate a task to a subagent
 - /clear — keep the session ID and clear its active context. Saved sessions resume and fork from the last successful clear. Raw records, historical usage, input history and pending prompts remain.
 - /new — start an independent session when idle; resume saved sessions with /resume (0.13.6 feature branch, not released)
 - On the 0.13.6 feature branch, the footer shows the active model before reasoning effort.
@@ -89,9 +91,10 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /doctor computer — last desktop task metrics. The optional computer.json batchLimit is 2–20 (default 12); each action still counts against the task limit.
 - /sessions — list sessions saved in the current workspace with session ID, title, updated time and turn count
 - /resume SESSION_ID — restore a saved session from this workspace. Records without a saved workspace identity remain on disk. Unknown tool results are marked for review.
-- /effort [low|medium|high] — show or set the reasoning level for the next turn. Set `BUDINGX_CONTEXT_WINDOW` to show usage against the window next to the active level.
-- /context — show context usage and budget: used tokens, limit, reserved output, compaction threshold and per-message cost
-- Long-term memory is managed by Agent memory tools. Existing memory files remain available for migration and ordinary file management.
+- /continue — resume the most recent other saved session in this workspace
+- /effort [low|medium|high] — select the reasoning level for the next turn. The 0.13.6 default is medium.
+- /context — open the interactive estimate grid. System and Tools use fixed estimates of 1,200 and 800 tokens. History estimates conversation messages. Use `/cost` for reported usage.
+- In 0.13.6, ask the agent to search, read, write or update project and session memories. Deletion archives the entry. Deleting and restoring entries require approval.
 - /exit — exit
 
 Version 0.3.4 displays user turns, elapsed time and completion time. After a successful reply, press Tab at an empty prompt to fill the suggested follow-up, then edit and press Enter.
@@ -105,7 +108,7 @@ The active turn indicator sits above the input. Queued prompts appear below it. 
 - Enter — submit; during a turn the input is queued and injected at the next safe boundary
 - Esc — deny the visible approval and continue; otherwise interrupt the turn, recycle idle queued input, or cancel key entry
 - Shift+Enter — insert a line break
-- Shift+Tab — switch Allow edits and Full auto
+- Shift+Tab — cycle through Read-only, Allow edits and Full auto. This exits planning mode.
 - Mouse wheel or PageUp / PageDown — scroll the conversation in full-screen mode
 - Ctrl+Home or Ctrl+Up — jump to the top of the full-screen conversation. Ctrl+End returns to the latest message.
 - When there is scrollback, the upper input border shows Ctrl+Home at the bottom. The scroll indicator shows both shortcuts in the middle and Ctrl+End at the top.
@@ -115,7 +118,7 @@ The active turn indicator sits above the input. Queued prompts appear below it. 
 - Home / End or Ctrl+A / Ctrl+E — move to the start or end of the current input line
 - Ctrl+C with no selection — interrupt a running turn. At an idle prompt, press twice to exit. If the session has saved messages, the terminal prints `budingx --resume <session ID>` before waiting for background cleanup.
 - ↑ / ↓ — recall earlier input, select completions, or scroll a diff
-- 1 / 2 / 3 — allow once, remember for this session, or deny a pending tool approval
+- 1 / 3 — allow once or deny a pending tool approval. Use 2 when the approval offers to remember the decision for the session.
 
 Supported interactive terminals use the full terminal height and pin the prompt at the bottom. The tab title starts as `budingx` and takes a short label from the first substantive prompt. A filled dot signals an active turn, including when an approval is pending. `/clear` resets the topic. The status bar works even when the terminal suppresses tab titles.
 
@@ -129,7 +132,7 @@ A tool-enabled model can use `Read`, `Glob`, `Grep`, `Write`, and `Edit` in your
 
 Interactive sessions default to Allow edits. Full auto (full access) also allows reading and writing paths outside the workspace; the read-only and allow-edits modes keep the workspace boundary. The `~/.budingx` data root and credential-shaped files stay off-limits in every mode, and writing inside `.git` still needs confirmation. Ordinary workspace writes run directly, and sensitive targets require approval. Use `/permission edit|full` or Shift+Tab to change modes. For an approval, use Up/Down to review the diff and 1 or 3 to allow once or deny. An approval shows 2 only when session memory is available for that operation. Use `/rules` to manage permission rules and `/denials` to inspect refusals.
 
-Use `/diff` to browse session changes, individual turns, and Git working tree changes when Git is available. Use `/undo` to revert the latest change group or `/undo PATH` to revert the most recent change to one file. Undo stops on a file that changed externally.
+Use `/diff` to browse session changes, individual turns, and Git working tree changes when Git is available. Use `/undo` to revert the latest change group or `/undo PATH` to revert the most recent change to one file. Undo stops on a file that changed externally. On 0.13.6, resuming a saved session restores its own eligible checkpoints. A new or forked session starts with separate undo history.
 
 ## Scope
 
@@ -137,10 +140,10 @@ Workspace tools, command execution, session-local undo, transcript persistence, 
 
 User data is stored under `~/.budingx` only. Session transcripts live in `~/.budingx/sessions/<session ID>/` and project/session memory in `~/.budingx/memory/`; both are written atomically and only readable and writable by the current user. The program never reads, falls back to or writes `~/.claude`.
 
-The release workflow builds the macOS helper from vendored source, verifies Windows and Linux tests plus real tarball installation, and carries the macOS helper artifact into the published package. The distribution lifecycle gate additionally installs the tarball into an isolated prefix, upgrades over a previous release with real user data, uninstalls it and rolls back to the previous version. macOS runtime behaviour and installation still require maintainer verification on a real Mac.
+The release workflow builds the macOS helper from vendored source, verifies Windows and Linux tests plus real tarball installation, and carries the macOS helper artifact into the published package. The distribution lifecycle gate additionally installs the tarball into an isolated prefix, upgrades over a previous release with isolated test data, uninstalls it and rolls back to the previous version. The maintainer verified macOS file sending on a real Mac. The complete permission, display and installation matrices still need testing.
 
 Source and roadmap: https://github.com/Limingyang01/budingx-next
 
 ## Permission mode preference
 
-In an interactive terminal, `/permission edit|full` or Shift+Tab saves your choice to `~/.budingx/permission-mode.json`. Sessions restore Allow edits or Full auto across workspaces. The badges are yellow and red respectively. Invalid or legacy read-only preferences default to Allow edits. Corrupt permission rules start the session with writes locked. Pipe and `--prompt` invocations start in read-only mode.
+Interactive sessions remember the permission choice in `~/.budingx/permission-mode.json`. A new launch restores Allow edits or Full auto. Missing, invalid and read-only preferences start in Allow edits. Corrupt permission rules force a read-only start. Ordinary pipes and `--prompt` also start read-only. In ordinary pipes, `/permission read`, `/permission workspace` and `/permission full` select a mode.

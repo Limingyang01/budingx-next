@@ -1,4 +1,16 @@
-**0.13.4（SP013）已发布至 npm latest。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
+# 当前状态
+
+**开发分支 `0.13.6_base`**（2026-12-31）已集成 Windows 桌面效率、会话恢复和项目与会话记忆工具。模型查看与切换统一用 `/models`，诊断入口为 `/status`。三层记忆的预算、角色隔离、跨分支交接和对照评测仍有缺口。包清单版本为 0.13.5。[SP013 进度](../SP/SP013/requirements-summary.md) · [记忆复核](requirements/memory-engineering-optimization/STATUS.md)
+
+**npm `latest` 为 0.13.5（SP013）**。2026-12-28 发布，公开来源记录对应 `b4074ea`。发布作业结论为失败，官方源已确认版本和完整性摘要，仓库台账仍为 `prepared`。下一步是核对并同步回执。[0.13.5 核对记录](../release-notes/v0.13.5.md#发布状态)
+
+macOS 文件发送经维护者真机复测，双架构原生编译与协议检查已通过。完整权限组合、多屏与性能矩阵仍待验证。[验收记录](../SP/SP013/macos-computer-use/STATUS.md)
+
+## 各版本历史与验证记录
+
+下列验收、命令、环境和待办均对应记录当时的版本。当前命令见[产品说明书](../PRODUCT.md)与[命令路线图](tui-command-roadmap.md)。
+
+**0.13.4（SP013）此前已发布。** Windows 默认使用内置桌面引擎，支持普通会话工具调用、应用授权和按需启动。已核验签名、来源证明及隔离安装。 [发行说明](../release-notes/v0.13.4.md) · [发布运行 #61](https://github.com/Limingyang01/budingx-next/actions/runs/49498815968)
 
 **0.13.3 已发布。** Computer Use 开启即后台预装运行时、面板阶段进度条/loading/警示、能力门控到供给成功、/computer 回合独立准备态不再静默思考；全量单测1835项1833通过/0失败/2既有跳过、合并门禁GREEN、live 真实供给256s完成+上游MCP handshake通过。[STATUS](../SP/SP013/runtime-provisioning-ux/STATUS.md)
 
@@ -18,9 +30,8 @@
 
 **0.11.0（SP011 多代理团队）此前已发布。** [GitHub Actions #40](https://github.com/Limingyang01/budingx-next/actions/runs/46588467684) 从源码 `4f4a2f9` 完成 Windows、Ubuntu 和 OIDC 发布。官方包通过隔离安装、签名与来源核验，以及 TUI 建队和独立工作树派发实测。 [0.11.0 发行说明](../release-notes/v0.11.0.md)
 
-# 当前状态
+## 早期交付与测试记录
 
-**0.13.5（SP013，prepared）待发布。** 2026-12-28 维护者确认 macOS 微信文件发送复测通过。Apple 芯片与 Intel Mac 的 Swift 编译、XCTest 和协议检查已通过。完整 TCC 权限组合、Retina 多屏与性能矩阵仍待核验。发布由维护者在 GitHub Actions 手动触发。[验收记录](../SP/SP013/macos-computer-use/STATUS.md)
 
 **0.10.1（SP010 补丁）此前已公开发布。** 子代理完成摘要随工具结果滚动，token 用量统一使用 K/M 显示，手动压缩提供进度并在成功后清除旧的上下文占用率，终端表格随窗口宽度重排。Windows、Ubuntu、OIDC 及独立安装均通过。 [GitHub Actions #37](https://github.com/Limingyang01/budingx-next/actions/runs/46373976303) · [0.10.1 发行说明](../release-notes/v0.10.1.md)
 
@@ -150,12 +161,12 @@ SP009 功能分支 `feature/SP009/tui-distribution-and-npm-release`（基线 mas
 - 真实 registry 上的回退安装与 dist-tag 移动未取证（需发布授权）。
 - macOS 未实测；Linux 的覆盖升级/卸载/回退场景尚未执行（CI `verify` 只做打包与安装 smoke）。
 
-## 已有
+## 仓库资产与早期交付
 
 - 用户创建的 Git 仓库，主线 master；首个提交 f3c4675 已推送，GitHub API 已核对远端 SHA。
 - 项目协作约定、产品目标、独立开发边界和架构方向草案。
 - 6 个适配本仓的项目流程技能（含版本准备），以及 MIT 许可的 15 个 Superpowers 开发技能；第三方开发技能单独登记。
-- 面向 `.agents`、`.claude`、`.budingx` 的发现入口和维护脚本。
+- 开发技能正文位于 `skills/`，发现入口为 `.agents/skills/` 和 `.budingx/skills/`。
 - 用于维护的私有 package.json；其 `0.0.0` 不是产品发布版本。
 - TUI 0.3.6 为历史发布版本，覆盖 SP002／SP003 的长会话滚动、工具状态、转录搜索与审批记忆。详见 [0.3.6 发行说明](../release-notes/v0.3.6.md)。
 - 实际 Node/TypeScript 构建、测试、版本准备与发布编排，实际 tarball 隔离安装 smoke 已通过。
@@ -165,9 +176,9 @@ SP009 功能分支 `feature/SP009/tui-distribution-and-npm-release`（基线 mas
 - **SP006 实施产物（已合入 master，合并提交 `601ac7e`，基线 `dc94731`）**：四区骨架/帧缓冲差分/冻结缓存/8 上下文键位/状态栏外部命令；项目指令分层发现、技能两源、stdio MCP、八事件 hooks、WebFetch 安全抓取、无头 stream-json；命令注册表三型与 /init /btw /worktree /tasks /mcp /skills /export；用户检查反馈修复四处（命令卡片完成后不消失且单次调用只占一行、`/resume` 恢复后历史回到消息区可见并切换会话身份、恢复排版碎片列改为单条消息、输入框续问建议改由模型按上下文生成），以及真实模型端到端测试暴露的三处修复（建议允许自然追问形态、退化终端多行命令输出按正文块显示、`/undo` 无可撤销改动时按界面语言提示）；0.6.0 制品 smoke 与 AST 复核 PASS。69 条 AC 全部 PASS，全量单测 927 项 / 926 通过 / 0 失败 / 0 取消 / 1 跳过；真实模型端到端累计 57 项通过（无头事件流、交互 TUI 首屏与流式 18 项、全命令面 25 项、智能体关键流程 14 项）。证据见 [SP006 验收报告](../SP/SP006/test-report.md) 与[迭代汇总](../SP/SP006/requirements-summary.md)。
 - **SP004 实施产物（随 0.4.0 发布）**：`SP/SP004/` 迭代汇总与四份需求（command-execution / coding-task-loop / git-worktree-safety / task-planning，共 48 条 AC）、[设计 v1.3](../SP/SP004/design/design.zh.md)、[计划 v1.3](../SP/SP004/design/plan.zh.md)（T1–T24 全部完成事实）与[验收报告](../SP/SP004/test-report.md)（48 条 AC 逐条证据、45 PASS + 4 项环境相关 UNVERIFIED）。已新增 `src/exec`（命令执行/后台任务/沙箱声明层）、`src/git`（Git 状态/worktree/受控提交）、`src/plan`（计划、持久化与审批）；`core` 只新增纯端口与状态机。发布范围及后续验证见 [SP004 迭代汇总](../SP/SP004/requirements-summary.md)。
 
-## 未实现
+## 当前范围和验证边界
 
-**SP004 已发布**。0.5.4 起普通命令按权限档位「宿主信任执行」（对齐参考实现：权限审批为安全控制、沙箱可选），默认无 OS 级隔离；配置已验收隔离后端时在隔离中执行。完成证据闸门和 worktree 工具面尚未接入生产 runtime。仍全部未实现的有：Computer Use、团队、浏览器和调度；Desktop、VS Code、远程/H5 和 IM 已移出当前 SP。SP005 的转录持久化与恢复已完成实施、代码层验收与门禁 GREEN，并已合入 master（`293a337`）与推送；真实模型端到端两场景经本地 Langfuse 4.78.0 回查 PASS（tool-success / tool-error + 熔断停机）。0.5.0 起的 SP005 变更均已发布至 0.5.3；真实模型的长会话压缩场景仍为 UNVERIFIED。
+多代理团队、Chromium 浏览器和桌面操作分别在 SP011、SP012、SP013 交付。定时任务列入 SP014。Desktop、VS Code、远程/H5 和 IM 位于当前范围之外。普通命令按权限档位运行，默认无操作系统级沙箱。`/worktree` 支持切换、合并和恢复工作树绑定。长会话压缩与取消恢复已有[定向验证](../SP/SP010/test-report.md)，完整题集和跨平台实机矩阵仍待验证。
 
 首发使用 Node.js >=22.18、TypeScript 和 Node test runner，当前真实命令见 package.json 与 [开发指南](development.md)。禁止引入 Bun；不能把旧项目版本 0.5.0、旧测试成绩或 Git 发布状态当作本仓事实。
 
@@ -175,7 +186,7 @@ SP009 功能分支 `feature/SP009/tui-distribution-and-npm-release`（基线 mas
 
 用户已授权简易 TUI 验证后发布 npm，并确认 MIT；0.1.0、0.1.1 是历史已发布版本；0.2.0、0.3.0、0.3.1、0.3.2、0.3.4、0.3.5、0.3.6 和 0.4.0 为历史已发布版本，SP005 的 0.5.0–0.5.3 均已发布。发布状态及 integrity 见[发布台账](../release-ledger.json)。没有读取旧用户配置或凭据。用户数据统一通过当前用户 home 解析为 ~/.budingx，禁止使用 ~/.claude。
 
-## SP002 交付现状（等待验收）
+## SP002 交付时的验收记录
 
 - 设计 [v0.3 approved](../SP/SP002/design/design.zh.md)（用户 2026-11-16「我批准了设计」），批准覆盖计划/实现/测试/交付与各阶段本地提交，**不含**验收、推送、npm 发布与远端操作。
 - 实施计划 [plan.zh.md](../SP/SP002/design/plan.zh.md)；逐条 AC 证据见 [验证报告](../SP/SP002/test-report.md)。

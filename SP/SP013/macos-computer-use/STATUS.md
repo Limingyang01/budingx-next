@@ -1,5 +1,7 @@
 # macOS Computer Use STATUS
 
+2026-12-31 核对：npm 已公开 `budingx@0.13.5`。运行 #65 的发布作业失败，仓库台账待同步。下文保留各阶段当时的验证状态。[公开版本与来源](../../../release-notes/v0.13.5.md#发布状态)
+
 ## 2026-12-28 · 第 64 次发布运行的构建机修复
 
 - `91d244c` 上的发布运行因 ARM 托管容量不足取消。已将 `05d1207` 合入 master，合并提交 `ac63a16`。两份门禁报告均为 GREEN，见 `artifacts/merge-gate/feature-SP013-0.13.5-2026-12-28T07-08-19-157Z.md` 与 `artifacts/merge-gate/master-2026-12-28T07-17-59-948Z.md`。
