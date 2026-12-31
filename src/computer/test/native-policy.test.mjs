@@ -7,12 +7,43 @@ import { budgetTree } from '../engine/mcp/observation-budget.mjs'
 import { McpClient } from '../../tui/dist/tui/mcp/client.js'
 
 const bounds = { left: -100, top: 20, width: 100, height: 50 }
+test('do not mix element and pixel targets or coerce malformed image space into screen coordinates', () => {
+  for (const input of [
+    { elementId: 'uia:rt:1-2', x: -10, y: 24 },
+    { coordinateSpace: ['image'], x: -10, y: 24 },
+    { coordinateSpace: null, x: -10, y: 24 }
+  ]) assert.throws(() => scopedInput('click', input, bounds), { code: 'BUDINGX_COMPUTER_018' })
+})
+
+test('the standalone CUA mapping invalidates a resized or closed surface without affecting its peer', async () => {
+  const { CuaCoordinates } = await import('../../tui/dist/computer/dsh/coordinates.js')
+  const frames = new CuaCoordinates()
+  for (const windowId of ['1', '2']) frames.screenshot('fixture', windowId, bounds, { width: 80, height: 40 })
+  const point = windowId => frames.parameters({ params: { appHandle: 'fixture', windowId, x: 4, y: 8 } })
+  assert.deepEqual(point('1'), { appHandle: 'fixture', windowId: '1', x: 5, y: 10 })
+  frames.observe('fixture', [{ windowId: '1', bounds: { ...bounds, width: 50 } }], '1')
+  assert.throws(() => point('1'), { code: 'BUDINGX_COMPUTER_005' })
+  assert.equal(point('2').x, 5)
+  frames.observe('fixture', [])
+  assert.throws(() => point('2'), { code: 'BUDINGX_COMPUTER_005' })
+})
+
 test('desktop wait and find require queries before engine dispatch and click hides browser-only modifiers', () => {
   assert.throws(() => scopedInput('find', { query: ' ' }, bounds), { code: 'BUDINGX_COMPUTER_018' })
   assert.throws(() => scopedInput('wait_for', { condition: 'text' }, bounds), { code: 'BUDINGX_COMPUTER_018' })
   assert.deepEqual(scopedInput('wait_for', { condition: 'window' }, bounds), { condition: 'window' })
   assert.equal(visibleSchema({ properties: { modifiers: {} } }, 'click').properties.modifiers, undefined)
 })
+test('Windows retains field help for ambiguous targets, filters, budgets and downloads', () => {
+  const properties = Object.fromEntries(['viewMode','detailLevel','maxBytes','includeOffscreen'].map(key =>
+    [key, { type: 'string', description: 'field help: ' + key }]))
+  const schema = visibleSchema({ properties: { ...properties, x: {}, y: {}, elementId: {} } }, 'click', 'Windows')
+  for (const key of Object.keys(properties)) assert.deepEqual(schema.properties[key], properties[key])
+  assert.match(schema.properties.elementId.description, /not a Browser ref/)
+  assert.match(schema.properties.coordinateSpace.description, /左上角 0,0.*屏幕物理像素.*OCR/)
+  assert.match(schema.properties.expectDownload.description, /download\.artifact\.path/)
+})
+
 test('point tool schemas explain the target alternatives and reject incomplete targets before dispatch', () => {
   for (const name of ['click', 'double_click', 'move', 'element_info', 'scroll']) {
     const schema = visibleSchema({ type: 'object', properties: {

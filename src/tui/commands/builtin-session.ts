@@ -21,7 +21,6 @@ export function registerSessionCommands(registry: CommandRegistry): void {
 
   registry.register({
     name: 'exit',
-    aliases: ['quit'],
     kind: 'local',
     summary: '退出 budingx',
     immediate: true,
@@ -33,15 +32,42 @@ export function registerSessionCommands(registry: CommandRegistry): void {
   })
 
   registry.register({
+    name: 'new',
+    kind: 'local',
+    summary: '在当前工作区开启新会话',
+    immediate: true,
+    supportsNonInteractive: true,
+    async run(_args, context) {
+      const pick = pickFor(context)
+      const result = context.newSession?.()
+      if (!result?.ok) {
+        const error = result?.message
+          ? pick(`无法开启新会话：${result.message}`, `Cannot start a new session: ${result.message}`)
+          : pick('新会话功能不可用', 'New sessions are unavailable')
+        return outcomeResult({ handled: true, error })
+      }
+      const message = result.saved === false
+        ? pick('已开启新会话（仅在内存中，未保存）', 'New session started (memory only, not saved)')
+        : pick('已开启新会话', 'New session started')
+      return outcomeResult({ handled: true, message })
+    }
+  })
+
+  registry.register({
     name: 'clear',
-    aliases: ['new', 'reset'],
     kind: 'local',
     summary: '清空会话历史（保留项目规则）',
     immediate: true,
     supportsNonInteractive: true,
     async run(_args, context) {
       const pick = pickFor(context)
-      context.session.clearHistory()
+      const result = context.session.clearHistory()
+      if (result?.ok === false) {
+        const error = result.reason === 'busy'
+          ? pick('请等待当前回合结束后再清空会话。', 'Wait for the current turn to finish before clearing.')
+          : pick('无法保存清空记录，已保留当前对话。请检查存储后重试。', 'Could not save the clear marker. The current conversation was kept. Check storage and retry.')
+        return outcomeResult({ handled: true, error })
+      }
       return outcomeResult({
         handled: true,
         message: pick('会话已清空（项目规则保留）', 'Conversation cleared (project rules kept)')
@@ -90,8 +116,7 @@ export function registerSessionCommands(registry: CommandRegistry): void {
   })
 
   registry.register({
-    name: 'branch',
-    aliases: ['fork'],
+    name: 'fork',
     kind: 'local',
     summary: '从当前或已保存的会话派生独立分支',
     supportsNonInteractive: true,

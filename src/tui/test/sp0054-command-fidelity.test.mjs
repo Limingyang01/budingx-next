@@ -1,4 +1,3 @@
-// 0.5.4 命令面复刻：别名/累计/手动压缩/回滚/选择面板/技能清单。
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,19 +16,15 @@ function baseCtx(extra = {}) {
   }
 }
 
-test('0.5.4 /new 与 /reset 为 /clear 别名且保留规则提示', async () => {
-  for (const cmd of ['/new', '/reset', '/clear']) {
-    const out = await runCommand(cmd, baseCtx())
-    assert.match(out.message, /会话已清空/)
-  }
+test('/clear 清空会话且保留规则提示', async () => {
+  const out = await runCommand('/clear', baseCtx())
+  assert.match(out.message, /会话已清空.*项目规则保留/)
 })
 
-test('0.5.4 /cost 与 /usage 报累计 token 与时长', async () => {
+test('0.5.4 /cost 报累计 token 与时长', async () => {
   const out = await runCommand('/cost', baseCtx())
   assert.match(out.message, /账单输入/)
   assert.match(out.message, /1 分 5 秒/)
-  const alias = await runCommand('/usage', baseCtx())
-  assert.match(alias.message, /账单输入/)
 })
 
 test('0.5.4 /compact 调用手动压缩', async () => {
@@ -37,7 +32,7 @@ test('0.5.4 /compact 调用手动压缩', async () => {
   assert.match(out.message, /已压缩/)
 })
 
-test('0.5.4 /rewind 与 /undo 无参数交互打开面板', async () => {
+test('0.5.4 /rewind 无参数交互打开面板', async () => {
   assert.equal((await runCommand('/rewind', baseCtx())).openRewind, true)
 })
 
@@ -68,10 +63,13 @@ test('0.5.4 /resume 无参数交互打开面板；/continue 无会话报错', as
   assert.match(out.error, /没有可恢复/)
 })
 
-test('0.5.4 /permissions 与 /allowed-tools 打开规则面板', async () => {
+test('AC-18 /allowed-tools 打开规则面板，管道模式与 /rules 一样列出规则', async () => {
   const perm = { policy: { listRules: () => [], shadowed: () => [] }, store: { save() {} } }
-  assert.equal((await runCommand('/permissions', baseCtx({ permission: perm }))).openRules, true)
   assert.equal((await runCommand('/allowed-tools', baseCtx({ permission: perm }))).openRules, true)
+  const pipe = baseCtx({ permission: perm, interactive: false })
+  const actual = await runCommand('/allowed-tools', pipe)
+  assert.ok(actual.message)
+  assert.deepEqual(actual, await runCommand('/rules', pipe))
 })
 
 test('0.5.4 /context 交互打开网格面板', async () => {

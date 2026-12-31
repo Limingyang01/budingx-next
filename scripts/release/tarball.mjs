@@ -7,6 +7,10 @@ import { readFileSync } from 'node:fs'
 import { engineFiles, macComputerHelperFiles } from '../computer-engine-files.mjs'
 
 export const computerHelperFiles = Object.freeze([
+  'dist/computer/dsh/api.js',
+  'dist/computer/dsh/coordinates.js',
+  'dist/computer/dsh/LICENSE',
+  'dist/computer/dsh/PROVENANCE.md',
   ...engineFiles.map(file => 'dist/computer/engine/' + file),
   'dist/computer/helper/windows-helper.ps1',
   'dist/computer/helper/WindowsDesktop.cs',

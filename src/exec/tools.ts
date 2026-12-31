@@ -1,6 +1,7 @@
 // SP004 T5 · Bash / PowerShell 工具适配器（design §4.5–§4.9）。
 // 模型只提供 command/timeout/description/run_in_background；cwd、env、隔离和策略由宿主管有。
 // 权限判定统一交给 SP003 策略：已校验只读命令归为 read（免审批），其余归为 execute。
+import { createHash } from 'node:crypto'
 import { ERROR_CODES } from '../core/constants.js'
 import type { CommandResult, CommandRunner } from '../core/exec.js'
 import type { ToolCapability } from '../core/permissions.js'
@@ -25,6 +26,7 @@ export type ExecToolsOptions = {
 }
 
 const ALLOWED_FIELDS = ['command', 'timeout', 'description', 'run_in_background'] as const
+const DESKTOP_BLOCKING_BUDGET_MS = 2000
 
 const TOOL_PARAMETERS = {
   type: 'object',
@@ -136,8 +138,22 @@ function formatResult(result: CommandResult): string {
   return lines.join('\n')
 }
 
+function desktopPending(context: ToolContext, taskId: string, durationMs: number, reused: boolean): string {
+  const receipt: CommandResult = {
+    outcome: 'running', taskId, autoBackgrounded: true, durationMs,
+    stdout: '', stderr: '', output: '', truncated: false, bytes: 0
+  }
+  context.commandReceipt?.(receipt)
+  return formatResult({
+    ...receipt,
+    reason: (reused ? '同一命令仍在后台运行，未重复派发。' : '命令超过前台阻塞预算，已自动转入后台。') +
+      '状态 running，尚未完成。需要结果时使用 TaskOutput 查询 background_task_id，不要重复启动。用户可在 /tasks 查看输出和退出码。'
+  })
+}
+
 export function createExecTools(options: ExecToolsOptions): ToolHandler[] {
   const platform = options.platform ?? process.platform
+  const desktopTasks = new WeakMap<AbortSignal, Map<string, string>>()
 
   function makeHandler(name: ExecToolName): ToolHandler {
     const interpreter = selectInterpreter(name, platform)
@@ -181,10 +197,25 @@ export function createExecTools(options: ExecToolsOptions): ToolHandler[] {
       return { preview: lines }
     }
 
-    async function runCommand(args: Args, context: ToolContext): Promise<string> {
+    async function runCommand(args: Args, context: ToolContext, previewed = false): Promise<string> {
       // 0.5.4：Git 命令不再被「只读白名单」硬拦；是否执行由权限档位审批决定
       // （仅可查看拒绝、工作区内修改逐次确认、完全权限自动），与其它命令一致。
       checkAvailability(args)
+      const desktop = name === 'PowerShell' && context.desktopCommand === true &&
+        !previewed && !context.userApproved && !context.signal.aborted &&
+        context.permissionMode === 'full_access' && !context.allowedToolNames &&
+        args.timeoutMs === undefined && args.runInBackground === undefined
+      const key = desktop && context.turnId
+        ? createHash('sha256').update(JSON.stringify([context.sessionId, context.turnId, args.command])).digest('hex')
+        : undefined
+      if (key) {
+        const tasks = desktopTasks.get(context.signal)
+        const taskId = tasks?.get(key)
+        if (taskId && options.runner.status(taskId)?.outcome === 'running') {
+          return desktopPending(context, taskId, 0, true)
+        }
+        tasks?.delete(key)
+      }
       const startedAt = Date.now()
       const emitStarted = (taskId?: string) => {
         context.emit?.({
@@ -205,8 +236,22 @@ export function createExecTools(options: ExecToolsOptions): ToolHandler[] {
           ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
           ...(args.runInBackground !== undefined ? { runInBackground: args.runInBackground } : {})
         },
-        { signal: context.signal, cwd: options.defaultCwd, onStarted: (info) => emitStarted(info.taskId) }
+        {
+          signal: context.signal,
+          cwd: options.defaultCwd,
+          onStarted: (info) => emitStarted(info.taskId),
+          ownerSessionId: context.sessionId,
+          ...(desktop ? { blockingBudgetMs: DESKTOP_BLOCKING_BUDGET_MS } : {})
+        }
       )
+      if (desktop && result.outcome === 'running' && result.autoBackgrounded && result.taskId) {
+        if (key) {
+          const tasks = desktopTasks.get(context.signal) ?? new Map<string, string>()
+          tasks.set(key, result.taskId)
+          desktopTasks.set(context.signal, tasks)
+        }
+        return desktopPending(context, result.taskId, result.durationMs, false)
+      }
       // 前台终态结果作为完成证据上报（SP004 T13，CT-07）；后台任务完成另由 command_finished 事件承载。
       context.commandReceipt?.(result)
       if (result.outcome !== 'running') context.onCommandResult?.(args.command, result)
@@ -256,7 +301,7 @@ export function createExecTools(options: ExecToolsOptions): ToolHandler[] {
         checkAvailability(args)
         return {
           ...previewOf(args),
-          execute: (context: ToolContext) => runCommand(args, context)
+          execute: (context: ToolContext) => runCommand(args, context, true)
         }
       },
       async execute(input: unknown, context: ToolContext): Promise<string> {

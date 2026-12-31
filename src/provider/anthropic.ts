@@ -185,7 +185,10 @@ export function toAnthropicBody(request: ChatRequest, cache = false): Record<str
     if (lastBlock) lastBlock.cache_control = { type: 'ephemeral' }
   }
   if (request.reasoningEffort !== undefined) {
-    body.thinking = { type: 'enabled', budget_tokens: EFFORT_BUDGET[request.reasoningEffort] ?? 4096 }
+    const budget = EFFORT_BUDGET[request.reasoningEffort]
+    if (request.maxTokens === undefined && budget >= ANTHROPIC_DEFAULT_MAX_TOKENS)
+      body.max_tokens = budget + ANTHROPIC_DEFAULT_MAX_TOKENS
+    if (budget < Number(body.max_tokens)) body.thinking = { type: 'enabled', budget_tokens: budget }
   }
   return body
 }
@@ -236,15 +239,19 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
     request: ChatRequest,
     context: { retryAfter?: number }
   ): AsyncGenerator<ProviderEvent> {
-    const cacheEnabled = options.promptCache !== 'off' && process.env.BUDINGX_PROMPT_CACHE !== 'off'
-    let body = toAnthropicBody(request, cacheEnabled)
+    let cacheEnabled = options.promptCache !== 'off' && process.env.BUDINGX_PROMPT_CACHE !== 'off'
+    const body = toAnthropicBody(request, cacheEnabled)
+    const effort = request.reasoningEffort
     const controller = new AbortController()
     const signals: AbortSignal[] = [controller.signal]
     if (request.signal) signals.push(request.signal)
     const combined = AbortSignal.any(signals)
 
-    const send = (): Promise<Response> =>
-      fetchImpl(`${options.baseUrl}/v1/messages`, {
+    const send = (): Promise<Response> => {
+      if (request.diagnostics) {
+        request.diagnostics.wireEffort = body.thinking === undefined ? 'omitted' : effort
+      }
+      return fetchImpl(`${options.baseUrl}/v1/messages`, {
         method: 'POST',
         redirect: 'error',
         signal: combined,
@@ -256,15 +263,14 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
         },
         body: JSON.stringify(body)
       })
+    }
 
     let response: Response
     let preRead: any
     const connectTimer = setTimeout(() => controller.abort(), limits.connectTimeoutMs)
     try {
       response = await send()
-      // D11: endpoints that reject thinking get one retry without it
-      // (error-driven; never silently switches model).
-      if (response.status === 400 && body.thinking !== undefined) {
+      while (response.status === 400 && (body.thinking !== undefined || cacheEnabled)) {
         let payload: any
         try {
           payload = await readJsonLimited(
@@ -274,30 +280,18 @@ export function createAnthropicProvider(options: ProviderOptions): ModelProvider
         } catch {
           payload = undefined
         }
-        if (/thinking/i.test(String(payload?.error?.message ?? ''))) {
+        const message = String(payload?.error?.message ?? '')
+        if (body.thinking !== undefined && /thinking/i.test(message)) {
           delete body.thinking
-          response = await send()
-        } else {
-          preRead = payload
-        }
-      }
-      // SP012 0.12.2：网关拒绝 cache_control 时去掉全部断点重试一次（不整轮失败）。
-      if (response.status === 400 && cacheEnabled) {
-        let payload: any
-        try {
-          payload = await readJsonLimited(
-            response,
-            AbortSignal.any([combined, AbortSignal.timeout(limits.idleStreamTimeoutMs)])
-          )
-        } catch {
-          payload = undefined
-        }
-        if (/cache_control|cache control|extra inputs|unexpected.*cache/i.test(String(payload?.error?.message ?? ''))) {
+          body.max_tokens = request.maxTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS
+        } else if (cacheEnabled && /cache_control|cache control|extra inputs|unexpected.*cache/i.test(message)) {
           stripCacheControl(body)
-          response = await send()
+          cacheEnabled = false
         } else {
           preRead = payload
+          break
         }
+        response = await send()
       }
     } catch (error) {
       clearTimeout(connectTimer)

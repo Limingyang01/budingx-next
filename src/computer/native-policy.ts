@@ -1,4 +1,5 @@
 import type { Rectangle } from './driver.js'
+import { CuaCoordinates } from './dsh/coordinates.js'
 import { macToolHints } from './macos-tool-policy.js'
 import { ComputerError, COMPUTER_ERROR } from './errors.js'
 
@@ -8,16 +9,22 @@ const reserved = new Set(['nativeWindowHandle', 'processId', 'windowTitle', 'act
   'observationToken', 'testCase', 'experience', 'steps', 'plan', 'task', 'scope', 'captureWindow', 'treeDeltaBase'])
 
 export const pointerTools = new Set(['click', 'double_click', 'move', 'drag', 'scroll', 'element_info'])
-export type DesktopFrame = { width: number; height: number; bounds: Rectangle }
+export type DesktopFrame = ReturnType<typeof bindDesktopFrame>
+
+export function bindDesktopFrame(appHandle: string, windowId: string, bounds: Rectangle, image: { width: number; height: number }) {
+  const coordinates = new CuaCoordinates()
+  coordinates.screenshot(appHandle, windowId, bounds, image)
+  return { appHandle, windowId, bounds, coordinates }
+}
 
 // The upstream descriptors also describe browser tabs, background actions and
 // arbitrary target windows. Only document the surface actually exposed here.
-const pointTarget = '。每次传最新桌面 snapshot 的 elementId 或顶层整数 x、y。截图示例 {"coordinateSpace":"image","x":120,"y":80}，按实际位置替换数字。OCR 坐标用 screen。历史参数已脱敏，不要照抄空对象。'
+const pointTarget = '。传最新 elementId 或顶层整数 x、y，二选一。截图用 coordinateSpace="image"，OCR 用 screen。历史参数已脱敏。'
 const desktopSummaries: Record<string, string> = {
   snapshot: '读取已选窗口的控件和 elementId。无需参数，纯文本观察可传 includeScreenshot=false。',
   screenshot: '截取已选窗口。无需参数。按截图定位时，下一次点击使用 coordinateSpace="image"。',
   accessibility_tree: '读取已选窗口控件树，不截图。控件缺失时再用 screenshot 或 ocr。',
-  find: '传非空 query 查找控件，例如 {"query":"搜索"}。先核对结果再使用 elementId。查找不附截图，需要画面时单独用 computer_screenshot。',
+  find: '已可见的唯一目标直接使用。否则传非空 query 查找当前窗口控件，核对 elementId。不附截图。',
   ocr: '识别已选窗口可见文字。可传字符串 query 查找原文，返回的屏幕坐标用 coordinateSpace="screen"。优先使用默认语言。',
   element_info: '查看元素信息' + pointTarget,
   click: '单击' + pointTarget + '被遮挡后先用 Computer observe 核对窗口。',
@@ -25,7 +32,7 @@ const desktopSummaries: Record<string, string> = {
   move: '移动鼠标指针' + pointTarget,
   scroll: '滚动，deltaY 正数向下、负数向上' + pointTarget,
   drag: '传 path 数组，包含起点和终点两个 {x,y}。截图坐标在顶层传 coordinateSpace="image"。',
-  type_text: '向最近聚焦的控件输入文字。传非空 text，先确认输入焦点。已核验的文字不要重复输入。',
+  type_text: '确认焦点和已有内容后传非空 text。输入会追加，需替换时优先用 set_value。',
   keypress: '向当前焦点发一组 keys，如 ["down"] 或 ["ctrl","a"]。连续按键用 thenKeys 如 [["enter"]]。Windows 支持 ArrowDown 等别名，禁止 Windows 键。点击受阻后先重新观察。',
   focus: '用最新快照的 elementId 聚焦控件。焦点不明时先观察。',
   invoke: '传 elementId 执行控件默认动作。成功后不要对同一控件再补一次点击。',
@@ -43,12 +50,13 @@ export function desktopSummary(short: string, windows: boolean, platform?: 'Wind
     : desktopSummaries[short] ?? short
   const capability = platform === 'macOS'
     ? 'macOS 使用 AX 和屏幕逻辑点，不保证后台输入或 Chromium 控件可见性。'
-    : platform === 'Windows' ? 'Windows 使用 UIA 和屏幕物理像素。' : '桌面平台未确认。'
+    : platform === 'Windows' ? 'Windows UIA，屏幕物理像素。' : '桌面平台未确认。'
   const description = platform === 'macOS' && short === 'keypress'
     ? '向当前焦点发送一组 keys，如 ["cmd","a"] 或 ["return"]。界面变化后先观察。'
     : platform === 'Windows' ? action : action.replace('Windows 支持 ArrowDown 等别名，禁止 Windows 键。', '')
   const macHelp = platform === 'macOS' ? macToolHints[short] ?? '' : ''
-  return capability + '截图坐标用 image。' + description + macHelp + '\n需要完全权限、Computer Use 已开启并在 /computer-permissions 授权应用。先观察，只操作已选窗口。禁止操作终端、本产品、密码及系统授权界面。结果未确认时重新观察，不重复提交。Esc 或 Computer stop 急停。'
+  return (pointerTools.has(short) || platform !== 'Windows' ? capability : '') + description + macHelp +
+    '\n需完全权限。先观察，仅限已授权窗口，禁止终端、本产品、凭据和系统授权界面。结果未确认只观察不重放。Esc 急停。'
 }
 
 export function normalizeWindowsKeys(input: Record<string, unknown>) {
@@ -155,8 +163,11 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
     throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请提供非空 query，例如要查找的控件名称或界面原文', 'missing_query')
   if (short === 'click' && Array.isArray(input.modifiers) && input.modifiers.length)
     throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '桌面点击不支持 modifiers', 'unsupported_modifiers')
-  if ('coordinateSpace' in input && (!pointerTools.has(short) || !['image', 'screen'].includes(String(space)))) deny()
+  if ('coordinateSpace' in input && (!pointerTools.has(short) || input.coordinateSpace !== 'image' && input.coordinateSpace !== 'screen'))
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, 'coordinateSpace 只能是 image 或 screen')
   const element = typeof input.elementId === 'string' && input.elementId.trim().length > 0
+  if (pointerTools.has(short) && element && ('x' in input || 'y' in input || 'path' in input))
+    throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT, '请只传 elementId 或坐标，不能混用')
   if (pointerTools.has(short) && short !== 'drag' && !element && (input.x == null || input.y == null))
     throw new ComputerError(COMPUTER_ERROR.INVALID_INPUT,
       '缺少目标。请传最新 snapshot 的 elementId，或按最新截图传 coordinateSpace="image" 和顶层整数 x、y。历史参数已脱敏，不能照抄空对象。', 'missing_target')
@@ -165,9 +176,9 @@ export function scopedInput(short: string, raw: Record<string, unknown>, bounds:
     if (!frame || input.elementId != null) throw new ComputerError(COMPUTER_ERROR.STALE_ELEMENT, '请获取最新截图后再使用图片坐标')
     const map = (value: unknown) => {
       const { x, y } = (value ?? {}) as { x: number; y: number }
-      if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x >= frame.width || y >= frame.height) deny()
-      return { x: frame.bounds.left + Math.floor(x * frame.bounds.width / frame.width),
-        y: frame.bounds.top + Math.floor(y * frame.bounds.height / frame.height) }
+      if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0) deny()
+      const mapped = frame.coordinates.parameters({ params: { appHandle: frame.appHandle, windowId: frame.windowId, x, y } })
+      return { x: frame.bounds.left + Math.floor(mapped.x), y: frame.bounds.top + Math.floor(mapped.y) }
     }
     if (short === 'drag' && Array.isArray(input.path)) input.path = input.path.map(map)
     else Object.assign(input, map(input))

@@ -9,7 +9,7 @@ import {
   sessionWorkspaceId,
   validSessionId
 } from '../storage/session-store.js'
-import { startupProfile, mergeSources, profileCredentialRef, profileCredentialBinding } from '../storage/profiles.js'
+import { resolveStartupConfig } from './model-management.js'
 import { HostServer } from '../host/server.js'
 import { claimSessionOwnership, SessionOwnershipRole } from '../host/ownership.js'
 import { connectStdio } from '../host/transport/stdio.js'
@@ -127,20 +127,7 @@ export async function runServeCommand(args: string[]): Promise<number> {
   const home = options.home
   const configStore = new ConfigStore(configPath(home))
   const credentialStore = new CredentialStore(credentialsPath(home))
-  const stored = configStore.load()
-  const profile = startupProfile(stored)
-  const file = profile
-    ? {
-        profileId: profile.id,
-        baseUrl: profile.baseUrl,
-        model: profile.model,
-        apiKey: credentialStore.get(
-          profileCredentialRef(profile),
-          profileCredentialBinding(profile)
-        )
-      }
-    : {}
-  const config = mergeSources({ args: [], env: process.env, file })
+  const config = resolveStartupConfig(configStore.load(), credentialStore, [], process.env)
 
   const claim = claimSessionOwnership({
     sessionId: options.sessionId,

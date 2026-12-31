@@ -12,7 +12,7 @@ With Computer Use enabled in full auto mode, a single chat or `/browser` request
 
 Teams are discovered from the user-wide `~/.budingx/teams` directory, including from another workspace. The agent can list existing teams and reuse a matching team by ID. Deleting a team previews member and review worktrees before confirmation. If the team is open, confirm closing it first. A local team whose owner process has exited can be closed without restarting its members.
 
-`/team` manages background team members, shared tasks with leases, worktrees, and reviews. Use `/branch` to fork a session, `/rename` to title it, and `/resume` to search saved conversations. `/export --format markdown` includes attributable file changes. Ctrl+S stashes the current draft. Ctrl+O opens the transcript and Ctrl+E expands it. `/tasks` manages this session's background processes and subagents, `/worktree` manages its linked checkout, and `/mcp` manages stdio and remote connections. Agent completion summaries scroll with their tool results. Token counts use K/M abbreviations. `/compact` shows progress and clears the old context percentage on success. The next model-reported prompt usage refreshes it. Markdown tables align their columns, wrap long cells and stack fields when the terminal is too narrow.
+`/team` manages background team members, shared tasks with leases, worktrees, and reviews. Use `/fork [sessionId]` to fork the current or a saved session, `/rename` to title it, and `/resume` to search saved conversations. `/export --format markdown` includes attributable file changes. Ctrl+S stashes the current draft. Ctrl+O opens the transcript and Ctrl+E expands it. `/tasks` manages this session's background processes and subagents, `/worktree` manages its linked checkout, and `/mcp` manages stdio and remote connections. Agent completion summaries scroll with their tool results. Token counts use K/M abbreviations. `/compact` shows progress and clears the old context percentage on success. The next model-reported prompt usage refreshes it. Markdown tables align their columns, wrap long cells and stack fields when the terminal is too narrow.
 
 New original contributions are source-available under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Existing MIT contributions and third-party components retain their own terms.
 
@@ -55,9 +55,9 @@ Configuration priority is **CLI arguments > BUDINGX\_\* environment > stored pro
 
 ## Model profiles
 
-Run `/models` in an interactive terminal to open the manager. Use N to add a profile, E to edit it, D to delete it, T to test the connection, and Enter to use the selected profile at the next turn. Use S for startup default and O for explicit orphan-key cleanup.
+Run `/models` to open the manager. On the 0.13.6 feature branch, Enter switches to the highlighted profile and remembers it for next time. The header and current marker show the active model. A temporary command-line or environment override does not change the remembered profile.
 
-Choose a provider template, paste an API key into the hidden field, and press Enter to load model IDs. Custom accepts a compatible base URL and a manually entered or discovered model ID. Save retains the profile. Save and use also selects it for the conversation. In 0.3.2, use Space to mark several discovered models before pressing Enter. They share one saved endpoint and key. Use A on an existing model to add another under its saved configuration. Editing a shared endpoint or key affects its group; deleting a model keeps the key until the last group member is removed. `/provider` has been removed in 0.3.1.
+Use N to create, E to edit, D to delete, and Esc to return. Choose a provider template, paste a key into the hidden field and press Enter to load the model list. Custom also accepts a manually entered model ID. When creating profiles, select multiple models with Space to share one endpoint and key. Editing a shared endpoint or key affects its group; deleting one member does not remove the key while others still use it. Save keeps the profile without switching; Save and use remembers your choice.
 
 In piped input, `/models` lists profiles and `/model NAME` selects one. Interactive changes to profiles are available in the manager. See the repository's PRODUCT.md for examples and permissions.
 
@@ -73,18 +73,26 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 
 ## Commands
 
-- /help — list commands, including /team. /bashes is an alias for /tasks and /quit is an alias for /exit.
+- /help — list commands and available skills
+- /allowed-tools — open the tool permission rules panel (list rules in a pipe)
+- /tasks — inspect background commands and subagents
+- /cost — show cumulative token usage and estimated cost
 - /config — show endpoint, model, key state (masked) and the configuration source
 - /models — open the model manager (list profiles in a pipe)
-- /model NAME — switch the model; the conversation is kept and the switch applies from the next turn
-- /clear — clear the in-memory conversation and its visible transcript (input history and pending prompts remain)
+- /model NAME — select and remember a profile without clearing the conversation; applies from the next turn
+- /clear — keep the session ID and clear its active context. Saved sessions resume and fork from the last successful clear. Raw records, historical usage, input history and pending prompts remain.
+- /new — start an independent session when idle; resume saved sessions with /resume (0.13.6 feature branch, not released)
+- On the 0.13.6 feature branch, the footer shows the active model before reasoning effort.
+- Windows turns combine actions with observations and guard against replaying unconfirmed text. BudingX ships the MIT-licensed DeepSeek CUA object API (Zod 4.6.6) and screenshot coordinate mapping. No DeepSeek Harness installation, account, CLI or service is required for desktop execution.
+- /computer --auto <task> or --dry-run <task> — prefer verified Windows background edits or preview existing authorized windows without acting. Use -- before literal flags.
+- /computer --quick screenshot or --quick scroll up/down — local capture summary or one confirmed Windows scroll on the observed window. No model call.
+- /doctor computer — last desktop task metrics. The optional computer.json batchLimit is 2–20 (default 12); each action still counts against the task limit.
 - /sessions — list sessions saved in the current workspace with session ID, title, updated time and turn count
 - /resume SESSION_ID — restore a saved session from this workspace. Records without a saved workspace identity remain on disk. Unknown tool results are marked for review.
-- /effort [low|medium|high] — choose a reasoning level or set it directly for the next request. Set `BUDINGX_CONTEXT_WINDOW` to show usage against the window next to the active level.
+- /effort [low|medium|high] — show or set the reasoning level for the next turn. Set `BUDINGX_CONTEXT_WINDOW` to show usage against the window next to the active level.
 - /context — show context usage and budget: used tokens, limit, reserved output, compaction threshold and per-message cost
-- /effort [low|medium|high] — show or set the reasoning effort (also shown in the status bar)
-- /memory — show project and session memory entries; /memory PROJECT|SESSION add TITLE:BODY writes one entry
-- /exit or /quit — exit
+- Long-term memory is managed by Agent memory tools. Existing memory files remain available for migration and ordinary file management.
+- /exit — exit
 
 Version 0.3.4 displays user turns, elapsed time and completion time. After a successful reply, press Tab at an empty prompt to fill the suggested follow-up, then edit and press Enter.
 

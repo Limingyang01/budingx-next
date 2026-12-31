@@ -1,8 +1,7 @@
-// 0.5.4 命令菜单：/ 唤起全部、短描述、单一 permissions。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mountTty } from './helpers/mount-tty.mjs'
-import { commandCandidates } from '../dist/tui/render/completion.js'
+import { commandCandidates, commandDescription } from '../dist/tui/render/completion.js'
 import { COMMAND_NAMES } from '../dist/tui/app.js'
 import { commandHelp } from '../dist/tui/commands.js'
 import { getDefaultRegistry } from '../dist/tui/commands/index.js'
@@ -19,39 +18,73 @@ test('discovery covers registered commands while preserving the compact menu and
   // These commands have dedicated syntax in help but share interactive entries.
   const helpOnly = new Set(['rules', 'undo', 'continue'])
   const menu = publicCommands.map(({ name }) => name).filter((name) => !helpOnly.has(name))
-  assert.deepEqual([...COMMAND_NAMES].sort(), [...menu, 'fork'].sort())
+  assert.deepEqual([...COMMAND_NAMES].sort(), menu.sort())
+  const targets = COMMAND_NAMES.map(name => getDefaultRegistry().get(name)?.name)
+  assert.deepEqual(targets, COMMAND_NAMES)
+  assert.equal(new Set(targets).size, COMMAND_NAMES.length)
   for (const lang of ['en', 'zh']) {
     const documented = new Set(Array.from(commandHelp(lang).matchAll(/\/([a-z][a-z-]*)/g), (match) => match[1]))
-    for (const { name, aliases = [] } of publicCommands) {
-      for (const spelling of [name, ...aliases]) assert.ok(documented.has(spelling), `${lang}: /${spelling}`)
-    }
+    for (const { name } of publicCommands) assert.ok(documented.has(name), `${lang}: /${name}`)
     for (const spelling of legacy) assert.ok(!documented.has(spelling), `${lang}: /${spelling}`)
   }
 })
 
+test('会话派生只显示 /fork；帮助不把检查点面板和直接撤销混为别名', () => {
+  assert.deepEqual(commandCandidates('fork', COMMAND_NAMES).map(item => item.value), ['fork'])
+  assert.deepEqual(commandCandidates('branch', COMMAND_NAMES), [])
+  for (const lang of ['zh', 'en']) {
+    assert.equal(commandDescription('branch', lang), '')
+    assert.ok(commandDescription('fork', lang))
+    assert.doesNotMatch(commandDescription('fork', lang), /\/branch/)
+    for (const interactive of [true, false]) {
+      const help = commandHelp(lang, interactive)
+      assert.match(help, /\/fork \[(会话ID|sessionId)\]/)
+      assert.doesNotMatch(help, /\/branch\b|(?:别名|alias) \/undo/)
+    }
+  }
+})
+
+test('AC-18 中英文帮助和补全仅列主命令，没有已删除的别名说明', () => {
+  const removed = ['quit','reset','usage','permissions','bashes']
+  for (const lang of ['zh','en']) {
+    for (const name of removed) {
+      assert.equal(commandDescription(name, lang), '')
+      assert.ok(!COMMAND_NAMES.includes(name))
+    }
+    for (const interactive of [true, false]) {
+      const help = commandHelp(lang, interactive)
+      assert.doesNotMatch(help, /别名|\balias(?:es)?\b|\/(?:quit|reset|usage|permissions|bashes)\b/i)
+      for (const name of ['exit','clear','cost','allowed-tools','tasks','rules','computer-permissions'])
+        assert.ok(help.includes('/' + name), name)
+    }
+  }
+  assert.deepEqual(commandCandidates('allowed', COMMAND_NAMES).map(item => item.value), ['allowed-tools'])
+})
+
 test('0.5.4 commandCandidates 不再截断为 5', () => {
-  const names = ['help','models','permissions','rules','diff','undo','rewind','clear','new','resume','context','compact','cost','plan','exit']
+  const names = ['help','models','allowed-tools','rules','diff','undo','rewind','clear','new','resume','context','compact','cost','plan','exit']
   const all = commandCandidates('', names)
   assert.equal(all.length, names.length)
 })
 
-test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 permissions', async (t) => {
+test('0.5.4 / 菜单显示全部命令+短描述，无[命令]文案，单一 allowed-tools', async (t) => {
   const ui = await mountTty(t, { fullScreen: true, columns: 90, rows: 40, config: { model: 'fixture' }, provider: { async *stream() { yield { type: 'message_completed', finishReason: 'stop' } } } })
   await ui.send('/')
-  await ui.waitFor((f) => f.includes('/permissions') && f.includes('权限白名单'), 3000)
+  await ui.waitFor((f) => f.includes('/allowed-tools') && f.includes('权限白名单'), 3000)
   const frame = ui.last()
   assert.doesNotMatch(frame, /\[命令\]|\[cmd\]/)
-  // 别名不出现在菜单（避免 /new /reset /continue 等重复项）
-  assert.doesNotMatch(frame, /\/new\b|\/reset\b|\/continue\b|\/usage\b/)
+  assert.doesNotMatch(frame, /\/(?:reset|continue|usage|permissions|quit|bashes)\b/)
   // 向下导航可到达更多命令（超过旧的 5 条上限）
   for (let i = 0; i < 12; i++) await ui.send('\x1b[B')
-  await ui.waitFor((f) => /\/cost|\/plan|\/exit|\/memory/.test(f), 3000)
+  await ui.waitFor((f) => /\/cost|\/plan|\/exit/.test(f), 3000)
   await ui.send('\x1b')
 })
 
 test('验收期修复（m02582）：曾缺描述的命令在菜单中显示中文短描述', async (t) => {
   const ui = await mountTty(t, { fullScreen: true, columns: 90, rows: 40, config: { model: 'fixture' }, provider: { async *stream() { yield { type: 'message_completed', finishReason: 'stop' } } } })
   const cases = [
+    ['new', '开启新会话'],
+    ['fork', '派生独立会话'],
     ['init', '生成项目指令骨架'],
     ['btw', '旁路提问'],
     ['worktree', '管理隔离工作树'],

@@ -66,7 +66,7 @@ test('AC-FORK-01/AC-NAME-01 真实 Ink 命令改名、从当前和历史派生�
   await ui.waitFor((frame) => /会话标题已保存|Session title saved/.test(frame))
   assert.equal(store.summary('original').title, '项目记录')
 
-  await ui.send('/branch\r')
+  await ui.send('/fork\r')
   await ui.waitFor((frame) => /已切换至会话分支|Switched to session branch/.test(frame))
   const active = runtime.session.id
   assert.notEqual(active, 'original')

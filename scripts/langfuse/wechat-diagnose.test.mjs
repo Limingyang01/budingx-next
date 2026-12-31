@@ -82,6 +82,20 @@ test('dev keeps a private desktop report and forwards each batch to the configur
   assert.doesNotMatch(JSON.stringify(report), /secret|fixture/)
 })
 
+test('desktop report separates pending commands and safe TaskOutput metadata from model usage', () => {
+  const report = diagnosticReport([
+    row('agent.run','test'), row('tool.Computer','test'),
+    row('tool.PowerShell','test',{[prefix+'commandAutoBackgrounded']: 'true', [prefix+'commandPending']: 'true'}),
+    row('tool.TaskOutput','test',{[prefix+'commandOutcome']: 'completed', [prefix+'taskId']: 'PRIVATE_TASK'}),
+    { ...row('model.request','test'), metadata: { 'attributes.langfuse.observation.usage_details': '{"input":123,"cache_read":98}' } }
+  ], 'existing')
+  const events = report.runs[0].events
+  assert.equal(events.find(entry => entry.event === 'tool.PowerShell').commandAutoBackgrounded, true)
+  assert.equal(events.find(entry => entry.event === 'tool.TaskOutput').commandOutcome, 'completed')
+  assert.deepEqual(events.find(entry => entry.event === 'model.request').usage, { input: 123, cache_read: 98 })
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/)
+})
+
 test('older receiver exports keep the latest desktop turn, not a later scripted Read', () => {
   const data = diagnosticReport([
     row('agent.run','t'), row('model.request','t',{[prefix+'computerOffered']:'true'}),
@@ -101,6 +115,123 @@ test('an isolated live turn without desktop calls is reported explicitly', () =>
   const summary = diagnosticReport([row('agent.run','test'),row('model.request','test')],'live')
   assert.equal(summary.runs[0].desktopCalls,0)
   assert.equal(summary.runs[0].conversationAttempted,false)
+})
+
+test('desktop efficiency travels from a scripted Session through local OTLP without masking the action', async () => {
+  const { Session } = await import('../../src/tui/dist/core/session.js')
+  const { setupTracing } = await import('../../src/tui/dist/tui/runtime.js')
+  const attributes = []
+  const report = await runDiagnostic(async env => {
+    const trace = setupTracing({ sessionId: 'synthetic', env })
+    const setAttributes = trace.tracer.setAttributes.bind(trace.tracer)
+    trace.tracer.setAttributes = (handle, values) => {
+      attributes.push(values)
+      setAttributes(handle, values)
+    }
+    const input = { action: 'run', steps: [{ tool: 'computer_type_text', input: { text: 'PRIVATE_STEP' } }],
+      observeAfter: 'PRIVATE_OPTION', showDiff: true, PRIVATE_FIELD: 1 }
+    let called = false
+    const session = new Session({
+      id: 'synthetic', tracer: trace.tracer,
+      resolveSystemContext: () => 'PRIVATE_RULE',
+      resolveSnapshot: () => ({ modelId: 'm', model: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true } }),
+      approval: { request: async () => ({ outcome: 'allow', via: 'user' }) },
+      provider: { async *stream() {
+        if (!called) {
+          called = true
+          yield { type: 'text_delta', text: '' }
+          yield { type: 'thinking_delta', text: 'PRIVATE_THOUGHT' }
+          yield { type: 'tool_call_delta', index: 0, callId: 'fixture', nameDelta: 'Computer', argsDelta: JSON.stringify(input) }
+          yield { type: 'message_completed', finishReason: 'tool_calls' }
+        } else yield { type: 'message_completed', finishReason: 'stop' }
+      } },
+      tools: [{ name: 'Computer', desktopTool: true, traceActions: ['run'], describe: () => 'fixture',
+        async execute(args, owner) {
+          owner.traceToolInput?.('Computer', args)
+          owner.desktopReceipt?.({ status: 'unconfirmed' })
+          owner.desktopStage?.('engine')
+          owner.desktopVisual?.({ state: 'unchanged', repeats: 2, privateData: 'PRIVATE_FRAME' })
+          owner.desktopReceipt?.({ status: 'observed' })
+          owner.desktopEfficiencyResult?.({ mode: 'run', steps: 1, readbacks: 1, outcome: 'stopped', detail: 'PRIVATE_DETAIL',
+            stoppedIndex: 0, stoppedReason: 'target_changed', readbackMode: 'compact' })
+          return 'PRIVATE_OUTPUT'
+        } }]
+    })
+    try {
+      await new Promise(resolve => {
+        session.on(event => { if (event.type === 'turn_finalized') resolve() })
+        session.submit('synthetic')
+      })
+    } finally { session.dispose(); await trace.shutdown() }
+  })
+  const event = report.runs[0].events.find(entry => entry.event === 'tool.Computer')
+  assert.equal(event.desktopReceipt, 'unconfirmed')
+  assert.equal(event.dispatchState, 'unconfirmed')
+  assert.equal(event.outcome, 'success')
+  assert.equal(event.desktopEfficiencyMode, 'run')
+  assert.equal(event.desktopEfficiencySteps, 1)
+  assert.equal(event.desktopEfficiencyReadbacks, 1)
+  assert.equal(event.desktopEfficiencyOutcome, 'stopped')
+  assert.equal(event.desktopEfficiencyFields, 'observeAfter,showDiff,steps')
+  assert.equal(event.desktopStepKinds, 'type_text')
+  assert.equal(event.desktopFrameChange, 'unchanged')
+  assert.equal(event.desktopRepeatClicks, 2)
+  const [first, last] = report.runs[0].events.filter(entry => entry.event === 'model.request')
+  assert.equal(first.firstDeltaKind, 'thinking')
+  assert.ok(first.firstDeltaMs >= 0 && first.firstToolMs >= first.firstDeltaMs)
+  assert.equal(first.firstDeltaMs + first.afterFirstDeltaMs, first.providerDurationMs)
+  assert.ok(first.modelPrepareMs >= 0)
+  assert.equal(first.thinkingBytes, Buffer.byteLength('PRIVATE_THOUGHT'))
+  assert.equal(first.toolCount, 1)
+  assert.ok(first.desktopToolBytes > 0 && first.toolSpecBytes >= first.desktopToolBytes)
+  assert.equal(first.projectBytes, Buffer.byteLength('PRIVATE_RULE'))
+  assert.ok(first.systemBytes > first.projectBytes)
+  assert.equal(first.imageCount, 0)
+  assert.equal(first.toolResultBytes, 0)
+  assert.equal(last.toolResultBytes, Buffer.byteLength('PRIVATE_OUTPUT'))
+  assert.equal(last.firstDeltaMs, undefined)
+  assert.equal(last.afterFirstDeltaMs, undefined)
+  assert.equal(last.prefixChange, 'none')
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/)
+  assert.equal(event.desktopStoppedIndex, 0)
+  assert.equal(event.desktopStoppedReason, 'target_changed')
+  assert.equal(event.desktopReadbackMode, 'compact')
+  assert.equal(report.runs[0].events.find(entry => entry.event === 'agent.run').desktopExecutionOutcome, 'interrupted')
+  const metadata = Object.assign({}, ...attributes)
+  for (const key of ['parsedFields', 'effectiveFields', 'toolFields'])
+    assert.equal(metadata[prefix + key], 'action,observeAfter,showDiff,steps')
+  assert.equal(metadata[prefix + 'unknownFieldCount'], 1)
+  assert.doesNotMatch(JSON.stringify([attributes, report]), /PRIVATE/)
+})
+
+test('model phase counts and desktop progress reject untrusted strings, bad numbers and identifiers', () => {
+  const report = diagnosticReport([
+    { ...row('model.request','test'), metadata: { firstDeltaKind: 'PRIVATE_KIND', thinkingBytes: -4,
+      wireEffort: 'PRIVATE_EFFORT', wireBytes: 'PRIVATE_BYTES', firstDeltaMs: 5.5, prefixChange: 'PRIVATE_CHANGE' } },
+    { ...row('tool.Computer','test'), metadata: { desktopFrameChange: 'PRIVATE_STATE',
+      desktopRepeatClicks: 1.5, desktopFrameReused: 'PRIVATE_FLAG', digest: 'PRIVATE_DIGEST' } }
+  ], 'existing')
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE|firstDelta|thinkingBytes|desktopRepeatClicks/)
+})
+
+test('desktop efficiency export validates enums and counters in stored metadata and OTLP attributes', () => {
+  const report = diagnosticReport([
+    row('tool.computer_find', 'same', {
+      [prefix + 'desktopEfficiencyMode']: 'find', [prefix + 'desktopEfficiencyOutcome']: 'completed',
+      [prefix + 'desktopEfficiencySteps']: '1', [prefix + 'desktopEfficiencyReadbacks']: '0'
+    }),
+    { ...row('tool.Computer', 'same'), metadata: {
+      desktopEfficiencyMode: 'PRIVATE_MODE', desktopEfficiencyOutcome: 'PRIVATE_OUTCOME', desktopStepKinds: 'click,PRIVATE_TOOL',
+      desktopStoppedIndex: 21, desktopStoppedReason: 'PRIVATE_REASON', desktopReadbackMode: 'PRIVATE_MODE',
+      desktopEfficiencySteps: -1, desktopEfficiencyReadbacks: 2.5, parsedFields: 'PRIVATE_FIELD,action'
+    } }
+  ], 'existing')
+  const [valid, invalid] = report.runs[0].events
+  assert.equal(valid.desktopEfficiencyMode, 'find')
+  assert.equal(valid.desktopEfficiencyReadbacks, 0)
+  assert.equal(valid.desktopEfficiencySteps, 1)
+  assert.equal(valid.desktopEfficiencyOutcome, 'completed')
+  assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE|desktopEfficiency/)
 })
 
 test('isolated ingestion rejects unauthenticated requests, never opens UI and forces capture off', async () => {
@@ -212,6 +343,25 @@ test('desktop diagnostic export preserves native delivery and truncation evidenc
   assert.equal(event.dispatchState,'unknown')
   assert.equal(event.axTruncation,'depth_children')
   assert.doesNotMatch(JSON.stringify(result),/PRIVATE/)
+})
+
+test('AC16: window phases and available desktop programs are numeric or boolean only', () => {
+  const result = diagnosticReport([row('model.request','t',{
+    [prefix+'desktopRunOffered']:'true', [prefix+'desktopBatchOffered']:'false', [prefix+'desktopClickTypeOffered']:'true',
+    [prefix+'desktopObservationReady']:'false', [prefix+'private']:'private'
+  }), row('tool.Computer','t',{
+    [prefix+'action']:'observe', [prefix+'windowListMs']:'10', [prefix+'windowResolveMs']:'5', [prefix+'appApprovalMs']:'20400',
+    [prefix+'appLookupMs']:'0', [prefix+'appInventoryMs']:'201', [prefix+'appLaunchMs']:'12', [prefix+'appWindowWaitMs']:'100',
+    [prefix+'hwnd']:'6976', [prefix+'desktopRunOffered']:'private', [prefix+'inputVerifyMs']:'-1'
+  })], 'live')
+  const [model, tool] = result.runs[0].events
+  assert.equal(model.desktopRunOffered, true)
+  assert.equal(model.desktopBatchOffered, false)
+  assert.equal(model.desktopClickTypeOffered, true)
+  assert.equal(model.desktopObservationReady, false)
+  assert.deepEqual([tool.windowListMs, tool.windowResolveMs, tool.appLookupMs, tool.appInventoryMs, tool.appApprovalMs,
+    tool.appLaunchMs, tool.appWindowWaitMs], [10,5,0,201,20400,12,100])
+  assert.doesNotMatch(JSON.stringify(result), /private|6976|inputVerifyMs/)
 })
 
 test('round 12: selection and activation preserve preference, visibility and timings without handles', () => {

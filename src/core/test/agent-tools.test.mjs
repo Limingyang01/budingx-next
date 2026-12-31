@@ -98,6 +98,42 @@ function makeRegistry(overrides = {}) {
 }
 const DEFS = BUILT_IN_AGENTS
 
+test('TaskOutput queries only the current unrestricted shell registry without private metadata', async context => {
+  const registry = makeRegistry()
+  context.after(() => registry.dispose())
+  const taskId = 'task-0fa542c7-2ab8-415f-9d46-000000000001'
+  const owner = ctx({ sessionId: 'owner', permissionMode: 'full_access' })
+  const query = { background_task_id: taskId }
+  let status = { taskId, ownerSessionId: 'child', outcome: 'running', output: 'hidden partial', command: 'hidden command',
+    reason: 'hidden reason', persistedOutputPath: 'hidden path' }
+  let checks = 0
+  const [, output] = createAgentTools(registry, DEFS, (sessionId, id) => {
+    checks++
+    return sessionId === 'owner' && id === taskId ? status : undefined
+  })
+  assert.ok(output.parameters.properties.background_task_id)
+  for (const change of [{ permissionMode: 'read_only' }, { allowedToolNames: ['TaskOutput'] },
+    { sessionId: undefined }, { signal: AbortSignal.abort() }]) {
+    await assert.rejects(output.execute(query, { ...owner, ...change }))
+  }
+  await assert.rejects(output.execute({ ...query, agent_id: 'agent' }, owner))
+  await assert.rejects(output.execute({ background_task_id: '../file' }, owner))
+  assert.equal(checks, 0)
+  await assert.rejects(output.execute(query, { ...owner, sessionId: 'other' }))
+  await assert.rejects(output.execute(query, owner), /not available/)
+  status.ownerSessionId = 'owner'
+  const pending = await output.execute({ ...query, block: true, timeout: 600000 }, owner)
+  assert.match(pending, /status: running/)
+  assert.doesNotMatch(pending, /hidden|exit_code: 0/)
+  status = { ...status, outcome: 'completed', output: 'done' + 'x'.repeat(24000), exitCode: 0 }
+  const final = await output.execute({ agent_id: taskId }, owner)
+  assert.match(final, /status: completed[\s\S]*exit_code: 0[\s\S]*done/)
+  assert.ok(final.length < 17000)
+  assert.doesNotMatch(final, /hidden/)
+  status = { ...status, outcome: 'failed', exitCode: 1, output: 'failure text' }
+  await assert.rejects(output.execute(query, owner), /status: failed[\s\S]*exit_code: 1[\s\S]*failure text/)
+})
+
 test('createAgentTools 返回 Agent/TaskOutput/TaskStop，Agent 并发安全且只读', () => {
   const registry = makeRegistry()
   const tools = createAgentTools(registry, DEFS)

@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { toObservations } from './local-receiver.mjs'
-import { codeOf, metadataOf, millis, usageOf } from './observation-fields.mjs'
+import { codeOf, metadataOf, metricKeys, millis, projectEfficiency, usageOf } from './observation-fields.mjs'
 import { ensureLocalStack } from './dev-stack.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -20,13 +20,14 @@ const fields = ('action stage outcome reason originalErrorCode breakerCode dispa
   'attachmentStage filePickerState fileResolveState fileSelectionState transferStage pickerAction attachmentFileReady attachmentBlockedReason inputCheck ' +
   'engineCalled modelRequest visionMode argumentState desktopExecutionOutcome computerOffered openConversationOffered ' +
   'retryCount retryDelayMs retryClass providerDurationMs downloadState downloadCode downloadPublished ' +
-  'commandExitCode commandOutcome commandPending').split(' ')
+  'desktopInterruptions commandExitCode commandOutcome commandPending commandAutoBackgrounded').split(' ').concat(metricKeys)
 const desktop = event => event.event === 'tool.Computer' || event.event.startsWith('tool.computer_')
 
 function project(row) {
-  if (!/^(agent\.run|model\.request|tool\.(Computer|computer_[a-z_]+|Browser|Bash|PowerShell))$/.test(row.name)) return
+  if (!/^(agent\.run|model\.request|tool\.(Computer|computer_[a-z_]+|Browser|Bash|PowerShell|TaskOutput))$/.test(row.name)) return
   const data = { event: row.name, level: ['WARNING','ERROR'].includes(row.level) ? row.level : 'DEFAULT' }
   const meta = metadataOf(row)
+  if (desktop(data)) projectEfficiency(row, data)
   const code = codeOf(row.statusMessage)
   if (code) data.code = code
   for (const key of fields) {
@@ -147,7 +148,7 @@ async function selfTest(env) {
 }
 
 async function startTui(env, args = []) {
-  const child = spawn(process.execPath, ['--env-file-if-exists=.env.e2e.local','src/tui/dist/tui/cli.js', ...args], {
+  const child = spawn(process.execPath, ['--import', './scripts/local-env.mjs', 'src/tui/dist/tui/cli.js', ...args], {
     cwd: root, stdio: 'inherit', env: { ...process.env, ...env }
   })
   const [code] = await once(child,'close')

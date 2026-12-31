@@ -30,6 +30,8 @@ export type CommandOutcome = (typeof COMMAND_OUTCOMES)[number]
 
 export type CommandResult = {
   outcome: CommandOutcome
+  sourceTool?: 'Bash' | 'PowerShell'
+  ownerSessionId?: string
   /** 后台任务对应的命令文本与启动时间（/tasks 展示用）。 */
   command?: string
   startedAt?: number
@@ -91,6 +93,8 @@ export interface CommandRunner {
     context: {
       signal: AbortSignal
       cwd: string
+      blockingBudgetMs?: number
+      ownerSessionId?: string
       /** 命令真正启动后回调（含后台任务 ID），供宿主发 command_started（SP004 T5）。 */
       onStarted?(info: { taskId?: string; startedAt: number }): void
     }

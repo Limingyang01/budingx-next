@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ConfigStore } from '../dist/storage/config-store.js'
 import { CredentialStore } from '../dist/storage/credentials.js'
+import { createProfile } from '../dist/storage/profiles.js'
 import { saveModel } from '../dist/tui/model-management.js'
 
 const cli = fileURLToPath(new URL('../dist/tui/cli.js', import.meta.url))
@@ -51,6 +52,8 @@ test('help 与 version 不依赖配置，未知选项与缺模型明确报错', 
   const help = await run(['--help'])
   assert.match(help.out, /budingx/)
   assert.match(help.out, /Commands:/)
+  assert.match(help.out, /\/allowed-tools\b/)
+  assert.doesNotMatch(help.out, /\/(?:quit|reset|usage|permissions|bashes)\b/)
   assert.equal(
     (await run(['--version'])).out.trim(),
     JSON.parse(
@@ -64,6 +67,13 @@ test('help 与 version 不依赖配置，未知选项与缺模型明确报错', 
   const noModel = await run(['--prompt', 'hello'])
   assert.equal(noModel.code, 1)
   assert.match(noModel.err, /BUDINGX_MODEL/)
+})
+
+test('AC-18 管道只响应 /exit 退出；旧别名报未知命令，不再截断后续输入', async () => {
+  const result = await run([], '/quit\n/usage\n/reset\n/permissions\n/bashes\n/cost\n/exit\n/invalid\n')
+  assert.equal(result.code, 1)
+  assert.equal((result.err.match(/Unknown command/g) ?? []).length, 5)
+  assert.match(result.out, /Billed input/)
 })
 
 test('管道输入按行发送且输出无 ANSI 污染', async (t) => {
@@ -230,8 +240,7 @@ test('a fresh CLI process can select a grouped model and authenticates with the 
     modelIds: ['secondary'],
     label: '',
     apiKey: 'fixture-shared-key',
-    tools: false,
-    startupDefault: true
+    tools: false
   }, false)
   const { code, out, err } = await run([], '/model secondary\nconfirm group\n',
     { USERPROFILE: home, HOME: home }, home)
@@ -239,6 +248,51 @@ test('a fresh CLI process can select a grouped model and authenticates with the 
   assert.match(out, /shared-ok/)
   assert.deepEqual(requests, [{ model: 'secondary', auth: 'Bearer fixture-shared-key' }])
   assert.doesNotMatch(out + err, /fixture-shared-key|Orphan credentials/)
+})
+
+test('CLI 和环境变量覆盖模型后，请求与 /model 一致，显式选回档案才使用其工具', async (testContext) => {
+  const home = mkdtempSync(join(tmpdir(), 'budingx-cli-model-'))
+  const requests = []
+  const server = createServer(async (request, response) => {
+    let body = ''
+    for await (const chunk of request) body += chunk
+    const payload = JSON.parse(body)
+    requests.push({
+      model: payload.model, tools: Boolean(payload.tools?.length),
+      envKey: request.headers.authorization === 'Bearer fixture-secret'
+    })
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.end('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  })
+  server.listen(0, '127.0.0.1')
+  testContext.after(() => {
+    server.closeAllConnections()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  await once(server, 'listening')
+  const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1'
+  const profile = createProfile({ label: 'work', model: 'saved-model', baseUrl, tools: true })
+  const configStore = new ConfigStore(join(home, '.budingx', 'config.json'))
+  configStore.save({ version: 1, models: [profile], defaultModelId: profile.id })
+  const env = { HOME: home, USERPROFILE: home, BUDINGX_MODEL: 'env-model', BUDINGX_API_KEY: 'fixture-secret' }
+  const keyOnly = await run([], 'key only\n', { ...env, BUDINGX_MODEL: '' }, home)
+  assert.equal(keyOnly.code, 0, keyOnly.err)
+  assert.doesNotMatch(keyOnly.out + keyOnly.err, /fixture-secret/)
+  for (const args of [[], ['--model', 'cli-model']]) {
+    const result = await run(args, '/model\nfirst\n/model work\n/model\nsecond\n', env, home)
+    assert.equal(result.code, 0, result.err)
+    assert.ok(result.out.includes('Model: ' + (args[1] ?? 'env-model')))
+    assert.match(result.out, /Model: saved-model/)
+    assert.doesNotMatch(result.out + result.err, /fixture-secret/)
+  }
+  assert.deepEqual(requests, [
+    { model: 'saved-model', tools: true, envKey: true },
+    { model: 'env-model', tools: false, envKey: true },
+    { model: 'saved-model', tools: true, envKey: false },
+    { model: 'cli-model', tools: false, envKey: true },
+    { model: 'saved-model', tools: true, envKey: false }
+  ])
 })
 
 async function resumeFixture(t, onTrace) {

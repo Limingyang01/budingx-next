@@ -1362,6 +1362,8 @@ const HIDDEN_TEXT_UNCONFIRMED = 'The background action was sent, but the text ch
 async function runBackend(action, args = {}, timeoutMs = 30000, request) { return runBackendOn(undefined, action, args, timeoutMs, request); }
 // runBackend with the desktop chosen by the caller (else by deskFor).
 async function runBackendOn(desk, action, args = {}, timeoutMs = 30000, request) {
+  if (action === 'set_background_value')
+    return runBackendOnce(action, { ...args, activate: false, _wcuQuiet: true }, timeoutMs, request, true);
   desk ??= await deskFor(action, args);
   if (desk === 'background' && !hasWindowTarget(args) && !HIDDEN_FREE.has(action) && action !== 'launch_app' && followsHidden()) args = { ...args, nativeWindowHandle: lastWindow.handle };
   if (desk === 'current' && !backgroundDesktop) args = modeArgs(action, args, workMode());
@@ -1636,6 +1638,15 @@ async function callTool(name, args, request) {
     }
   }
   if (!allowedTools.has(name) && TOOL_NAMES.includes(shortName)) throw new Error('TOOL_DISABLED_IN_SETTINGS: This tool is disabled by the user in Settings > Computer Use (设置 > 电脑操控 in the Chinese interface).');
+  const backgroundValue = args._budingxBackgroundValue === true;
+  if (backgroundValue) {
+    if (shortName !== 'set_value' || args.fallbackType !== false ||
+        typeof args.elementId !== 'string' || !/^uia:rt:-?\d+(?:--?\d+)+$/.test(args.elementId) ||
+        Object.keys(args).some(key => !['nativeWindowHandle','processId','elementId','value','fallbackType','_budingxBackgroundValue'].includes(key)))
+      throw Error('BUDINGX_SCOPE_DENIED');
+    const { _budingxBackgroundValue, ...plain } = args;
+    args = plain;
+  }
   // Desktop-only build: no direct launches, workflows or implicit desktop targets.
   if (['batch','launch_app','list_windows'].includes(shortName) || args.scope === 'desktop' ||
       args.captureWindow === false || args.activate === true || args.browserTab !== undefined ||
@@ -1736,7 +1747,7 @@ async function callTool(name, args, request) {
     case "windows_computer_use_invoke":
       return backendText("invoke", args, undefined, request);
     case "windows_computer_use_set_value":
-      return backendText("set_value", args, undefined, request);
+      return backendText(backgroundValue ? "set_background_value" : "set_value", args, undefined, request);
     case "windows_computer_use_activate_window":
       return backendText("activate_window", args, undefined, request);
     case "windows_computer_use_wait":

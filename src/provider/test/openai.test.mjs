@@ -274,6 +274,53 @@ test('流式请求显式索要用量并在完成事件里带回 usage', async (t
   assert.deepEqual(completed.usage, { inputTokens: 11, outputTokens: 7 })
 })
 
+test('request metrics count compatibility sends, actual effort and body bytes without serializing diagnostics', async context => {
+  const bodies = []
+  const baseUrl = await withServer(context, async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    bodies.push(raw)
+    if (bodies.length <= 2) { res.writeHead(400); res.end(); return }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.end(sse({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }))
+  })
+  const provider = createOpenAiProvider({ baseUrl, limits: { maxAttempts: 1 } })
+  const diagnostics = {}
+  const messages = [{ role: 'user', content: 'PRIVATE_INPUT' }]
+  await collect(provider, { model: 'MiniMax-M3.1-Flash', messages, reasoningEffort: 'high', diagnostics })
+  assert.equal(JSON.parse(bodies[0]).reasoning_effort, 'high')
+  assert.equal(diagnostics.httpAttempts, 3)
+  assert.equal(diagnostics.wireEffort, 'omitted')
+  assert.equal(diagnostics.wireBytes, Buffer.byteLength(bodies[2]))
+  assert.ok(diagnostics.responseHeadersMs >= 0)
+  assert.doesNotMatch(JSON.stringify(diagnostics), /PRIVATE|https?:/)
+  assert.doesNotMatch(bodies.join(''), /diagnostics|wireEffort|httpAttempts/)
+  const defaults = {}
+  await collect(provider, { model: 'MiniMax-M3.1-Flash', messages, diagnostics: defaults })
+  assert.equal(JSON.parse(bodies.at(-1)).reasoning_effort, 'medium')
+  assert.equal(defaults.wireEffort, 'medium')
+  assert.equal(defaults.httpAttempts, 1)
+})
+
+test('AC16: explicit effort rejection keeps usage and does not trigger an extra streaming retry', async () => {
+  const bodies = []
+  const provider = createOpenAiProvider({ baseUrl: 'http://localhost', fetchImpl: async (_, init) => {
+    const body = JSON.parse(init.body)
+    bodies.push(body)
+    if (body.reasoning_effort) return Response.json({ error: { param: 'reasoning_effort', message: 'unsupported' } }, { status: 400 })
+    const usage = body.stream_options?.include_usage ? { prompt_tokens: 100, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 90 } } : undefined
+    return new Response(sse({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }], usage }), {
+      headers: { 'content-type': 'text/event-stream' }
+    })
+  } })
+  const diagnostics = {}
+  const events = await collect(provider, { model: 'm', messages: [], reasoningEffort: 'medium', diagnostics })
+  assert.equal(diagnostics.httpAttempts, 2)
+  assert.equal(diagnostics.wireEffort, 'omitted')
+  assert.deepEqual(bodies[1].stream_options, { include_usage: true })
+  assert.equal(events.find(event => event.type === 'message_completed').usage.cacheReadTokens, 90)
+})
+
 test('端点拒绝 stream_options 时去掉该字段重试一次', async (t) => {
   const bodies = []
   const baseUrl = await withServer(t, async (req, res) => {
@@ -538,7 +585,7 @@ test('MiniMax Flash probe reserves room for reasoning and actually checks tool c
   assert.equal(result.supportsTools, true)
   assert.equal(calls.length, 2)
   assert.ok(calls.every(({ url, body }) =>
-    url === 'https://api.minimax.cn/v1/chat/completions' && body.reasoning_effort === 'low' && !('max_tokens' in body)))
+    url === 'https://api.minimax.cn/v1/chat/completions' && body.reasoning_effort === 'medium' && !('max_tokens' in body)))
 })
 
 test('a dialect-compatible MiniMax probe recognizes a reasoning-only exhausted response', async () => {

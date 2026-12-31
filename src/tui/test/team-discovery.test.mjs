@@ -55,7 +55,9 @@ async function setup(t) {
       mode: 'full_access',
       provider,
       configStore: {
-        load: () => ({ models: [{ id: 'tool-fixture', model: 'fixture', capabilities: { tools: true } }] })
+        load: () => ({ models: [
+          { id: 'tool-fixture', model: 'fixture', baseUrl: 'http://localhost', capabilities: { tools: true } }
+        ] })
       },
       getConfig: () => ({
         profileId: 'tool-fixture',

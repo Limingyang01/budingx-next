@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { discoverModelMetadata, discoverModels, probe } from '../provider/openai.js'
+import { discoverModelMetadata, discoverModels } from '../provider/openai.js'
 import {
-  createProfile, normalizeBaseUrl, profileCredentialBinding, profileCredentialRef,
-  startupProfile, updateProfile
+  createProfile, mergeSources, normalizeBaseUrl, profileCredentialBinding, profileCredentialRef,
+  startupProfile, updateProfile, type ResolvedConfig
 } from '../storage/profiles.js'
 import type { CredentialsFile } from '../storage/credentials.js'
 import type { ConfigFile, ModelProfile } from '../storage/config-store.js'
 import type { CommandContext } from './commands.js'
 
 type Stores = Pick<CommandContext, 'configStore' | 'credentialStore' | 'getConfig' | 'setConfig'>
+type SessionModelConfig = ResolvedConfig & { apiKeyFromEnv?: boolean }
 
 const QWEN_PAY_AS_YOU_GO = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
 const QWEN_TOKEN_PLAN = 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'
@@ -29,7 +30,6 @@ export const providerTemplates: { name: string; baseUrl: string; suggested?: str
 
 export type ModelDraft = {
   id?: string
-  attachTo?: string
   modelIds?: string[]
   updatedAt?: string
   label: string
@@ -37,7 +37,6 @@ export type ModelDraft = {
   model: string
   apiKey: string
   tools: boolean
-  startupDefault: boolean
   /**
    * SP009 0.9.1 LC-02：用户填写的自定义上下文窗口（token）。
    * 空字符串＝自动解析（环境变量 → 档案 → 服务端元数据 → 默认）。
@@ -49,16 +48,85 @@ export type ModelDraft = {
   discoveredContextWindows?: Record<string, number>
 }
 
-export function selectProfile(stores: Stores, profile: ModelProfile) {
-  const apiKey = stores.credentialStore.get(profileCredentialRef(profile), profileCredentialBinding(profile)) ?? ''
-  stores.setConfig({
-    ...stores.getConfig(),
+function profileConfig(profile: ModelProfile, credentialStore?: Stores['credentialStore']) {
+  return {
     baseUrl: profile.baseUrl,
     model: profile.model,
-    apiKey,
+    apiKey: credentialStore?.get(profileCredentialRef(profile), profileCredentialBinding(profile)) ?? '',
     profileId: profile.id,
-    source: 'file'
+    protocol: profile.protocol,
+    vision: profile.capabilities.vision
+  }
+}
+
+function sameEndpoint(saved: string, current: string): boolean {
+  if (saved === current) return true
+  try {
+    return normalizeBaseUrl(saved) === normalizeBaseUrl(current)
+  } catch {
+    return false
+  }
+}
+
+function matchesProfile(profile: ModelProfile, config: ResolvedConfig): boolean {
+  return profile.id === config.profileId && profile.model === config.model && sameEndpoint(profile.baseUrl, config.baseUrl)
+}
+
+export function activeProfile(file: ConfigFile, config: ResolvedConfig): ModelProfile | undefined {
+  return file.models.find(profile => matchesProfile(profile, config))
+}
+
+export function uniqueModelMatch(file: ConfigFile, config: ResolvedConfig): ModelProfile | undefined {
+  const matches = file.models.filter(profile => profile.model === config.model &&
+    (profile.protocol ?? 'openai') === (config.protocol ?? 'openai') && sameEndpoint(profile.baseUrl, config.baseUrl))
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+export function resolveStartupConfig(
+  stored: ConfigFile,
+  credentialStore: Stores['credentialStore'],
+  args: string[],
+  env: NodeJS.ProcessEnv
+): SessionModelConfig {
+  const profile = startupProfile(stored)
+  const file = profile && profileConfig(profile, env.BUDINGX_API_KEY ? undefined : credentialStore)
+  const config: SessionModelConfig = mergeSources({ args, env, file })
+  if (!profile) return config
+  if (matchesProfile(profile, config)) {
+    if (env.BUDINGX_API_KEY) config.apiKeyFromEnv = true
+    return config
+  }
+  delete config.profileId
+  delete config.vision
+  if (!sameEndpoint(profile.baseUrl, config.baseUrl)) {
+    config.apiKey = env.BUDINGX_API_KEY ?? ''
+    delete config.protocol
+  }
+  return config
+}
+
+function selectionConfig(stores: Stores, profile: ModelProfile): SessionModelConfig {
+  const current: SessionModelConfig = stores.getConfig()
+  const keepEnvKey = current.apiKeyFromEnv && matchesProfile(profile, current)
+  const selected = profileConfig(profile, keepEnvKey ? undefined : stores.credentialStore)
+  return {
+    ...current,
+    ...selected,
+    apiKey: keepEnvKey ? current.apiKey : selected.apiKey,
+    apiKeyFromEnv: keepEnvKey,
+    source: keepEnvKey ? current.source : 'file'
+  }
+}
+
+export function selectProfile(stores: Stores, profile: ModelProfile) {
+  const next = selectionConfig(stores, profile)
+  stores.configStore.update(file => {
+    const latest = activeProfile(file, next)
+    if (!latest || latest.updatedAt !== profile.updatedAt || profileCredentialRef(latest) !== profileCredentialRef(profile))
+      throw new Error('Profile changed; reopen it before selecting')
+    file.defaultModelId = latest.id
   })
+  stores.setConfig(next)
 }
 
 function checkedKey(key: string): string {
@@ -84,16 +152,13 @@ function parseContextWindowInput(value: string | undefined): number | null | und
   return parsed
 }
 
-export function draftConnection(stores: Stores, draft: ModelDraft) {
+function draftConnection(stores: Stores, draft: ModelDraft) {
   const baseUrl = normalizeBaseUrl(draft.baseUrl.trim())
-  const refId = draft.id ?? draft.attachTo
-  const profile = refId ? stores.configStore.load().models.find((item) => item.id === refId) : undefined
-  if (draft.attachTo && profile?.baseUrl !== baseUrl) throw new Error('Use the saved provider endpoint')
-  const model = draft.model.trim()
+  const profile = draft.id ? stores.configStore.load().models.find((item) => item.id === draft.id) : undefined
   const apiKey = checkedKey(draft.apiKey)
     || (profile ? stores.credentialStore.get(profileCredentialRef(profile), profileCredentialBinding(profile, baseUrl)) : undefined)
     || ''
-  return { baseUrl, model, apiKey }
+  return { baseUrl, apiKey }
 }
 
 export async function loadModelIds(ctx: CommandContext, draft: ModelDraft, signal: AbortSignal) {
@@ -151,14 +216,6 @@ async function discoverContextWindows(
   }
 }
 
-export async function testProfile(ctx: CommandContext, draft: ModelDraft, signal: AbortSignal) {
-  const connection = draftConnection(ctx, draft)
-  if (!connection.model || connection.model.length > 256 || /[\x00-\x1f\x7f]/.test(connection.model)) {
-    throw new Error('Enter a valid model ID first')
-  }
-  return (ctx.probe ?? probe)(connection, { signal, tools: draft.tools })
-}
-
 function nextLabel(model: string, names: Set<string>): string {
   const label = model.slice(0, 64)
   if (!names.has(label)) return label
@@ -190,21 +247,16 @@ function persistProfiles(
 
 export function saveModel(stores: Stores, draft: ModelDraft, use: boolean): ModelProfile {
   const file = stores.configStore.load()
-  const priorDefault = startupProfile(file)?.id
-  const targetId = draft.id ?? draft.attachTo
-  const anchor = targetId ? file.models.find((model) => model.id === targetId) : undefined
-  if (targetId && !anchor) throw new Error('Model profile no longer exists')
-  if (anchor && draft.updatedAt && anchor.updatedAt !== draft.updatedAt) throw new Error('Profile changed; reopen it before saving')
-  const old = draft.id ? anchor : undefined
+  const firstSave = file.models.length === 0
+  const activeId = activeProfile(file, stores.getConfig())?.id
+  const old = draft.id ? file.models.find((model) => model.id === draft.id) : undefined
+  if (draft.id && !old) throw new Error('Model profile no longer exists')
+  if (old && draft.updatedAt && old.updatedAt !== draft.updatedAt) throw new Error('Profile changed; reopen it before saving')
+  if (old && draft.modelIds?.length) throw new Error('Only new profiles support multiple model IDs')
   const baseUrl = normalizeBaseUrl(draft.baseUrl.trim())
-  if (draft.attachTo && baseUrl !== anchor?.baseUrl) {
-    throw new Error('Adding to a provider configuration requires its saved endpoint')
-  }
-
-  const oldRef = anchor ? profileCredentialRef(anchor) : undefined
-  const grouped = anchor && oldRef !== anchor.id
-  const members = anchor ? file.models.filter((item) => profileCredentialRef(item) === oldRef) : []
-  if (grouped && members.some((member) => member.baseUrl !== anchor.baseUrl)) {
+  const oldRef = old ? profileCredentialRef(old) : undefined
+  const members = old ? file.models.filter((item) => profileCredentialRef(item) === oldRef) : []
+  if (old && members.some((member) => member.baseUrl !== old.baseUrl)) {
     throw new Error('Shared provider configuration has inconsistent endpoints')
   }
   const sameModel = new Map(members.map((item) => [item.model, item]))
@@ -217,8 +269,7 @@ export function saveModel(stores: Stores, draft: ModelDraft, use: boolean): Mode
   const alreadyExists = sameModel.get(primaryModel)
   if (old && alreadyExists && alreadyExists.id !== old.id) throw new Error('This model already belongs to the provider configuration')
   const input = { baseUrl, model: primaryModel, label, tools: draft.tools }
-  const existingPrimary = draft.attachTo ? alreadyExists : undefined
-  if (!existingPrimary && names.has(label)) throw new Error('A profile with that label already exists')
+  if (names.has(label)) throw new Error('A profile with that label already exists')
   // SP009 0.9.1 LC-01/02：自定义窗口优先，其次服务端发现值，最后沿用档案现值。
   const customWindow = parseContextWindowInput(draft.contextWindow)
   const discovered = draft.discoveredContextWindows ?? {}
@@ -227,7 +278,7 @@ export function saveModel(stores: Stores, draft: ModelDraft, use: boolean): Mode
     : (discovered[primaryModel] ?? old?.contextWindow)
   const primary = old
     ? updateProfile(old, { ...input, contextWindow: primaryWindow })
-    : existingPrimary ?? createProfile({ ...input, contextWindow: primaryWindow ?? undefined })
+    : createProfile({ ...input, contextWindow: primaryWindow ?? undefined })
   names.add(primary.label)
 
   const additions: ModelProfile[] = []
@@ -242,7 +293,7 @@ export function saveModel(stores: Stores, draft: ModelDraft, use: boolean): Mode
   const affected = new Map(members.map((item) => [item.id, item]))
   affected.set(primary.id, primary)
   for (const item of additions) affected.set(item.id, item)
-  const ref = grouped && oldRef ? oldRef : affected.size > 1 ? 'group:' + randomUUID() : primary.id
+  const ref = oldRef ?? (affected.size > 1 ? 'group:' + randomUUID() : primary.id)
   const key = checkedKey(draft.apiKey)
   const stamp = new Date().toISOString()
   const next = Array.from(affected.values(), (item) => ({
@@ -258,32 +309,23 @@ export function saveModel(stores: Stores, draft: ModelDraft, use: boolean): Mode
     ...file.models.map((item) => updated.get(item.id) ?? item),
     ...next.filter((item) => !existing.has(item.id))
   ]
-  if (draft.startupDefault) file.defaultModelId = saved.id
-  else if (!draft.attachTo && (priorDefault === saved.id || file.models.length === 1)) file.defaultModelId = null
+  if (use) file.defaultModelId = saved.id
+  else if (firstSave) file.defaultModelId = null
 
   const binding = profileCredentialBinding(saved)
-  const oldBinding = anchor ? profileCredentialBinding(anchor) : undefined
-  const refChanged = Boolean(oldRef && oldRef !== ref)
-  const bindingChanged = Boolean(oldBinding && oldBinding !== binding)
-  const copyKey = refChanged && anchor?.baseUrl === baseUrl
-  persistProfiles(stores, file, key || refChanged || bindingChanged ? (credentials) => {
-    // Only migrate an existing key when explicitly grouping the exact same endpoint.
-    const inherited = copyKey && oldRef && credentials.hosts?.[oldRef] === oldBinding
-      ? credentials.keys[oldRef] : ''
-    if (oldRef && (refChanged || bindingChanged)) {
-      delete credentials.keys[oldRef]
-      if (credentials.hosts) delete credentials.hosts[oldRef]
+  const bindingChanged = old && profileCredentialBinding(old) !== binding
+  persistProfiles(stores, file, key || bindingChanged ? (credentials) => {
+    if (bindingChanged) {
+      delete credentials.keys[ref]
+      if (credentials.hosts) delete credentials.hosts[ref]
     }
-    const nextKey = key || inherited
-    if (nextKey) {
-      credentials.keys[ref] = nextKey
+    if (key) {
+      credentials.keys[ref] = key
       credentials.hosts = { ...credentials.hosts, [ref]: binding }
     }
   } : undefined)
-  const activeId = stores.getConfig().profileId
-  const active = activeId ? updated.get(activeId) : undefined
-  if (use) selectProfile(stores, saved)
-  else if (active) selectProfile(stores, active)
+  const active = use ? saved : activeId ? updated.get(activeId) : undefined
+  if (active) stores.setConfig(selectionConfig(stores, active))
   return saved
 }
 
@@ -294,7 +336,7 @@ export function removeModel(stores: Stores, id: string, replacementId?: string) 
   const remaining = file.models.filter((model) => model.id !== id)
   const replacement = remaining.find((model) => model.id === replacementId)
   if (replacementId && !replacement) throw new Error('Replacement profile no longer exists')
-  const wasActive = stores.getConfig().profileId === id
+  const wasActive = activeProfile(file, stores.getConfig())?.id === id
   if (startupProfile(file)?.id === id) file.defaultModelId = replacement?.id ?? null
   file.models = remaining
   const ref = profileCredentialRef(profile)
@@ -304,7 +346,9 @@ export function removeModel(stores: Stores, id: string, replacementId?: string) 
     if (credentials.hosts) delete credentials.hosts[ref]
   })
   if (wasActive) {
-    if (replacement) selectProfile(stores, replacement)
-    else stores.setConfig({ ...stores.getConfig(), profileId: undefined, model: '', apiKey: '' })
+    if (replacement) stores.setConfig(selectionConfig(stores, replacement))
+    else stores.setConfig({
+      ...stores.getConfig(), profileId: undefined, model: '', apiKey: '', protocol: undefined, vision: undefined
+    })
   }
 }

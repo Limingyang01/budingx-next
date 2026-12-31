@@ -8,7 +8,7 @@ import { runCommand } from '../dist/tui/commands.js'
 const ALL = [
   'help', 'exit', 'clear', 'config', 'models', 'model', 'permission', 'rules',
   'diff', 'undo', 'rewind', 'denials', 'sessions', 'resume', 'continue',
-  'context', 'compact', 'cost', 'plan', 'permissions', 'memory', 'effort'
+  'context', 'compact', 'cost', 'plan', 'allowed-tools', 'effort'
 ]
 
 function baseCtx(extra = {}) {
@@ -40,16 +40,38 @@ test('CMD-01 解析 /命令 与参数，未知名返回 undefined', () => {
   assert.equal(registry.resolve('not-a-command'), undefined)
 })
 
-test('CMD-02 别名解析到正式命令，正式名优先', () => {
+test('AC-18 内置命令只注册主名称，移除的拼写不再触发退出、清空、面板或统计', async () => {
   const registry = getDefaultRegistry()
-  assert.equal(registry.resolve('/quit').definition.name, 'exit')
-  assert.equal(registry.resolve('/quit').alias, true)
-  assert.equal(registry.resolve('/new').definition.name, 'clear')
-  assert.equal(registry.resolve('/reset').definition.name, 'clear')
-  assert.equal(registry.resolve('/usage').definition.name, 'cost')
-  assert.equal(registry.resolve('/allowed-tools').definition.name, 'permissions')
-  assert.equal(registry.resolve('/clear').definition.name, 'clear')
-  assert.equal(registry.resolve('/clear').alias, false)
+  assert.deepEqual(registry.list({ includeHidden: true }).flatMap(entry => entry.aliases ?? []), [])
+  for (const name of ['exit','clear','cost','allowed-tools','tasks','new','permission','rules','computer-permissions']) {
+    const resolved = registry.resolve('/' + name)
+    assert.equal(resolved.definition.name, name)
+    assert.equal(resolved.alias, false)
+  }
+  let effects = 0
+  const context = baseCtx({ skills: [], session: { clearHistory() { effects++ } }, exit() { effects++ } })
+  for (const name of ['quit','reset','usage','permissions','bashes']) {
+    assert.equal(registry.get(name), undefined)
+    assert.equal(registry.resolve('/' + name.toUpperCase() + ' extra'), undefined)
+    assert.match((await runCommand('/' + name, context)).error, /未知命令/)
+  }
+  assert.equal(effects, 0)
+})
+
+test('/fork 是唯一内置派生命令，/branch 不再解析或调用会话派生', async () => {
+  const registry = getDefaultRegistry()
+  assert.equal(registry.resolve('/fork').definition.name, 'fork')
+  assert.equal(registry.resolve('/FORK original').alias, false)
+  assert.equal(registry.get('branch'), undefined)
+  assert.equal(registry.resolve('/BRANCH original'), undefined)
+  const calls = []
+  const context = baseCtx({ interactive: false, skills: [], sessions: {
+    fork(source) { calls.push(source); return { ok: true, sessionId: 'copy' } }
+  } })
+  assert.match((await runCommand('/branch original', context)).error, /未知命令/)
+  assert.match((await runCommand('/fork', context)).message, /copy/)
+  assert.match((await runCommand('/fork original', context)).message, /copy/)
+  assert.deepEqual(calls, [undefined, 'original'])
 })
 
 test('CMD-02 重名与别名冲突注册直接抛错', () => {
@@ -92,8 +114,8 @@ test('CMD-12 注册表覆盖既有命令与新增命令且可直接解析', () =
     assert.ok(registry.get(name), `missing /${name}`)
     assert.ok(listed.has(name), `/${name} 未列出`)
   }
-  for (const name of ['branch', 'rename']) assert.ok(listed.has(name))
-  assert.equal(listed.size, ALL.length + EXTENDED.length + 2)
+  for (const name of ['fork', 'rename', 'new']) assert.ok(listed.has(name))
+  assert.equal(listed.size, ALL.length + EXTENDED.length + 3)
 })
 
 test('CMD-12 runCommand 委派注册表后行为不变（清理/退出/配置/帮助/未知）', async () => {
@@ -101,7 +123,7 @@ test('CMD-12 runCommand 委派注册表后行为不变（清理/退出/配置/�
   assert.match((await runCommand('/clear', cleared)).message, /会话已清空/)
   const exited = { called: false, ...baseCtx() }
   exited.exit = () => { exited.called = true }
-  const exitOut = await runCommand('/quit', exited)
+  const exitOut = await runCommand('/exit', exited)
   assert.equal(exitOut.exit, true)
   assert.equal(exited.called, true)
   assert.match((await runCommand('/config', baseCtx())).message, /端点：b/)
@@ -118,7 +140,7 @@ test('CMD-12 runCommand 保留宿主副作用（面板/退出码形状）', asyn
   assert.equal((await runCommand('/context', baseCtx())).openContext, true)
   assert.equal((await runCommand('/models', baseCtx())).openModels, true)
   assert.equal((await runCommand('/effort', baseCtx())).openEffort, true)
-  assert.equal((await runCommand('/permissions', baseCtx({ permission: perm }))).openRules, true)
+  assert.equal((await runCommand('/allowed-tools', baseCtx({ permission: perm }))).openRules, true)
   assert.equal((await runCommand('/rewind', baseCtx())).openRewind, true)
   assert.equal((await runCommand('/config extra', baseCtx())).handled, true)
 })

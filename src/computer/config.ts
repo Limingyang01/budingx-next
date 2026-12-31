@@ -6,6 +6,7 @@ import { writeJsonAtomic, writeTextAtomic } from '../storage/atomic.js'
 import { ensurePrivateDirectory } from '../storage/private-file.js'
 import { dataRoot } from '../storage/paths.js'
 import { withConfigFileLock } from '../storage/config-store.js'
+import { DEFAULT_BATCH_LIMIT, isBatchLimit } from './efficiency.js'
 
 export const DESKTOP_TURN_STEPS = 120
 export const DESKTOP_TURN_MS = 15 * 60_000
@@ -19,6 +20,7 @@ export type ComputerAppGrant = {
 export type ComputerConfig = {
   schemaVersion: 1
   enabled: boolean
+  batchLimit: number
   allowedApps: ComputerAppGrant[]
   applicationPermissions: { path: string; enabled: boolean; name?: string; localIdentity?: string }[]
   deniedApps: string[]
@@ -43,6 +45,7 @@ export function defaultComputerConfig(): ComputerConfig {
   return {
     schemaVersion: 1,
     enabled: false,
+    batchLimit: DEFAULT_BATCH_LIMIT,
     allowedApps: [],
     applicationPermissions: [],
     deniedApps: [],
@@ -100,6 +103,8 @@ function parseConfig(raw: Record<string, unknown>, warnings: string[]): Computer
   }
   if (typeof raw.enabled === 'boolean') config.enabled = raw.enabled
   else if (raw.enabled !== undefined) warnings.push('computer.json enabled 不是布尔值，已用默认值')
+  if (isBatchLimit(raw.batchLimit)) config.batchLimit = raw.batchLimit
+  else if (raw.batchLimit !== undefined) warnings.push('computer.json batchLimit 必须是 2–20 的整数，已用默认值')
 
   if (raw.allowedApps !== undefined) {
     if (!Array.isArray(raw.allowedApps)) {
@@ -193,6 +198,7 @@ export function saveComputerConfig(
     ...raw,
     schemaVersion: 1,
     enabled: config.enabled,
+    batchLimit: isBatchLimit(config.batchLimit) ? config.batchLimit : DEFAULT_BATCH_LIMIT,
     allowedApps: config.allowedApps.map(app => ({
       ...oldApps.find(old => old.id === app.id && (old.kind === 'aumid' ? 'aumid' : 'exe') === app.kind), ...app
     })),

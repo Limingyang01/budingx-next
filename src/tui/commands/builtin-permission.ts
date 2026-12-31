@@ -2,7 +2,6 @@
 import type { CommandRegistry } from './registry.js'
 import {
   denialsCommand,
-  memoryCommand,
   permissionCommand,
   planCommand,
   rulesCommand
@@ -37,8 +36,7 @@ export function registerPermissionCommands(registry: CommandRegistry): void {
   })
 
   registry.register({
-    name: 'permissions',
-    aliases: ['allowed-tools'],
+    name: 'allowed-tools',
     kind: 'local-jsx',
     summary: '权限白名单面板',
     supportsNonInteractive: true,
@@ -70,13 +68,4 @@ export function registerPermissionCommands(registry: CommandRegistry): void {
     }
   })
 
-  registry.register({
-    name: 'memory',
-    kind: 'local',
-    summary: '查看或写入项目/会话记忆',
-    supportsNonInteractive: true,
-    async run(args, context) {
-      return outcomeResult(memoryCommand(args, context, pickFor(context)))
-    }
-  })
 }

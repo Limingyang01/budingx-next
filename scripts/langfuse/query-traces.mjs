@@ -9,7 +9,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { metadataOf, codeOf, millis, usageOf } from './observation-fields.mjs'
+import { metadataOf, codeOf, millis, projectEfficiency, usageOf } from './observation-fields.mjs'
 import { parseEnv } from 'node:util'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -76,12 +76,15 @@ export async function fetchObservations(config, { traceId, limit = 200, diagnost
 }
 
 export function toolDiagnostics(observations) {
-  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser|PowerShell|Bash|Read)$/.test(o.name))
+  return observations.filter(o => /^tool\.(Computer|computer_[a-z_]+|Browser|PowerShell|Bash|Read|TaskOutput)$/.test(o.name))
     .sort((a, b) => millis(a.startTime) - millis(b.startTime))
-    .map(o => ({
-      traceId: o.traceId, start: o.startTime, tool: o.name.slice(5), level: o.level,
-      ...(codeOf(o.statusMessage) ? {code:o.statusMessage} : {}), ...metadataOf(o)
-    }))
+    .map(row => {
+      const metadata = metadataOf(row)
+      if (row.name === 'tool.Computer' || row.name.startsWith('tool.computer_')) projectEfficiency(row, metadata)
+      const code = codeOf(row.statusMessage)
+      return { traceId: row.traceId, start: row.startTime, tool: row.name.slice(5), level: row.level,
+        ...(code ? { code } : {}), ...metadata }
+    })
 }
 
 export function observationDiagnostics(observations) {

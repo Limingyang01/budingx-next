@@ -36,7 +36,25 @@ export type TransferDiagnostics = {
   transferStage?: 'resolve' | 'open_entry' | 'picker' | 'selected' | 'verify' | 'send' | 'unknown'
 }
 
+export type ComputerMode = 'normal' | 'auto' | 'dry-run'
+
+export type DesktopEfficiencyResult = {
+  mode: 'run' | 'auto_readback' | 'explicit_readback' | 'batch' | 'find'
+  steps: number
+  readbacks: number
+  outcome: 'completed' | 'stopped' | 'failed'
+  stoppedReason?: string
+  stoppedIndex?: number
+  readbackMode?: 'compact' | 'full' | 'screenshot'
+  automaticReadback?: boolean
+}
+
 export type ToolContext = {
+  computerMode?: ComputerMode
+  desktopEfficiency?: boolean
+  desktopCommand?: boolean
+  desktopEfficiencyResult?(result: DesktopEfficiencyResult): void
+  desktopVisual?(result: { state: 'changed' | 'unchanged' | 'blocked'; repeats: number }): void
   downloadReceipt?(receipt: {
     source: 'blob' | 'http' | 'direct' | 'unknown' | 'desktop'
     state: 'completed' | 'failed' | 'cancelled' | 'timeout' | 'pending' | 'armed' | 'triggered' | 'waiting' | 'dispatched' | 'downloading' | 'validating' | 'publishing' | 'unconfirmed'
@@ -65,6 +83,7 @@ export type ToolContext = {
   desktopStage?(stage: 'window_check' | 'validation' | 'protection' | 'engine' | 'postcheck' | 'activation'): void
   /** An authorized observation was validated, not just requested. */
   desktopObserved?(): void
+  desktopObservationState?(state: 'ready' | 'incomplete' | 'invalid'): void
   /** One validated read-only frame after an uncertain action. Never replay the action. */
   desktopRecoveryFrame?(image: ToolImage): boolean
   desktopRecovery?(kind: 'fresh_frame' | 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot' |
@@ -74,9 +93,10 @@ export type ToolContext = {
   desktopCheck?(phase: 'submitted' | 'receipt' | 'local-match' | 'no-evidence' | 'no-vision' | 'recheck'): void
   /** Metadata-only desktop action receipt; never includes input text or screen content. */
   desktopEvidence?(result: unknown): void
-  desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown' }): void
+  desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown'; windowChanged?: boolean }): void
   desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' |
-    'snapshotEngine' | 'recipientCheck' | 'attachmentDispatch', ms: number): void
+    'snapshotEngine' | 'recipientCheck' | 'attachmentDispatch' | 'windowList' | 'windowResolve' | 'appLookup' |
+    'appInventory' | 'appApproval' | 'appLaunch' | 'appWindowWait' | 'inputVerify', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string
   sessionId?: string

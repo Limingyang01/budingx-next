@@ -24,6 +24,7 @@ export type ComputerPermissionsPanelController = {
   readonly revision?: number
   readonly hasApplications?: boolean
   mentionsApplication?(text: string): boolean
+  grantedApplications?(): ComputerApplication[]
   onRevoke?(listener: () => void): () => void
   setEnabled(enabled: boolean): Promise<void>
   list(scope?: 'granted'): Promise<{

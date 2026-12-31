@@ -7,11 +7,12 @@ import { cacheHitLabel } from '../../tui/dist/tui/render/footer.js'
 import { costCommand } from '../../tui/dist/tui/commands.js'
 
 test('PC-03: footer label shows two-decimal hit rate only with cache data', () => {
-  assert.equal(cacheHitLabel({ inputTokens: 400, cacheReadTokens: 800 }, true), '缓存命中 66.67%')
-  assert.equal(cacheHitLabel({ inputTokens: 400, cacheReadTokens: 800 }, false), 'Cache hit 66.67%')
+  assert.equal(cacheHitLabel({ inputTokens: 400, cacheReadTokens: 800 }, true), '单次缓存命中 66.67%')
+  assert.equal(cacheHitLabel({ inputTokens: 400, cacheReadTokens: 800 }, false), 'Cache hit 66.67% (last)')
+  assert.equal(cacheHitLabel({ inputTokens: 2383, cacheReadTokens: 49152 }, true), '单次缓存命中 95.38%')
   assert.equal(cacheHitLabel({ inputTokens: 100, outputTokens: 5 }, true), undefined)
   assert.equal(cacheHitLabel(undefined, true), undefined)
-  assert.equal(cacheHitLabel({ inputTokens: 0, cacheReadTokens: 100 }, true), '缓存命中 100%')
+  assert.equal(cacheHitLabel({ inputTokens: 0, cacheReadTokens: 100 }, true), '单次缓存命中 100%')
 })
 
 const pick = (zh, en) => zh

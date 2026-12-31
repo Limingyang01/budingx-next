@@ -126,6 +126,7 @@ export function reduceFrame(
       }
     }
     case 'conversation_cleared':
+      if (event.sessionId) return initialFrame(frame.permissionMode)
       // Mode, change set and denials survive a conversation clear; the
       // checkpoint store keeps offering /undo for files we already wrote.
       return {

@@ -7,7 +7,7 @@ const manifest = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8')
 )
 
-test('产品清单只包含渲染和 XLSX 结构校验依赖', () => {
+test('产品清单只包含渲染、XLSX 结构校验和官方 CUA 协议校验依赖', () => {
   assert.deepEqual(Object.keys(manifest.dependencies).sort(), [
     'ink',
     'lowlight',
@@ -15,7 +15,8 @@ test('产品清单只包含渲染和 XLSX 结构校验依赖', () => {
     'react',
     'saxes',
     'string-width',
-    'yauzl'
+    'yauzl',
+    'zod'
   ])
 })
 

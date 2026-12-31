@@ -227,7 +227,7 @@ test('AC-WORKTREE-01/02 TUI 切换工作树后文件和 Shell 使用同一目录
   assert.match(result[1].content, /feature-box/)
   const refs = workspacePromptOptions('@same.txt', runtime.workspace, runtime.policy).resolveContext()
   assert.match(JSON.stringify(refs), /isolated contents/)
-  await ui.send('/branch\r')
+  await ui.send('/fork\r')
   await ui.waitFor(() => runtime.session.id !== 'fixture-session', 7000)
   assert.equal(runtime.workspace.root, origin)
 

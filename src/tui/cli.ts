@@ -6,9 +6,10 @@ import { validSessionId } from '../storage/session-store.js'
 import { createSessionTranscript } from '../storage/session-transcript.js'
 import { createElement } from 'react'
 import { render } from 'ink'
-import { ConfigStore } from '../storage/config-store.js'
+import { ConfigStore, type ConfigFile } from '../storage/config-store.js'
 import { CredentialStore } from '../storage/credentials.js'
-import { mergeSources, profileCredentialBinding, profileCredentialRef, startupProfile, type ResolvedConfig } from '../storage/profiles.js'
+import type { ResolvedConfig } from '../storage/profiles.js'
+import { resolveStartupConfig } from './model-management.js'
 import { MODES_EN, MODES_ZH } from '../workspace/policy.js'
 import type { PermissionMode } from '../core/permissions.js'
 import { App } from './app.js'
@@ -25,12 +26,6 @@ import { terminalStrategy } from './render/header.js'
 import { runServeCommand } from './serve.js'
 
 const MODE_ORDER: PermissionMode[] = ['read_only', 'workspace_edit', 'full_access']
-
-/** 0.5.2：解析推理强度环境变量；非法值忽略。 */
-function effortFromEnv(raw: string | undefined): 'low' | 'medium' | 'high' | undefined {
-  const value = raw?.trim().toLowerCase()
-  return value === 'low' || value === 'medium' || value === 'high' ? value : undefined
-}
 
 /** 0.5.2：解析正整数环境变量；非法值忽略而不是崩溃。 */
 function positiveInteger(raw: string | undefined): number | undefined {
@@ -82,7 +77,8 @@ Usage: budingx [--model NAME] [--base-url URL] [--timeout MS] [--prompt TEXT]
           [--input-format text|stream-json] [--input-file PATH] [--session ID] [--verbose]
 Environment: BUDINGX_API_KEY, BUDINGX_MODEL, BUDINGX_BASE_URL
 Commands: /help /config /models /model NAME
-  /permission [read|workspace|full] /rules [add|rm] /diff [path] /undo [path] /denials /clear /exit
+  /permission [read|workspace|full] /allowed-tools /rules [add|rm] /diff [path] /undo [path] /denials
+  /new /clear /cost /tasks /exit
 Keys: Esc interrupts, Shift+Tab switches Allow edits / Full auto in the TUI,
 Enter submits, Ctrl+C interrupts and exits. @path attaches a workspace file, Tab completes.
 File tools run under the permission modes; full access never overrides deny rules or credential protection.`
@@ -90,33 +86,14 @@ File tools run under the permission modes; full access never overrides deny rule
 type Stores = {
   configStore: ConfigStore
   credentialStore: CredentialStore
-  file: {
-    profileId?: string
-    baseUrl?: string
-    model?: string
-    apiKey?: string
-  }
+  stored: ConfigFile
 }
 
 function loadStores(): Stores {
   const configStore = new ConfigStore()
   const credentialStore = new CredentialStore()
   const stored = configStore.load()
-  const orphanCount = credentialStore.orphanIds(stored.models.map(profileCredentialRef)).length
-  if (orphanCount)
-    process.stderr.write(
-      `Orphan credentials: ${orphanCount}; use O in the interactive /models panel\n`
-    )
-  const profile = startupProfile(stored)
-  const file = profile
-    ? {
-        profileId: profile.id,
-        baseUrl: profile.baseUrl,
-        model: profile.model,
-        apiKey: credentialStore.get(profileCredentialRef(profile), profileCredentialBinding(profile))
-      }
-    : {}
-  return { configStore, credentialStore, file }
+  return { configStore, credentialStore, stored }
 }
 
 /** Run one turn and stream the answer as plain text. */
@@ -149,7 +126,6 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
   let current = config
   // Non-interactive runs keep the conservative default: read_only mode
   // answers reads and refuses writes before any approval could be asked.
-  const promptEffort = effortFromEnv(process.env.BUDINGX_REASONING_EFFORT)
   const runtime = createAgentRuntime({
     cwd: process.cwd(),
     getConfig: () => current,
@@ -159,8 +135,7 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
       }
     },
     configStore: stores.configStore,
-    mode: 'read_only',
-    ...(promptEffort === undefined ? {} : { reasoningEffort: promptEffort })
+    mode: 'read_only'
   })
   const session = runtime.session
   const input = await readStdin()
@@ -169,12 +144,14 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
     for (const rawLine of input.split('\n')) {
       const text = rawLine.trim()
       if (!text) continue
-      if (text === '/exit' || text === '/quit') break
       if (text.startsWith('/')) {
         const outcome = await runCommand(text, {
           session,
+          newSession: runtime.newSession,
           browser: runtime.browser,
           computer: runtime.computer,
+          computerQuick: runtime.computerQuick,
+          computerEfficiencyReport: runtime.computerEfficiencyReport,
           get computerSupported() { return runtime.computerSupported },
           computerPermissions: runtime.computerPermissions,
           configStore: stores.configStore,
@@ -186,6 +163,7 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
           exit: () => {},
           permission: permissionContext(runtime)
         })
+        if (outcome.exit) break
         if (outcome.error) {
           code = 1
           process.stderr.write(`Error: ${outcome.error}\n`)
@@ -217,7 +195,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
   const gateway = new InkApprovalGateway()
   let current = config
   // 0.5.2：交互式 TUI 打开会话持久化与上下文预算，/sessions /resume
-  // /context /memory 与上下文用量显示才有数据源。窗口默认不猜：
+  // /context 与上下文用量显示才有数据源。窗口默认不猜：
   // 只有显式配置 BUDINGX_CONTEXT_WINDOW 才显示百分比。
   const contextWindow = positiveInteger(process.env.BUDINGX_CONTEXT_WINDOW)
   const mcpElicitation = createMcpElicitation()
@@ -240,10 +218,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
     persistence: true,
     mcp,
     hooks: hooks.runner,
-    ...(contextWindow === undefined ? {} : { contextBudget: { maxTokens: contextWindow } }),
-    ...(effortFromEnv(process.env.BUDINGX_REASONING_EFFORT) === undefined
-      ? {}
-      : { reasoningEffort: effortFromEnv(process.env.BUDINGX_REASONING_EFFORT)! })
+    ...(contextWindow === undefined ? {} : { contextBudget: { maxTokens: contextWindow } })
   })
   for (const warning of runtime.warnings) {
     process.stderr.write(`Warning: ${warning}\n`)
@@ -271,6 +246,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
       session,
       gateway,
       commandContext: {
+        newSession: runtime.newSession,
         configStore: stores.configStore,
         credentialStore: stores.credentialStore,
         getConfig: () => current,
@@ -286,6 +262,8 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
         ...(runtime.tasks ? { tasks: runtime.tasks } : {}),
         browser: runtime.browser,
         computer: runtime.computer,
+        computerQuick: runtime.computerQuick,
+        computerEfficiencyReport: runtime.computerEfficiencyReport,
         get computerSupported() { return runtime.computerSupported },
         computerPermissions: runtime.computerPermissions,
         ...(runtime.taskPanel ? { taskPanel: runtime.taskPanel } : {}),
@@ -296,7 +274,6 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
         ...(runtime.contextUsage ? { contextUsage: runtime.contextUsage } : {}),
         ...(runtime.sessions ? { sessions: runtime.sessions } : {}),
         ...(runtime.context ? { context: runtime.context } : {}),
-        ...(runtime.memory ? { memory: runtime.memory } : {}),
         ...(runtime.effort ? { effort: runtime.effort } : {}),
         // SP007 T9：子代理登记表（/tasks Agents 分组、ctrl+b 后台化、停止）。
         ...(runtime.agents
@@ -391,7 +368,7 @@ async function main(): Promise<void> {
 
   let config: ResolvedConfig
   try {
-    config = mergeSources({ args: parsed.passthrough, env: process.env, file: stores.file })
+    config = resolveStartupConfig(stores.stored, stores.credentialStore, parsed.passthrough, process.env)
   } catch (error) {
     process.stderr.write(
       `Error: ${error instanceof Error ? error.message : 'invalid configuration'}\n`

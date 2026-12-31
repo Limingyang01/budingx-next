@@ -15,7 +15,7 @@
     "spec:test": "node --test scripts/spec/*.test.mjs",
     "build": "tsc -p src/tui/tsconfig.json && node scripts/build-assets.mjs",
     "dev": "npm run build && node scripts/langfuse/wechat-diagnose.mjs --dev",
-    "start": "node --env-file-if-exists=.env.e2e.local src/tui/dist/tui/cli.js",
+    "start": "node --import ./scripts/local-env.mjs src/tui/dist/tui/cli.js",
     "test:unit": "npm run build && node --test --test-concurrency=4 src/*/test/*.test.mjs src/host/transport/test/*.test.mjs",
     "test:checks": "node scripts/checks/module-boundaries.mjs",
     "test:langfuse": "node --test scripts/langfuse/*.test.mjs",
@@ -51,7 +51,8 @@
     "string-width": "9.0.0",
     "typescript": "5.9.3",
     "yaml": "2.8.3",
-    "yauzl": "3.4.0"
+    "yauzl": "3.4.0",
+    "zod": "4.6.6"
   },
   "license": "SEE LICENSE IN LICENSE"
 }

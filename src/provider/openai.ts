@@ -1,6 +1,7 @@
 // OpenAI compatible provider client (SP002 design §3.4, AC PS-03 … PS-06).
 // Generic by design: base URL + key + model name, no vendor specific paths.
 import { ERROR_CODES } from '../core/constants.js'
+import { DEFAULT_REASONING_EFFORT } from '../core/provider.js'
 import type { ErrorClass, Usage } from '../core/events.js'
 import type {
   ChatRequest,
@@ -163,11 +164,15 @@ function miniMaxModel(baseUrl: string, model: string): boolean {
     /^minimax-m3(?:\.1-flash(?:-preview)?)?$/i.test(model)
 }
 
+function miniMaxDefaultEffort(model: string) {
+  return /^minimax-m3\.1-flash/i.test(model) ? DEFAULT_REASONING_EFFORT : undefined
+}
+
 function miniMaxProbeParameters(model: string) {
   return {
     max_completion_tokens: 512,
     reasoning_split: true,
-    ...(/^minimax-m3\.1-flash/i.test(model) ? { reasoning_effort: 'low' } : {})
+    reasoning_effort: miniMaxDefaultEffort(model)
   }
 }
 
@@ -213,12 +218,8 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
     if (wantUsage) body.stream_options = { include_usage: true }
     const miniMax = miniMaxModel(options.baseUrl, request.model)
     if (miniMax) body.reasoning_split = true
-    // 0.5.2：effort 由调用方决定；未显式设置时保留 MiniMax 的历史默认值。
-    const effort = request.reasoningEffort ??
-      (/^minimax-m3\.1-flash/i.test(request.model) ? 'low' : undefined)
-    if (effort !== undefined) {
-      ;(body as Record<string, unknown>).reasoning_effort = effort
-    }
+    const effort = request.reasoningEffort ?? miniMaxDefaultEffort(request.model)
+    if (effort !== undefined) body.reasoning_effort = effort
     if (request.maxTokens !== undefined) {
       body[miniMax ? 'max_completion_tokens' : 'max_tokens'] = request.maxTokens
     }
@@ -233,9 +234,19 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
     const combined = AbortSignal.any(signals)
 
     let response: Response
+    let firstError: unknown
     const connectTimer = setTimeout(() => controller.abort(), limits.connectTimeoutMs)
-    const send = (): Promise<Response> =>
-      fetchImpl(`${options.baseUrl}/chat/completions`, {
+    const send = async (): Promise<Response> => {
+      const payload = JSON.stringify(body)
+      const metrics = request.diagnostics
+      if (metrics) {
+        metrics.httpAttempts = (metrics.httpAttempts ?? 0) + 1
+        metrics.wireBytes = Buffer.byteLength(payload)
+        metrics.wireEffort = body.reasoning_effort === undefined ? 'omitted' : effort
+        delete metrics.responseHeadersMs
+      }
+      const started = performance.now()
+      const reply = await fetchImpl(`${options.baseUrl}/chat/completions`, {
         method: 'POST',
         redirect: 'error',
         signal: combined,
@@ -244,20 +255,27 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
           Accept: 'text/event-stream',
           ...(options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {})
         },
-        body: JSON.stringify(body)
+        body: payload
       })
+      if (metrics) metrics.responseHeadersMs = Math.round(performance.now() - started)
+      return reply
+    }
     try {
       response = await send()
-      // 少数端点在见到 stream_options 时直接 400；去掉该字段重试一次。
-      if (wantUsage && response.status === 400) {
-        await response.body?.cancel().catch(() => {})
-        delete body.stream_options
-        response = await send()
-      }
-      // 0.5.2：少数端点不认 reasoning_effort，同样退让一次而不是让整轮失败。
-      if (response.status === 400 && (body as Record<string, unknown>).reasoning_effort !== undefined) {
-        await response.body?.cancel().catch(() => {})
-        delete (body as Record<string, unknown>).reasoning_effort
+      while (response.status === 400 && (body.stream_options || body.reasoning_effort)) {
+        let rejectedEffort = false
+        if (body.stream_options && body.reasoning_effort) {
+          const payload = await readJsonLimited(response, combined).catch(() => undefined)
+          combined.throwIfAborted()
+          if (responseErrorClass(400, payload) !== 'bad_request') {
+            firstError = payload
+            break
+          }
+          rejectedEffort = payload?.error?.param === 'reasoning_effort' ||
+            /\breasoning_effort\b/i.test(String(payload?.error?.message ?? payload?.message ?? ''))
+        } else await response.body?.cancel().catch(() => {})
+        if (!body.stream_options || rejectedEffort) delete body.reasoning_effort
+        else delete body.stream_options
         response = await send()
       }
     } catch (error) {
@@ -291,7 +309,7 @@ export function createOpenAiProvider(options: ProviderOptions): ModelProvider {
     if (!response.ok) {
       let payload
       try {
-        payload = await readJsonLimited(
+        payload = firstError ?? await readJsonLimited(
           response,
           AbortSignal.any([combined, AbortSignal.timeout(limits.idleStreamTimeoutMs)])
         )

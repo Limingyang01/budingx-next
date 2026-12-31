@@ -1,6 +1,7 @@
 // SP006 §6：内置命令注册入口。
 import { isBrowserActionCommand } from '../../browser/tools.js'
 import { FULL_AUTO_REQUIRED } from '../../browser/errors.js'
+import { parseComputerCommand } from '../../computer/task-args.js'
 import type { CommandDefinition } from './types.js'
 import { createCommandRegistry, type CommandRegistry } from './registry.js'
 import { registerSessionCommands } from './builtin-session.js'
@@ -29,13 +30,14 @@ export function registerBuiltinCommands(registry: CommandRegistry): CommandRegis
   registry.register({
     name: 'computer', kind: 'local', summary: '操作已授权应用，或查看状态与急停',
     async run(args, context) {
-      const task = args.trim()
-      if (!task || /^(?:status|stop|revoke|allow|resolve)(?:\s|$)/i.test(task)) {
+      const command = parseComputerCommand(args)
+      if (command.kind === 'invalid') return { kind: 'text', value: command.usage }
+      if (command.kind === 'control') {
         return { kind: 'text', value: context.computer
-          ? await context.computer(task)
+          ? await context.computer(command.args)
           : 'Computer Use 需要当前交互桌面会话' }
       }
-      if (!context.computer || context.computerPermissions?.platformSupported === false)
+      if ((command.kind === 'task' && !context.computer) || context.computerPermissions?.platformSupported === false)
         return { kind: 'text', value: 'Computer Use 需要当前交互桌面会话' }
       if (context.computerPermissions && !context.computerPermissions.enabled)
         return { kind: 'text', value: context.lang === 'en'
@@ -47,8 +49,19 @@ export function registerBuiltinCommands(registry: CommandRegistry): CommandRegis
         return { kind: 'text', value: 'Computer Use 需要完全权限' }
       if (context.session.planMode.active)
         return { kind: 'text', value: '请先退出计划模式再使用 Computer Use' }
+      if (command.kind === 'quick') {
+        if (!context.computerQuick) return { kind: 'text', value: context.lang === 'en'
+          ? 'Computer Use quick actions are unavailable.' : '当前会话不支持 Computer Use 快捷操作' }
+        const { request } = command
+        const value = request.kind === 'scroll'
+          ? await context.computerQuick(request, context.confirm)
+          : await context.computerQuick(request)
+        return { kind: 'text', value }
+      }
       return { kind: 'text', value: '', outcome: {
-        handled: true, prompt: { text: task, options: { computerTask: true } }
+        handled: true, prompt: { text: command.text, options: {
+          computerTask: true, ...(command.mode === 'normal' ? {} : { computerMode: command.mode })
+        } }
       } }
     }
   })

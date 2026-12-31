@@ -46,3 +46,4 @@ Thumbs.db
 
 # Temporary isolation prefix for release verification
 .verify-tmp/
+.worktrees/

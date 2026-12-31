@@ -29,7 +29,10 @@ import type { Message, SessionEvent } from '../core/events.js'
 import type { Session } from '../core/session.js'
 import type { InkApprovalGateway } from './approval.js'
 import { parseCommandInput } from './commands/registry.js'
-import { changePermissionMode, discoverSkillCommands, effortDisplayLabel, formatTokens, interactiveModeLabel, runCommand, type CommandContext, type CommandOutcome } from './commands.js'
+import {
+  changePermissionMode, discoverSkillCommands, effortDisplayLabel, effortStatusLabel, formatTokens,
+  interactiveModeLabel, runCommand, selectEffort, type CommandContext, type CommandOutcome
+} from './commands.js'
 import { EditorBuffer, INPUT_LENGTH_LIMIT } from './editor/buffer.js'
 import { useMouse } from './editor/mouse.js'
 import { SelectionContext, useSelection } from './editor/selection.js'
@@ -55,7 +58,7 @@ import {
 } from './render/completion.js'
 import { collapseReadSearch, HistoryWindow } from './render/history-window.js'
 import { TranscriptMessage } from './render/transcript.js'
-import { cacheHitLabel } from './render/footer.js'
+import { cacheHitLabel, footerMeta } from './render/footer.js'
 import { workspacePromptOptions } from './runtime.js'
 import { ModelManager } from './model-manager.js'
 import { ComputerPermissionsPanel } from './computer-permissions-panel.js'
@@ -120,21 +123,20 @@ type DiffDialog = {
 export const COMMAND_NAMES = [
   'help',
   'models',
-  'permissions',
+  'allowed-tools',
   'diff',
   'rewind',
   'denials',
+  'new',
   'clear',
   'resume',
   'sessions',
-  'branch',
   'fork',
   'rename',
   'context',
   'compact',
   'cost',
   'plan',
-  'memory',
   'effort',
   'exit',
   // SP006 扩展命令（补全注册表全名）＋SP007 新命令。
@@ -324,6 +326,7 @@ export function App({
     return off
   }, [session])
   const cacheLabel = cacheHitLabel(cacheUsage, zh)
+  const config = commandContext.getConfig()
   // SP006 §4.4：外部状态栏命令（可选）。触发源只有「最后一条消息 / 权限模式 /
   // 模型」变化，300ms 去抖；失败静默回落到内置状态栏。
   const [statusConfig] = useState(() => {
@@ -341,8 +344,8 @@ export function App({
       : last.kind === 'tool'
         ? 'tool:' + last.callId + ':' + last.status
         : last.kind + ':' + last.text.length
-    return [lastKey, frame.permissionMode, frame.transcript.length].join('|')
-  }, [frame.transcript, frame.permissionMode])
+    return [lastKey, frame.permissionMode, frame.transcript.length, config.model].join('|')
+  }, [frame.transcript, frame.permissionMode, config.model])
   const statusView = useStatusLine({
     spec: statusConfig === undefined
       ? undefined
@@ -353,7 +356,7 @@ export function App({
       transcriptPath: join(sessionDirectory(session.id), TRANSCRIPT_FILE),
       cwd: cwd ?? process.cwd(),
       permissionMode: frame.permissionMode,
-      model: { id: commandContext.getConfig().model, displayName: commandContext.getConfig().model },
+      model: { id: config.model, displayName: config.model },
       workspace: { currentDir: cwd ?? process.cwd(), projectDir: cwd ?? process.cwd() },
       version,
       contextWindow: {
@@ -600,9 +603,8 @@ export function App({
         ? 'yellow'
         : undefined
   // 0.5.2：推理强度指示，参考实现把 effort 常驻在底部状态栏。
-  const effortLabel = effort === undefined
-    ? undefined
-    : `${pick('⊙', '*')} ${effortDisplayLabel(effort.current(), zh)} · /effort`
+  const effortStatus = effort && effortStatusLabel(effort, session, zh)
+  const effortLabel = effortStatus && `${pick('⊙', '*')} ${effortStatus}`
   // SP006 波次 G：建议文本由模型按当前对话生成，不再用固定话术；
   // 生成未完成、被清空或用户已开始输入时不显示。
   const suggestion = !working && !input && frame.suggestFollowUp ? suggestionText : ''
@@ -753,7 +755,7 @@ export function App({
   const execute = (text: string) => {
     fileCache.current = null
     schedule(async () => {
-      if (session.isBusy) {
+      if (session.isBusy && parseCommandInput(text)?.name !== 'new') {
         await new Promise<void>((resolve) => {
           const off = session.on((event) => {
             if (event.type === 'turn_finalized') {
@@ -1081,32 +1083,32 @@ export function App({
           : undefined
         deliverEvent(event, toolElapsedMs)
         if (event.type === 'context_compacted') refreshContextInfo()
-        if (event.type === 'conversation_cleared') {
-          dismissSideQuestion(true)
-          setTopic(undefined)
-          setScrollTop(undefined)
-          setAgentCards(new Map())
-          clearSuggestion()
-        }
-        if (event.type === 'conversation_restored') {
-          // SP006：恢复出的历史重建了转录，滚动位置与话题都要回到新内容。
+        if (event.type === 'conversation_restored' || event.type === 'conversation_cleared') {
+          const switched = editorSessionId.current !== session.id
           setTopic(undefined)
           setScrollTop(undefined)
           modeScroll.current = {}
           setThinkingTarget(undefined)
           setSelectedThinking(undefined)
           setToggledThinking(new Set())
-          if (editorSessionId.current !== session.id) {
+          if (switched || event.type === 'conversation_cleared') {
             dismissSideQuestion(true)
-            editorSessionId.current = session.id
             setAgentCards(new Map())
+          }
+          if (switched) {
+            editorSessionId.current = session.id
+            if (event.type === 'conversation_cleared') {
+              editor.history.length = 0
+              setContextInfo(undefined)
+              setSearch(undefined)
+            }
             editor.resetDraft()
             setInput('')
             setLongPasteOpen(false)
             confirmedDraft.current = undefined
             stashedImages.current = undefined
             setPastedImages(new Map())
-            nextImageId.current = nextHistoryImageId(event.messages)
+            nextImageId.current = nextHistoryImageId(event.type === 'conversation_restored' ? event.messages : [])
           }
           clearSuggestion()
         }
@@ -1399,13 +1401,7 @@ export function App({
         setEffortIndex((index) => ((index ?? 0) + delta) % count)
       } else if (key.return) {
         const choice = effort.choices[effortIndex]
-        if (choice !== undefined) {
-          effort.set(choice)
-          setHint(pick(
-            `思考强度已设为${effortDisplayLabel(choice, true)}（下一次请求生效）`,
-            `Reasoning effort set to ${choice} (applies to the next request)`
-          ))
-        }
+        if (choice !== undefined) setHint(selectEffort(effort, choice, pick))
         setEffortIndex(undefined)
       }
       return
@@ -1860,6 +1856,11 @@ export function App({
       setHint('')
       setTyping(false)
       if (!literal && submitted.startsWith('/')) {
+        if (parseCommandInput(submitted)?.name === 'new' &&
+          (session.isBusy || session.queuedInputs.length || commands.current.length || pendingActions.current)) {
+          setHint(pick('当前会话忙碌，请等待任务和排队输入完成后再开启新会话', 'Session busy. Wait for pending work before starting a new session.'))
+          return
+        }
         if (/^\/btw(?:\s|$)/i.test(submitted)) {
           askSideQuestion(submitted.slice(4).trim())
           return
@@ -1930,8 +1931,25 @@ export function App({
   }, event => {
     if (!managerDone.current && !sideEntry && !dialog && !mcpPrompt && !frame.approval) selection.pointer(event)
   })
-  const config = commandContext.getConfig()
   const footerHint = setupHint(config, strategy)
+  const inlineHint = !fullScreen && hint && !hint.includes('\n') ? ' — ' + hint : ''
+  const interruptHint = working && !frame.approval
+    ? (permissionHandles ? ' · ' : '') + pick('Esc 打断', 'Esc interrupt')
+    : ''
+  const meta = footerMeta({
+    columns: width - (permissionHandles ? stringWidth(modeLabel) : 0) - 1,
+    model: config.model,
+    effort: effortLabel,
+    cache: cacheLabel,
+    context: contextLabel
+  })
+  const metaWidth = stringWidth(meta.text) + stringWidth(meta.context ?? '')
+  const shortcut = ' · Shift+Tab'
+  const cycle = shortcut + pick(' 切换', ' cycle')
+  const noPrompt = frame.permissionMode === 'full_access' ? pick(' · 免审批', ' · no prompt') : ''
+  const helpWidth = width - metaWidth - 1 - stringWidth(modeLabel + interruptHint + inlineHint)
+  const modeHelp = [cycle + noPrompt, cycle, shortcut].find(label => stringWidth(label) <= helpWidth)
+  const showMeta = permissionHandles || metaWidth > 0 || inlineHint
   if (resumeOpen) {
     return <ResumePicker context={{ ...context, session }} input={managerInput} onPick={(id) => {
       const done = managerDone.current; setResumeOpen(false); managerDone.current = undefined; done?.()
@@ -2402,7 +2420,7 @@ export function App({
         )}
         {effortIndex !== undefined && effort && (
           <Box flexDirection="column">
-            <Text color={ACCENT}>{pick('选择思考强度', 'Choose reasoning effort')}</Text>
+            <Text color={ACCENT}>{pick('选择思考强度 · ', 'Choose reasoning effort - ')}{effortStatus}</Text>
             {effort.choices.map((choice, index) => (
               <Text key={choice} color={index === effortIndex ? ACCENT : undefined}>
                 {index === effortIndex ? pick('❯ ', '> ') : '  '}{effortDisplayLabel(choice, zh)}
@@ -2479,7 +2497,7 @@ export function App({
             )}
           </Box>
         )}
-        {(showStatusLine || permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || footerHint || frame.computerActivity || (!fullScreen && hint && !hint.includes('\n'))) && (
+        {(showStatusLine || showMeta || footerHint || frame.computerActivity) && (
           // SP006 §4.1：页脚是独立区域（固定行数 = 元信息行 + 可选状态栏行），
           // 与输入区、消息区分离；外部状态栏输出不挤占输入框。
           <Box flexDirection="column" flexShrink={0} height={footerHeight + (footerHint ? 1 : 0) + (frame.computerActivity ? 1 : 0)}>
@@ -2494,36 +2512,26 @@ export function App({
             {showStatusLine && (
               <Text dimColor wrap="truncate-end">{statusView.text}</Text>
             )}
-            {(permissionHandles || contextLabel !== undefined || effortLabel !== undefined || cacheLabel !== undefined || (!fullScreen && hint && !hint.includes('\n'))) && (
+            {showMeta && (
               // 0.5.4：底部元信息合并为一行（模式 · 上下文 · 推理强度 · 快捷键），
               // 不再让上下文/免审批各自占一行（用户反馈占据行数过多）。
-              <Box justifyContent="space-between">
-            <Text wrap={fullScreen ? 'truncate-end' : 'wrap'}>
-              {permissionHandles && (
-                <>
-                  <Text color={modeColor}>{modeLabel}</Text>
-                  <Text dimColor>{' · Shift+Tab '}{pick('切换', 'cycle')}</Text>
-                  {frame.permissionMode === 'full_access' && <Text dimColor>{pick(' · 免审批', ' · no prompt')}</Text>}
-                </>
-              )}
-              {working && !frame.approval && (
-                <Text dimColor>{permissionHandles ? ' · ' : ''}{pick('Esc 打断', 'Esc interrupt')}</Text>
-              )}
-              {!fullScreen && hint && !hint.includes('\n') ? ` — ${hint}` : ''}
-            </Text>
-            {(effortLabel !== undefined || contextLabel !== undefined || cacheLabel !== undefined) && (
-              <Text wrap="truncate-end">
-                <Text dimColor>{effortLabel}{effortLabel && (cacheLabel || contextLabel) ? ' · ' : ''}</Text>
-                {cacheLabel !== undefined && (
-                  <Text dimColor>{cacheLabel}{contextLabel !== undefined ? ' · ' : ''}</Text>
+              <Box justifyContent="space-between" columnGap={1} height={1}>
+                <Text wrap="truncate-end">
+                  {permissionHandles && <Text color={modeColor}>{modeLabel}</Text>}
+                  {permissionHandles && modeHelp && <Text dimColor>{modeHelp}</Text>}
+                  {interruptHint && <Text dimColor>{interruptHint}</Text>}
+                  {inlineHint}
+                </Text>
+                {metaWidth > 0 && (
+                  <Box flexShrink={0}>
+                    <Text wrap="truncate-end">
+                      <Text dimColor>{meta.text}</Text>
+                      {meta.context && (
+                        <Text color={contextTone} dimColor={contextTone === undefined}>{meta.context}</Text>
+                      )}
+                    </Text>
+                  </Box>
                 )}
-                {contextLabel !== undefined && (
-                  <Text color={contextTone} dimColor={contextTone === undefined}>
-                    {contextLabel}
-                  </Text>
-                )}
-              </Text>
-            )}
               </Box>
             )}
             {footerHint && (

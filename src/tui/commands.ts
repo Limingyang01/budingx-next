@@ -13,9 +13,7 @@ import {
   maskKey,
   type ResolvedConfig
 } from '../storage/profiles.js'
-import { selectProfile } from './model-management.js'
 import type { PermissionsStore } from '../storage/permissions.js'
-import type { discoverModels, probe } from '../provider/openai.js'
 import type { BudingPermissionPolicy, PermissionRule } from '../workspace/policy.js'
 import { changeDiffs, type ChangeRecord, type UndoOutcome } from '../workspace/checkpoint.js'
 import type { Workspace } from '../workspace/paths.js'
@@ -51,32 +49,35 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
     ? `命令：
   /help                 显示本帮助
   /models               打开模型管理（管道模式列出档案）
-  /permissions          权限白名单/规则面板（别名 /allowed-tools，Shift+Tab 切换模式）
+  /allowed-tools        权限白名单与规则面板（Shift+Tab 切换权限模式）
   /rules                管理权限规则（交互模式打开面板；管道模式列出）
   /rules add <allow|deny> <tool|*> [path-glob]  新增规则
   /rules rm <id>        删除规则
   /diff [路径]          查看本会话改动（交互模式打开对话框）
   /undo [路径]          撤销最近一组改动或指定文件（外部改动会阻止自动撤销）
-  /rewind               回滚对话+文件到检查点（别名 /undo，Esc+Esc）
+  /rewind               交互时打开检查点面板（Esc+Esc），管道模式撤销文件改动
   /denials              查看拒绝历史
   /sessions             列出已保存的会话
   /resume [会话ID]      恢复会话（交互模式打开选择面板，按当前工作区过滤）
-  /branch [会话ID]      派生独立会话并切换（别名 /fork）
+  /fork [会话ID]        派生独立会话并切换
   /rename <标题>         为当前会话保存标题
   /continue             恢复当前工作区最近会话
   /context              上下文占用网格（System/Tools/History）
   /compact [指令]       手动压缩历史释放 token
-  /cost                 累计 token 与预估费用（别名 /usage）
+  /cost                 累计 token 与预估费用
   /plan                 进入/退出规划模式（只读，审批后执行；Shift+Tab）
-  /memory               查看项目/会话记忆
-  /memory <范围> add <标题>：<正文>  写入记忆
   /effort [low|medium|high]  选择或直接设置思考强度
   /init                 生成项目指令（AGENTS.md）骨架
   /btw <问题>           旁路提问，不进入主会话上下文
   /worktree [list|create <名称>|remove <路径>]  管理隔离工作树
-  /tasks                列出后台或未完成任务（别名 /bashes）
+  /tasks                列出后台或未完成任务
   /browser <任务描述>   让模型操作浏览器（全自动模式）
   /computer <任务描述>  操作已授权的应用窗口
+  /computer --auto <任务>  优先后台操作，置前前确认
+  /computer --dry-run <任务>  只读预演，不启动或输入
+  /computer --quick screenshot | scroll up | scroll down  本地快捷操作
+  /computer -- <原文>   将参数当作普通任务
+  /doctor computer      查看最近一次桌面操作的效率摘要
   /computer stop        停止桌面操作
   /computer resolve     查看旧版未决标记说明（不再阻塞）
   /computer-permissions  管理 Computer Use 开关与窗口权限
@@ -91,37 +92,41 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /skills               查看已发现技能
   /reload-skills        重新发现技能（新建/修改 SKILL.md 后刷新）
   /export [--format jsonl|text] [--path <路径>]  导出会话
-  /clear                清空会话（别名 /new /reset，保留项目规则）
-  /exit                 退出 budingx（别名 /quit）`
+  /new                  在当前工作区开启新会话，已保存的旧会话可通过 /resume 恢复
+  /clear                清空当前会话（保留项目规则）
+  /exit                 退出 budingx`
     : `Commands:
   /help                 show this help
   /models               open model management (list profiles in pipes)
-  /permissions          permission whitelist/rules panel (alias /allowed-tools, Shift+Tab cycles mode)
+  /allowed-tools        tool permissions and rules panel (Shift+Tab cycles mode)
   /rules                manage permission rules (opens a panel interactively; lists in pipes)
   /rules add <allow|deny> <tool|*> [path-glob]  add a rule
   /rules rm <id>        remove a rule
   /diff [path]          show this session's changes (opens a dialog interactively)
   /undo [path]          undo the latest change group or a file (foreign edits block undo)
-  /rewind               rewind conversation+files to a checkpoint (alias /undo, Esc+Esc)
+  /rewind               open the checkpoint picker (Esc+Esc); undo file changes in pipes
   /denials              show the denial history
   /sessions             list saved sessions
   /resume [sessionId]   restore a session (picker interactively, filtered to this workspace)
-  /branch [sessionId]   create and switch to a session branch (alias /fork)
+  /fork [sessionId]     fork a session and switch to the new session
   /rename <title>       save a title for the current session
   /continue             resume the most recent session in this workspace
   /context              context usage grid (System/Tools/History)
   /compact [instruction]  manually compact history to free tokens
-  /cost                 cumulative tokens and estimated cost (alias /usage)
+  /cost                 cumulative tokens and estimated cost
   /plan                 enter/exit plan mode (read-only until approved; Shift+Tab)
-  /memory               show project/session memory
-  /memory <scope> add <title>: <body>   store a memory entry
   /effort [low|medium|high]  choose or set the reasoning effort
   /init                 generate project instructions (AGENTS.md) skeleton
   /btw <question>       side question without polluting the main context
   /worktree [list|create <name>|remove <path>]  manage isolated worktrees
-  /tasks                list background or unfinished tasks (alias /bashes)
+  /tasks                list background or unfinished tasks
   /browser <task>       ask the model to operate the browser in full auto mode
   /computer <task>      operate an authorized application window
+  /computer --auto <task>  prefer background actions; confirm foreground use
+  /computer --dry-run <task>  preview without activating or writing
+  /computer --quick screenshot | scroll up | scroll down  local actions
+  /computer -- <text>   treat flags as task text
+  /doctor computer      show last desktop task metrics
   /computer stop       stop desktop control
   /computer resolve    explain the deprecated unresolved marker
   /computer-permissions  manage Computer Use and window permissions
@@ -136,8 +141,9 @@ export function commandHelp(lang: 'zh' | 'en' = 'en', interactive = false): stri
   /skills               show discovered skills
   /reload-skills        rediscover skills after adding/editing SKILL.md
   /export [--format jsonl|text] [--path <path>]  export the session
-  /clear                clear the conversation (aliases /new /reset, keeps project rules)
-  /exit                 leave budingx (alias /quit)`
+  /new                  start a new session in this workspace; use /resume for saved sessions
+  /clear                clear the current conversation (keeps project rules)
+  /exit                 leave budingx`
 }
 
 let registryPromise:
@@ -240,6 +246,37 @@ export function effortDisplayLabel(effort: ReasoningEffort, zh: boolean): string
   return zh ? EFFORT_ZH[effort] : effort
 }
 
+type EffortControl = NonNullable<CommandContext['effort']>
+
+export function effortStatusLabel(effort: EffortControl, session: Session, zh: boolean): string {
+  const selected = effort.current()
+  const current = session.activeReasoningEffort ?? selected
+  const sent = session.lastWireEffort
+  const label = effortDisplayLabel(current, zh)
+  const details: string[] = []
+  if (effort.supported === false) {
+    details.push(zh ? '不支持' : 'unsupported')
+  } else if (sent === 'omitted') {
+    details.push(zh ? '上次未发送' : 'last omitted')
+  } else if (sent && sent !== current) {
+    details.push(zh ? `上次发送${EFFORT_ZH[sent]}` : `last sent ${sent}`)
+  }
+  if (current !== selected) {
+    details.push(zh ? `下轮${EFFORT_ZH[selected]}` : `next turn ${selected}`)
+  }
+  if (!details.length) return label
+  return zh ? `${label}（${details.join('，')}）` : `${label} (${details.join(', ')})`
+}
+
+export function selectEffort(
+  effort: EffortControl,
+  choice: ReasoningEffort,
+  pick: (zh: string, en: string) => string
+): string {
+  effort.set(choice)
+  return pick(`已选择思考强度${EFFORT_ZH[choice]}`, `Selected reasoning effort: ${choice}`)
+}
+
 export function effortCommand(
   argument: string,
   context: CommandContext,
@@ -261,8 +298,8 @@ export function effortCommand(
     return {
       handled: true,
       message: pick(
-        `当前思考强度：${effortDisplayLabel(effort.current(), true)}（可选：${effort.choices.join(' / ')}）`,
-        `Reasoning effort: ${effort.current()} (choose: ${effort.choices.join(' / ')})`
+        `思考强度：${effortStatusLabel(effort, context.session, true)}（可选：${effort.choices.join(' / ')}）`,
+        `Reasoning effort: ${effortStatusLabel(effort, context.session, false)} (choose: ${effort.choices.join(' / ')})`
       )
     }
   }
@@ -276,14 +313,7 @@ export function effortCommand(
       )
     }
   }
-  effort.set(choice)
-  return {
-    handled: true,
-    message: pick(
-      `思考强度已设为${EFFORT_ZH[choice]}（下一次请求生效）`,
-      `Reasoning effort set to ${choice} (applies to the next request)`
-    )
-  }
+  return { handled: true, message: selectEffort(effort, choice, pick) }
 }
 
 export { formatTokens } from './render/format-tokens.js'
@@ -437,88 +467,6 @@ export function contextCommand(
     lines.push(`- ${part.kind}: ${formatTokens(part.tokens)}`)
   }
   return { handled: true, message: lines.join('\n') }
-}
-
-/** SP005: project and session memory. */
-export function memoryCommand(
-  argument: string,
-  context: CommandContext,
-  pick: (zh: string, en: string) => string
-): CommandOutcome {
-  const memory = context.memory
-  if (!memory) {
-    return {
-      handled: true,
-      error: pick(
-        '项目记忆尚未接入；请重新以支持记忆的方式启动 budingx',
-        'Project memory is not wired; start budingx in a mode that supports memory'
-      )
-    }
-  }
-  const text = argument.trim()
-  if (!text) {
-    const lines: string[] = []
-    for (const scope of ['project', 'session'] as const) {
-      const read = memory.read(scope)
-      lines.push(
-        pick(
-          `【${scope === 'project' ? '项目' : '会话'}记忆】${read.entries.length} 条`,
-          `[${scope} memory] ${read.entries.length} entries`
-        )
-      )
-      for (const entry of read.entries) {
-        lines.push(`- ${entry.title}`)
-      }
-      if (read.message) lines.push(pick(`提示：${read.message}`, `Warning: ${read.message}`))
-    }
-    return { handled: true, message: lines.join('\n') }
-  }
-  const match = /^(project|session)\s+add\s+(.+)$/i.exec(text)
-  if (!match) {
-    return {
-      handled: true,
-      error: pick(
-        '用法：/memory 或 /memory <project|session> add <标题>：<正文>',
-        'Usage: /memory or /memory <project|session> add <title>: <body>'
-      )
-    }
-  }
-  const scope = match[1].toLowerCase() as 'project' | 'session'
-  const rest = match[2]
-  // Accept the ASCII colon and the full-width colon used by Chinese input.
-  // Math.min() of an empty list is Infinity, so a missing colon has to be
-  // checked explicitly or the title silently swallows the whole text
-  // (SP005 review M7).
-  const colonIndexes = [rest.indexOf(':'), rest.indexOf('：')].filter((index) => index >= 0)
-  if (colonIndexes.length === 0) {
-    return {
-      handled: true,
-      error: pick(
-        '用法：/memory <project|session> add <标题>：<正文>',
-        'Usage: /memory <project|session> add <title>: <body>'
-      )
-    }
-  }
-  const separator = Math.min(...colonIndexes)
-  const title = rest.slice(0, separator).trim()
-  const body = rest.slice(separator + 1).trim()
-  const written = memory.write(scope, title, body)
-  if (!written.ok) {
-    return {
-      handled: true,
-      error: pick(
-        `记忆写入失败：${written.message ?? '未知错误'}`,
-        `Memory write failed: ${written.message ?? 'unknown error'}`
-      )
-    }
-  }
-  return {
-    handled: true,
-    message: pick(
-      `已写入${scope === 'project' ? '项目' : '会话'}记忆：${title}`,
-      `Stored in ${scope} memory: ${title}`
-    )
-  }
 }
 
 function nextRuleId(rules: PermissionRule[]): string {
