@@ -6,6 +6,8 @@
 
 0.13.6（`0.13.6_base`）· [记忆总需求与来源台账](../../docs/requirements/memory-engineering-optimization/README.md) · [基础闭环状态](../../docs/requirements/memory-engineering-optimization/STATUS.md) · 已合入 `7ecf12a`。项目和会话记忆进入请求，七个工具可用。下一轮先做独立预算和消息角色隔离，三层完整交付与对照评测待完成。
 
+0.13.6 · 记忆工程 v2.0 · [设计](../../docs/requirements/memory-engineering-optimization/design/design.zh.md) · [计划](../../docs/requirements/memory-engineering-optimization/design/plan.zh.md) · 基线 `91f87bc`，八项缺口的实现与评测进行中。
+
 0.13.5 · [浏览器下载交付与 macOS 桌面接管设计](browser-desktop-reliability/design/design.zh.md) · [状态](browser-desktop-reliability/STATUS.md) · 已审核，功能分支实现，补充纯浏览器下载结果、点击优化和 macOS 微信前台输入、OCR 与附件恢复，待实机验收。
 
 0.13.5 · [网页搜索和桌面接管](controlled-downloads/STATUS.md#网页搜索和桌面接管) · [受控下载与跨工具回执](controlled-downloads/STATUS.md) · [macOS 开发构建](macos-build-toolchain/STATUS.md) · 2026-12-16 · 功能分支验证，后随 0.13.5 发布。
