@@ -93,7 +93,7 @@ test('0.5.2 会话记录 provider 汇报的真实用量，并随清空重置', a
   assert.equal(session.usage, undefined)
 })
 
-test('0.5.2 推理强度随请求下发，且未设置时不发送', async () => {
+test('推理强度未设置时默认为中，手动选择优先', async () => {
   const requests = []
   const provider = {
     async *stream(request) {
@@ -118,8 +118,45 @@ test('0.5.2 推理强度随请求下发，且未设置时不发送', async () =>
     session.submit('go')
   })
   await run()
-  assert.equal(requests[0].reasoningEffort, undefined)
+  assert.equal(requests[0].reasoningEffort, 'medium')
   effort = 'high'
   await run()
   assert.equal(requests[1].reasoningEffort, 'high')
+})
+
+test('outgoing effort is frozen per turn and does not leak a fallback to other choices, models or sessions', async context => {
+  let requested
+  let model = 'first'
+  let omitted = true
+  const observed = []
+  const session = new Session({
+    resolveSnapshot: () => ({ ...SNAPSHOT, model }),
+    resolveReasoningEffort: () => requested,
+    approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
+    provider: { async *stream(request) {
+      observed.push([request.reasoningEffort, session.activeReasoningEffort])
+      if (request.diagnostics) request.diagnostics.wireEffort = omitted ? 'omitted' : request.reasoningEffort
+      yield { type: 'message_completed', finishReason: 'stop' }
+    } }
+  })
+  context.after(() => session.dispose())
+  const send = () => new Promise(resolve => {
+    const off = session.on(event => { if (event.type === 'turn_finalized') { off(); resolve() } })
+    session.submit('sample')
+  })
+  await send()
+  assert.deepEqual(observed[0], ['medium','medium'])
+  assert.equal(session.activeReasoningEffort, undefined)
+  assert.equal(session.lastWireEffort, 'omitted')
+  model = 'second'
+  assert.equal(session.lastWireEffort, undefined)
+  model = 'first'
+  requested = 'high'
+  assert.equal(session.lastWireEffort, undefined)
+  omitted = false
+  await send()
+  assert.deepEqual(observed[1], ['high','high'])
+  assert.equal(session.lastWireEffort, 'high')
+  session.adoptIdentity({ id: 'another' })
+  assert.equal(session.lastWireEffort, undefined)
 })

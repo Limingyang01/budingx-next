@@ -169,17 +169,53 @@ test('reasoningEffort→thinking budget；400 提及 thinking 去参重试一次
     return sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 2), stopFrame])
   })
   const provider = createAnthropicProvider({ baseUrl: BASE, fetchImpl })
-  const events = await collect(provider, { model: 'm', messages: [{ role: 'user', content: 'hi' }], reasoningEffort: 'high' })
+  const diagnostics = {}
+  const events = await collect(provider, { model: 'm', messages: [{ role: 'user', content: 'hi' }], reasoningEffort: 'high', diagnostics })
   assert.equal(fetchImpl.calls.length, 2)
   assert.deepEqual(fetchImpl.calls[0].body.thinking, { type: 'enabled', budget_tokens: 16384 })
+  assert.equal(fetchImpl.calls[0].body.max_tokens, 16384 + 8192)
   assert.equal(fetchImpl.calls[1].body.thinking, undefined)
+  assert.equal(fetchImpl.calls[1].body.max_tokens, 8192)
+  assert.equal(diagnostics.wireEffort, 'omitted')
   assert.ok(events.find((e) => e.type === 'message_completed'))
-  for (const [effort, budget] of [['low', 1024], ['medium', 4096]]) {
+  for (const [effort, budget] of [['low', 1024], ['medium', 4096], ['high', 16384]]) {
     const f2 = fakeFetch(() => sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 2), stopFrame]))
     const p2 = createAnthropicProvider({ baseUrl: BASE, fetchImpl: f2 })
-    await collect(p2, { model: 'm', messages: [{ role: 'user', content: 'hi' }], reasoningEffort: effort })
+    await collect(p2, { model: 'm', messages: [{ role: 'user', content: 'hi' }], reasoningEffort: effort, diagnostics })
     assert.deepEqual(f2.calls[0].body.thinking, { type: 'enabled', budget_tokens: budget })
+    assert.ok(f2.calls[0].body.max_tokens > budget)
+    assert.equal(diagnostics.wireEffort, effort)
+    assert.equal(f2.calls[0].body.diagnostics, undefined)
   }
+})
+
+test('AC16: Anthropic never exceeds explicit caps or sends a thinking budget with no room for output', async () => {
+  for (const [maxTokens, expected] of [[1024,'omitted'],[4096,'omitted'],[8192,'medium']]) {
+    const fetchImpl = fakeFetch(() => sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 2), stopFrame]))
+    const provider = createAnthropicProvider({ baseUrl: BASE, fetchImpl })
+    const diagnostics = {}
+    await collect(provider, { model: 'm', messages: [{ role: 'user', content: 'hi' }], maxTokens, reasoningEffort: 'medium', diagnostics })
+    assert.equal(fetchImpl.calls.length, 1)
+    assert.equal(fetchImpl.calls[0].body.max_tokens, maxTokens)
+    assert.equal(fetchImpl.calls[0].body.thinking?.budget_tokens, expected === 'omitted' ? undefined : 4096)
+    assert.equal(diagnostics.wireEffort, expected)
+  }
+})
+
+test('Anthropic keeps thinking on cache rejection and reports omitted only after thinking rejection', async () => {
+  const diagnostics = {}
+  const efforts = []
+  const fetchImpl = fakeFetch((url, init, attempt) => {
+    efforts.push(diagnostics.wireEffort)
+    if (attempt === 1) return Response.json({ error: { message: 'unsupported cache_control' } }, { status: 400 })
+    if (attempt === 2) return Response.json({ error: { message: 'unsupported thinking' } }, { status: 400 })
+    return sseResponse([startFrame(), ...textBlock(0, 'ok'), deltaFrame('end_turn', 2), stopFrame])
+  })
+  const provider = createAnthropicProvider({ baseUrl: BASE, fetchImpl })
+  const events = await collect(provider, { model: 'm', messages: [{ role: 'user', content: 'hi' }], reasoningEffort: 'medium', diagnostics })
+  assert.deepEqual(efforts, ['medium', 'medium', 'omitted'])
+  assert.deepEqual(fetchImpl.calls.map(call => call.body.thinking?.budget_tokens), [4096, 4096, undefined])
+  assert.ok(events.some(event => event.type === 'message_completed'))
 })
 
 test('probeAnthropic：max_tokens 1 ping；discoverModelsAnthropic：GET /v1/models x-api-key', async () => {

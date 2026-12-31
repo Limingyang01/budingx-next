@@ -27,12 +27,6 @@ import { runServeCommand } from './serve.js'
 
 const MODE_ORDER: PermissionMode[] = ['read_only', 'workspace_edit', 'full_access']
 
-/** 0.5.2：解析推理强度环境变量；非法值忽略。 */
-function effortFromEnv(raw: string | undefined): 'low' | 'medium' | 'high' | undefined {
-  const value = raw?.trim().toLowerCase()
-  return value === 'low' || value === 'medium' || value === 'high' ? value : undefined
-}
-
 /** 0.5.2：解析正整数环境变量；非法值忽略而不是崩溃。 */
 function positiveInteger(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined
@@ -131,7 +125,6 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
   let current = config
   // Non-interactive runs keep the conservative default: read_only mode
   // answers reads and refuses writes before any approval could be asked.
-  const promptEffort = effortFromEnv(process.env.BUDINGX_REASONING_EFFORT)
   const runtime = createAgentRuntime({
     cwd: process.cwd(),
     getConfig: () => current,
@@ -141,8 +134,7 @@ async function runPipe(config: ResolvedConfig, stores: Stores): Promise<number> 
       }
     },
     configStore: stores.configStore,
-    mode: 'read_only',
-    ...(promptEffort === undefined ? {} : { reasoningEffort: promptEffort })
+    mode: 'read_only'
   })
   const session = runtime.session
   const input = await readStdin()
@@ -225,10 +217,7 @@ async function runInteractive(config: ResolvedConfig, stores: Stores, resume?: s
     persistence: true,
     mcp,
     hooks: hooks.runner,
-    ...(contextWindow === undefined ? {} : { contextBudget: { maxTokens: contextWindow } }),
-    ...(effortFromEnv(process.env.BUDINGX_REASONING_EFFORT) === undefined
-      ? {}
-      : { reasoningEffort: effortFromEnv(process.env.BUDINGX_REASONING_EFFORT)! })
+    ...(contextWindow === undefined ? {} : { contextBudget: { maxTokens: contextWindow } })
   })
   for (const warning of runtime.warnings) {
     process.stderr.write(`Warning: ${warning}\n`)

@@ -6,6 +6,8 @@ The desktop MCP dependency graph, UIA and input sources are maintained here. The
 
 Budingx extends the local host with bounded, serialized batches; the Windows engine still accepts only one scoped operation at a time. The local Windows background path reuses the existing native edit routine after checking UIA ValuePattern eligibility. It permits only verified single-line Edit/WinForms text controls and reports unknown results without typing, activation or clipboard fallback. No code or runtime from another Computer Use product is introduced by this change.
 
+For foreground clipboard input the local worker can additionally attest that the same focused, readable UIA field went from empty to the exact requested value. The raw paste receipt stays unverified. Only the match flag and measurement time leave this check, not the field contents or identity. The host checks the window again before using this evidence.
+
 The Mozilla Public Suffix List in mcp/public-suffix-list.mjs is distributed in source form under MPL-2.0. See MPL-2.0.txt and the source header for attribution and data origin.
 
 Use npm run build on Windows to compile native, OCR, clipboard and takeover helpers from source and verify their manifest. Keep build outputs outside this directory. When adding a runtime file update the resource list in scripts/computer-engine-files.mjs at the repository root. No upstream checkout is needed.

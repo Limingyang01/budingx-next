@@ -1,6 +1,6 @@
 # SP013 · 0.13.6 桌面操作 P1 状态
 
-2026-12-30 · [需求](requirements.md) · [设计 v0.10](design/design.zh.md) · [实施计划](design/plan.zh.md) · [迭代索引](../requirements-summary.md)
+2026-12-31 · [需求](requirements.md) · [设计 v0.11](design/design.zh.md) · [实施计划](design/plan.zh.md) · [迭代索引](../requirements-summary.md)
 
 - [x] 已按用户指定的 SP013、目标 0.13.6 和 P1 06–11 整理范围；2026-12-29 用户追加 12（`/new` 新会话）。
 - [x] 已起草中文设计并检查 P0 依赖、命令冲突、焦点切换及证据边界（v0.1，2026-12-22）。
@@ -22,6 +22,7 @@
 - [x] 全量回归：此前 Windows `icacls.exe` 本机异常已恢复。AC-14 最终 `npm test` 共 2549 项、2544 通过、0 失败、5 跳过，含 Langfuse 107 项全过；未改 ACL 或降低门槛。见[验证记录](evidence/efficiency-baseline.md)。
 - [x] AC-14：用户批准按整轮 Langfuse 排查结果修复。窗口断言、视觉回读和旧图失效、连续执行降级、后台命令与查询、脱敏指标、说明书和验证边界见[复测记录](evidence/efficiency-baseline.md)。
 - [x] AC-15：保留全部 Windows 工具说明与参数，处理可验证的重复点击、稳定相同图片上下文、监测模型请求阶段与实际传输，见[决策成本验证](evidence/efficiency-baseline.md)。
+- [x] AC-16：推理档位与回退、缓存对账、撤回旧图、激活与观察、应用名匹配、焦点与输入核验、连续动作供给及分段监测。见[证据、未覆盖范围和复测步骤](evidence/efficiency-baseline.md)。功能分支仅具备复测条件，不能从隔离用例推断真实任务加速。
 - [ ] 用户最终验证。只交付功能分支，不合入 master、不准备版本、不打标签、不发布。
 
 基线 `v0.13.5` → `2ac8683`；AC 06–12 以本轮实际证据为准。PRODUCT.md 同步新命令、后台写入范围、批次配置、平台限制和 `/new` 恢复路径；根 README 与包 README 标明功能分支行为。包版本仍为 0.13.5。

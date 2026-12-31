@@ -340,9 +340,6 @@ export async function runHeadless(
   for (const warning of hooks.loaded.warnings) {
     io.stderr.write(`Warning: ${warning}\n`)
   }
-  const rawEffort = process.env.BUDINGX_REASONING_EFFORT
-  const reasoningEffort =
-    rawEffort === 'low' || rawEffort === 'medium' || rawEffort === 'high' ? rawEffort : undefined
   let runtime: AgentRuntime
   try {
     runtime = createAgentRuntime({
@@ -357,7 +354,6 @@ export async function runHeadless(
       mode: 'read_only',
       mcp,
       hooks: hooks.runner,
-      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(options.maxTurns === undefined ? {} : { maxIterations: options.maxTurns }),
       ...(io.home === undefined ? {} : { home: io.home }),
       ...(options.session === undefined

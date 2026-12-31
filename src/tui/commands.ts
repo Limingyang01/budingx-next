@@ -250,6 +250,37 @@ export function effortDisplayLabel(effort: ReasoningEffort, zh: boolean): string
   return zh ? EFFORT_ZH[effort] : effort
 }
 
+type EffortControl = NonNullable<CommandContext['effort']>
+
+export function effortStatusLabel(effort: EffortControl, session: Session, zh: boolean): string {
+  const selected = effort.current()
+  const current = session.activeReasoningEffort ?? selected
+  const sent = session.lastWireEffort
+  const label = effortDisplayLabel(current, zh)
+  const details: string[] = []
+  if (effort.supported === false) {
+    details.push(zh ? '不支持' : 'unsupported')
+  } else if (sent === 'omitted') {
+    details.push(zh ? '上次未发送' : 'last omitted')
+  } else if (sent && sent !== current) {
+    details.push(zh ? `上次发送${EFFORT_ZH[sent]}` : `last sent ${sent}`)
+  }
+  if (current !== selected) {
+    details.push(zh ? `下轮${EFFORT_ZH[selected]}` : `next turn ${selected}`)
+  }
+  if (!details.length) return label
+  return zh ? `${label}（${details.join('，')}）` : `${label} (${details.join(', ')})`
+}
+
+export function selectEffort(
+  effort: EffortControl,
+  choice: ReasoningEffort,
+  pick: (zh: string, en: string) => string
+): string {
+  effort.set(choice)
+  return pick(`已选择思考强度${EFFORT_ZH[choice]}`, `Selected reasoning effort: ${choice}`)
+}
+
 export function effortCommand(
   argument: string,
   context: CommandContext,
@@ -271,8 +302,8 @@ export function effortCommand(
     return {
       handled: true,
       message: pick(
-        `当前思考强度：${effortDisplayLabel(effort.current(), true)}（可选：${effort.choices.join(' / ')}）`,
-        `Reasoning effort: ${effort.current()} (choose: ${effort.choices.join(' / ')})`
+        `思考强度：${effortStatusLabel(effort, context.session, true)}（可选：${effort.choices.join(' / ')}）`,
+        `Reasoning effort: ${effortStatusLabel(effort, context.session, false)} (choose: ${effort.choices.join(' / ')})`
       )
     }
   }
@@ -286,14 +317,7 @@ export function effortCommand(
       )
     }
   }
-  effort.set(choice)
-  return {
-    handled: true,
-    message: pick(
-      `思考强度已设为${EFFORT_ZH[choice]}（下一次请求生效）`,
-      `Reasoning effort set to ${choice} (applies to the next request)`
-    )
-  }
+  return { handled: true, message: selectEffort(effort, choice, pick) }
 }
 
 export { formatTokens } from './render/format-tokens.js'

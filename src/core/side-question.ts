@@ -114,6 +114,7 @@ async function runSideTool(
 
 export async function runSideQuestion(options: {
   question: string
+  reasoningEffort?: ChatRequest['reasoningEffort']
   history: ApiMessage[]
   provider: ModelProvider
   model: string
@@ -141,7 +142,7 @@ export async function runSideQuestion(options: {
     for (;;) {
       const available = [...tools.values()].filter((tool) => !used.has(tool.name))
       const reply = await collectReply(provider, {
-        model, messages, signal,
+        model, messages, signal, reasoningEffort: options.reasoningEffort,
         ...(available.length ? { tools: available.map((tool) => ({
           name: tool.name, description: tool.summary ?? tool.name, parameters: tool.parameters
         })) } : {})

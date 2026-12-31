@@ -8,7 +8,7 @@
 
 **Tech Stack**　Node.js ≥22.18、TypeScript（2 空格、ESM、无分号）、`node:test`、Ink 8 TUI、现有 Windows wincu / macOS native 引擎、`scripts/eval/` 夹具。
 
-**Spec**　[design.zh.md](design.zh.md) v0.10；需求 [requirements.md](../requirements.md)
+**Spec**　[design.zh.md](design.zh.md) v0.11；需求 [requirements.md](../requirements.md)
 
 ## 复测修订执行顺序（v0.8）
 
@@ -527,6 +527,15 @@
 - [x] 15.2：efficiency-host.test.mjs 覆盖相同/变化帧、重复与改点、跨窗和回合，利用宿主已校验目标和现有会话图片，不额外派发。
 - [x] 15.3：用合成 Session 与 Provider 事件覆盖首段时间、兼容回退和取消；接入 /doctor computer 及 Langfuse 脱敏投影，单测禁止泄露。
 - [x] 15.4：仓库根目录运行 npm test、隔离窗口、通用场景、脚本自检及安装 smoke；仅推送功能分支，真实模型受预算保护。分层结果与局限见[验证记录](../evidence/efficiency-baseline.md)。
+
+## 档位、窗口与缓存对账（v0.11，AC-16）
+
+- [x] 16.1：先红后绿验证 Session、TUI、两类 Provider 的默认值、手动覆盖、冻结与去参，使用回环 HTTP 和 TTY 比对请求及显示。
+- [x] 16.2–3：重放跨窗、失焦、activate 与应用名发现形状；以受限窗口夹具和已授权名称核对选择、权限、脱敏阶段耗时、旧图撤回及无重放。
+- [x] 16.4：以 27 条脱敏用量和缺失样本复算单次与整轮命中，验证页脚和诊断展示。
+- [x] 16.5：覆盖 UIA 同控件精确匹配、失焦、不可读、密码、截断、换窗、未知结果和禁用回读。坐标点击后输入另测聚焦值与重复派发保护。
+- [x] 16.6：对照工具表、旧版清单调用次数、切窗前后实际请求图片计数、合并输入与本地 Langfuse 脱敏字段。
+- [x] 交付检查：仓库根目录执行 npm test、隔离引擎、通用脚本、诊断与安装门禁，分开记录模型、窗口及制品验证，只推送原功能分支。见[验收记录](../evidence/efficiency-baseline.md)。
 
 ## 实际实施与验证入口
 

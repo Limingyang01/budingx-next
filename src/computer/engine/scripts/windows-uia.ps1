@@ -1802,6 +1802,26 @@ function Get-Patterns {
   return ,([string[]]$items.ToArray())
 }
 
+function Get-MatchedFocusId {
+  param($Element, $Scope, [string]$Expected)
+  try {
+    if (-not $Scope.nativeWindowHandle -or -not $Scope.processId -or $null -eq $Element -or
+        [WindowsComputerUseNative]::GetForegroundWindow().ToInt64() -ne $Scope.nativeWindowHandle) { return $null }
+    $fresh = $Element.GetUpdatedCache((New-ElementCacheRequest 'full'))
+    $field = $fresh.Cached
+    if ($field.ProcessId -ne $Scope.processId -or $field.HasKeyboardFocus -ne $true -or
+        $field.IsEnabled -ne $true -or $field.IsPassword -ne $false -or $field.IsOffscreen -ne $false -or
+        $field.ControlType.ProgrammaticName -notin @('ControlType.Edit','ControlType.Document')) { return $null }
+    $runtime = $fresh.GetCachedPropertyValue([System.Windows.Automation.AutomationElement]::RuntimeIdProperty)
+    if ($runtime.Count -lt 2) { return $null }
+    $value = $fresh.GetCachedPattern([System.Windows.Automation.ValuePattern]::Pattern).Cached.Value
+    if ($value -is [string] -and [string]::Equals($value, $Expected, [StringComparison]::Ordinal) -and
+        [WindowsComputerUseNative]::GetForegroundWindow().ToInt64() -eq $Scope.nativeWindowHandle) {
+      return ($runtime -join '-')
+    }
+  } catch { return $null }
+}
+
 function Get-ValueText {
   param([object]$Element)
   if (Invoke-Safe { $Element.Current.IsPassword } $true) { return $null }
@@ -5314,9 +5334,20 @@ function Invoke-Action {
           elseif ($null -eq $typed) { $result["note"] = 'Windows queued the Unicode input. The edited field could not be verified. Check the field before retrying.' }
         } else {
           $restore = [bool](Get-Prop $inputObject "restoreClipboard" $true)
+          $verifyWatch = [Diagnostics.Stopwatch]::StartNew()
+          $emptyFocus = if ($null -eq $focusedControl -and -not $background) { Get-MatchedFocusId $focused $inputObject '' }
+          $verifyWatch.Stop()
+          Assert-InFront $state
+          if ($emptyFocus) { Assert-ElementFocus $focused }
           Type-Text -Text $text -RestoreClipboard $restore
           $result["restoreClipboard"] = $restore
           $result["method"] = "clipboard-paste"
+          if ($emptyFocus) {
+            $verifyWatch.Start()
+            $result["focusValueMatched"] = (Get-MatchedFocusId $focused $inputObject $text) -ceq $emptyFocus
+            $verifyWatch.Stop()
+          }
+          $result["inputVerifyMs"] = $verifyWatch.ElapsedMilliseconds
           if ($script:LastPasteInfo) { foreach ($entry in $script:LastPasteInfo.GetEnumerator()) { $result[$entry.Key] = $entry.Value } }
           $result["verified"] = $false
           if ($script:LastPasteInfo -and -not $script:LastPasteInfo.clipboardRestored -and $restore) { $result["clipboardRestoreNote"] = 'Previous clipboard was not restored because the target read was not confirmed or restoration failed; requested text remains available for a late paste.' }

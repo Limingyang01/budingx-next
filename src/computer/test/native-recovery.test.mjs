@@ -8,6 +8,7 @@ import { COMPUTER_ERROR, ComputerError } from '../../tui/dist/computer/errors.js
 import { createWindowsMcpToolHost } from '../../tui/dist/computer/windows-mcp.js'
 import { engineMetadata, failureMetadata } from '../../tui/dist/core/tool-diagnostics.js'
 import { Session } from '../../tui/dist/core/session.js'
+import { formatEfficiencyReport as formatPhases } from '../../tui/dist/computer/efficiency-report.js'
 import { createOpenAiProvider } from '../../tui/dist/provider/openai.js'
 
 const prefix = 'windows_computer_use_'
@@ -523,7 +524,8 @@ test('one call observes a unique matching app after exactly one authorized activ
   }
   const timings = []
   await call('Computer', { action: 'observe', app: 'fixture' }, { desktopTiming: phase => timings.push(phase) })
-  assert.deepEqual(timings, ['activationGuard', 'activationJournal', 'activationEngine', 'activationCheck', 'snapshotEngine'])
+  assert.deepEqual(timings, ['activationGuard', 'activationJournal', 'activationEngine', 'activationCheck', 'snapshotEngine',
+    'windowList', 'windowResolve', 'appLookup'])
   assert.deepEqual(state.calls.map(c => c.name), ['BudingxActivate', prefix + 'snapshot'])
   assert.equal(state.calls[1].args._budingx_target.hwnd, '7')
   assert.equal(state.calls[1].args.includeScreenshot, true)
@@ -988,6 +990,47 @@ test('native tool discovery reuses schemas after close, then observe reconnects 
   await call('Computer', { action: 'observe' }, { turnId: 'next' })
   assert.equal(state.connections, 2)
   assert.equal(state.calls.at(-1).name, prefix + 'snapshot')
+})
+
+test('AC16: a verified registered running name skips inventory; duplicate grants remain ambiguous', async t => {
+  const grants = [{ path: 'C:\\fixture.exe', name: 'Demo Editor' }]
+  let inventory = 0
+  const { state, call } = await fixture(t, {
+    permissions: { enabled: true, isAppEnabled: () => true, grantedApplications: () => grants,
+      list: async () => { inventory++; return { applications: grants, windows: [] } } }
+  })
+  const phases = {}
+  const timing = { desktopTiming: (phase, elapsed) => { phases[phase] = elapsed } }
+  await call('Computer', { action: 'observe', app: 'Demo Editor' }, timing)
+  assert.equal(inventory, 0)
+  assert.deepEqual(state.calls.map(item => item.name), [prefix + 'snapshot'])
+  assert.ok(['windowList','windowResolve','appLookup'].every(key => phases[key] >= 0))
+  assert.equal(phases.appInventory, undefined)
+  grants.push({ name: 'Demo Editor', path: 'C:\\other.exe' })
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Demo Editor' }, timing), { diagnosticReason: 'app_ambiguous' })
+  assert.equal(state.calls.length, 1)
+})
+
+test('AC16: slow-path discovery separates inventory, consent, launch, polling and denial, including failures', async t => {
+  const phases = []
+  const timing = { desktopTiming: (phase, ms) => { assert.ok(ms >= 0); phases.push(phase) } }
+  let approve = true
+  const { state, call, host } = await fixture(t, {
+    permissions: { enabled: true, isAppEnabled: () => false,
+      list: async () => ({ applications: [{ path: state.window.path, name: 'Example', registered: true }] }) },
+    requestApp: async () => approve ? 'once' : 'deny',
+    launchApp: async () => { state.windows = [state.window] }
+  })
+  state.windows = []
+  await call('Computer', { action: 'observe', app: 'Example' }, timing)
+  for (const phase of ['windowList','windowResolve','appInventory','appApproval','appLaunch','appWindowWait'])
+    assert.ok(phases.includes(phase), phase)
+  assert.match(formatPhases(host.efficiency('s')), /列窗耗时.*窗口解析.*应用匹配.*清单.*授权等待.*启动.*等窗口/)
+  await host.close()
+  phases.length = 0
+  approve = false
+  await assert.rejects(call('Computer', { action: 'observe', app: 'Example' }, { ...timing, turnId: 'deny' }))
+  assert.ok(phases.includes('appApproval') && !phases.includes('appLaunch'))
 })
 
 test('first use asks before launching, observes the exact approved app and expires once at turn end', async t => {

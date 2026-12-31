@@ -150,9 +150,9 @@ for (const fullScreen of [true, false]) {
     await ui.waitFor(frame => !ui.session.isBusy && frame.includes('90.00%'))
     const mode = fullScreen ? '全自动' : 'Full auto'
     const indicator = fullScreen ? '⊙ 中' : '* medium'
-    const cache = fullScreen ? '缓存命中' : 'Cache hit'
+    const cache = fullScreen ? '单次缓存命中 90.00%' : 'Cache hit 90.00% (last)'
     const footer = () => ui.last().trimEnd().split('\n').at(-1)
-    const expected = model + ' · ' + indicator + ' · /effort · ' + cache + ' 90.00% · ◔ 32.8%'
+    const expected = model + ' · ' + indicator + ' · /effort · ' + cache + ' · ◔ 32.8%'
     assert.equal(calls[0].model, model)
     assert.ok(footer().startsWith(mode) && footer().endsWith(expected), footer())
     assert.equal(stringWidth(footer()), 140)

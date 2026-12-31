@@ -158,6 +158,8 @@ for (const [label, text, options] of [
     assert.match(prefix, /窗口内.*不.*windows/)
     assert.match(prefix, /不变.*不要重复点击/)
     assert.match(prefix, /窗口.*不明确.*windows/)
+    assert.match(prefix, /一次选窗.*激活.*观察/)
+    if (label !== 'auto') assert.match(prefix, /coordinateSpace.*image.*焦点/)
     for (const token of ['observe', 'app', 'window', 'thenKeys', '"action":"run"', '"steps":[{"tool":"computer_',
       '"input":{', '回读', '截图', '单步', '发送', '不重放']) assert.ok(prefix.includes(token), token)
     if (label === 'auto') assert.match(prefix, /computer_set_value.*computer_set_value/)
@@ -470,6 +472,7 @@ test('computer usage counts each model request once, associates the host turn an
   const modelMs = run.session.computerUsageSummary().modelMs
   assert.ok(Number.isFinite(modelMs) && modelMs >= 0)
   const expected = { sessionId: run.session.id, turnId: result.turnId, mode: 'dry-run',
+    turnOutcome: 'completed',
     modelMs, commandCalls: 0, commandPending: 0, commandMs: 0,
     modelRequests: 2, inputTokens: 22, outputTokens: 6, cachedTokens: 4, toolCalls: 1, toolErrors: 1 }
   assert.deepEqual(run.session.computerUsageSummary(), expected)

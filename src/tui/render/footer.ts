@@ -12,7 +12,7 @@ import { truncateByWidth } from './cards.js'
 export function cacheHitLabel(usage: Usage | undefined, zh: boolean): string | undefined {
   const percent = usageCacheHitPercent(usage)
   if (percent === null) return undefined
-  return zh ? `缓存命中 ${percent}%` : `Cache hit ${percent}%`
+  return zh ? `单次缓存命中 ${percent}%` : `Cache hit ${percent}% (last)`
 }
 
 export function footerMeta(input: {

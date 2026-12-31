@@ -27,6 +27,7 @@ const metrics = [
   'modelPrepareMs', 'firstDeltaMs', 'afterFirstDeltaMs', 'firstToolMs', 'thinkingBytes',
   'systemBytes', 'projectBytes', 'historyBytes', 'toolResultBytes', 'imageCount', 'imageUrlBytes',
   'toolCount', 'toolSpecBytes', 'desktopToolBytes', 'wireBytes', 'httpAttempts', 'responseHeadersMs',
+  'windowListMs', 'windowResolveMs', 'appLookupMs', 'appInventoryMs', 'appApprovalMs', 'appLaunchMs', 'appWindowWaitMs', 'inputVerifyMs',
   'desktopRepeatClicks', 'desktopUnchangedClicks', 'desktopReusedImages', 'desktopBlockedClicks'
 ]
 const categories = {
@@ -35,7 +36,8 @@ const categories = {
   wireEffort: ['omitted','low','medium','high'],
   desktopFrameChange: ['unchanged','changed','blocked']
 }
-export const metricKeys = [...metrics, ...Object.keys(categories), 'desktopFrameReused']
+const flags = ['desktopFrameReused', 'desktopRunOffered', 'desktopBatchOffered', 'desktopClickTypeOffered', 'desktopObservationReady']
+export const metricKeys = [...metrics, ...Object.keys(categories), ...flags]
 
 export function metadataOf(row) {
   const output = {}
@@ -49,8 +51,10 @@ export function metadataOf(row) {
     const value = read(key)
     if (allowed.includes(value)) output[key] = value
   }
-  const reused = read('desktopFrameReused')
-  if ([true,false,'true','false'].includes(reused)) output.desktopFrameReused = reused === true || reused === 'true'
+  for (const key of flags) {
+    const value = read(key)
+    if ([true,false,'true','false'].includes(value)) output[key] = value === true || value === 'true'
+  }
   for (const key of diagnosticKeys) {
     const value = read(key)
     if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) output[key] = value

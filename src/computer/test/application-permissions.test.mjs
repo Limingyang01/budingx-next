@@ -34,6 +34,20 @@ async function fixture(t, inventory = async () => []) {
 const context = (turnId = 'turn') => ({ sessionId: 'owner', turnId, computerTask: true,
   permissionMode: 'full_access', signal: new AbortController().signal })
 
+test('AC16: granted names are read locally and exclude denied or replaced executables', async t => {
+  const f = await fixture(t, async () => { throw new Error('must not run installed application discovery') })
+  await mkdir(join(f.home, '.budingx'), { recursive: true })
+  await writeFile(computerConfigPath(f.home), JSON.stringify({ schemaVersion: 1, enabled: true, applicationPermissions: [
+    { path: original.path, name: 'Granted', enabled: true },
+    { path: 'C:\\Apps\\disabled.exe', name: 'Disabled', enabled: false },
+    { path: 'C:\\Apps\\replaced.exe', name: 'Replaced', enabled: true, localIdentity: '9:9:9:9' }
+  ] }))
+  const { permissions } = f.make()
+  assert.deepEqual(permissions.grantedApplications().map(app => app.name), ['Granted'])
+  await permissions.setAppEnabled(original.path, false)
+  assert.deepEqual(permissions.grantedApplications(), [])
+})
+
 test('application switch persists full grants through host/app restart and excludes other executable paths', async t => {
   const f = await fixture(t)
   const host = f.make()

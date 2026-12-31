@@ -71,7 +71,7 @@ import { resolveContextWindow } from '../core/context-window.js'
 import type { McpServerStatus } from './mcp/types.js'
 import type { ConnectedMcp } from './mcp/index.js'
 import type { SessionHooks } from '../core/hooks.js'
-import type { ReasoningEffort } from '../core/provider.js'
+import { DEFAULT_REASONING_EFFORT, type ReasoningEffort } from '../core/provider.js'
 import type { ResolvedConfig } from '../storage/profiles.js'
 import { activeProfile } from './model-management.js'
 import {
@@ -347,6 +347,11 @@ function hostSystemName(): string {
   }
 }
 
+function initialReasoningEffort(): ReasoningEffort {
+  const value = process.env.BUDINGX_REASONING_EFFORT?.trim().toLowerCase()
+  return value === 'low' || value === 'medium' || value === 'high' ? value : DEFAULT_REASONING_EFFORT
+}
+
 /**
  * Build the Session with the SP003 workspace tools and permission policy
  * wired in (SP003 design §3.1). The permission file is read once here;
@@ -591,12 +596,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   let workspaceToolCount = workspaceTools.tools.length + execTools.length
   const denials: DenialRecord[] = []
   // SP005 §5：会话转录与索引。持久化是可选的，未开启时行为与 SP004 一致。
-  // 0.5.2：推理强度在运行时可变；会话每次请求读取一次。
   const effortChoices: readonly ReasoningEffort[] = ['low', 'medium', 'high']
-  // 未显式设置时不发送该参数：不少兼容端点遇到未知字段会直接 400。
-  // 状态栏仍显示默认值，避免“没设置”看起来像功能缺失。
-  const DEFAULT_EFFORT: ReasoningEffort = 'medium'
-  let reasoningEffort: ReasoningEffort | undefined = options.reasoningEffort
+  let reasoningEffort = options.reasoningEffort ?? initialReasoningEffort()
   const persistence = options.persistence ?? false
   let sessionStore: SessionStore | undefined
   let writer: SessionWriterLock | undefined
@@ -753,6 +754,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         policy.decide({ tool: 'Read', capability: 'read', path }).action === 'allow'
     }) : createAttachmentGuard,
     resolveReasoningEffort: () => reasoningEffort,
+    resolveEffortContext: () => {
+      const { profileId, model, protocol, baseUrl } = options.getConfig()
+      return JSON.stringify([profileId, model, protocol, baseUrl])
+    },
     resolveSystemContext: resolveProjectContext,
     resolveComputerCapability: () => ({
       platform: windowsMcpHost.platformLabel ?? (macComputer ? 'macOS' : process.platform === 'win32' ? 'Windows' : undefined),
@@ -1449,7 +1454,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
     contextUsage: contextUsageSurface,
     effort: {
-      current: () => reasoningEffort ?? DEFAULT_EFFORT,
+      current: () => reasoningEffort,
       set: (next: ReasoningEffort) => {
         reasoningEffort = next
       },

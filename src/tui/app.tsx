@@ -29,7 +29,10 @@ import type { Message, SessionEvent } from '../core/events.js'
 import type { Session } from '../core/session.js'
 import type { InkApprovalGateway } from './approval.js'
 import { parseCommandInput } from './commands/registry.js'
-import { changePermissionMode, discoverSkillCommands, effortDisplayLabel, formatTokens, interactiveModeLabel, runCommand, type CommandContext, type CommandOutcome } from './commands.js'
+import {
+  changePermissionMode, discoverSkillCommands, effortDisplayLabel, effortStatusLabel, formatTokens,
+  interactiveModeLabel, runCommand, selectEffort, type CommandContext, type CommandOutcome
+} from './commands.js'
 import { EditorBuffer, INPUT_LENGTH_LIMIT } from './editor/buffer.js'
 import { useMouse } from './editor/mouse.js'
 import { SelectionContext, useSelection } from './editor/selection.js'
@@ -602,9 +605,8 @@ export function App({
         ? 'yellow'
         : undefined
   // 0.5.2：推理强度指示，参考实现把 effort 常驻在底部状态栏。
-  const effortLabel = effort === undefined
-    ? undefined
-    : `${pick('⊙', '*')} ${effortDisplayLabel(effort.current(), zh)}`
+  const effortStatus = effort && effortStatusLabel(effort, session, zh)
+  const effortLabel = effortStatus && `${pick('⊙', '*')} ${effortStatus}`
   // SP006 波次 G：建议文本由模型按当前对话生成，不再用固定话术；
   // 生成未完成、被清空或用户已开始输入时不显示。
   const suggestion = !working && !input && frame.suggestFollowUp ? suggestionText : ''
@@ -1401,13 +1403,7 @@ export function App({
         setEffortIndex((index) => ((index ?? 0) + delta) % count)
       } else if (key.return) {
         const choice = effort.choices[effortIndex]
-        if (choice !== undefined) {
-          effort.set(choice)
-          setHint(pick(
-            `思考强度已设为${effortDisplayLabel(choice, true)}（下一次请求生效）`,
-            `Reasoning effort set to ${choice} (applies to the next request)`
-          ))
-        }
+        if (choice !== undefined) setHint(selectEffort(effort, choice, pick))
         setEffortIndex(undefined)
       }
       return
@@ -2426,7 +2422,7 @@ export function App({
         )}
         {effortIndex !== undefined && effort && (
           <Box flexDirection="column">
-            <Text color={ACCENT}>{pick('选择思考强度', 'Choose reasoning effort')}</Text>
+            <Text color={ACCENT}>{pick('选择思考强度 · ', 'Choose reasoning effort - ')}{effortStatus}</Text>
             {effort.choices.map((choice, index) => (
               <Text key={choice} color={index === effortIndex ? ACCENT : undefined}>
                 {index === effortIndex ? pick('❯ ', '> ') : '  '}{effortDisplayLabel(choice, zh)}

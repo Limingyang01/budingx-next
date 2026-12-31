@@ -83,6 +83,7 @@ export type ToolContext = {
   desktopStage?(stage: 'window_check' | 'validation' | 'protection' | 'engine' | 'postcheck' | 'activation'): void
   /** An authorized observation was validated, not just requested. */
   desktopObserved?(): void
+  desktopObservationState?(state: 'ready' | 'incomplete' | 'invalid'): void
   /** One validated read-only frame after an uncertain action. Never replay the action. */
   desktopRecoveryFrame?(image: ToolImage): boolean
   desktopRecovery?(kind: 'fresh_frame' | 'frame_verified' | 'frame_changed' | 'ocr_default_language' | 'find_without_screenshot' |
@@ -94,7 +95,8 @@ export type ToolContext = {
   desktopEvidence?(result: unknown): void
   desktopReceipt?(receipt: { status: 'observed' | 'sent' | 'unconfirmed' | 'not_dispatched' | 'unknown'; windowChanged?: boolean }): void
   desktopTiming?(phase: 'activationGuard' | 'activationJournal' | 'activationEngine' | 'activationCheck' |
-    'snapshotEngine' | 'recipientCheck' | 'attachmentDispatch', ms: number): void
+    'snapshotEngine' | 'recipientCheck' | 'attachmentDispatch' | 'windowList' | 'windowResolve' | 'appLookup' |
+    'appInventory' | 'appApproval' | 'appLaunch' | 'appWindowWait' | 'inputVerify', ms: number): void
   /** Current user instruction, excluding model-generated content and tool results. */
   userRequest?: string
   sessionId?: string

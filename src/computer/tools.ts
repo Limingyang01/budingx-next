@@ -186,6 +186,13 @@ export function createComputerToolHost(options: Options) {
       })
     },
     get hasApplications() { return supported() && config.applicationPermissions.some(app => app.enabled) },
+    grantedApplications() {
+      if (!supported()) return []
+      return config.applicationPermissions.flatMap(({ path, name, enabled, localIdentity }) =>
+        enabled && options.checkPolicy(path) && !denyPatterns.includes(path) &&
+        !denyPatterns.includes(applicationBaseName(path)) && (!localIdentity || localFileIdentity(path) === localIdentity)
+          ? [{ id: path, path, name: name ?? applicationBaseName(path) }] : [])
+    },
     onRevoke(listener) { revokeListeners.add(listener); return () => revokeListeners.delete(listener) },
     canAuthorize(value) {
       const path = applicationPath(value)

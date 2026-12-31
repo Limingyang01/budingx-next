@@ -345,6 +345,25 @@ test('desktop diagnostic export preserves native delivery and truncation evidenc
   assert.doesNotMatch(JSON.stringify(result),/PRIVATE/)
 })
 
+test('AC16: window phases and available desktop programs are numeric or boolean only', () => {
+  const result = diagnosticReport([row('model.request','t',{
+    [prefix+'desktopRunOffered']:'true', [prefix+'desktopBatchOffered']:'false', [prefix+'desktopClickTypeOffered']:'true',
+    [prefix+'desktopObservationReady']:'false', [prefix+'private']:'private'
+  }), row('tool.Computer','t',{
+    [prefix+'action']:'observe', [prefix+'windowListMs']:'10', [prefix+'windowResolveMs']:'5', [prefix+'appApprovalMs']:'20400',
+    [prefix+'appLookupMs']:'0', [prefix+'appInventoryMs']:'201', [prefix+'appLaunchMs']:'12', [prefix+'appWindowWaitMs']:'100',
+    [prefix+'hwnd']:'6976', [prefix+'desktopRunOffered']:'private', [prefix+'inputVerifyMs']:'-1'
+  })], 'live')
+  const [model, tool] = result.runs[0].events
+  assert.equal(model.desktopRunOffered, true)
+  assert.equal(model.desktopBatchOffered, false)
+  assert.equal(model.desktopClickTypeOffered, true)
+  assert.equal(model.desktopObservationReady, false)
+  assert.deepEqual([tool.windowListMs, tool.windowResolveMs, tool.appLookupMs, tool.appInventoryMs, tool.appApprovalMs,
+    tool.appLaunchMs, tool.appWindowWaitMs], [10,5,0,201,20400,12,100])
+  assert.doesNotMatch(JSON.stringify(result), /private|6976|inputVerifyMs/)
+})
+
 test('round 12: selection and activation preserve preference, visibility and timings without handles', () => {
   const report = diagnosticReport([row('tool.Computer','t',{
     [prefix+'action']:'select', [prefix+'preferredWindow']:'true', [prefix+'mainWindow']:'false',

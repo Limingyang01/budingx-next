@@ -46,7 +46,9 @@ async function fixture(context, mode = 'normal', foreground = true, platform) {
       async callTool(name, args) {
         const short = name.replace(prefix, '')
         state.calls.push({ short, args })
-        if (short === 'BudingxActivate') window.foreground = true
+        if (short === 'BudingxActivate') {
+          for (const candidate of state.windows ?? [window]) candidate.foreground = candidate.hwnd === args._budingx_target.hwnd
+        }
         if (short === 'screenshot') return { content: [
           { type: 'text', text: JSON.stringify({ ok: true, screenshot: { method: 'printwindow', bounds: { x: 20, y: 10, width: 200, height: 100 } } }) },
           { type: 'image', mimeType: 'image/png', data: encodePng(10, 10, Buffer.alloc(400, state.color ?? 0)).toString('base64') }
@@ -378,6 +380,7 @@ test('run retains the DSH window object and inspects only the final state for a 
   assert.equal(host.efficiency('owner').steps, 3)
   assert.equal(host.efficiency('owner').readbacks, 1)
   assert.equal(diagnostics.at(-1).mode, 'run')
+  assert.match(formatEfficiencyReport(host.efficiency('owner')), /进入执行 run 1.*batch 0/)
   assert.doesNotMatch(JSON.stringify(result), /draft/)
 })
 
@@ -476,6 +479,80 @@ test('ordinary model actions return usable evidence by default; false opts out; 
   assert.match(JSON.parse(entered.text).receipt, /unconfirmed/)
   assert.equal(entered.images.length, 1)
   assert.deepEqual(state.calls.map(call => call.short), ['snapshot','click','screenshot','keypress','type_text','screenshot'])
+})
+
+test('AC16: an unconfirmed input can be verified only by a fresh exact value on the same focused control', async context => {
+  for (const variant of ['exact','other','moved','password','truncated','unreadable','different','unknown','disabled','denied','opt-out']) {
+    const { state, run, observe } = await fixture(context)
+    const text = 'private-field-003'
+    const statuses = []
+    const element = { id: fields[0], hasKeyboardFocus: true, isEnabled: true, isOffscreen: false, controlType: 'Edit' }
+    state.reply = short => {
+      if (short === 'snapshot') return { elements: [{ ...element, value: '' }] }
+      if (short === 'type_text') return { verification: variant === 'unknown' ? 'unknown' : 'unconfirmed', verified: false, verifyValue: text }
+      if (short === 'element_info') return { truncated: variant === 'truncated', unreadable: variant === 'unreadable',
+        element: { ...element, id: variant === 'other' ? fields[1] : fields[0], hasKeyboardFocus: variant !== 'moved',
+          isPassword: variant === 'password', isEnabled: variant !== 'disabled', value: variant === 'different' ? text + text : text } }
+    }
+    await observe()
+    const result = await run('computer_type_text', { text, ...(variant === 'opt-out' ? { observeAfter: false } : {}) }, {
+      desktopEfficiency: true, desktopReceipt: receipt => statuses.push(receipt.status),
+      ...(variant === 'denied' ? { allowedToolNames: ['computer_type_text','computer_screenshot'] } : {})
+    })
+    const receipt = JSON.parse(typeof result === 'string' ? result : JSON.parse(result.text).receipt)
+    assert.equal(receipt.verification, variant === 'exact' ? 'observed' : variant === 'unknown' ? 'unknown' : 'unconfirmed', variant)
+    assert.deepEqual(statuses, [receipt.verification])
+    assert.ok(!JSON.stringify(receipt).includes(text))
+    const probes = state.calls.filter(call => call.short === 'element_info')
+    assert.equal(probes.length, ['unknown','denied','opt-out'].includes(variant) ? 0 : 1)
+    if (probes.length) assert.equal(probes[0].args.detailLevel, 'full')
+    if (variant !== 'exact') {
+      await observe()
+      await assert.rejects(run('computer_type_text', { text }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+    }
+    assert.equal(state.calls.filter(call => call.short === 'type_text').length, 1)
+  }
+})
+
+test('AC16: screenshot click followed by typing uses scoped focused-value evidence, not a second write or OCR', async context => {
+  for (const variant of ['exact','unreadable','unknown','changed']) {
+    const { state, run } = await fixture(context)
+    const model = { desktopEfficiency: true, vision: true }
+    await run('computer_screenshot', {}, model)
+    state.color = 1
+    await run('computer_click', { x: 2, y: 3, coordinateSpace: 'image' }, model)
+    state.reply = short => {
+      if (short !== 'type_text') return
+      if (variant === 'changed') state.window.title = 'another'
+      return { verified: false, verification: variant === 'unknown' ? 'unknown' : 'unconfirmed',
+        method: 'clipboard-paste', focusValueMatched: variant !== 'unreadable', inputVerifyMs: 8 }
+    }
+    const result = await run('computer_type_text', { text: 'private-test' }, model)
+    const output = typeof result === 'string' ? result : result.text
+    assert.doesNotMatch(output, /private-test|verifyValue/)
+    const receipt = JSON.parse(JSON.parse(output).receipt)
+    assert.equal(receipt.verification, variant === 'exact' ? 'observed' : variant === 'unknown' ? 'unknown' : 'unconfirmed')
+    assert.deepEqual(state.calls.map(item => item.short), ['screenshot','click','screenshot','type_text',
+      ...(variant === 'changed' ? [] : ['screenshot'])])
+  }
+})
+
+test('AC16: focus lost before dispatch observes only a verified owned popup, never replays a click', async context => {
+  for (const related of [true, false]) {
+    const { state, run, observe } = await fixture(context)
+    await observe()
+    state.window.foreground = false
+    const popup = { ...state.window, foreground: true, hwnd: '9', ownerHwnd: related ? '5' : undefined }
+    state.windows = [state.window, popup]
+    state.inspect = expected => state.windows.find(window => window.hwnd === expected.hwnd)
+    const frames = []
+    await assert.rejects(run('computer_click', { elementId: fields[0] }, {
+      desktopEfficiency: true, vision: true, desktopRecoveryFrame(image) { frames.push(image); return true }
+    }), { code: COMPUTER_ERROR.FOCUS_CHANGED })
+    assert.equal(frames.length, related ? 1 : 0)
+    assert.deepEqual(state.calls.map(item => item.short), related ? ['snapshot','screenshot'] : ['snapshot'])
+    if (related) assert.equal(state.calls.at(-1).args._budingx_target.hwnd, '9')
+  }
 })
 
 test('unconfirmed typing survives automatic and explicit captures, reselection, changed method and call ID', async context => {
@@ -896,6 +973,13 @@ test('efficiency report never pairs a different turn, exposes private data or re
   assert.doesNotMatch(formatEfficiencyReport(summary, { ...mixed, turnId: 'other' }), /76000|46000|桌面报错 8/)
   assert.match(formatEfficiencyReport(summary, { ...usage, turnId: 'other' }), /模型请求 不可测/)
   assert.doesNotMatch(formatEfficiencyReport(summary, usage), /private|test.exe/)
+  const totals = { ...usage, modelRequests: 27, inputTokens: 1236313, cachedTokens: 1164544, outputTokens: 3480 }
+  assert.match(formatEfficiencyReport(summary, totals), /本轮缓存命中 94\.19%.*1164544.*1236313/)
+  assert.match(formatEfficiencyReport(summary, { ...totals, cachedTokens: 0 }), /本轮缓存命中 0\.00%/)
+  assert.doesNotMatch(formatEfficiencyReport(summary, { ...totals, cachedTokens: undefined }), /本轮缓存命中 [\d.]+%/)
+  assert.doesNotMatch(formatEfficiencyReport(summary, { ...totals, sessionId: 'another' }), /94\.19%|1164544/)
+  assert.match(formatEfficiencyReport({ ...summary, outcome: 'failed' }, { ...totals, turnOutcome: 'completed', toolErrors: 6 }),
+    /回合已结束.*工具.*异常/)
   host.resetEfficiency()
   assert.equal(host.efficiency('owner'), undefined)
 })
@@ -915,7 +999,9 @@ async function runScriptedSession(context, program, expectedFields = fields, set
       .map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n').join('') + 'data: [DONE]\n\n',
     { headers: { 'content-type': 'text/event-stream' } })
   } })
-  const session = new Session({ provider, tools: host.tools, permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
+  const session = new Session({ provider, tools: host.tools, tracer: state.tracer,
+    resolveComputerCapability: () => ({ enabled: true, supported: true, platform: 'Windows', hasApplications: true }),
+    permissionPolicy: { getMode: () => 'full_access', decide: () => ({ action: 'allow' }) },
     approval: { request: async () => ({ outcome: 'deny', via: 'policy' }) },
     resolveSnapshot: () => ({ model: 'fixture', modelId: 'fixture', baseUrlHost: 'fixture', capabilities: { tools: true, vision: true } }) })
   context.after(() => session.dispose())
@@ -932,6 +1018,117 @@ async function runScriptedSession(context, program, expectedFields = fields, set
   assert.equal(host.efficiency('owner'), undefined)
   return { session, requests, summary: host.efficiency(session.id), actions: state.calls.map(call => call.short), events }
 }
+
+function twoWindows(state) {
+  state.windows = [state.window, { ...state.window, hwnd: '7', pid: 45, processStartedAt: '456', foreground: false }]
+  state.inspect = expected => ({ ...state.windows.find(item => item.hwnd === expected.hwnd) })
+}
+
+const coordinator = (action, args = {}) => ({ tool: 'Computer', input: { action, ...args } })
+const hasImage = request => JSON.stringify(request.messages).includes('data:image/png')
+
+test('AC16: stopping desktop work removes prior desktop evidence from follow-up requests', async context => {
+  const result = await runScriptedSession(context, [
+    coordinator('observe', { observeAfter: 'screenshot' }), coordinator('stop')
+  ], [])
+  assert.deepEqual(result.requests.map(hasImage), [false,true,false])
+})
+
+test('AC16: same-window selection keeps the frame, switching retires it before activate, independent of tracing', async context => {
+  for (const tracing of [false, true]) {
+    const spans = []
+    const result = await runScriptedSession(context, [
+      coordinator('windows'), coordinator('observe', { window: '5', observeAfter: 'screenshot' }),
+      coordinator('select', { window: '5' }), coordinator('select', { window: '7' }),
+      coordinator('activate', { window: '7', observeAfter: 'screenshot' }), coordinator('activate', { window: '7' })
+    ], [], state => {
+      twoWindows(state)
+      if (tracing) state.tracer = {
+        begin(name, attrs) {
+          const span = { name, attrs: { ...attrs }, id: String(spans.length) }
+          spans.push(span)
+          return span
+        },
+        setAttributes(span, attrs) { Object.assign(span.attrs, attrs) }, setPayload() {}, end() {}
+      }
+    })
+    assert.deepEqual(result.requests.map(hasImage), [false, false, true, true, false, true, true])
+    assert.doesNotMatch(JSON.stringify(result.requests[4].messages), /image\(s\) attached/)
+    assert.deepEqual(result.actions, ['screenshot', 'BudingxActivate', 'screenshot'])
+    assert.ok(result.events.filter(event => event.type === 'tool_result').every(event => !event.isError))
+    assert.deepEqual(result.session.computerUsageSummary().desktopOffers, { run: 7, batch: 7, clickType: 7, observed: 4 })
+    if (tracing) {
+      const models = spans.filter(item => item.name === 'model.request')
+      const key = 'langfuse.observation.metadata.'
+      assert.ok(models.length === 7 && models.every(span => span.attrs[key + 'desktopRunOffered'] && span.attrs[key + 'desktopBatchOffered']))
+      assert.equal(models[4].attrs[key + 'desktopObservationReady'], false)
+      assert.equal(models[5].attrs[key + 'desktopObservationReady'], true)
+      assert.ok(spans.some(span => Number.isInteger(span.attrs[key + 'windowResolveMs'])))
+    }
+    assert.match(formatEfficiencyReport(result.summary, result.session.computerUsageSummary()), /run 7.*batch 7.*点击后输入 7.*有效观察 4/)
+  }
+})
+
+test('AC16: failed or ambiguous target resolution cannot leave a screenshot in the next model request', async context => {
+  for (const reason of ['ambiguous', 'focus', 'protected', 'gone']) {
+    const last = reason === 'ambiguous' ? coordinator('observe', { app: 'test' })
+      : reason === 'gone' ? coordinator('windows') : { tool: 'computer_click', input: { x: 40, y: 40 } }
+    const result = await runScriptedSession(context, [
+      coordinator('windows'), coordinator('observe', { window: '5', observeAfter: 'screenshot' }), last
+    ], [], state => {
+      twoWindows(state)
+      const original = state.window
+      const changed = { ...original, foreground: false, ...(reason === 'protected' ? { title: 'password' } : {}) }
+      Object.defineProperty(state, 'windows', { get() {
+        const captured = state.calls.some(call => call.short === 'screenshot')
+        const switchNow = captured && (state.lists > 1 || state.afterCapture)
+        if (reason === 'gone' && switchNow) return []
+        return [switchNow ? changed : original, { ...original, hwnd: '7', foreground: false }]
+      } })
+      const inspect = state.inspect
+      state.inspect = expected => {
+        const window = inspect(expected)
+        if (state.calls.some(call => call.short === 'screenshot')) state.afterCapture = true
+        return window
+      }
+    })
+    assert.deepEqual(result.requests.map(hasImage), [false, false, true, false], reason)
+    assert.deepEqual(result.actions, ['screenshot'])
+  }
+})
+
+test('AC16: follow a window choice with one observe; activate asserts identity and cannot redirect or bypass Auto', async context => {
+  const { run, state } = await fixture(context)
+  twoWindows(state)
+  const windows = JSON.parse(await run('Computer', { action: 'windows' }, { desktopEfficiency: true }))
+  assert.deepEqual(windows[1].observe, { action: 'observe', window: '7' })
+  await assert.rejects(run('Computer', { action: 'activate', window: '7' }), { diagnosticReason: 'invalid_window' })
+  await run('Computer', windows[1].observe)
+  await assert.rejects(run('Computer', { action: 'activate', window: '5' }), { diagnosticReason: 'invalid_window' })
+  const result = await run('Computer', { action: 'activate', window: '7', observeAfter: 'compact' })
+  assert.equal(JSON.parse(result).readback.mode, 'compact')
+  state.windows[1].processStartedAt = 'another'
+  await assert.rejects(run('Computer', { action: 'activate', window: '7' }), { diagnosticReason: 'window_changed' })
+  assert.deepEqual(state.calls.map(item => item.short), ['BudingxActivate', 'snapshot', 'accessibility_tree'])
+  const auto = await fixture(context, 'auto', false)
+  await auto.observe()
+  await assert.rejects(auto.run('Computer', { action: 'activate', window: '5' }), { code: COMPUTER_ERROR.NOT_DISPATCHED })
+  assert.equal(auto.state.confirms, 1)
+  assert.equal(auto.state.calls.length, 1)
+})
+
+test('AC16: a required activation returns a single permitted observation, respecting opt-out', async context => {
+  for (const extra of [{}, { observeAfter: false }]) {
+    const { state, run } = await fixture(context, 'normal', false)
+    await run('Computer', { action: 'windows' })
+    const result = await run('Computer', { action: 'activate', window: '5', ...extra }, { desktopEfficiency: true })
+    if (extra.observeAfter === false) assert.equal(state.calls.length, 1)
+    else {
+      assert.equal(JSON.parse(result).readback.mode, 'compact')
+      assert.deepEqual(state.calls.map(item => item.short), ['BudingxActivate', 'accessibility_tree'])
+    }
+  }
+})
 
 test('session E2E: a verified dialog and fresh image stop same-response input, including after a successful run', async context => {
   const initial = { tool: 'Computer', input: { action: 'observe' } }

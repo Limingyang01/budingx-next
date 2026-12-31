@@ -77,6 +77,7 @@ export type ApiMessage =
 
 /** Reasoning effort exposed to the user (0.5.2 · /effort). */
 export type ReasoningEffort = 'low' | 'medium' | 'high'
+export const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'medium'
 
 export type ChatRequest = {
   model: string
