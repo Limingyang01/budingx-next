@@ -56,6 +56,7 @@ export type TranscriptRecord =
     }
   | {
       type: 'compaction'
+      reason?: 'clear'
       ts: string
       turnId: string
       /** Message ids removed by this compaction. */

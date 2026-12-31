@@ -35,6 +35,7 @@ import {
 import {
   TRANSCRIPT_FILE,
   TRANSCRIPT_VERSION,
+  conversationStart,
   createSessionTranscript,
   messagesFromRecords,
   needsReviewSteps,
@@ -150,7 +151,8 @@ function savedTitle(value: unknown): string | undefined {
 }
 
 function firstPromptTitle(records: TranscriptRecord[]): string | undefined {
-  for (const record of records) {
+  for (let index = conversationStart(records); index < records.length; index++) {
+    const record = records[index]
     if (record.type !== 'message' || record.role !== 'user' || record.notificationDisplay || !Array.isArray(record.blocks)) continue
     const text = record.blocks
       .flatMap((block) => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [])

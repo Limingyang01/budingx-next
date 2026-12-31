@@ -104,6 +104,24 @@ test('memory reset clears the visible conversation, counters and transient state
   assert.deepEqual(session.history, [])
 })
 
+test('AC-19 clear discards delayed hook context, old automation and rewind counters, not queued user input', async context => {
+  const pending = Promise.withResolvers()
+  const { session, requests, submit } = fixture(context, {
+    hooks: { async run(event) { return event === 'Stop' ? pending.promise : {} } }
+  })
+  await submit('只用电脑 prior-prompt')
+  session.setQueuePaused(true)
+  session.enqueueNotification('held')
+  session.clearHistory()
+  assert.equal(session.queuedInputs.length, 1)
+  session.recycleQueued()
+  pending.resolve({ additionalContext: ['pre-clear-hook'] })
+  await new Promise(resolve => setImmediate(resolve))
+  await submit('continue')
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /prior-prompt|pre-clear-hook|仅允许已授权桌面操作/)
+  assert.equal(session.rewindTo(session.rewindCheckpoints[0].id).removedTurns, 1)
+})
+
 test('switching transcripts and then detaching into memory never appends to the old files', async context => {
   const home = mkdtempSync(join(tmpdir(), 'budingx-core-new-'))
   context.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 4 }))

@@ -87,6 +87,7 @@ function isToolStepStatus(value: unknown): value is ToolStepStatus {
 
 function isReplayableCompaction(record: Extract<TranscriptRecord, { type: 'compaction' }>): boolean {
   return Array.isArray(record.order) && record.order.every((id) => typeof id === 'string') &&
+    (record.reason !== 'clear' || record.order.length === 0 && record.synthetic?.length === 0) &&
     Array.isArray(record.synthetic) && record.synthetic.every((message) =>
       message != null && typeof message.id === 'string' &&
       (message.role === 'user' || message.role === 'assistant' || message.role === 'tool') &&
@@ -104,7 +105,7 @@ function makeTranscript(directory: string, file: string, now: () => string): Ses
 
     append(record: TranscriptRecord): void {
       const stamped = { ...record, ts: record.ts ?? now() } as TranscriptRecord
-      appendPrivateLine(file, JSON.stringify(stamped) + '\n')
+      appendPrivateLine(file, JSON.stringify(stamped) + '\n', stamped.type === 'compaction' && stamped.reason === 'clear')
     },
 
     read(): TranscriptRead {
@@ -181,6 +182,10 @@ export function createSubagentTranscript(options: {
   return Object.assign(makeTranscript(directory, file, options.now ?? defaultNow), { outputFile: file })
 }
 
+export function conversationStart(records: readonly TranscriptRecord[]): number {
+  return records.findLastIndex(record => record.type === 'compaction' && record.reason === 'clear') + 1
+}
+
 /**
  * Rebuild the message list of a session from transcript records. Tool
  * results are restored as-is, so a recovered conversation shows exactly what
@@ -192,7 +197,8 @@ export function createSubagentTranscript(options: {
 export function messagesFromRecords(records: TranscriptRecord[]): Message[] {
   const byId = new Map<string, Message>()
   let order: string[] = []
-  for (const record of records) {
+  for (let index = conversationStart(records); index < records.length; index++) {
+    const record = records[index]
     if (record.type === 'message') {
       if (!Array.isArray(record.blocks)) continue
       if (!byId.has(record.id)) order.push(record.id)

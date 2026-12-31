@@ -547,6 +547,12 @@
 - [x] 以注册表、无副作用、双语帮助、补全菜单、管道和无头输入用例验证旧名退出路径与清空风险。
 - [x] 保留不同语义的命令；移除五个旧拼写并核对 `/allowed-tools` 打开面板和列出规则，结果见[验证记录](../evidence/efficiency-baseline.md)。
 
+## 清空后恢复隔离（AC-19）
+
+- [x] 修复前用隔离终端复现同进程恢复及重启后上下文回流；先写 6 项失败用例覆盖清空、异常尾行、压缩、写入失败、忙态和延迟 hook。
+- [x] 在回合边界同步追加清空标记，复用消息重建入口，区分当前上下文与历史用量。验证写锁、会话身份、派生和人工核对记录。
+- [x] 复测 CLI 真实进程与回环请求；另记录本轮用户桌面任务的工具链和结论，不操作真实应用。见[验收记录](../evidence/efficiency-baseline.md)。
+
 ## 实际实施与验证入口
 
 - Task 3–7 共用 `src/computer/windows-mcp.ts`、`src/computer/observation-state.ts` 与 `src/computer/test/efficiency-host.test.mjs`。紧凑回读复用随包引擎的增量游标；运行时不新增独立观察引擎。Auto 串行批次锁定后台目标，只有合格的 Windows RuntimeId 能写入，事件竞争、截断、未确认和回读工具不可用时安全停止。

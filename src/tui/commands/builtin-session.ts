@@ -61,7 +61,13 @@ export function registerSessionCommands(registry: CommandRegistry): void {
     supportsNonInteractive: true,
     async run(_args, context) {
       const pick = pickFor(context)
-      context.session.clearHistory()
+      const result = context.session.clearHistory()
+      if (result?.ok === false) {
+        const error = result.reason === 'busy'
+          ? pick('请等待当前回合结束后再清空会话。', 'Wait for the current turn to finish before clearing.')
+          : pick('无法保存清空记录，已保留当前对话。请检查存储后重试。', 'Could not save the clear marker. The current conversation was kept. Check storage and retry.')
+        return outcomeResult({ handled: true, error })
+      }
       return outcomeResult({
         handled: true,
         message: pick('会话已清空（项目规则保留）', 'Conversation cleared (project rules kept)')

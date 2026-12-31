@@ -80,7 +80,7 @@ List team tasks before delegating. Reuse an existing task ID for the same work, 
 - /config — show endpoint, model, key state (masked) and the configuration source
 - /models — open the model manager (list profiles in a pipe)
 - /model NAME — select and remember a profile without clearing the conversation; applies from the next turn
-- /clear — clear the current conversation without changing its identity (input history and pending prompts remain)
+- /clear — keep the session ID and clear its active context. Saved sessions resume and fork from the last successful clear. Raw records, historical usage, input history and pending prompts remain.
 - /new — start an independent session when idle; resume saved sessions with /resume (0.13.6 feature branch, not released)
 - On the 0.13.6 feature branch, the footer shows the active model before reasoning effort.
 - Windows turns combine actions with observations and guard against replaying unconfirmed text. BudingX ships the MIT-licensed DeepSeek CUA object API (Zod 4.6.6) and screenshot coordinate mapping. No DeepSeek Harness installation, account, CLI or service is required for desktop execution.

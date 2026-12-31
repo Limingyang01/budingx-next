@@ -221,6 +221,7 @@ export type SubmitOptions = {
 type QueuedInput = { id: string; text: string; options?: SubmitOptions; notification?: boolean; notice?: string; shouldDeliver?: () => boolean }
 
 type ActiveTurn = {
+  hookContext: string[]
   computerMode: ComputerMode
   requestUsage: (Usage | undefined)[]
   modelMs: number
@@ -589,7 +590,7 @@ export class Session {
   /** SP005 FR-05：同一工具 + 同一错误码的连续失败计数（捕捉换参数瞎试）。 */
   private readonly toolFailureStreaks = new Map<string, { code: string | undefined; count: number }>()
   /** SP006 §9：hook 注入的附加上下文，只作用于下一次请求。 */
-  private readonly hookContext: string[] = []
+  private hookContext: string[] = []
   private sessionStartHooked = false
 
   /** Hosts pause auto-start while boundary commands or credential entry run. */
@@ -1388,11 +1389,7 @@ export class Session {
     this.options.transcript = transcript
     this.currentId = id
     this.startedAt = Date.now()
-    this.turnLog.length = 0
-    this.hookContext.length = 0
     this.sessionStartHooked = false
-    this.previousAutomation = undefined
-    this.transferToAssistant = false
     this.approvalForMemory = undefined
     this.approvedPlanCheck = undefined
     this.lastToolElapsed = undefined
@@ -1404,11 +1401,24 @@ export class Session {
   }
 
   /** Clear the conversation. Only allowed at a turn boundary. */
-  clearHistory(): void {
+  clearHistory(): { ok: true } | { ok: false; reason: 'busy' | 'storage' } {
+    if (this.isBusy || this.activeTurn) return { ok: false, reason: 'busy' }
+    if (this.options.transcript) {
+      const written = appendTranscript(this.options.transcript, {
+        type: 'compaction', reason: 'clear', ts: new Date().toISOString(), turnId: 'clear-' + randomUUID(),
+        droppedIds: this.messages.map(message => message.id), order: [], synthetic: []
+      })
+      if (!written.ok) return { ok: false, reason: 'storage' }
+    }
     this.resetConversation()
+    return { ok: true }
   }
 
   private resetConversation(sessionId?: string): void {
+    this.turnLog.length = 0
+    this.hookContext = []
+    this.previousAutomation = undefined
+    this.transferToAssistant = false
     this.effortReceipt = undefined
     this.lastUsage = undefined
     this.lastComputerUsage = undefined
@@ -1419,12 +1429,10 @@ export class Session {
     this.cacheRevision++
     this.systemContextCache = undefined
     this.toolDescriptionCache = new WeakMap()
-    if (this.state !== 'idle') return
     this.messages.length = 0
     this.pendingDesktopRequest = undefined
     this.waitingForHuman = false
-    if (!sessionId) return this.emit({ type: 'conversation_cleared' })
-    const event: SessionEvent = { type: 'conversation_cleared', sessionId }
+    const event: SessionEvent = { type: 'conversation_cleared', ...(sessionId ? { sessionId } : {}) }
     for (const listener of [this.options.onEvent, ...this.listeners]) {
       try { listener?.(event) } catch { continue }
     }
@@ -1524,7 +1532,7 @@ export class Session {
       this.emit({ type: 'notice', level: 'warning', code: 'hook_warning', text })
     }
     if (result.additionalContext?.length) {
-      this.hookContext.push(...result.additionalContext)
+      turn.hookContext.push(...result.additionalContext)
     }
     if (result.blocked) {
       this.emit({
@@ -1706,6 +1714,7 @@ export class Session {
     }
     const turn: ActiveTurn = {
       computerMode,
+      hookContext: this.hookContext,
       requestUsage: [],
       modelMs: 0, commandMs: 0, commandCalls: 0, commandPending: 0,
       automation,
@@ -2175,7 +2184,7 @@ export class Session {
     // stay byte-stable between requests and the same context survives resume.
     const toolSearch = this.options.toolSearch
     const hookContext = turn.computerMode === 'normal'
-      ? this.hookContext.splice(0, this.hookContext.length).join('\n\n') : ''
+      ? turn.hookContext.splice(0, turn.hookContext.length).join('\n\n') : ''
     const baseDynamic = turn.dynamicBaseAttached || turn.computerMode !== 'normal' ? [] : [
       turn.resumedTransfer
         ? '继续此前的桌面任务。先重新观察当前窗口，结合已有工具回执核对进度。已派发或结果未知的输入和发送不得重放。'

@@ -15,6 +15,7 @@ import { getDefaultRegistry } from '../dist/tui/commands/index.js'
 import { reduceFrame } from '../dist/tui/render/reducer.js'
 import { initialFrame } from '../dist/tui/render/types.js'
 import { createAgentRuntime } from '../dist/tui/runtime.js'
+import { scanStats } from '../dist/tui/diagnostics/stats.js'
 import { mountTty } from './helpers/mount-tty.mjs'
 
 const approval = { tool: 'WebFetch', capability: 'network' }
@@ -195,6 +196,136 @@ test('AC-12.1/3 memory-only /new rotates repeatedly; /clear keeps identity and /
   assert.match((await runCommand('/clear', { session })).message, /cleared/i)
   assert.deepEqual(session.history, [])
   assert.equal(session.id, current)
+})
+
+test('AC-19 clear persists for resume, restart, search and fork without erasing historical usage or identity', async context => {
+  const { runtime, session, home, cwd, store, lock, transcript, requests } = fixture(context)
+  const original = session.id
+  const writer = lock(original).identity
+  const commands = { session, sessions: runtime.sessions, lang: 'zh' }
+  const stats = () => scanStats({ sessionsDir: store.sessionsRoot, today: new Date().toISOString().slice(0, 10), range: 'all' }).stats
+  await turn(session, 'before-clear-private')
+  const prior = transcript(original)
+  const initial = stats()
+  assert.equal(initial.sessionMessages[original], 2)
+  assert.ok(session.usageTotals.requests > 0)
+  assert.match((await runCommand('/clear', commands)).message, /已清空/)
+  assert.equal(session.id, original)
+  assert.equal(lock(original).identity, writer)
+  assert.deepEqual(session.history, [])
+  assert.equal(session.usageTotals.requests, 0)
+  assert.equal(session.usageTotals.cacheHitPercent, null)
+  assert.equal(requests.length, 1)
+  assert.ok(transcript(original).startsWith(prior))
+  assert.deepEqual(stats(), initial)
+  assert.deepEqual(store.restore(original).messages, [])
+  assert.equal(store.summary(original).messageCount, 0)
+  assert.doesNotMatch(JSON.stringify(store.searchIndex()), /before-clear-private/)
+  assert.equal((await runCommand('/resume ' + original, commands)).error, undefined)
+  assert.deepEqual(session.history, [])
+  await turn(session, 'after-clear-visible')
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /before-clear-private|first-reply/)
+  assert.equal((await runCommand('/resume ' + original, commands)).error, undefined)
+  await turn(session, 'after-same-session-resume')
+  assert.match(JSON.stringify(requests.at(-1).messages), /after-clear-visible/)
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /before-clear-private|first-reply/)
+  assert.equal(stats().sessionMessages[original], 6)
+  assert.equal(store.summary(original).messageCount, 4)
+  assert.ok(runtime.newSession().ok)
+  assert.equal((await runCommand('/fork ' + original, commands)).error, undefined)
+  assert.notEqual(session.id, original)
+  assert.match(JSON.stringify(session.history), /after-clear-visible/)
+  assert.doesNotMatch(JSON.stringify(session.history), /before-clear-private|first-reply/)
+  const reopened = new SessionStore({ home, workspaceRoot: cwd })
+  assert.deepEqual(reopened.restore(original).messages, session.history)
+  assert.match(transcript(original), /before-clear-private/)
+  assert.doesNotMatch(transcript(session.id), /before-clear-private|first-reply/)
+})
+
+test('AC-19 repeated clear after a partial tail survives immediate exit and retains explicit titles and review records', async context => {
+  const { session, runtime, store, transcript } = fixture(context)
+  const id = session.id
+  await turn(session, 'first-secret')
+  assert.ok(runtime.sessions.rename('saved-label').ok)
+  const port = store.restore(id).transcript
+  port.append({ type: 'tool_step', ts: new Date().toISOString(), turnId: 'check', callId: 'uncertain',
+    name: 'Fixture', status: 'needs_review' })
+  assert.ok((await runCommand('/clear', { session })).message)
+  await turn(session, 'second-secret')
+  writeFileSync(join(store.directory(id), TRANSCRIPT_FILE), '{"type":"message"', { flag: 'a' })
+  assert.ok((await runCommand('/clear', { session })).message)
+  assert.deepEqual(store.restore(id).messages, [])
+  session.dispose()
+  const restored = store.restore(id)
+  assert.deepEqual(restored.messages, [])
+  assert.equal(restored.summary.title, 'saved-label')
+  assert.equal(restored.needsReview[0].callId, 'uncertain')
+  assert.equal(restored.transcript.read().corruptLines, 1)
+  assert.match(transcript(id), /first-secret/)
+  assert.match(transcript(id), /second-secret/)
+})
+
+function assertUsageRetained(session, prior) {
+  const { elapsedMs, ...totals } = session.usageTotals
+  assert.ok(elapsedMs >= prior.elapsedMs)
+  assert.deepEqual({ ...totals, elapsedMs: prior.elapsedMs }, prior)
+}
+
+test('AC-19 a rejected clear cannot lose the current context, counters or writer', async context => {
+  const { session, runtime, transcript, lock, requests } = fixture(context)
+  await turn(session, 'unchanged-prompt')
+  const history = structuredClone(session.history)
+  const usage = session.usageTotals
+  const prior = transcript(session.id)
+  const owner = lock(session.id).identity
+  const events = []
+  session.on(event => events.push(event))
+  const port = session.options.transcript
+  const broken = context.mock.method(port, 'append', () => { throw new Error('private-error-detail') })
+  try {
+    for (const lang of ['zh','en']) {
+      const result = await runCommand('/clear', { session, lang })
+      assert.match(result.error, lang === 'zh' ? /保存.*保留/ : /save.*kept/i)
+      assert.equal(result.message, undefined)
+      assert.doesNotMatch(result.error, /private-error-detail/)
+    }
+  } finally {
+    broken.mock.restore()
+  }
+  assert.equal(transcript(session.id), prior)
+  assert.equal(lock(session.id).identity, owner)
+  assert.deepEqual(session.history, history)
+  assertUsageRetained(session, usage)
+  assert.ok(!events.some(event => event.type === 'conversation_cleared'))
+  assert.equal(runtime.sessions.list().length, 1)
+  await turn(session, 'still-active')
+  assert.match(JSON.stringify(requests.at(-1).messages), /unchanged-prompt/)
+  assert.equal(events.at(-1).persistenceError, undefined)
+})
+
+test('AC-19 busy clear is refused before changing usage or persistent history', async context => {
+  const gate = Promise.withResolvers()
+  const { session, runtime, transcript } = fixture(context)
+  await turn(session, 'prior')
+  const provider = session.options.resolveProvider()
+  context.mock.method(session.options, 'resolveProvider', () => ({ async *stream(request) {
+    await gate.promise
+    yield* provider.stream(request)
+  } }))
+  const usage = session.usageTotals
+  const pending = turn(session, 'in-progress')
+  try {
+    assert.ok(session.isBusy)
+    const before = transcript(session.id)
+    const outcome = await runCommand('/clear', { session, lang: 'zh' })
+    assert.match(outcome.error, /回合/)
+    assertUsageRetained(session, usage)
+    assert.equal(transcript(session.id), before)
+  } finally {
+    gate.resolve()
+    await pending
+  }
+  assert.match(JSON.stringify(runtime.sessions.read(session.id).messages), /prior/)
 })
 
 test('AC-12.3 fixed serve identity cannot be replaced even when idle', async context => {

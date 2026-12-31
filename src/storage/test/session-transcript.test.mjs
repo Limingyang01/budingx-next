@@ -26,6 +26,19 @@ function sessionDir(home, sessionId) {
   return join(home, '.budingx', 'sessions', sessionId)
 }
 
+test('AC-19 clear separates both raw messages and synthetic summaries across legacy compaction replay', () => {
+  const ts = '2026-12-31T00:00:00.000Z'
+  const message = id => ({ type: 'message', ts, id, role: 'user', blocks: [{ type: 'text', text: id }] })
+  const compact = { type: 'compaction', ts, turnId: 'turn', droppedIds: [], order: ['summary'], synthetic: [message('summary')] }
+  const old = [message('prior'), compact]
+  assert.deepEqual(messagesFromRecords(old).map(item => item.id), ['summary'])
+  const clear = { ...compact, reason: 'clear', order: [], synthetic: [] }
+  const later = { ...compact, order: ['prior','summary','kept','new-summary'], synthetic: [message('new-summary')] }
+  const records = [...old, clear, message('kept'), later]
+  assert.deepEqual(messagesFromRecords(records).map(item => item.id), ['kept','new-summary'])
+  assert.deepEqual(messagesFromRecords([...records,clear]), [])
+})
+
 test('同一工作区的路径别名共享会话，并可恢复旧路径标识', (t) => {
   const home = tempHome()
   t.after(() => rmSync(home, { recursive: true, force: true }))

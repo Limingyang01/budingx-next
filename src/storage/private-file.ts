@@ -7,10 +7,12 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   statSync,
   writeFileSync,
   writeSync
@@ -57,13 +59,18 @@ export function writePrivateFile(file: string, content: string): void {
  * Append one line to a private file without rewriting it (JSONL transcript).
  * The file is created owner-only when missing.
  */
-export function appendPrivateLine(file: string, line: string): void {
+export function appendPrivateLine(file: string, line: string, ensureLineStart = false): void {
   ensurePrivateDirectory(dirname(file))
   if (!existsSync(file)) {
     writePrivateFile(file, '')
   }
-  const handle = openSync(file, 'a')
+  const handle = openSync(file, ensureLineStart ? 'a+' : 'a')
   try {
+    if (ensureLineStart) {
+      const size = fstatSync(handle).size
+      const tail = Buffer.alloc(1)
+      if (size && readSync(handle, tail, 0, 1, size - 1) === 1 && tail[0] !== 10) line = '\n' + line
+    }
     appendFileSync(handle, line)
     fsyncSync(handle)
   } finally {
