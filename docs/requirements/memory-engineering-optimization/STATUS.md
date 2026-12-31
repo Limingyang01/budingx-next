@@ -6,7 +6,7 @@
 | 分支 | `feature/SP013/0.13.6-memory-optimization` |
 | worktree | `D:\extra_project\budingx-next\.worktrees\0.13.6-memory-optimization` |
 | 基线 | `7f26fba3bf68fa943797f8be70d347c000e553ae` |
-| 生命周期 | COMMITTED · READY_TO_PUSH |
+| 生命周期 | DELIVERED_TO_FEATURE_BRANCH |
 | 范围 | 记忆基础闭环，MEM-01 至 MEM-12 |
 | 合并 | 用户明确要求不合入，仅提交并推送功能分支 |
 | 本轮提交 | `866b49a01b76e5a4ba8e22f3cd80a0690dd1e1b0` |
@@ -34,7 +34,7 @@
 - 定向测试 ✅
 - 全量验证 ⚠️（1 个 Windows PowerShell AuthorizationManager 环境失败）
 - 提交 ✅
-- 推送 ⏳
+- 推送 ✅
 
 ## 实现内容
 
@@ -53,3 +53,5 @@
 - 完整 TUI 命令回归 329/329 PASS。
 - `npm run test:unit` 2377 tests，2371 PASS，5 SKIP，1 FAIL。
 - 唯一失败为 `src/tui/test/engine-package.test.mjs` 的 Windows PowerShell `AuthorizationManager` 阻断，发生在 native helper 私有数据根验证，和本轮记忆改动无关。
+
+远端分支 `origin/feature/SP013/0.13.6-memory-optimization` 已核对到 `eca3678f153c2e54f2c6c587934eac50297e162d`。本轮没有合入任何目标分支。
